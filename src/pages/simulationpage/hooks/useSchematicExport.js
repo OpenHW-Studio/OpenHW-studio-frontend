@@ -4,6 +4,10 @@ import {
   LOCAL_PIN_DEFS,
   ensureEmulatorRegistry,
 } from "../utils/componentRegistry";
+import {
+  groupWiresIntoNets,
+  routeSchematicNets,
+} from "../utils/schematicRouting";
 
 /**
  * Schematic + viewer-export domain (see TopToolbox "Tool → Schematic View").
@@ -93,10 +97,19 @@ export function useSchematicExport({
           y: Number(p.y) || 0,
           side: inferSide(p, width, height),
         })).filter((p) => p.id);
+        const rawBounds = def.bodyBounds;
+        const bounds = rawBounds &&
+          [rawBounds.x, rawBounds.y, rawBounds.w, rawBounds.h].every(Number.isFinite)
+          ? {
+              x: Number(rawBounds.x), y: Number(rawBounds.y),
+              w: Number(rawBounds.w), h: Number(rawBounds.h),
+            }
+          : { x: 12, y: 12, w: Math.max(1, width - 24), h: Math.max(1, height - 24) };
         return {
           type,
           w: width,
           h: height,
+          bodyBounds: bounds,
           refPrefix: String(def.refPrefix || "U"),
           pins,
           body: Array.isArray(def.body) ? def.body.join("") : String(def.body || ""),
@@ -124,16 +137,23 @@ export function useSchematicExport({
         const maxPer = Math.max(1, ...sides.map((s) => groups[s].length));
         const w = Math.max(96, Math.min(180, 34 + Math.max(...sides.flatMap((s) => groups[s].map((id) => id.length)), 4) * 7));
         const h = Math.max(56, Math.min(260, maxPer * 11 + 26));
+        const bounds = { x: 12, y: 12, w: w - 24, h: h - 24 };
         const pins = [];
         sides.forEach((side) => {
           groups[side].forEach((id, i) => {
-            const t = (i + 1) / (groups[side].length + 1);
+            const t = 0.06 + (0.88 * (i + 1)) / (groups[side].length + 1);
+            const x = side === "left" ? bounds.x
+              : side === "right" ? bounds.x + bounds.w
+              : bounds.x + t * bounds.w;
+            const y = side === "top" ? bounds.y
+              : side === "bottom" ? bounds.y + bounds.h
+              : bounds.y + t * bounds.h;
             pins.push({
               id,
               label: id,
               side,
-              x: side === "right" ? w : side === "left" ? 0 : Math.round(t * w),
-              y: side === "bottom" ? h : side === "top" ? 0 : Math.round(t * h),
+              x: Math.round(x * 100) / 100,
+              y: Math.round(y * 100) / 100,
             });
           });
         });
@@ -142,6 +162,7 @@ export function useSchematicExport({
           type,
           w,
           h,
+          bodyBounds: bounds,
           refPrefix: "U",
           pins,
           body: [
@@ -159,6 +180,7 @@ export function useSchematicExport({
       const pinLabelSvg = (sym) => {
         const grouped = { left: [], right: [], top: [], bottom: [] };
         sym.pins.forEach((p) => grouped[p.side]?.push(p));
+        const b = sym.bodyBounds;
         return sides
           .map((side) => {
             const list = grouped[side];
@@ -167,15 +189,15 @@ export function useSchematicExport({
             const shown = list.filter((_, i) => i % step === 0);
             const labels = shown
               .map((p) => {
-                const x = side === "left" ? 14 : side === "right" ? sym.w - 14 : p.x;
-                const y = side === "top" ? 22 : side === "bottom" ? sym.h - 6 : p.y + 3;
+                const x = side === "left" ? b.x + 3 : side === "right" ? b.x + b.w - 3 : p.x;
+                const y = side === "top" ? b.y + 11 : side === "bottom" ? b.y + b.h - 3 : p.y + 3;
                 const anchor = side === "left" ? "start" : side === "right" ? "end" : "middle";
                 return `<text data-pin="${esc(p.id)}" x="${x}" y="${y}" text-anchor="${anchor}" font-size="6.5" font-family="monospace" fill="#1a1a1a">${esc(p.label)}</text>`;
               })
               .join("");
             const extra =
               list.length > shown.length
-                ? `<text x="${side === "left" ? 14 : side === "right" ? sym.w - 14 : sym.w / 2}" y="${side === "bottom" ? sym.h - 18 : sym.h - 8}" text-anchor="${side === "right" ? "end" : "middle"}" font-size="6" fill="#888">+${list.length - shown.length} pins</text>`
+                ? `<text x="${side === "left" ? b.x + 3 : side === "right" ? b.x + b.w - 3 : sym.w / 2}" y="${side === "bottom" ? b.y + b.h - 15 : b.y + b.h - 8}" text-anchor="${side === "right" ? "end" : "middle"}" font-size="6" fill="#888">+${list.length - shown.length} pins</text>`
                 : "";
             return labels + extra;
           })
@@ -252,15 +274,34 @@ export function useSchematicExport({
         cPos[c.id] = { x: s.x - sym.w / 2, y: s.y - sym.h / 2 };
       });
 
-      // Pin world position helper (wire routing)
-      const pinXY = (compId, pinId) => {
-        const sym = compSymMap[compId];
-        const pos = cPos[compId];
-        if (!sym || !pos) return null;
-        const pin = sym.pins.find((p) => p.id === pinId);
-        if (!pin) return { x: pos.x + sym.w, y: pos.y + sym.h / 2 };
-        return { x: pos.x + pin.x, y: pos.y + pin.y };
-      };
+      // World-space pin coords + body obstacles for the orthogonal router.
+      const r2 = (n) => Math.round(Number(n) * 100) / 100;
+      const pinWorld = {};
+      const obstacles = [];
+      components.forEach((c) => {
+        const sym = compSymMap[c.id], pos = cPos[c.id];
+        pos.x = r2(pos.x); pos.y = r2(pos.y);
+        const b = sym.bodyBounds;
+        obstacles.push({
+          id: c.id,
+          x: r2(pos.x + b.x), y: r2(pos.y + b.y),
+          w: r2(b.w), h: r2(b.h),
+        });
+        sym.pins.forEach((p) => {
+          pinWorld[`${c.id}:${p.id}`] = {
+            x: r2(pos.x + p.x), y: r2(pos.y + p.y),
+            side: p.side, compId: c.id, pinId: p.id,
+          };
+        });
+      });
+
+      const nets = groupWiresIntoNets(wires);
+      const routed = routeSchematicNets({
+        nets,
+        pinWorld,
+        obstacles,
+        frame: { x1: FX1, y1: FY1, x2: FX2, y2: FY2 },
+      });
 
       // ── Components SVG ────────────────────────────────────────────────────
       const compsSVG = components
@@ -276,23 +317,42 @@ export function useSchematicExport({
         })
         .join("\n");
 
-      // ── Wires SVG ─────────────────────────────────────────────────────────
-      const wiresSVG = wires
-        .map((w) => {
-          const [fC, fP] = String(w.from).split(":"),
-            [tC, tP] = String(w.to).split(":");
-          const p1 = pinXY(fC, fP),
-            p2 = pinXY(tC, tP);
-          if (!p1 || !p2) return "";
-          const midX = (p1.x + p2.x) / 2;
-          const d = `M${p1.x.toFixed(1)},${p1.y.toFixed(1)} L${midX.toFixed(1)},${p1.y.toFixed(1)} L${midX.toFixed(1)},${p2.y.toFixed(1)} L${p2.x.toFixed(1)},${p2.y.toFixed(1)}`;
-          const dot =
-            Math.abs(p1.y - p2.y) < 1
-              ? ""
-              : `<circle cx="${midX.toFixed(1)}" cy="${p1.y.toFixed(1)}" r="2.5" fill="#1a1a1a"/>`;
-          return `<path d="${d}" fill="none" stroke="#1a1a1a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>${dot}`;
+      // ── Wires SVG (orthogonal Manhattan routing) ──────────────────────────
+      const wiresSVG = routed.paths
+        .map((route) => {
+          const lines = route.segments
+            .map((s) =>
+              `<line class="wire-segment" data-net="${route.net}" x1="${s.x1}" y1="${s.y1}" x2="${s.x2}" y2="${s.y2}" stroke="#1a1a1a" stroke-width="1.5" stroke-linecap="round"/>`)
+            .join("\n    ");
+          return `<g class="net" data-net="${route.net}" data-nodes="${esc(route.nodes.join("|"))}" data-pin-start="${route.start}" data-pin-end="${route.end}">\n    ${lines}\n  </g>`;
         })
-        .filter(Boolean)
+        .join("\n");
+
+      const junctionSVG = routed.junctions
+        .map((j) =>
+          `<circle class="junction" data-net="${j.net}" data-junction="true" cx="${j.x}" cy="${j.y}" r="3" fill="#1a1a1a"/>`)
+        .join("\n");
+
+      const netLabelSVG = routed.labels
+        .map((l) => {
+          const bw = 12 + l.text.length * 6;
+          const bx0 = l.anchor === "start" ? l.x - 2 : l.x - bw / 2;
+          return `<g class="net-label-group" data-net-label-group="${l.net}" data-pin-count="${l.count}">` +
+            `<rect x="${bx0}" y="${l.y - 9}" width="${bw}" height="11" fill="white"/>` +
+            `<text class="net-label" data-net-label="${l.net}" x="${l.x}" y="${l.y}" text-anchor="${l.anchor}" font-size="8" font-family="monospace" font-weight="bold" fill="#1a1a1a">${esc(l.text)}</text></g>`;
+        })
+        .join("\n");
+
+      // Inspectable geometry for the routing proof (zero-opacity markers).
+      const pinNodesSVG = components
+        .flatMap((c) => compSymMap[c.id].pins.map((p) => {
+          const node = pinWorld[`${c.id}:${p.id}`];
+          return `<circle class="pin-node" data-pin-node="${esc(`${c.id}:${p.id}`)}" cx="${node.x}" cy="${node.y}" r="1.2" fill="#1a1a1a"/>`;
+        }))
+        .join("\n");
+      const bodyBoundsSVG = obstacles
+        .map((o) =>
+          `<rect class="body-bounds" data-body-bounds="${esc(o.id)}" x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="none" stroke="none" opacity="0"/>`)
         .join("\n");
 
       // ── Border + grid coordinates ─────────────────────────────────────────
@@ -344,7 +404,7 @@ export function useSchematicExport({
         <text x="${FX1 + 10}" y="${TBY + TBH2 / 2 + 4}" font-size="9" font-family="sans-serif" fill="#666">Made with OpenHW Studio</text>
         <text x="${FX1 + 10}" y="${TBY + TBH2 - 4}" font-size="6" font-family="sans-serif" fill="#999">Wiring view — not a SPICE netlist</text>
         <text x="${FX1 + divW * 1.5}" y="${TBY + TBH2 / 2 - 4}" text-anchor="middle" font-size="10" font-weight="bold" font-family="sans-serif" fill="#1a1a1a">Board: ${esc(boardLabel)}</text>
-        <text x="${FX1 + divW * 1.5}" y="${TBY + TBH2 / 2 + 10}" text-anchor="middle" font-size="8" font-family="sans-serif" fill="#555">${components.length} components · ${wires.length} wires</text>
+        <text x="${FX1 + divW * 1.5}" y="${TBY + TBH2 / 2 + 10}" text-anchor="middle" font-size="8" font-family="sans-serif" fill="#555">${components.length} components · ${wires.length} wires · ${routed.stats.segments} orthogonal segments</text>
         <text x="${FX1 + divW * 2.5}" y="${TBY + TBH2 / 2 + 4}" text-anchor="middle" font-size="9" font-family="sans-serif" fill="#444">${dateStr}</text>
         <text x="${FX1 + divW}" y="${TBY + 8}" font-size="6" font-family="sans-serif" fill="#aaa">TITLE</text>
         <text x="${FX1 + divW * 2}" y="${TBY + 8}" font-size="6" font-family="sans-serif" fill="#aaa">DATE</text>
@@ -355,7 +415,11 @@ export function useSchematicExport({
   <rect width="${SW}" height="${SH}" fill="white"/>
   ${borderSVG}
   <g id="wires" stroke-linecap="round" stroke-linejoin="round">${wiresSVG}</g>
+  <g id="junctions">${junctionSVG}</g>
+  <g id="net-labels">${netLabelSVG}</g>
   <g id="components">${compsSVG}</g>
+  <g id="pin-nodes">${pinNodesSVG}</g>
+  <g id="body-bounds">${bodyBoundsSVG}</g>
 </svg>`;
 
       schematicSvgRef.current = svgStr;
