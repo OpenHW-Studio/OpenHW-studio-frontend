@@ -6,6 +6,9 @@ reason**. The reason is either a **cell** (a spec file + the serial needle
 or telemetry it asserts) or a **file:line** in the engine source. A cell with
 no source is not a claim, it is a guess.
 
+- **Also 2026-11-28** — added `openhw-rp4b`: Raspberry Pi 4 B Linux on
+  sbc-emu WASM, opt-in, four host hooks proved in `sbcemu-rp4b.spec.js`; the
+  Pyodide Pi 4 is now canonically **rp4a** (`openhw-pi4` alias preserved).
 - **Last updated: 2026-11-28** — Raspberry Pi 3 B+ / 4 B / 5 board family
   (Pyodide peripheral model): catalog + runner resolution; GPIO/I2C/SPI/PWM
   cells plus ADC, UART (both directions), 1-Wire, DHT22, NeoPixel and servo
@@ -729,13 +732,15 @@ window hits the canvas, so the model never sees the event and the cell reads
 net, so `analogRead` stays at its 2048 default and the component looks dead
 while its model is fine.
 
-## Raspberry Pi 3 B+ / 4 B / 5 — Pyodide peripheral boards (2026-11-28)
+## Raspberry Pi 3 B+ / 4 B (rp4a) / 5 — Pyodide peripheral boards (2026-11-28)
 
-Three new board shells run **real CPython (Pyodide 314.0.8) in the worker**,
+Three board shells run **real CPython (Pyodide 314.0.8) in the worker**,
 importing the mirrored `py/` shims and calling deterministic JS peripheral
-models. Component: `openhw-studio-emulator/src/components/PI{3,4,5}/` (types
-`openhw-pi3`/`openhw-pi4`/`openhw-pi5`, labels `Raspberry Pi … (Pyodide)`,
-`group: Boards`, copied 40-pin ESP32 header map). Family `pi3`/`pi4`/`pi5`
+models. Component: `openhw-studio-emulator/src/components/PI{3,4,5}/` plus the
+canonical rp4a alias `RP4A/` (types `openhw-pi3`/**`openhw-rp4a`**/`openhw-pi5`;
+`openhw-pi4` remains a working backward-compatible alias of `openhw-rp4a`;
+labels `Raspberry Pi … (Pyodide / rp4a)` for the canonical Pi 4,
+`group: Boards`, copied 40-pin ESP32 header map). Family `pi3`/`rp4a`/`pi5`
 in `src/worker/boards-registry.ts` → `runners/rpi-pyodide-runner.ts` →
 `pyodide`. All three mirror the engine bytes from the owner's
 `sperte/rpi-pyodide` (`src/engines/pyodide/` + `public/vendor/board-engines/pyodide/`,
@@ -786,6 +791,32 @@ Both specs run serially (`--workers=1`), `TMPDIR=$PWD/.tmp-vitest`. The cells
 assert host telemetry (LED VRAM, matrix, pot value, USB echo, sensor state,
 pixel frame, servo angle) and guest-side readbacks — never a guest "OK" print
 alone. Existing ESP32 runners are untouched.
+
+## Raspberry Pi 4 B (rp4b) — Linux on sbc-emu WASM (opt-in, 2026-11-28)
+
+A **second, opt-in Pi 4 mode**, deliberately distinct from rp4a/Pyodide:
+type `openhw-rp4b` (`RP4B/` manifest, label `Raspberry Pi 4 B (Linux sbc-emu / rp4b)`)
+→ family `rp4b` → `runners/sbcemu-runner.ts` → engine `sbc-emu`. No Pi 3 / Pi 5
+sbc-emu modes exist. Engine bytes are pinned in `src/engines/sbc-emu/` and
+mirrored byte-for-byte into `public/vendor/board-engines/sbc-emu/` and
+`public/wasm/sbc-emu/` (SHA-256 and BSD-3/GPL provenance in that folder).
+
+| Protocol | Host component | Guest action | Verdict | Cell / evidence |
+|---|---|---|---|---|
+| Serial boot | — | shell writes `RP4B_BOOT_OK > /dev/ttyAMA0` | FULL — needle in 3.9 s from a 15 MB snapshot (no 160 s cold boot) | `sbcemu-rp4b` |
+| GPIO17 out | `openhw-led` | sysfs `gpio529` (base 512 + BCM 17) set to 1 | FULL — host LED telemetry `illuminated=true`, guest reads back `RP4B_GPIO_HI=1` | `sbcemu-rp4b` |
+| GPIO27 in | `openhw-pushbutton` (`press`) | sysfs `gpio539` direction=in | FULL — guest reads host press via `sbc_gpio_input`; needle `RP4B_BTN=1` | `sbcemu-rp4b` |
+| BME280 I2C | `openhw-bmp180-breakout` (`temperature-change`) | `cat /sys/bus/iio/devices/iio:device0/in_temp_input` | FULL — host 25→31 °C → guest 25000→31000 milli °C | `sbcemu-rp4b` |
+| MCP3008 SPI | `openhw-potentiometer` (`input 80`) | `cat .../iio:device1/in_voltage5_raw` | FULL — host wiper change → guest raw 512→205 (>100 delta) | `sbcemu-rp4b` |
+
+`RP4B_PERF` from the same run: `bootMs=3941`, `guestPerWall=2.732`,
+`[SBCSTAT insns=1330892564 simNs=5550216917 mips=665.29]` (burst at restore),
+steady-state shell ~1 MIPS. This is **not** a Pyodide replacement: rp4a has no
+Linux/ARM/boot and fast-forwards virtual time; rp4b runs a real guest whose
+clock paces the wall. See `docs/sbc-emu-rp4b.md`. Evidence:
+`tests/e2e/sbcemu-rp4b.spec.js` — 2 passed, 0 skipped, `--workers=1`,
+`TMPDIR=$PWD/.tmp-vitest`, and `rpi-boards.spec.js` (12 with
+board-file-extension) still green with the alias.
 
 ## micro:bit v2 / Retro (survey-verified 2026-10-09; re-swept 2026-10-20)
 

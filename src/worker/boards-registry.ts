@@ -78,10 +78,31 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     firmware: ['arduino-sketch'],
     limits: NO_LIMITS,
   },
-  // Raspberry Pi 3 B+ / 4 B / 5 — real CPython in Pyodide driving the
+  // Raspberry Pi 4 B on sbc-emu — a SECOND, OPT-IN Pi 4 mode: a real AArch64
+  // Linux guest booted from a 15 MB snapshot in WebAssembly. Distinct from
+  // rp4a (the Pyodide peripheral model) below; both remain available.
+  // Only the four host hooks sbc-emu exports are bridged (GPIO17 out,
+  // GPIO27 in, BME280 I2C, MCP3008 SPI). No Pi 3 / Pi 5 here.
+  {
+    family: 'rp4b',
+    match: ['openhw-rp4b', 'raspberry-pi-4-linux', 'rp4b'],
+    railVoltage: 3.3,
+    engine: 'sbc-emu',
+    runner: 'runners/sbcemu-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc'],
+    firmware: ['linux-shell'],
+    language: 'python',
+    limits: [
+      { code: 'snapshot-only', detail: 'Boots a 512 MB Pi 4 B machine snapshot with a BusyBox initramfs and IIO modules; no SD-card image, no cold boot, no persisted guest filesystem (writes live in the overlay).' },
+      { code: 'four-hooks-only', detail: 'Only GPIO17 output, GPIO27 input, BME280 I2C and MCP3008 SPI are bridged to host component models. Other peripherals are not exposed to the circuit canvas.' },
+      { code: 'no-pi3-pi5', detail: 'sbc-emu Pi 3 / Pi 5 boards are not available in this integration; rp4a Pyodide remains the Pi 3/4/5 peripheral-model family.' },
+    ],
+  },
+  // Raspberry Pi 3 B+ / 4 B (rp4a) / 5 — real CPython in Pyodide driving the
   // deterministic JS peripheral models mirrored under src/engines/pyodide.
   // These are peripheral-programming models, NOT machine emulation: no Linux
   // kernel, no ARM CPU, no boot or device-driver execution (see limits).
+  // `openhw-pi4` stays a working backward-compatible alias of `openhw-rp4a`.
   // Matchers are exact family tokens; 'pi3' etc. cannot hit 'pico' boards.
   {
     family: 'pi3',
@@ -104,8 +125,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     ],
   },
   {
-    family: 'pi4',
-    match: ['openhw-pi4', 'raspberry-pi-4', 'rpi4'],
+    family: 'rp4a',
+    // rp4a is the canonical name; openhw-pi4 / rpi4 remain aliases so saved
+    // circuits and the existing rpi-boards/rpi-protocols specs keep resolving.
+    match: ['openhw-rp4a', 'openhw-pi4', 'raspberry-pi-4', 'rpi4'],
     railVoltage: 3.3,
     engine: 'pyodide',
     runner: 'runners/rpi-pyodide-runner.ts',

@@ -79,6 +79,24 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Board-level Python simulation, not instruction-level emulation.'
   },
 
+  'openhw-rp4a': {
+    status: 'beta',
+    summary: 'Raspberry Pi 4 B (rp4a) — the Pyodide peripheral model, formerly openhw-pi4 (alias kept)',
+    working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
+    inProgress: [],
+    limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
+    notes: 'Canonical name for the Pyodide Pi 4; openhw-pi4 is a backward-compatible alias.'
+  },
+
+  'openhw-rp4b': {
+    status: 'experimental',
+    summary: 'Raspberry Pi 4 B (rp4b) — real Linux on sbc-emu WASM, booted from a 15 MB snapshot',
+    working: ['Linux guest boot + UART console', 'GPIO17 LED', 'GPIO27 button', 'BME280 IIO', 'MCP3008 IIO'],
+    inProgress: ['Other board peripherals', 'Persistent guest filesystem'],
+    limitations: ['Snapshot-only (no SD image)', 'Four host hooks only', 'No Pi 3 / Pi 5 sbc-emu modes'],
+    notes: 'Opt-in second Pi 4 mode; distinct engine from rp4a/Pyodide.'
+  },
+
   'openhw-pi5': {
     status: 'beta',
     summary: 'Raspberry Pi 5 on the Pyodide board-level simulator (BCM2712 + RP1, 2.4 GHz, 200 MHz PWM, 50k pulls)',

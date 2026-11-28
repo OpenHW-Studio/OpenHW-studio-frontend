@@ -53,7 +53,7 @@ export function resolveBoardLanguage(boardTypeOrKind, options = {}) {
   const lower = raw.toLowerCase();
   // Normalized kinds are shorter than the registry matchers ('pi3' vs
   // 'openhw-pi3'); expand them before matching so both call styles agree.
-  const expanded = /^(pi3|pi4|pi5)$/i.test(lower) ? `openhw-${lower}` : raw;
+  const expanded = /^(pi3|pi4|pi5|rp4a|rp4b)$/i.test(lower) ? `openhw-${lower}` : raw;
   const family = matchBoardFamily(expanded);
   const familyKey = String(family?.family || '').toLowerCase();
   const firmware = Array.isArray(family?.firmware) ? family.firmware : [];
@@ -80,7 +80,9 @@ export function resolveBoardLanguage(boardTypeOrKind, options = {}) {
   // pico_2_w, pico_eth, ...), writing Arduino sketches into main.py and
   // making every Pico W WiFi/component cell boot the MicroPython REPL
   // instead of compiling Arduino firmware (verified 2026-11-28).
-  if (familyKey === 'python' || /^pi[345]$/.test(familyKey)
+  // rp4b is a Linux shell board: its "code" is typed into the guest UART,
+  // never compiled. Keeping the .py convention avoids an arduino-cli pass.
+  if (familyKey === 'rp4b' || familyKey === 'python' || /^pi[345]$/.test(familyKey)
     || firmware.includes('python-script') || familyKey === 'microbit_v2') {
     return { ...BOARD_LANGUAGE_DEFS.python, family };
   }

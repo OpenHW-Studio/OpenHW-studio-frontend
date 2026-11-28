@@ -439,6 +439,37 @@ const ENGINES = [
       },
     ],
   },
+  {
+    id: 'sbc-emu',
+    label: 'Raspberry Pi 4 B (rp4b, Linux on sbc-emu WASM)',
+    ownerRoot: '/home/danish1075/Documents/simulator/sperte/sbc-emu',
+    ownerBuild: null,
+    ownerNoneReason: 'browser engine is downloaded from the sbc-emu public demo site; owner checkout pinned at a881bf5, see src/engines/sbc-emu/README.md',
+    refreshRecipe: 'src/engines/sbc-emu/README.md',
+    groups: [
+      {
+        id: 'wasm-and-snapshot',
+        pair: false,
+        note: 'one raw wasm + one machine snapshot, both repo-pinned and byte-matched across their mirrors',
+        files: [
+          {
+            name: 'sbc-emu.wasm',
+            role: 'wasm',
+            pinned: 'src/engines/sbc-emu/sbc-emu.wasm',
+            copies: ['public/vendor/board-engines/sbc-emu/sbc-emu.wasm'],
+            owner: null,
+          },
+          {
+            name: 'rp4b-periph.snap',
+            role: 'snapshot',
+            pinned: 'src/engines/sbc-emu/rp4b-periph.snap',
+            copies: ['public/wasm/sbc-emu/rp4b-periph.snap'],
+            owner: null,
+          },
+        ],
+      },
+    ],
+  },
 ]
 
 // ─────────────────────────────────────────────────────────────────────────────

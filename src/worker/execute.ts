@@ -58,10 +58,18 @@ export async function createRunnerForBoard(
         || (componentsDef || []).find((c: any) => String(c?.type || '').toLowerCase() === t)
         || (componentsDef || [])[0];
     const merged = deriveOpts(comp, options);
-    // Raspberry Pi 3 B+ / 4 B / 5: CPython in Pyodide over the deterministic
-    // JS peripheral models. Must precede the generic pico branch (both use
-    // short 'pi' tokens, though the exact families do not overlap).
-    if (t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
+    // Raspberry Pi 4 B on sbc-emu (rp4b): a real Linux guest, not the Pyodide
+    // peripheral model. Checked first so the rp4a/pi4 branch below never
+    // catches it; no Pi 3 / Pi 5 sbc-emu boards exist.
+    if (t.includes('openhw-rp4b') || t.includes('raspberry-pi-4-linux') || t === 'rp4b') {
+        const { SbcEmuRunner } = await import('./runners/sbcemu-runner.ts');
+        return new SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+    }
+    // Raspberry Pi 3 B+ / 4 B (rp4a, openhw-pi4 alias) / 5: CPython in Pyodide
+    // over the deterministic JS peripheral models. Must precede the generic
+    // pico branch (both use short 'pi' tokens, though the exact families do
+    // not overlap).
+    if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
         const { RpiPyodideRunner } = await import('./runners/rpi-pyodide-runner.ts');
