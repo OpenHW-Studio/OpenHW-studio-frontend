@@ -570,9 +570,23 @@ worker glue): `esp32sim_new_bridge` accepts classic boards, so
 `esp32sim_load(kind 5, merged flash)` → `esp32sim_boot` → bounded 1 M-cycle
 `esp32sim_run` slices from the runner's 8 ms tick.
 
+**Unified gateway (opt-in, frame-level):** `esp32sc-runner.ts` wires
+`GatewayLink` to the WASM `esp32sim_ethernet_*` relay only when the board
+attrs carry `gateway:1` / `gatewayUrl`; with them absent there is no socket,
+no pump and no extra WASM call (gateway-off A/B before/after: guest/wall
+**1.000 → 0.999**, needle wall **2427 → 2474 ms**, both well inside the ~5 %
+host noise). On, `tests/e2e/esp32sc-gateway.spec.js` proves guest assoc
+`STATUS=3`, DHCP lease `IP=192.168.4.3`, HTTP `200` / `hello-openhw` through
+`10.150.211.85:8092`, room `esp32sc-gw-room`, frames out/in `18/34`.
+`BOARD_IP` is handled when present but the gateway does not emit it in
+frame-relay mode (status `ip` is empty; the lease arrives over Ethernet).
+Classic ESP32, S3, C3 and C6 all implement `set_ethernet_relay` /
+`take_ethernet_frames` / `receive_ethernet_frame` in their SoC crates; this
+runner is classic-only.
+
 | Board | Engine | Host serial component (guest needle) | Capabilities claimed | Hard gaps |
 |---|---|---|---|---|
-| `openhw-esp32sc` | esp32sim | FULL — `AB_NEEDLE` + repeated `ABT <millis> <counter>` rows | `uart` only | bridge refused on classic: no GPIO output readback (LED cell skipped), no host I2C/SPI/PWM/ADC/I2S (EEPROM/MAX7219 cell skipped), no WiFi/gateway, no MicroPython |
+| `openhw-esp32sc` | esp32sim | FULL — `AB_NEEDLE` + repeated `ABT <millis> <counter>` rows | `uart`, digital GPIO in/out, I2C/SPI/ADC/PWM/I2S host bridge, opt-in frame-level unified-gateway WiFi relay | host I2C sensor cell blocked in the page runner (direct classic ABI proves 0x42/0x3c); no one-wire/RMT, camera, BLE or MicroPython |
 | `openhw-esp32` | esp32-emu | FULL — same sketch, same needles | unchanged (see rows above) | unchanged |
 
 **A/B numbers** (`tests/e2e/esp32sc-vs-esp32.spec.js`, one cell per board,

@@ -30,12 +30,16 @@
  *           input, I2C EEPROM + display replies, SPI shift-register replies,
  *           ADC source and I2S PCM through those exports and feeds the shared
  *           bus bridges (`bus-bridge.ts`) from host-captured guest traffic.
- *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel), camera,
- *           WiFi or BLE on this runner — those cells stay explicitly skipped.
+ *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel), camera or
+ *           BLE on this runner — those cells stay explicitly skipped.
+ *   NETWORK  optional frame-level unified-gateway relay (ethernet relay ABI),
+ *           OFF unless the board config carries gatewayUrl / gateway:1. With
+ *           it off there is no socket, no poll and no extra WASM call.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import { GatewayLink, GATEWAY_DEFAULT_URL } from '../net/gateway-link.ts';
 
 const WASM_URL = '/wasm/esp32sim-bridge.wasm';
 const ROM_URL = '/firmware/esp32sc_rev300_rom.elf';
@@ -147,13 +151,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
         componentsDef: any[],
         wiresDef: any[],
         onStateUpdate: (state: any) => void,
-        options: AVRRunnerOptions = {},
+        options: AVRRunnerOptions & { gatewayUrl?: string; sessionId?: string } = {},
     ) {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
         try {
             for (const c of (componentsDef || [])) {
                 if (c && c.id !== undefined) this.compAttrById.set(String(c.id), (c as any).attrs || {});
             }
+            const o = options as any;
+            if (o?.gatewayUrl) this.netGatewayUrl = String(o.gatewayUrl).trim();
+            if (o?.sessionId) this.netRoom = String(o.sessionId).trim();
         } catch { /* attrs snapshot never breaks construction */ }
         void this.boot('openhw-esp32sc');
     }
@@ -164,6 +171,108 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private spiBridge: any = null;
     private i2cAddrs: number[] = [];
     private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, spiBytes: 0, gpioEdges: 0, adcSets: 0, pcmFrames: 0 };
+    /** Opt-in unified-gateway frame relay (never allocated when disabled). */
+    private netLink: GatewayLink | null = null;
+    private netRx: Uint8Array[] = [];
+    private netUp = false;
+    private netIp = '';
+    private netRoom = '';
+    private netGatewayUrl = '';
+    private netFramesOut = 0;
+    private netFramesIn = 0;
+
+    /** Opt-in frame-level link to the unified gateway (:5030).
+     *  Board attrs `gateway:1` / `gatewayUrl` (or runner options) turn it on;
+     *  absent attrs leave the engine's internal VirtualNet path untouched. */
+    private startGateway(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.netLink) return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        const optIn = String(attrs.gateway ?? attrs.gatewayEnabled ?? '') === '1';
+        const url = String(attrs.gatewayUrl ?? '').trim() || this.netGatewayUrl;
+        if (!optIn && !url) return;
+        if (typeof w.esp32sim_ethernet_relay !== 'function'
+            || typeof w.esp32sim_ethernet_take !== 'function'
+            || typeof w.esp32sim_ethernet_ptr !== 'function'
+            || typeof w.esp32sim_ethernet_len !== 'function'
+            || typeof w.esp32sim_ethernet_receive !== 'function'
+            || typeof w.esp32sim_wifi !== 'function') return;
+        // Association still happens in the emulator: a virtual AP with the
+        // gateway's SSID; DHCP/TCP come from the host behind the relay.
+        const ssid = String(attrs.ssid || 'ESP-GUEST').trim() || 'ESP-GUEST';
+        const spec = `ssid=${ssid}`;
+        if (this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
+            console.warn('[Esp32ScRunner] gateway AP config refused', spec);
+            return;
+        }
+        if (w.esp32sim_ethernet_relay(this.emu, 1) !== 0) {
+            console.warn('[Esp32ScRunner] ethernet relay unsupported by this chip; staying internal');
+            return;
+        }
+        this.netRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
+        const link = new GatewayLink(url || GATEWAY_DEFAULT_URL, this.netRoom, {
+            onFrame: (frame: Uint8Array) => {
+                // GatewayLink delivers a fresh Uint8Array; cap the ingress
+                // queue so a stalled guest cannot grow memory without bound.
+                if (this.netRx.length >= 64) this.netRx.shift();
+                this.netRx.push(frame.slice());
+            },
+            onStatus: (s) => {
+                this.netUp = !!s.up;
+                if (s.ip) this.netIp = s.ip;
+                console.log('[Esp32ScRunner] gateway status', JSON.stringify({ room: s.room, ip: s.ip, up: s.up }));
+                const inst = this.instances.get(this.boardId) as any;
+                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room }); } catch { /* status never breaks the sim */ }
+            },
+        });
+        this.netLink = link;
+        link.open();
+    }
+
+    /** TX: drain the engine's relay queue into the gateway (≤64 frames, the
+     *  engine's own cap). RX: feed queued gateway frames back, ≤8 per tick.
+     *  WASM memory is re-viewed after EVERY ABI call that may grow it. */
+    private pumpGateway(): void {
+        const w = this.w, link = this.netLink;
+        if (!w || !this.emu || !link) return;
+        const n = Number(w.esp32sim_ethernet_take(this.emu)) || 0;
+        for (let i = 0; i < Math.min(n, 64); i++) {
+            const p = Number(w.esp32sim_ethernet_ptr(this.emu, i)) || 0;
+            const len = Number(w.esp32sim_ethernet_len(this.emu, i)) || 0;
+            if (!p || len < 14 || len > 1522) continue;
+            const frame = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice();
+            try {
+                link.send(frame);
+                this.netFramesOut++;
+                if (this.netFramesOut === 1) console.log('[Esp32ScRunner] gateway frames', JSON.stringify({ out: this.netFramesOut, in: this.netFramesIn }));
+            } catch { /* send never breaks the sim */ }
+        }
+        for (let i = 0; i < 8 && this.netRx.length > 0; i++) {
+            const frame = this.netRx.shift();
+            if (!frame) break;
+            try {
+                if (this.withBytes(frame, (p, len) => w.esp32sim_ethernet_receive(this.emu, p, len)) === 0) {
+                    this.netFramesIn++;
+                    if (this.netFramesIn === 1) console.log('[Esp32ScRunner] gateway frames', JSON.stringify({ out: this.netFramesOut, in: this.netFramesIn }));
+                }
+            } catch { /* inject never breaks the sim */ }
+        }
+    }
+
+    /** Close the socket and restore the built-in VirtualNet path. */
+    private stopGateway(): void {
+        if (this.netLink) {
+            console.log('[Esp32ScRunner] gateway frames', JSON.stringify({ out: this.netFramesOut, in: this.netFramesIn, ip: this.netIp }));
+        }
+        try { this.netLink?.close(); } catch { /* ignore */ }
+        this.netLink = null;
+        this.netRx = [];
+        this.netUp = false;
+        this.netIp = '';
+        if (this.w && this.emu && typeof this.w.esp32sim_ethernet_relay === 'function') {
+            try { this.w.esp32sim_ethernet_relay(this.emu, 0); } catch { /* ignore */ }
+        }
+    }
 
     /** Step budget is guest CYCLES (not instructions): 240k cycles per ms at
      *  the native clock. Keep the 8 ms base tick at ~1.9 M guest cycles, under
@@ -462,6 +571,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 try { self.w.esp32sim_set_jit(self.emu, 1); } catch { /* JIT optional */ }
                 // Attach host I2C/SPI devices before the first instruction.
                 self.wireBusBridges();
+                // Opt-in unified gateway: no socket, no poll and no extra
+                // WASM call at all when the board attrs do not request it.
+                try { self.startGateway(); } catch { /* net never breaks boot */ }
                 // Mask ROM ELF (kind 0).
                 if (romRes.ok) {
                     const rom = new Uint8Array(await romRes.arrayBuffer());
@@ -508,6 +620,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     want -= slice;
                 }
                 self.drainOut();
+                // Frame relay pump runs only when a gateway was configured.
+                if (self.netLink) { try { self.pumpGateway(); } catch { /* net never breaks a tick */ } }
                 return ran;
             },
 
@@ -586,6 +700,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             isHalted(): boolean { return self.runRc !== 0; },
 
             close(): void {
+                self.stopGateway();
                 if (self.w && self.emu) {
                     try { self.w.esp32sim_delete(self.emu); } catch { /* ignore */ }
                 }
@@ -594,6 +709,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             },
 
             resetEngine(): void {
+                self.stopGateway();
                 // Full reset: delete + recreate the machine with the same ROM
                 // and firmware payload is handled by the worker restart path;
                 // here report honestly instead of faking a reset vector.
@@ -621,6 +737,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             outMessages: this.outMessages,
             jit: { ...this.jit.stats },
             bridge: { ...this.bridgeStats, i2c: !!this.i2cBridge, spi: !!this.spiBridge },
+            gateway: { enabled: !!this.netLink, up: this.netUp, ip: this.netIp, room: this.netRoom,
+                       url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn },
             logs: this.logs.slice(-6),
         };
     }
