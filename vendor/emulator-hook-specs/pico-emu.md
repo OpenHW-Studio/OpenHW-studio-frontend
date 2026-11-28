@@ -38,6 +38,25 @@ design.
 | `_picoemu_eth_pop_tx(ptr, max)` | pop one TX Ethernet frame into `ptr` (<=16 pops per tick, 2048-byte buffer) |
 | `_picoemu_eth_push_rx(ptr, len)` | hand one RX Ethernet frame to the engine |
 
+### BLE HCI — the browser mirror of native `-bt-hci` (PROVEN 2026-11-28)
+
+The engine's CYW43 model already implements the BT shared bus + H4 ring; the
+browser runner now wires it to the unified gateway's BLE route. Opt in with
+board attr `ble: 'hci'` (default off, so WiFi cells are untouched).
+
+| Entry point | Role |
+|---|---|
+| `_picoemu_bt_hci_enable(1)` | enable the JS H4 ring (calls `wifi_ensure_init()`; CYW43 WiFi must be up for BT firmware download). `0` on teardown |
+| `_picoemu_bt_hci_pop_tx(ptr, max)` | pop one guest→controller H4 packet `[type]+payload` (<=16 pops/tick, 1088-byte buffer); type `0x01` = HCI command |
+| `_picoemu_bt_hci_push_rx(ptr, len)` | inject one controller→guest H4 packet (type `0x04` = HCI event) |
+
+WS route: `ws://127.0.0.1:5030/api/ble-gateway` (same gateway, raw H4 bytes
+proxied to an external controller on TCP `127.0.0.1:9544` — Bumble or a test
+controller). Proved by `tests/e2e/pico-ble.spec.js`: Pico W and Pico 2 W boot
+the owner's curated `ble_adv{,_pico2}.uf2`, the host controller records
+`0x0C03/0x2006/0x2008/0x200A/0x200B/0x200C`, and an injected LE Advertising
+Report makes the guest print `ARM BLE SCAN-OK`. No engine bytes changed.
+
 Our runner (`src/worker/runners/pico-runner.ts`, `startNetLink` /
 `pumpNetLink` / `stopNetLink`) owns the WebSocket
 (`src/worker/net/gateway-link.ts`): RX frames are `malloc`'d, copied into

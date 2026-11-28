@@ -407,7 +407,64 @@ down). Another 9 cells are `blocked`, each with a measured reason, so every
 peripheral type in the catalog is accounted for: SPI master reads
 (s: sd-card, mfrc522, nrf24l01, cc1101), I2S (t: inmp441, sph0645,
 max98357, pcm5102) and the STM32-LTDC-only panel
-(ltdc-display, no RP2040/RP2350 LTDC). No cell is weakened to make it green. Findings:
+(ltdc-display, no RP2040/RP2350 LTDC). No cell is weakened to make it green.
+
+### Pico ARM vs RISC component / WiFi / BLE coverage (2026-11-28)
+
+Representative host-truth cells (`pico-components.spec.js`, `PICO_COMP_ONLY=led,
+pushbutton,oled,max7219,potentiometer,servo,ds18b20`, `--workers=1`,
+`TMPDIR/TEMP/TMP=$PWD/.tmp-vitest`). Each cell checks the **host component
+model** (liveOop state), not just guest serial. Board selection is opt-in via
+`PICO_COMP_BOARDS=pico,pico2,pico2rv,picow,pico2w`.
+
+| Board / core | Board type / FQBN | LED GPIO-out | Button GPIO-in | I2C OLED | SPI MAX7219 | ADC pot | PWM servo | 1-Wire DS18B20 | Total |
+|---|---|---|---|---|---|---|---|---|---|
+| Pico (RP2040 M0+) | `openhw-pico` / `rp2040:rp2040:rpipico` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** |
+| Pico 2 (RP2350 M33) | `openhw-pico-2` / `rp2040:rp2040:rpipico2` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** (5 first run + 2 rerun after HMR flake) |
+| Pico 2 RISC-V | `openhw-pico-2` `attrs.arch=rv32` / `rp2040:rp2040:rpipico2:arch=riscv` (`pico_2_rv32`) | **FAIL — engine-side** | PASS | PASS (`i2cRxBytes=14976`) | PASS (`spiRxBytes=10`, matrix `0x7E,0x30`) | PASS (`POT:2048`) | PASS (`angle=90`, raw pwm registers) | **FAIL — engine-side** | **5/7, 2 real engine bugs** |
+| Pico W (RP2040 M0+ + CYW43) | `openhw-pico-w` / `rpipicow` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** |
+| Pico 2 W (RP2350 M33 + CYW43) | `openhw-pico-2-w` / `rpipico2w` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** (6 first run + 1 rerun after HMR flake) |
+
+RV32 failures share one root cause: RP2350 interleaves the SIO GPIO registers
+while the engine implements the RP2040 map for both chips, and RISC-V has no
+GPIO coprocessor — `gpio_put(HIGH)` lands on OUT_CLR and OE_SET is dropped
+(`patches/pico-rp2350-sio-gpio-map.patch`, delivered + verified in an owner
+build, not committed). LED model stays `illuminated=false, A=0V`; DS18B20
+never sees a DQ reset (`TEMP:0.00`, `ow_state=IDLE`). Hardware I2C/SPI/PWM
+register paths DO work on RV32 with a device attached (OLED/MAX7219/servo
+green), narrowing the earlier "RV32 SPI/I2C NONE" note.
+
+Radio evidence (unified gateway `:5030` kept running throughout):
+
+| Capability | Cell | Result | Host / gateway truth |
+|---|---|---|---|
+| Pico W WiFi join + DHCP | `pico-wifi-gateway` | 1/1 | `STATUS=3`, `IP=192.168.4.2` (gateway pool) |
+| Pico 2 W WiFi join + DHCP | `pico2-w-wifi-gateway` | 1/1 | `STATUS=3`, `IP=192.168.4.2` |
+| Pico W TCP echo (2 STA) | `pico-wifi-lan` | 1/1 | `SRV-ECHOED`, `CLI-RX:ECHO:HELLO-LAN` in one room |
+| Pico 2 W TCP echo (2 STA) | `pico2-w-lan` | 1/1 | `SRV-IP=192.168.4.20`, `CLI-IP=192.168.4.21`, `SRV-STATUS=3`, `SRV-RX:HELLO-LAN`, `CLI-RX:ECHO:HELLO-LAN` |
+| Pico W DNS via gateway | `pico-wifi-dns` | 2/2 | `DNS-SERVER=192.168.4.1`, `example.com → 104.20.23.154` / `172.66.147.243` |
+| Pico W SoftAP + TCP server | `pico-wifi-ap-serve` | 1/1 | `APS-MODE=2`, `APS-IP:192.168.4.1`, `APS-STA-IP=192.168.4.2`, `APS-STA-RX:AP-ECHO:HELLO-AP-SERVE` |
+| Pico W / Pico 2 W BLE HCI | `pico-ble` (NEW) | 2/2 | Host controller recorded `0x0C03, 0x2006, 0x2008, 0x200A, 0x200B, 0x200C` via gateway `/api/ble-gateway` → TCP :9544; injected virtual-peer LE ADV report → guest `ARM BLE SCAN-OK` |
+
+BLE implementation: the engine's `_picoemu_bt_hci_{enable,pop_tx,push_rx}`
+were already byte-present (owner source `src/cyw43.c` + `src/picoemu_wasm.c`,
+native `-bt-hci` parity); `pico-runner.ts` now bridges the H4 ring to the
+gateway (opt-in `ble: 'hci'`, off by default). Curated owner firmware
+`ble_adv{,_pico2}.uf2` mirrored under `public/firmware/`. **Engine bytes and
+glue/facade unchanged**; `npm run check:engine-bytes` stays green. No owner
+repo change was needed. WiFi gateway cells re-run 2/2 after the runner edit.
+
+Honest gaps: (1) RV32 GPIO-out / 1-Wire are engine-side (patch delivered, not
+committed); (2) RV32 `analogWrite()` still crashes (raw `pwm_*` registers work
+— the servo cell uses those); (3) BLE needs an external controller on :9544
+for the gateway route; the cell uses an in-process Bumble-compatible fake,
+not a real Bumble stack; (4) the engine's *internal* BLE room path
+(0x88B5/0x88B6) was not turned into a second frontend cell; (5) full family
+chunks beyond these 7 components were not re-swept in this lane; (6) the ARM
+runner does not surface board-state counters in e2e `liveOop`, so the host
+controller trace (not board telemetry) is the BLE host witness.
+
+Findings:
 (g) **M33 FPU is not emulated** (`include/rp2350_arm/m33_cpu.h`: "FPU
 (optional, not yet implemented)"). Measured on Pico 2: `ADD=0.00 MULT=0.00
 DIV=0.00` and `(float)i=0.00`, while compile-time-folded constants stay

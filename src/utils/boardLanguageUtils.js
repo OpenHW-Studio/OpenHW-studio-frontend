@@ -75,7 +75,12 @@ export function resolveBoardLanguage(boardTypeOrKind, options = {}) {
     return { ...BOARD_LANGUAGE_DEFS.python, family };
   }
 
-  if (familyKey === 'python' || familyKey.startsWith('pi')
+  // ONLY the Raspberry Pi peripheral boards (pi3/pi4/pi5) are Python here.
+  // A bare startsWith('pi') also caught the Pico families (pico_w,
+  // pico_2_w, pico_eth, ...), writing Arduino sketches into main.py and
+  // making every Pico W WiFi/component cell boot the MicroPython REPL
+  // instead of compiling Arduino firmware (verified 2026-11-28).
+  if (familyKey === 'python' || /^pi[345]$/.test(familyKey)
     || firmware.includes('python-script') || familyKey === 'microbit_v2') {
     return { ...BOARD_LANGUAGE_DEFS.python, family };
   }
