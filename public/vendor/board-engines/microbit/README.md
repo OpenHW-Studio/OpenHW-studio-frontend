@@ -9,22 +9,22 @@ Three copies of each byte live in this repo, and they are the same build:
 
 | file | md5 | copies |
 |---|---|---|
-| `nrf52833_periph_wasm.js` (glue) | `112f7ab323f20ba324f47cd4774e2308` | `public/vendor/board-engines/microbit/` (runtime fallback) + `src/worker/engines/microbit/` (bundler path) |
-| `nrf52833_periph_wasm_bg.wasm` | `d5a0e574319784def884edddb4fdcffd` | `public/vendor/board-engines/microbit/` + `public/wasm/` |
+| `nrf52833_periph_wasm.js` (glue) | `ebb8a52a3a57fb3a12b26528b7799cf8` | `public/vendor/board-engines/microbit/` (runtime fallback) + `src/worker/engines/microbit/` (bundler path) |
+| `nrf52833_periph_wasm_bg.wasm` | `3741f211e991f3fdb1f5d3c85544fed1` | `public/vendor/board-engines/microbit/` + `public/wasm/` |
 
 `src/worker/runners/microbit-runner.ts` resolves them through
 `importEngine` (`src/worker/runners/arm-runner-base.ts`): the bundler path
 first (`../engines/microbit/nrf52833_periph_wasm.js`), the
 `/vendor/board-engines/microbit/…` URL at runtime in the deployed app.
 
-## Provenance (measured 2026-10-20)
+## Provenance (refreshed 2026-11-28)
 
 Copied verbatim from the engine owner's checkout
-`~/Documents/microbit-v2/demo/pkg/` — the committed `nrf52833-periph-wasm`
-0.2.0 freeze (owner commit `4a46800` "P164 OpenHW runner gear: PWM readback
-+ injection recipes + fixtures + frozen bundle"). The crate source and
-`demo/pkg` were last touched by that same commit and the tree was clean, so
-the committed pkg IS the current source — no rebuild needed.
+`~/Documents/microbit-v2/demo/pkg/`, rebuilt from ONE owner build on
+2026-11-28 with the SAADC per-channel RESULT latch, NVMC flash-program
+gate + SoC flash SVCs, and the SPIM2 TASKS_START/END handshake. The glue
+and wasm are byte-identical across all three repo copies (verified by
+`npm run check:engine-bytes` → SAME).
 
 The same pair is guarded by a unit test:
 `tests/unit/worker/microbit-engine-pair.test.mjs` (sha256 of every copy +

@@ -13,17 +13,16 @@ const frontendRoot = path.resolve(here, '../../..');
 // with a confusing "missing export" instead of a clear error.
 //
 // Canonical bytes = the owner's committed demo/pkg of the nrf52833-periph-wasm
-// 0.2.0 freeze (owner commit 4a46800 "P164 OpenHW runner gear: PWM
-// readback + injection recipes + fixtures + frozen bundle"). The crate
-// source and demo/pkg were last touched by that same commit and the tree
-// is clean, so the committed pkg IS the current source — no rebuild needed.
+// Refreshed 2026-11-28 from one owner build of nrf52833-periph-wasm
+// (SAADC channel latch, NVMC program/SVC flash path, SPIM2 END handshake).
+// Glue + wasm MUST stay from the same build — a mixed pair misbinds exports.
 //
 // md5 of the same bytes (the owner's numbers):
-//   glue 112f7ab323f20ba324f47cd4774e2308
-//   wasm d5a0e574319784def884edddb4fdcffd
+//   glue ebb8a52a3a57fb3a12b26528b7799cf8
+//   wasm 3741f211e991f3fdb1f5d3c85544fed1
 const OWNER_PKG_SHA256 = {
-  glue: '81507dc508e0f6331ca6ddf5c5091a8be6bdc419a47c9baf316fc22e0b2399e7',
-  wasm: 'b448542935b962475146a3bd348d58c0dfecdc88f9ad4b3df58e34a4053e8557',
+  glue: '2f9d4f3afe3901f4f8920d68db8b82229e2c7a4fd75a0d8f3247074bdc096ede',
+  wasm: 'd677c27a591245d5396bc671d80f46792256c588ac04bbfa1d0435129147ef32',
 };
 
 const GLUE_COPIES = [

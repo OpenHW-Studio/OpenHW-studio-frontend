@@ -25,7 +25,7 @@
  * drives LED brightness models via onPWM.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
-import { createI2CBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
 // Owner's TWIM1 parts model (LSM303 + KL27) — host-side device models, not
 // engine bytes. MicroPython's CODAL boot probes these before the REPL comes
 // up; with no answers the guest spins forever (measured, 2026-11-28).
@@ -156,6 +156,8 @@ export class MicrobitRunner extends ArmRunnerBase {
     private matrixSticky = 0;
     private lastMatrixUnion = -1;
     private i2cBridge: any = null;
+    /** Host SPI bridge: engine SPIM2 byte events -> component models. */
+    private spiBridge: any = null;
     /** Component attrs by component id. Board attrs drive the host-side
      * injection points (tempC, adcMv, nfcField) — without this map every
      * board-attr path in this runner was dead code (same shape as the
@@ -273,6 +275,11 @@ export class MicrobitRunner extends ArmRunnerBase {
                 self.isMicroPython = !!self.pyScript.trim()
                     && !String(firmware || '').startsWith('FIXEDBIN:');
                 if (self.isMicroPython) {
+                    // High-level microbit.spi.write() uses SPIM2 (codal
+                    // NRF52SPI on NRF_SPIM2). Register the bus tap BEFORE
+                    // init, like the I2C slaves, so guest bytes land in
+                    // the SPI event queue for the host bridge.
+                    try { wasm.spi_tap?.('SPIM2', null, null); } catch { /* ignore */ }
                     try { wasm.qspi_register_flash?.('QSPI', new Uint8Array(65536).fill(0xff)); } catch { /* ignore */ }
                     try {
                         self.mpLsm = new LSM303(wasm, 'TWIM1');
@@ -298,6 +305,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                         boardPinLevel: () => null,
                     };
                     self.i2cBridge = createI2CBridge(bridgeCtx);
+                    self.spiBridge = createSPIBridge(bridgeCtx);
                 } catch { /* bridge never breaks boot */ }
                 if (self.isMicroPython) {
                     // Real MicroPython firmware: parse the owner's Intel HEX
@@ -345,12 +353,16 @@ export class MicrobitRunner extends ArmRunnerBase {
                         console.warn('[MicrobitRunner] no firmware — idle.');
                         return;
                     }
+                    self.bleFineStep = /ble/i.test(String(fwUrl || ''));
                     // Vector table: [SP, Reset+1] (raw .bin at base 0x0).
                     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
                     const sp = dv.getUint32(0, true) >>> 0;
                     const pc = (dv.getUint32(4, true) >>> 0) & ~1;
                     try {
                         self.cpu = new wasm.WasmCpu(sp, pc, 512 * 1024, 128 * 1024);
+                        // BLE fixed firmware calls SoftDevice SVCs; without
+                        // delivery the SVC arm raises a synchronous fault.
+                        self.cpu.set_deliver_irqs?.(true);
                         self.cpu.load_firmware(bytes, 0x0);
                     } catch (e) {
                         console.warn('[MicrobitRunner] cpu/firmware failed:', e);
@@ -398,7 +410,8 @@ export class MicrobitRunner extends ArmRunnerBase {
                     ? Math.max(MP_STEP_SLICE, Math.floor(budget))
                     : Math.max(1, Math.floor(budget));
                 let stepped = 0;
-                try { stepped = Number(self.cpu.step(n)) || 0; } catch { stepped = 0; }
+                const slice = self.bleFineStep ? Math.min(n, 512) : n;
+                try { stepped = Number(self.cpu.step(slice)) || 0; } catch { stepped = 0; }
                 try { self.mod.tick_peripherals(); } catch { /* ignore */ }
                 if (self.isMicroPython) {
                     // Owner bench pump: AIRCR reboot, WFI sleep fast-forward
@@ -418,6 +431,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                 }
                 try { self.driveRails(); } catch { /* never breaks tick */ }
                 try { self.pumpDma(); } catch { /* never breaks tick */ }
+                try { self.pumpBle(); } catch { /* never breaks tick */ }
                 try { self.pumpUartRx(); } catch { /* never breaks tick */ }
                 try { self.pumpPwm(); } catch { /* never breaks tick */ }
                 try { self.pollGpio(); } catch { /* never breaks tick */ }
@@ -534,6 +548,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                         wasm.twim_complete_rxdma(name, t[2]);
                     } catch { /* ignore */ }
                 }
+                if (name === 'SPIM2' && this.spiBridge) this.pumpSpiEvents('SPIM2');
             }
         } catch { /* ignore */ }
         // SAADC: the host owns the analog world. Convert the voltage on
@@ -541,6 +556,16 @@ export class MicrobitRunner extends ArmRunnerBase {
         // RESULT RAM BEFORE completing the transfer (owner recipe:
         // take_result -> mem_write -> complete_result; the guest then
         // reads its own RAM).
+        //
+        // MicroPython's CODAL AnalogIn (pin.read_analog()) additionally
+        // reads CH[n].RESULT (0x610+4n) directly, before the fixed-bin
+        // DMA path is armed. Feed that per-channel latch from the same
+        // host count so the MP path observes the injected value too.
+        try {
+            const mpCounts = this.saadcCounts();
+            wasm.saadc_set_analog_count?.(0, mpCounts & 0xffff);
+            wasm.saadc_set_analog_count?.(1, mpCounts & 0xffff);
+        } catch { /* MP-only latch, never breaks the pump */ }
         try {
             const t = wasm.saadc_take_result();
             if (t && t.length >= 2) {
@@ -569,8 +594,11 @@ export class MicrobitRunner extends ArmRunnerBase {
                 if (self.isMicroPython && self.mpFlash) {
                     try {
                         const addr = Number(e[0]) >>> 0;
-                        if (addr === 0xffffffff) cpu.mem_write(0, new Uint8Array(512 * 1024).fill(0xff));
-                        else cpu.mem_write(addr, new Uint8Array(4096).fill(0xff));
+                        // Flash programs are AND-only in the model now, so
+                        // an erase must use the driver-side fill API rather
+                        // than guest stores (which would be masked).
+                        if (addr === 0xffffffff) cpu.flash_fill(0, 512 * 1024, 0xff);
+                        else cpu.flash_fill(addr, 4096, 0xff);
                     } catch { /* ignore */ }
                 }
                 try { (wasm as any).nvmc_complete_erase?.(); } catch { /* ignore */ }
@@ -795,6 +823,68 @@ export class MicrobitRunner extends ArmRunnerBase {
         } catch { return false; }
     }
 
+    /** BLE virtual-air peer pump (every frame).
+     *
+     * Owner BLE face (sd_ble.rs) stages one job at a time; the demo's
+     * built-in loopback peer answers CONNECT with a real connection
+     * handle and a GATTC READ with the host battery level. This is NOT
+     * Linux/BlueZ/Bumble parity — it is the owner's documented virtual
+     * air path. The pinned MicroPython image has BLE disabled, so this
+     * pump is inert on MP boards and only drives fixed BLE firmware.
+     */
+    /** Fixed BLE firmware waits 500 evt_get iterations (~5k instr) for
+     *  the driver to answer a staged GAP/GATT job. A 20k slice exhausts
+     *  that loop before the pump runs, so BLE images step in 512-instr
+     *  quanta. Fixed non-BLE firmware keeps its original budget. */
+    private bleFineStep = false;
+    private bleJobCount = 0;
+    private bleLastConn = -1;
+    private pumpBle(): void {
+        const wasm = this.mod as any;
+        if (!wasm?.ble_take_job) return;
+        let changed = false;
+        for (let guard = 0; guard < 4; guard++) {
+            const job: any = wasm.ble_take_job();
+            if (!job || !job.length) break;
+            this.bleJobCount++;
+            changed = true;
+            const tag = Number(job[0]);
+            if (tag === 1) {
+                // GapConnect: peer address bytes in job[1..6].
+                const peer = Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff);
+                const h = Number(wasm.ble_complete_gap_connect_ret?.(peer));
+                this.bleLastConn = Number.isFinite(h) ? h : -1;
+            } else if (tag === 0) {
+                // GattcRead: (conn, handle, offset) -> host battery value.
+                const conn = Number(job[1]) >>> 0;
+                const handle = Number(job[2]) >>> 0;
+                const offset = Number(job[3]) >>> 0;
+                this.bleLastConn = conn;
+                const batt = Number(wasm.ble_batt_level?.()) || 87;
+                try { wasm.ble_complete_gattc_read?.(conn, handle, offset, new Uint8Array([batt & 0xff])); } catch { /* ignore */ }
+            } else if (tag === 2) {
+                try { wasm.ble_complete_gap_disconnect?.(Number(job[1]) >>> 0, Number(job[2]) & 0xff); } catch { /* ignore */ }
+            } else if (tag === 3) {
+                try { wasm.ble_complete_rssi?.(Number(job[1]) >>> 0, -50); } catch { /* ignore */ }
+            } else {
+                // Unknown job: leave it staged rather than invent an answer.
+                break;
+            }
+        }
+        if (changed || (this.mpDiagTick & 63) === 0) {
+            try {
+                (this.instances.get(this.boardId) as any)?.setState?.({
+                    bleEnabled: !!wasm.ble_enabled?.(),
+                    bleConnHandles: Array.from(wasm.ble_conn_handles?.() || []).map((h: any) => Number(h)),
+                    bleJobs: this.bleJobCount,
+                    bleLastConn: this.bleLastConn,
+                    bleBatt: Number(wasm.ble_batt_level?.()) || 0,
+                    bleQueueLen: Number(wasm.ble_queue_len?.()) || 0,
+                });
+            } catch { /* telemetry never breaks the tick */ }
+        }
+    }
+
     /** System-extras pump (every frame, after the DMA taps): drains
      * guest-initiated I2S/NFC takes into board-state counters (no air
      * peer staged — owner engine owns the air models; counts are future
@@ -891,6 +981,33 @@ export class MicrobitRunner extends ArmRunnerBase {
                 }
             }
         } catch { /* ignore */ }
+    }
+
+    /** Drain SPIM byte events into the shared component bridge. The
+     * engine's complete_txdma pushes each MOSI byte (and CS edges) into
+     * the spi_tap queue; the bridge fans them out to host parts (e.g.
+     * MAX7219) and returns MISO bytes, which are pushed back before any
+     * staged RX DMA is completed. */
+    private pumpSpiEvents(peripheral: string): void {
+        const wasm = this.mod as any;
+        const br = this.spiBridge;
+        if (!wasm?.spi_take_events || !br) return;
+        try {
+            const ev = wasm.spi_take_events(peripheral);
+            if (!ev || !ev.length) return;
+            const answers: number[] = [];
+            let idx = 0;
+            for (const raw of ev) {
+                const w = Number(raw) >>> 0;
+                if ((w & (1 << 31)) !== 0) {
+                    // CS / boundary marker, not a data byte.
+                    continue;
+                }
+                answers.push(br.exchange(w & 0xff, idx++) & 0xff);
+            }
+            if (answers.length) wasm.spi_push_miso?.(peripheral, new Uint8Array(answers));
+            br.frame(true);
+        } catch { /* one bus drain never breaks the tick */ }
     }
 
     /** TWIM0 master transactions (SSD1306 edge OLED): TX stream feeds the

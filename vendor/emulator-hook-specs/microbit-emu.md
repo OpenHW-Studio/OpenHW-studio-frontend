@@ -67,6 +67,28 @@ Three gaps listed below are now **closed** (cells green):
   that net only** (`PSEL.OUT` → pin), publishing `pwmDutyBp` / `pwmFreqHz`
   on the board telemetry.
 
+## BLE (added 2026-11-28)
+
+The owner firmware-visible BLE face is fully modelled (67 S132 SVCs, GAP/GATT,
+per-link security, owner `tools/ble_air_bridge.py` virtual air peer — 42/42
+live E2E in the owner harness). Our frontend previously claimed no BLE cell
+because the pinned MicroPython image has `MICROBIT_BLE_ENABLED: 0`.
+
+* Supported path: **owner built-in virtual air peer**. The runner drains
+  `ble_take_job()` and answers GAP CONNECT with `ble_complete_gap_connect_ret`
+  and GATTC READ with `ble_complete_gap_connect_ret`/`ble_complete_gattc_read`
+  from `ble_batt_level()`. `tests/e2e/microbit-ble.spec.js` runs the smallest
+  owner BLE image (`blinky/ble_fw/c_ble_face.bin`, 750 B, md5
+  `5470ba655f04ae01d65ecdd2bb98af92`) via the board `firmware` attr and
+  asserts `C:ALL-OK` plus host state `bleEnabled:true`, `bleConnHandles:[1]`,
+  `bleJobs:2`, `bleBatt:87`.
+* A page-side Bumble/HCI bridge is **not** supported: Bumble runs in the
+  owner's Python bridge process, not in the browser. The wasm exports are
+  synchronous take/complete calls with no HCI transport, so there is no
+  evidence for Linux/BlueZ/Bumble parity from the frontend. No claim made.
+* Limits retained: virtual air (no RF spectrum/multipath), MicroPython BLE
+  disabled, pairing/crypto math is driver-side (owner docs §8).
+
 ## Gaps (engine-side, still open)
 
 - **TWIM1 internal sensors** — LSM303 + KL27 (UIPM/USB-FLASH) are now
@@ -76,9 +98,10 @@ Three gaps listed below are now **closed** (cells green):
 - **Capacitive touch** — not modelled.
 - **SPI displays** — not modelled as engine parts; a host MAX7219 is driven
   by GPIO edges from MP (`microbit-mp-spi.spec.js`).
-- **NVMC NVS** — BLOCKED in the engine: guest flash stores are ignored
-  (`src/cpu/mem.rs:53`) and NVMC only stages ERASE* (`nvmc_nrf.rs`), with no
-  program tap. MP `open('mylib.py','w')` reports 7 bytes then `os.listdir()`
+- **NVMC NVS** — FIXED 2026-11-28: flash programs are AND-only through
+  `mem.rs` with NVMC.CONFIG WEN/EEN gate, staged page erases are applied
+  lazily, and the SD flash SVCs (0x28/0x29 plus the image's 0x12 write)
+  are modelled. `microbit-mp-fs` proves `os.listdir()` and `import mylib`. MP `open('mylib.py','w')` reports 7 bytes then `os.listdir()`
   is empty and `import mylib` raises ImportError. No owner `nvs_nrf.bin`
   exists; `microbit-nvs.spec.js` keeps its skip with this evidence.
 - **PPI / GPIOTE** — not modelled.
@@ -90,10 +113,11 @@ Three gaps listed below are now **closed** (cells green):
   MBR→app reset recipe with QSPI flash + TWIM1 parts, then types chunked
   `exec()` lines into the live REPL over paced UARTE0 RX. Proven: host LED,
   5×5 matrix union, host SSD1306 vram fill, host MAX7219 digit registers,
-  die temperature. BLOCKED with evidence: MP `pin0.read_analog()` always 0
-  (no per-channel analog latch/RESULT register in the engine), high-level
-  `microbit.spi.write()` (spins at PC 0x539e6, stages no SPIM take/event),
-  and on-device module import/filesystem (engine ignores flash writes).
+  die temperature. All three former gaps are CLOSED 2026-11-28 on the
+  byte-matched rebuilt engine: `microbit-mp-adc` (host counts 1877/683 →
+  guest 117/42), `microbit-mp-fs` (`os.listdir()` + imported module prints
+  42), and `microbit-mp-spi-hl` (high-level `spi.write()` → host MAX7219
+  registers/matrix).
 - **I2S / NFC fixed-bin cells** — CLOSED 2026-11-28 with owner
   `blinky/i2s_nrf.bin` + `blinky/nfct_nrf.bin` (byte-copied); runner
   `pumpSysExtras` now performs the owner driver handshakes (patterned RX +
