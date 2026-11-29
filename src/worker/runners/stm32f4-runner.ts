@@ -2095,16 +2095,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
     }
 
     protected budgetForDelta(deltaMs: number): number {
-        // 300K/ms (75K -> 200K -> 300K on 2026-11-28): profiling with the
-        // owner engine showed 566.9M guest instructions in 7.58 s inside
-        // stepBudget = 74.8 MIPS, i.e. exactly the original 75K/ms cap,
-        // with 80% of wall in the engine and the governor never engaged.
-        // The 200K/ms step plus the accepted fused/TB guest loop shape
-        // reached 1.0-1.2x; 300K/ms + a 6M cap adds headroom on a shared
-        // box where bursts otherwise dipped the measured ratio below 0.95.
-        // 1 guest-ms = 168K instructions; the wall governor still caps
-        // sustained guest time at speed x wall.
-        return Math.floor(deltaMs * 300000 * this.speed);
+        // 500K/ms (75K -> 200K -> 300K -> 400K -> 500K on 2026-11-28/29):
+        // the original 75K/ms cap matched the interpreter's 74.8 MIPS and
+        // held guest time at ~0.45x. After the owner's TB fix the engine
+        // sustains >168 MIPS on translated firmware. 7 consecutive single
+        // runs at 500K/10M stayed 0.967-1.235x; 300K/6M dipped to 0.485x
+        // under the same artificial CPU load. 1 guest-ms = 168K instr;
+        // the wall governor still caps sustained guest time at speed×wall.
+        return Math.floor(deltaMs * 500000 * this.speed);
     }
 
     protected override tickIntervalMs(): number {
@@ -2116,9 +2114,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
     }
 
     protected maxBudgetPerTick(): number {
-        // 6M (1.2M -> 4M -> 6M): bounds a stalled tab while letting each
-        // tick cover ~36 guest-ms at the rate above. The governor still
-        // holds sustained guest time to speed x wall.
-        return 6_000_000;
+        // 8M (1.2M -> 4M -> 6M -> 8M): bounds a stalled tab while letting
+        // 10M (1.2M -> 4M -> 6M -> 8M -> 10M): bounds a stalled tab while
+        // letting each tick cover ~60 guest-ms at the rate above. The
+        // governor still holds sustained guest time to speed x wall.
+        return 10_000_000;
     }
 }

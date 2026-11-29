@@ -86,6 +86,10 @@ const ENGINES = [
   {
     id: 'stm32f1-emu',
     label: 'STM32F1 (Blue Pill / F103 / GD32)',
+    // 2026-11-29: owner history confirms glue 43c24f16 has been unchanged
+    // since 1e2658b (2026-10-10), while the wasm was rebuilt with that same
+    // glue at 6f22bd7 (2026-10-20) to 641abe52. Both pkg/ and site/ carry
+    // the matched pair, so the repo now pins 641abe52 (was d1e69c28).
     ownerRoot: '/home/danish1075/Documents/stm32 emu blue pill',
     ownerBuild: 'pkg',
     refreshRecipe: 'src/engines/stm32f1-emu/README.md',

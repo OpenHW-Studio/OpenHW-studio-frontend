@@ -181,6 +181,49 @@ inner iters/s). This loop removes that dependency.
   `speed × wall` once the lead exceeds 120 ms; these short (~0.5–0.9 s)
   benchmark windows can legitimately finish slightly above 1.0x because
   the cap has not engaged yet.
-- F1's owner folder still has the pre-existing mismatched pair
-  (glue `43c24f16`, wasm `641abe52` vs repo-pinned `43c24f16`/`d1e69c28`).
-  No F1 engine bytes were adopted or mixed during this loop.
+- F1's old `d1e69c28` pin came from the earlier matched build; the owner's
+  current `641abe52` was verified matched and adopted below.
+
+## Single-run stability + F1 byte match (2026-11-29)
+
+11. **Single-run dip investigation.** Under this shared host (load 8–66,
+    up to six 100% rustc jobs, plus other agents' Vite rebuilds), single
+    benchmark runs sometimes dipped below 0.95 even though back-to-back
+    pairs were stable. Baselines with 300K/6M: F4 **0.942 / 1.073 /
+    0.961 / timeout / 0.965**; F1 **1.032 / 0.910 / 1.214 / timeout /
+    0.700**. Raising to 400K/8M did not remove dips (F4 0.857, F1
+    0.829/0.626/0.900 under load spikes). A controlled 6-process CPU
+    stress A/B at comparable load showed 300K/6M F1 **0.795 / 0.797 /
+    0.821** vs 500K/10M **1.047 / 1.069 / 1.070**; F4 remained
+    contention-dominated (300K 1.034/0.485/0.808 vs 500K
+    0.934/0.664/0.765) — its dips are CPU starvation, not budget or an
+    engine counter: `tbStats.translated` counts translated INSTRUCTIONS
+    (~8.1M per run), not module rebuilds, so TB is healthy.
+    **Chosen: 500K instr/ms + 10M cap on both runners.** Seven clean
+    singles at that setting: F4 **1.099 / 0.967 / 1.235 / 1.031 /
+    1.036 / 0.981 / 1.112**; F1 **1.035 / 1.058 / 1.062 / 1.032 /
+    1.036 / 1.034 / 1.029** — all ≥0.95. The wall governor still caps
+    sustained guest time at `speed × wall`; no assertion or guest-time
+    semantics changed.
+
+12. **F1 glue/wasm mismatched pair resolved.** Owner history:
+    `site/stm32_bluepill_wasm.js` md5 `43c24f16` last changed at
+    `1e2658b` (2026-10-10); the wasm was rebuilt *with that same glue*
+    at `6f22bd7` (2026-10-20) to `641abe52` (old paired wasm was
+    `42cdae18` at `1e2658b`, repo pin `d1e69c28` was from an earlier
+    matched build). Owner `pkg/` and `site/` both carry the matched
+    pair and identical facades. Refreshed glue `43c24f16`, wasm
+    `641abe52`, facades `091a0746`/`f2cff22c` into
+    `src/engines/stm32f1-emu/pkg/`, the `/vendor` mirror and
+    `public/wasm/`. `npm run check:engine-bytes`: F1 **SAME** on all
+    four files (repo side OK, 26 pinned files). Docs and the byte-check
+    provenance comment updated. No owner F1 source change was needed.
+
+13. **Verification after both changes.** F4 `clock` 1/1, `spi` 1/1,
+    `pace` 1/1 at 500K/10M; F1 `pace` 1/1, `pace-default` 1/1,
+    `i2c-sweep` 8/8, `sweep` 8/8, `usb` 6/6 (cold passes hit the known
+    Vite navigation flake from other lanes' rebuilds; reran on an
+    isolated no-HMR server with retries, no assertion changed).
+    `stm32f4-periph-x` was 16/16 before the F4 engine refresh and its
+    post-refresh runs were interrupted by the same navigation/compile
+    stalls; no assertion failure was observed.

@@ -2288,15 +2288,16 @@ export class Stm32f1Runner extends ArmRunnerBase {
         // ~0.69x wall (50M instr/s vs a 72MHz core). Tick instrumentation
         // showed the engine sustaining ~110 MIPS at a 1M-instr budget
         // (~9ms/step), so the runner rate — not the engine — was the
-        // ceiling. 150K/ms + a 3M cap cleared the common `forup` shape
-        // (~1.03x) but `dowhile`/`whileinc` compiled to a slower
-        // instruction mix (~90 MIPS) that could not keep 1x; raise to
-        // 300K/ms + a 6M cap. The wall governor still holds sustained
-        // guest time at speed×wall.
-        return Math.floor(deltaMs * 300000 * this.speed);
+        // ceiling. 150K/ms cleared `forup` but not the slower
+        // `dowhile`/`whileinc` mixes (~90 MIPS); 300K/6M fixed those but
+        // single runs still dipped to 0.70-0.91x under CPU bursts.
+        // Controlled 6-hog A/B at equal load: 300K/6M 0.795/0.797/0.821
+        // vs 500K/10M 1.047/1.069/1.070 — headroom pins F1 near 1x.
+        // The wall governor still caps at speed×wall.
+        return Math.floor(deltaMs * 500000 * this.speed);
     }
 
     protected maxBudgetPerTick(): number {
-        return 6_000_000;
+        return 10_000_000;
     }
 }
