@@ -12,6 +12,7 @@ function CanvasBottomControlsBase({
   setProtocolLogs,
   components,
   serialHistory = [],
+  sendSerialInput,
   componentTelemetryEnabled,
   setComponentTelemetryEnabled,
   telemetryMode,
@@ -163,6 +164,7 @@ function CanvasBottomControlsBase({
         onDownloadLog={(tab) => downloadConsoleLog(tab, protocolLogs, telemetryMode, 'log')}
         piConsoleBoards={piConsoleBoards}
         serialHistory={serialHistory}
+        onSendSerialInput={sendSerialInput}
       />
     </>
   );

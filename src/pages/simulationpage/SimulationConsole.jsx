@@ -316,9 +316,12 @@ export function SimulationConsolePanel({
   onDownloadLog,
   piConsoleBoards = [],
   serialHistory = [],
+  onSendSerialInput,
 }) {
   const bodyRef = useRef(null);
   const shouldAutoScrollRef = useRef(true);
+  /** Per-board drafts: switching Pi tabs must not cross-fill a command. */
+  const [piInputs, setPiInputs] = useState({});
   const [activeTab, setActiveTab] = useState('console');
   const [filterLevel, setFilterLevel] = useState('all'); // all | error | warn
   const [expandedDetails, setExpandedDetails] = useState({});
@@ -376,6 +379,19 @@ export function SimulationConsolePanel({
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     shouldAutoScrollRef.current = distanceFromBottom < 40;
   }, []);
+
+  const piInputValue = activePiTab ? (piInputs[activePiTab.id] || '') : '';
+  const handlePiSend = useCallback((event) => {
+    event?.preventDefault?.();
+    if (!activePiTab) return;
+    const text = String(piInputs[activePiTab.id] || '').trim();
+    if (!text) return;
+    // Reuse the app's existing host → guest serial path (SERIAL_INPUT →
+    // runner.serialRx), targeted at THIS board. No new protocol.
+    try { onSendSerialInput?.(activePiTab.id, text); } catch { /* UI never breaks the console */ }
+    setPiInputs((prev) => ({ ...prev, [activePiTab.id]: '' }));
+    shouldAutoScrollRef.current = true;
+  }, [activePiTab, onSendSerialInput, piInputs]);
 
   const emptyState = useMemo(() => {
     if (activePiTab) {
@@ -953,6 +969,69 @@ export function SimulationConsolePanel({
           </tbody>
         </table>
       </div>
+
+      {activePiTab && (
+        <form
+          data-testid="pi-console-input-row"
+          data-board-family={activePiTab.family}
+          data-board-id={activePiTab.id}
+          onSubmit={handlePiSend}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          style={{
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 10px',
+            borderTop: '1px solid var(--border)',
+            background: 'var(--bg2)',
+          }}
+        >
+          <span style={{ color: 'var(--text3)', fontSize: 11, fontFamily: 'JetBrains Mono, monospace', whiteSpace: 'nowrap' }}>
+            {activePiTab.id} $
+          </span>
+          <input
+            data-testid="pi-console-input"
+            aria-label={`Command for ${activePiTab.id}`}
+            value={piInputValue}
+            onChange={(e) => setPiInputs((prev) => ({ ...prev, [activePiTab.id]: e.target.value }))}
+            placeholder="Type a command and press Enter…"
+            autoComplete="off"
+            spellCheck={false}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: '5px 8px',
+              border: '1px solid var(--border)',
+              borderRadius: 6,
+              background: 'var(--bg)',
+              color: 'var(--text)',
+              fontFamily: 'JetBrains Mono, monospace',
+              fontSize: 12,
+              outline: 'none',
+            }}
+          />
+          <button
+            data-testid="pi-console-send"
+            type="submit"
+            title={`Send to ${activePiTab.id} (Enter) — SERIAL_INPUT`}
+            style={{
+              padding: '5px 12px',
+              borderRadius: 6,
+              border: '1px solid var(--accent)',
+              background: 'var(--card)',
+              color: 'var(--accent)',
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Send
+          </button>
+        </form>
+      )}
     </div>
   );
 }

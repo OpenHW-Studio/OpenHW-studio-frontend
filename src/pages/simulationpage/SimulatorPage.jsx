@@ -2545,6 +2545,20 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     clearSerialMonitor,
   } = useSerialIngress({ isRunning, serialPaused, setSerialHistory, pushSerialRxChunkRef });
 
+  // Pi Console input: deliberately uses the same host → guest wire message
+  // as window.OpenHWE2E.serialInput (the SERIAL_INPUT path) instead of the
+  // ring-first generic monitor sender, so a typed line reaches the runner's
+  // serialRx for the targeted board on every engine.
+  const piConsoleSerialInput = useCallback((boardId, text) => {
+    const raw = String(text ?? "");
+    const payload = raw.endsWith("\n") ? raw : raw + "\n";
+    const ref = workerRef.current;
+    if (!ref) return false;
+    ref.postMessage({ type: "SERIAL_INPUT", data: payload, targetBoardId: String(boardId) });
+    pushSerialTxLine(raw, String(boardId), "sim");
+    return true;
+  }, [pushSerialTxLine]);
+
   useEffect(() => {
     try {
       localStorage.setItem("openhw.serial.lineEnding", serialLineEnding);
@@ -5811,6 +5825,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               setProtocolLogs={setProtocolLogs}
               components={components}
               serialHistory={serialHistory}
+              sendSerialInput={piConsoleSerialInput}
               componentTelemetryEnabled={componentTelemetryEnabled}
               setComponentTelemetryEnabled={setComponentTelemetryEnabled}
               telemetryMode={telemetryMode}

@@ -26,6 +26,14 @@ function captureErrors(page) {
 
 async function gotoSimulator(page) {
   await page.addInitScript(() => window.localStorage.setItem('openhw-tour-completed', 'true'));
+  // Other agents build in parallel; their version.json writes make Vite ask
+  // the page to reload mid-run. Suppress FULL page reloads only, so this
+  // spec keeps testing the real dev server without losing the live circuit.
+  await page.route('**/@vite/client*', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replaceAll('location.reload()', "console.debug('[pi-console spec] suppressed vite full reload')");
+    await route.fulfill({ response, body });
+  });
   await page.route('**/api/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/compile')) return route.continue();
@@ -149,4 +157,190 @@ test.describe('Pi console + pin hover regression', () => {
       await page.evaluate(() => window.OpenHWE2E.stop());
     });
   }
+});
+
+/**
+ * Interactive Pi console: the per-board input must reach THAT board through
+ * the existing serialInput / SERIAL_INPUT path (not a new protocol), and the
+ * guest's reply must show up only in that board's Pi Console tab.
+ */
+test.describe('Pi console interactive input', () => {
+  test.setTimeout(240000);
+  test.use({ viewport: { width: 1280, height: 900 } });
+
+  async function interactiveSetup(page, board, code) {
+    const errors = captureErrors(page);
+    await gotoSimulator(page);
+    const setup = await page.evaluate(({ type, attrs, script }) => window.OpenHWE2E.setupCircuit({
+      components: [{ id: 'pi1', type, attrs, x: 120, y: 120, w: 170, h: 170 }],
+      wires: [],
+      code: script,
+    }), { type: board.type, attrs: board.attrs || {}, script: code });
+    expect(setup.ok).toBe(true);
+    await page.waitForTimeout(800);
+    await page.locator('#tour-console-btn').click();
+    const tab = page.locator(`[data-testid="pi-console-tab-${board.family}"]`);
+    await expect(tab).toBeVisible();
+    await tab.click();
+    await expect(page.locator('[data-testid="pi-console-input"]')).toBeVisible();
+    await expect(page.locator('[data-testid="pi-console-send"]')).toBeVisible();
+    return errors;
+  }
+
+  test('rp4a (Pyodide): guest reads the typed command from its UART RX', async ({ page }) => {
+    const errors = await interactiveSetup(page, BOARDS[1], `from rpi_sim import uart as uartmod
+U = uartmod.UART()
+U.configure(fifo_depth=64)
+print('PI_INPUT_READY')
+seen = []
+def rpi_poll():
+    if not seen:
+        data = U.read(64)
+        if data:
+            seen.append(data)
+            print('GUEST_RP4A_READ:' + data.strip())
+`.trim() + '\n');
+    const needle = 'UI_RP4A_NEEDLE_7719';
+    const runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 15000 }));
+    runP.then((v) => console.log('RP4A RUN VERDICT', JSON.stringify(v))).catch((e) => console.log('RP4A RUN REJECT', String(e)));
+    const section = page.locator('[data-testid="pi-console-section"]');
+    await expect(section).toBeVisible();
+    // The section testid is the title ROW; serial lines are sibling rows.
+    const allLines = async () => (await page.locator('[data-testid="pi-console-line"]').allTextContents()).join('\n');
+    await expect.poll(allLines, { timeout: 40000 }).toContain('PI_INPUT_READY');
+
+    await page.locator('[data-testid="pi-console-input"]').fill(needle);
+    await page.locator('[data-testid="pi-console-send"]').click();
+    const reply = page.locator('[data-testid="pi-console-line"]').filter({ hasText: `GUEST_RP4A_READ:${needle}` }).first();
+    await expect(reply).toBeVisible({ timeout: 20000 });
+    console.log(`INTERACTIVE rp4a line="${(await reply.innerText()).trim()}"`);
+    await runP;
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    expect(errors).toEqual([]);
+  });
+
+  test('rp4b (sbc-emu Linux): BusyBox shell echoes the typed command back', async ({ page }) => {
+    const errors = await interactiveSetup(page, BOARDS[3], '');
+    const needle = 'UI_RP4B_NEEDLE_4427';
+    const runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 22000 }));
+    const section = page.locator('[data-testid="pi-console-section"]');
+    await expect(section).toBeVisible();
+    // The snapshot resumes at the shell prompt without reprinting it; wait
+    // for guest serial traffic, then give the worker time to load wasm+snapshot.
+    await expect.poll(() => page.locator('[data-testid="pi-console-line"]').count(), { timeout: 60000 })
+      .toBeGreaterThan(0);
+    await page.waitForTimeout(1500);
+
+    await page.locator('[data-testid="pi-console-input"]').fill(`echo GUEST_RP4B_ECHO_${needle}\n`);
+    await page.locator('[data-testid="pi-console-input"]').press('Enter');
+    const reply = page.locator('[data-testid="pi-console-line"]')
+      .filter({ hasText: `GUEST_RP4B_ECHO_${needle}` })
+      .filter({ hasNotText: 'echo GUEST' })
+      .first();
+    await expect(reply).toBeVisible({ timeout: 30000 });
+    console.log(`INTERACTIVE rp4b line="${(await reply.innerText()).trim()}"`);
+    await runP;
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    expect(errors).toEqual([]);
+  });
+
+  test('unkernel (real Linux): guest reads the typed line from its console', async ({ page }) => {
+    const errors = await interactiveSetup(page, { type: 'openhw-rp4a', family: 'rp4a', attrs: { engine: 'unkernel' } }, `out = open('/dev/console', 'w')
+out.write('UNKERNEL_INPUT_READY\\n')
+out.flush()
+console = open('/dev/console', 'r')
+line = console.readline()
+out.write('GUEST_UNKERNEL_READ:' + line.strip() + '\\n')
+out.flush()
+`.trim() + '\n');
+    const needle = 'UI_UNKERNEL_NEEDLE_3391';
+    const runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 30000 }));
+    const section = page.locator('[data-testid="pi-console-section"]');
+    await expect(section).toBeVisible();
+    await expect.poll(async () => (await page.locator('[data-testid="pi-console-line"]').allTextContents()).join('\n'), { timeout: 90000 })
+      .toContain('UNKERNEL_INPUT_READY');
+
+    await page.locator('[data-testid="pi-console-input"]').fill(needle);
+    await page.locator('[data-testid="pi-console-send"]').click();
+    const reply = page.locator('[data-testid="pi-console-line"]').filter({ hasText: `GUEST_UNKERNEL_READ:${needle}` }).first();
+    await expect(reply).toBeVisible({ timeout: 30000 });
+    console.log(`INTERACTIVE unkernel line="${(await reply.innerText()).trim()}"`);
+    await runP;
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    expect(errors).toEqual([]);
+  });
+
+  test('two Pi tabs: each Send targets only its own board id over SERIAL_INPUT', async ({ page }) => {
+    const errors = captureErrors(page);
+    // Spy on the existing wire protocol; no new channel is introduced.
+    await page.addInitScript(() => {
+      window.__piSerialPosts = [];
+      const original = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (message, ...rest) {
+        if (message && message.type === 'SERIAL_INPUT') {
+          window.__piSerialPosts.push({ data: String(message.data ?? ''), targetBoardId: message.targetBoardId });
+        }
+        return original.call(this, message, ...rest);
+      };
+    });
+    await gotoSimulator(page);
+    // Boot ONE rp4a board (two simultaneous Pyodide boards in board workers
+    // is an existing engine limitation, unrelated to the console input path).
+    const setup = await page.evaluate(() => window.OpenHWE2E.setupCircuit({
+      components: [
+        { id: 'pi1', type: 'openhw-rp4a', attrs: {}, x: 60, y: 100, w: 170, h: 170 },
+      ],
+      wires: [],
+      code: "print('ISO_READY')\n",
+    }));
+    expect(setup.ok).toBe(true);
+    await page.waitForTimeout(800);
+    await page.locator('#tour-console-btn').click();
+    const selectBoard = async (id, family) => {
+      const tab = page.locator(`[data-testid="pi-console-tab-${family}"][title*="${id}"]`);
+      await expect(tab).toBeVisible();
+      await tab.click();
+      await expect(page.locator(`[data-testid="pi-console-input-row"][data-board-id="${id}"]`)).toBeVisible();
+    };
+    const allLines = async () => (await page.locator('[data-testid="pi-console-line"]').allTextContents()).join('\n');
+    // The UI posts only while a worker exists; start a run first (guest
+    // output is not needed for the protocol-isolation assertion).
+    const runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 25000 }));
+    await expect.poll(() => page.evaluate(() => window.OpenHWE2E.snapshot()?.running === true), { timeout: 60000 }).toBe(true);
+    // Add a second Pi tab to the live UI; this cell only inspects the
+    // board-targeted SERIAL_INPUT protocol, not multi-board guest execution.
+    await page.evaluate(() => window.OpenHWE2E.setupCircuit({
+      components: [
+        { id: 'pi1', type: 'openhw-rp4a', attrs: {}, x: 60, y: 100, w: 170, h: 170 },
+        { id: 'pi2', type: 'openhw-rp4b', attrs: {}, x: 300, y: 100, w: 170, h: 170 },
+      ],
+      wires: [],
+      code: "print('ISO_READY')\n",
+    }));
+    await expect(page.locator('[data-testid="pi-console-tab-rp4a"][title*="pi1"]')).toBeVisible();
+
+    await selectBoard('pi1', 'rp4a');
+    await page.locator('[data-testid="pi-console-input"]').fill('ISO_PI1_NEEDLE');
+    await page.locator('[data-testid="pi-console-send"]').click();
+    await selectBoard('pi2', 'rp4b');
+    await page.locator('[data-testid="pi-console-input"]').fill('ISO_PI2_NEEDLE');
+    await page.locator('[data-testid="pi-console-input"]').press('Enter');
+
+    const posts = await page.evaluate(() => window.__piSerialPosts);
+    console.log('SERIAL_INPUT POSTS', JSON.stringify(posts), 'lines', JSON.stringify(await allLines()));
+    expect(posts).toEqual([
+      { data: 'ISO_PI1_NEEDLE\n', targetBoardId: 'pi1' },
+      { data: 'ISO_PI2_NEEDLE\n', targetBoardId: 'pi2' },
+    ]);
+    // The TX rows are board-tagged too: needles never leak across tabs.
+    expect(await allLines()).toContain('ISO_PI2_NEEDLE');
+    expect(await allLines()).not.toContain('ISO_PI1_NEEDLE');
+    await selectBoard('pi1', 'rp4a');
+    expect(await allLines()).toContain('ISO_PI1_NEEDLE');
+    expect(await allLines()).not.toContain('ISO_PI2_NEEDLE');
+    console.log('ISOLATION: pi1 and pi2 received only their own SERIAL_INPUT');
+    await runP;
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    expect(errors).toEqual([]);
+  });
 });
