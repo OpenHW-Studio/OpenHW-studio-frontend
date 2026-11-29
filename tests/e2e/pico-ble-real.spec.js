@@ -16,7 +16,7 @@ import net from 'net';
 //       tcp-server:127.0.0.1:9544 tcp-server:127.0.0.1:9545
 //
 // Guest firmware: owner's curated ble_adv{,_pico2}.uf2 ("BARM" ADV payload).
-const BUMBLE_SCANNER = '/tmp/opencode/bumble_scan.py';
+const BUMBLE_SCANNER = new URL('./fixtures/bumble_scan.py', import.meta.url).pathname;
 const BUMBLE_CWD = '/home/danish1075/Documents/rp2350/Pico-emu';
 let bumble = null;
 

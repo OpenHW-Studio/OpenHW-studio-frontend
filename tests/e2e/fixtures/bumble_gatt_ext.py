@@ -5,15 +5,19 @@ Handles (owner engine DB): 0x0011 read-only "Pico-emu", 0x0012 read/write.
 Markers: CENTRAL_PEER, CENTRAL_READ1, CENTRAL_WRITE, CENTRAL_READ2, CENTRAL_DONE.
 """
 import asyncio
+import os
 import sys
 
 from bumble.device import Device, DeviceConfiguration, Peer
 from bumble.hci import Address
 from bumble.transport import open_transport
 
-H_READ = 0x0011
-H_WRITE = 0x0012
-WRITE_VALUE = bytes.fromhex('AABBCCDD')
+# Defaults are the engine's static DB (the original external-GATT cell).
+# A guest-DB cell points these at a characteristic registered through the
+# guest-DB bridge, proving Bumble is NOT reading the hardcoded table.
+H_READ = int(os.environ.get('GATT_READ_HANDLE', '0x0011'), 0)
+H_WRITE = int(os.environ.get('GATT_WRITE_HANDLE', '0x0012'), 0)
+WRITE_VALUE = bytes.fromhex(os.environ.get('GATT_WRITE_VALUE', 'AABBCCDD'))
 
 
 def hx(data):

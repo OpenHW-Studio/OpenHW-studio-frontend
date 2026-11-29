@@ -198,6 +198,11 @@ export class PicoRunner extends ArmRunnerBase {
     // Shared rooms need distinct MACs: the engine filters a BLE ADV whose
     // source equals the receiver's own MAC.
     private boardMac = '';
+    // Guest-defined GATT table (board attr `gattDb`): [{handle, uuid, props,
+    // value}] with hex or numeric handle/uuid and a hex byte string value.
+    // Registered with the engine's host bridge before boot so an external
+    // central reads the GUEST table, not the engine's static DB.
+    private gattDb: Array<{ handle: number; uuid: number; props: number; value: Uint8Array }> = [];
     private netBle = false;
     private bleWs: WebSocket | null = null;
     private bleQueue: Uint8Array[] = [];
@@ -304,6 +309,30 @@ export class PicoRunner extends ArmRunnerBase {
                 const bleRaw = String(battrs?.ble ?? (options as any)?.bleHci ?? '').toLowerCase();
                 this.netBle = bleRaw === 'hci' || bleRaw === '1' || bleRaw === 'true' || bleRaw === 'on';
                 this.boardMac = String(battrs?.macAddress ?? '').trim();
+                // Guest GATT table registration. Bare-metal guests cannot
+                // call JS exports, so the board definition supplies the same
+                // (handle/uuid/props/value) rows the guest would emit via
+                // vendor HCI 0xFCD2; the runner registers them on its behalf.
+                const rows = Array.isArray(battrs?.gattDb) ? battrs.gattDb : [];
+                const num = (v: any): number => {
+                    if (typeof v === 'number' && Number.isFinite(v)) return v >>> 0;
+                    const s = String(v ?? '').trim();
+                    return /^0x/i.test(s) ? Number.parseInt(s, 16) >>> 0 : Number.parseInt(s, 10) >>> 0;
+                };
+                const bytesOf = (v: any): Uint8Array => {
+                    const s = String(v ?? '').replace(/[\s:]/g, '');
+                    const out: number[] = [];
+                    for (let i = 0; i + 1 < s.length; i += 2) {
+                        const b = Number.parseInt(s.slice(i, i + 2), 16);
+                        out.push(Number.isFinite(b) ? b : 0);
+                    }
+                    return new Uint8Array(out);
+                };
+                this.gattDb = rows.map((r: any) => ({
+                    handle: num(r?.handle), uuid: num(r?.uuid),
+                    props: num(r?.props) & 0xFF, value: bytesOf(r?.value),
+                })).filter((r: any) => Number.isFinite(r.handle) && r.handle > 0
+                    && Number.isFinite(r.uuid) && r.uuid > 0);
             } catch { /* attr detection never breaks construction */ }
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2CStart === 'function') { this.wantI2CBridge = true; break; }
@@ -972,6 +1001,27 @@ export class PicoRunner extends ArmRunnerBase {
         } catch { /* MAC never breaks boot */ }
     }
 
+    /** Register the guest's GATT table with the host bridge (post-init,
+     * pre-boot). Each row mirrors the engine's guest-DB ABI; guest rows
+     * survive the static reset on LE Connect, so the external Bumble
+     * central sees these handles/values, not the hardcoded DB. */
+    private applyGattDb(): void {
+        const m = this.mod as any;
+        if (!m || typeof m._picoemu_gatt_register_attr !== 'function'
+            || this.gattDb.length === 0) return;
+        for (const r of this.gattDb) {
+            let p = 0;
+            try {
+                if (r.value.length > 0) {
+                    p = m._malloc(r.value.length);
+                    m.HEAPU8.set(r.value, p);
+                }
+                m._picoemu_gatt_register_attr(r.handle, r.uuid, r.props, p, r.value.length);
+            } catch { /* guest DB never breaks boot */ }
+            finally { if (p) { try { m._free(p); } catch { /* ignore */ } } }
+        }
+    }
+
     /** BLE HCI gateway URL: same unified gateway, different WS route. The
      * gateway proxies raw H4 bytes to a host controller (Bumble on :9544). */
     private bleGatewayUrl(): string {
@@ -1199,6 +1249,7 @@ export class PicoRunner extends ArmRunnerBase {
                     self.mod._picoemu_init(self.arch);
                 }
                 self.applyBoardMac();
+                self.applyGattDb();
                 // Guest clock: arch default (200 M0 / 150 M33), opt-in
                 // tickMHz attr — the engine honors it for guest timing
                 // (timers/SysTick/PWM divide by cycles_per_us).
@@ -1239,6 +1290,7 @@ export class PicoRunner extends ArmRunnerBase {
                             self.arch = self.resolveArch(buf);
                             self.mod._picoemu_init(self.arch);
                             self.applyBoardMac();
+                            self.applyGattDb();
                             self.applyPicoClock();
                             self.loadImage(buf);
                         } else {

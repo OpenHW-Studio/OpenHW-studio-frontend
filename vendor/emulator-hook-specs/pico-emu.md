@@ -57,6 +57,30 @@ ACL/ATT packets are bridged into the engine's host-side GATT DB (handles
 H4 TX ring — proved by `pico-ble-gatt-external.spec.js` with a real Bumble
 central on both W boards. Without the attr, nothing changes.
 
+### Guest-DB bridge + room BLE network (PROVEN 2026-11-29)
+
+Two more ABI/transport capabilities close the "static DB only" gap:
+
+| Entry point / wire | Role |
+|---|---|
+| `_picoemu_gatt_register_attr(handle, uuid, props, ptr, len)` | host bridge registers ONE guest-defined GATT attribute (WASM export). Call post-`_picoemu_init`, before the central connects; rows survive `bt_gatt_db_reset()` on LE Connect. |
+| vendor HCI `0xFCD2` `[opcode][handle2][uuid2][props][vlen][value…]` | guest-side form of the same ABI; the engine answers Command Complete locally even while `bt_hci_js_mode` is active (a real controller does not know the opcode). |
+| board attr `gattDb: [{handle, uuid, props, value}]` | runner proxy registration for bare-metal guests that cannot emit vendor HCI (`value` is a hex byte string). |
+| room ethertype `0x88B6` (existing owner protocol) | virtual LE-U link: `0xF0` CONNECT_REQ, ATT req/resp, `0xF1` DISCONNECT. Two guests + a host central on one gateway room now work in the browser. |
+
+Critical browser-only fix in `picoemu_eth_push_rx`: the old `eth_from_gateway`
+boolean suppressed **every** frame generated during gateway RX delivery —
+including synchronous GATT replies built by `cyw43_vnet_rx`. It is now a
+pointer/length identity check on the injected buffer only, so ATT replies
+reach the WS uplink (BLE ADV beacons were emitted from the poll loop and
+were never affected). Native `-net-peer` was already correct; this was the
+missing transport for a connected virtual BLE network.
+
+Proof cells: `pico-ble-multiroom.spec.js` (two guests + host central in one
+room, CONNECT_REQ + ATT read/write seen from both MACs) and
+`pico-ble-gatt-guestdb.spec.js` (Bumble reads/writes handle 0x0015 UUID
+0x2A58 — absent from the static DB).
+
 WS route: `ws://127.0.0.1:5030/api/ble-gateway` (same gateway, raw H4 bytes
 proxied to an external controller on TCP `127.0.0.1:9544` — Bumble or a test
 controller). Proved by `tests/e2e/pico-ble.spec.js`: Pico W and Pico 2 W boot
