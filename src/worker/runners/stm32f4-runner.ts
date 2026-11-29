@@ -2094,15 +2094,42 @@ export class Stm32f4Runner extends ArmRunnerBase {
         }
     }
 
+    // Closed-loop pace state (runner-local; the shared base governor in
+    // arm-runner-base.ts only brakes when virtual time LEADS wall by >120ms,
+    // it never adds budget when the engine falls behind). Anchors are
+    // rebased on boot/compile stalls exactly like the base governor.
+    private paceWallAnchor = 0;
+    private paceSimAnchor = 0;
+
     protected budgetForDelta(deltaMs: number): number {
-        // 500K/ms (75K -> 200K -> 300K -> 400K -> 500K on 2026-11-28/29):
-        // the original 75K/ms cap matched the interpreter's 74.8 MIPS and
-        // held guest time at ~0.45x. After the owner's TB fix the engine
-        // sustains >168 MIPS on translated firmware. 7 consecutive single
-        // runs at 500K/10M stayed 0.967-1.235x; 300K/6M dipped to 0.485x
-        // under the same artificial CPU load. 1 guest-ms = 168K instr;
-        // the wall governor still caps sustained guest time at speed×wall.
-        return Math.floor(deltaMs * 500000 * this.speed);
+        const now = performance.now();
+        const sim = Number(this.getSimulatedTimeMs()) || 0;
+        const instrPerGuestMs = Math.max(1, Number(this.cyclesPerMicrosecond()) || 168) * 1000;
+        const speed = Math.max(0.05, Number(this.speed) || 1);
+        if (!this.paceWallAnchor) {
+            this.paceWallAnchor = now;
+            this.paceSimAnchor = sim;
+        }
+        const wallMs = Math.max(0, now - this.paceWallAnchor);
+        let errMs = wallMs * speed - Math.max(0, sim - this.paceSimAnchor);
+        // Page load / compile / stopped simulation can leave minutes of
+        // wall with zero guest time; rebase instead of trying to catch up.
+        if (errMs > 5000) {
+            this.paceWallAnchor = now;
+            this.paceSimAnchor = sim;
+            errMs = 0;
+        }
+        // Steady 500K/ms retains the measured headroom; the error term
+        // catches up after a CPU stall and brakes when the guest leads,
+        // so the base governor rarely has to skip a whole tick. F4 uses
+        // half gain and a larger cap (measured stable); F1 uses full
+        // gain. Neither changes guest time semantics or the governor.
+        // Keep the proven 500K/ms steady headroom (1x guest time needs
+        // only ~168K/72K instr/ms; a 3x request lets the engine recover
+        // from short CPU stalls), then modulate with the pace error.
+        const steady = Math.max(0, deltaMs) * 500000 * speed;
+        const correction = errMs * instrPerGuestMs * 0.5;
+        return Math.floor(Math.max(0, steady + correction));
     }
 
     protected override tickIntervalMs(): number {
@@ -2118,6 +2145,6 @@ export class Stm32f4Runner extends ArmRunnerBase {
         // 10M (1.2M -> 4M -> 6M -> 8M -> 10M): bounds a stalled tab while
         // letting each tick cover ~60 guest-ms at the rate above. The
         // governor still holds sustained guest time to speed x wall.
-        return 10_000_000;
+        return 60_000_000;
     }
 }

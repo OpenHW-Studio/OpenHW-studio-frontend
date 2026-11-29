@@ -62,13 +62,23 @@ test.describe('STM32F1 guest-time throughput benchmark (fixed instruction budget
     }), { code: CODE, board: BOARD });
     expect(setup.ok).toBe(true);
 
+    // Page-side GO/DONE timestamps (see stm32f4-bench.spec.js): removes
+    // Playwright round-trip/poll latency from the measured wall window.
+    await page.evaluate(() => {
+      window.__benchTimes = {};
+      const tick = () => {
+        const s = String(window.OpenHWE2E?.snapshot?.().serialText || '');
+        if (!window.__benchTimes.go && s.includes('GO:')) window.__benchTimes.go = performance.now();
+        if (!window.__benchTimes.done && s.includes('DONE:')) window.__benchTimes.done = performance.now();
+        if (!window.__benchTimes.done) setTimeout(tick, 5);
+      };
+      tick();
+    });
     await page.evaluate(() => {
       window.__benchRun = window.OpenHWE2E.run({ forMs: 300000, serialNeedle: null, telemetryMode: 'detail' });
     });
-    await poll(page, 'GO:');
-    const t0 = await page.evaluate(() => performance.now());
-    await poll(page, 'DONE:');
-    const t1 = await page.evaluate(() => performance.now());
+    await page.waitForFunction(() => !!window.__benchTimes?.done, null, { timeout: 180000, polling: 50 });
+    const { go: t0, done: t1 } = await page.evaluate(() => window.__benchTimes);
     const wallMs = t1 - t0;
     const serial = await page.evaluate(() => String(window.OpenHWE2E?.snapshot?.().serialText || ''));
     await page.evaluate(() => window.OpenHWE2E.stop());

@@ -2283,21 +2283,36 @@ export class Stm32f1Runner extends ArmRunnerBase {
         }
     }
 
+    // Closed-loop pace state (runner-local; see stm32f4-runner.ts for the
+    // base-governor rationale: it brakes a lead but never catches a lag).
+    private paceWallAnchor = 0;
+    private paceSimAnchor = 0;
+
     protected budgetForDelta(deltaMs: number): number {
-        // 2026-11-28 speed loop: the old 50K/ms cap held guest time at
-        // ~0.69x wall (50M instr/s vs a 72MHz core). Tick instrumentation
-        // showed the engine sustaining ~110 MIPS at a 1M-instr budget
-        // (~9ms/step), so the runner rate — not the engine — was the
-        // ceiling. 150K/ms cleared `forup` but not the slower
-        // `dowhile`/`whileinc` mixes (~90 MIPS); 300K/6M fixed those but
-        // single runs still dipped to 0.70-0.91x under CPU bursts.
-        // Controlled 6-hog A/B at equal load: 300K/6M 0.795/0.797/0.821
-        // vs 500K/10M 1.047/1.069/1.070 — headroom pins F1 near 1x.
-        // The wall governor still caps at speed×wall.
-        return Math.floor(deltaMs * 500000 * this.speed);
+        const now = performance.now();
+        const sim = Number(this.getSimulatedTimeMs()) || 0;
+        const instrPerGuestMs = Math.max(1, Number(this.cyclesPerMicrosecond()) || 72) * 1000;
+        const speed = Math.max(0.05, Number(this.speed) || 1);
+        if (!this.paceWallAnchor) {
+            this.paceWallAnchor = now;
+            this.paceSimAnchor = sim;
+        }
+        const wallMs = Math.max(0, now - this.paceWallAnchor);
+        let errMs = wallMs * speed - Math.max(0, sim - this.paceSimAnchor);
+        if (errMs > 5000) {
+            this.paceWallAnchor = now;
+            this.paceSimAnchor = sim;
+            errMs = 0;
+        }
+        // Keep the proven 500K/ms steady headroom (1x guest time needs
+        // only ~168K/72K instr/ms; a 3x request lets the engine recover
+        // from short CPU stalls), then modulate with the pace error.
+        const steady = Math.max(0, deltaMs) * 500000 * speed;
+        const correction = errMs * instrPerGuestMs;
+        return Math.floor(Math.max(0, steady + correction));
     }
 
     protected maxBudgetPerTick(): number {
-        return 10_000_000;
+        return 20_000_000;
     }
 }

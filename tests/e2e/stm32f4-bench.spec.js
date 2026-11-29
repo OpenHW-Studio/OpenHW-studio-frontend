@@ -69,15 +69,28 @@ test.describe('STM32F4 guest-time throughput benchmark (fixed instruction budget
     }), { code: CODE, tbOff: TB_OFF });
     expect(setup.ok).toBe(true);
 
+    // Record GO/DONE timestamps INSIDE the page: Playwright round-trips and
+    // waitForFunction polling add 100ms+ under host load, which used to be
+    // charged to the measured wall window (a measurement artifact, not
+    // guest time). The observer only reads the e2e serial mirror; the
+    // guest's millis() and the fixed budget are untouched.
+    await page.evaluate(() => {
+      window.__benchTimes = {};
+      const tick = () => {
+        const s = String(window.OpenHWE2E?.snapshot?.().serialText || '');
+        if (!window.__benchTimes.go && s.includes('GO:')) window.__benchTimes.go = performance.now();
+        if (!window.__benchTimes.done && s.includes('DONE:')) window.__benchTimes.done = performance.now();
+        if (!window.__benchTimes.done) setTimeout(tick, 5);
+      };
+      tick();
+    });
     // Start the run without awaiting its fixed-window promise; we stop as
     // soon as DONE lands. The promise is harmless after stop().
     await page.evaluate(() => {
       window.__benchRun = window.OpenHWE2E.run({ forMs: 300000, serialNeedle: null, telemetryMode: 'detail' });
     });
-    await poll(page, 'GO:');
-    const t0 = await page.evaluate(() => performance.now());
-    await poll(page, 'DONE:');
-    const t1 = await page.evaluate(() => performance.now());
+    await page.waitForFunction(() => !!window.__benchTimes?.done, null, { timeout: 180000, polling: 50 });
+    const { go: t0, done: t1 } = await page.evaluate(() => window.__benchTimes);
     const wallMs = t1 - t0;
     const serial = await page.evaluate(() => String(window.OpenHWE2E?.snapshot?.().serialText || ''));
     await page.evaluate(() => window.OpenHWE2E.stop());
