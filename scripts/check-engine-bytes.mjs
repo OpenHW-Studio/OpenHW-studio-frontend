@@ -466,6 +466,13 @@ const ENGINES = [
             copies: ['public/wasm/sbc-emu/rp4b-periph.snap'],
             owner: null,
           },
+          {
+            name: 'rp4b-sd.img',
+            role: 'sd-image',
+            pinned: 'src/engines/sbc-emu/rp4b-sd.img',
+            copies: ['public/wasm/sbc-emu/rp4b-sd.img'],
+            owner: null,
+          },
         ],
       },
     ],

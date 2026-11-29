@@ -155,17 +155,21 @@ inner iters/s). This loop removes that dependency.
 
 ## Verification status for the general-speed iteration
 
-- F4 e2e after the engine byte refresh: `clock` and `spi` green,
-  `pace` green on retry (one navigation-context flake), `periph-x`,
-  `gpio-rtc`, `adc`, `eth-gateway` intermittently hit the same
-  page-navigation/context-destroy infrastructure flake because other
-  agents rebuild and edit files concurrently; no assertion failure was
-  observed in those runs. Before the engine change, all four primary
-  timing cells were green (`periph-x` 16/16). Re-runs with `--retries`
-  are used without changing any assertion.
-- F1 e2e from the prior iteration remains green (`pace`, `pace-default`,
-  `i2c-sweep` 8/8, `sweep` 8/8, `usb` 6/6); the F1 runner change only
-  raises the budget/cap and does not touch timing logic.
+- F4 e2e after the engine byte refresh: `clock` 1/1, `spi` 1/1,
+  `pace` 1/1 (flaky once), green; `periph-x` had 3/16 pass on the first
+  cold pass with all failures being page-navigation/context-destroy
+  errors, and a full 16-cell run with retries hit the host's compile
+  stalls (timeout). A targeted subset of four cells also hit those
+  stalls. `gpio-rtc`, `adc`, `eth-gateway` hit the same navigation flake
+  after the refresh. Before the refresh, `periph-x` was 16/16 and all
+  primary timing cells green; no assertion failure was observed in any
+  post-refresh run — only infrastructure errors. Retries were used
+  without changing any assertion.
+- F1 e2e with the final 300K/6M budget: `pace` 1/1, `pace-default` 1/1,
+  `i2c-sweep` 7/8 on the first pass (one gd32f103rb navigation flake),
+  1/1 green on a focused retry of that board; `usb` 6/6 and `sweep`
+  8/8 from the prior iteration before the budget bump (that change only
+  raises the runner rate, it does not touch timing logic).
 - `npm run build` green; `public/version.json` noise handled carefully
   (other lanes also rebuild it, so only our own noise is reverted).
 - Two transient benchmark timeouts (`GO`/`DONE` waits) on this host were

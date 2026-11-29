@@ -8,7 +8,8 @@ never imports engine source, so the local owner folder stays out of the build.
 | file | sha256 | bytes | mirrors |
 |---|---|---|---|
 | `sbc-emu.wasm` | `fc8b9e2e6473bc3e7a6d755cd1632f5cf2b213b39717b1c5d96bd719ad61597e` | 6,636,729 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` |
-| `rp4b-periph.snap` | `69b8c18b789e3b5af8614d484ccd8ae0359c8411392d6b24a4b060342b739227` | 15,221,171 | `public/wasm/sbc-emu/rp4b-periph.snap` |
+| `rp4b-periph.snap` | `0d1ed8cda697cde3a4ba80349d5b9533343a2dd8b27a383a3affcdc3a2c00aa5` | 15,288,417 | `public/wasm/sbc-emu/rp4b-periph.snap` |
+| `rp4b-sd.img` | `bdc820191c83f93afaf7479a42e05496aa9964464f785c72f807fb60573c5df0` | 33,554,432 | `public/wasm/sbc-emu/rp4b-sd.img` |
 
 The wasm comes from the sbc-emu public demo site
 (`https://joakimeriksson.github.io/sbc-emu/wasm/sbc-emu.wasm`), built from the
@@ -30,15 +31,19 @@ checkout) so the guest has the IIO drivers that the public `hello.snap` lacks:
    `industrialio`, `kfifo_buf`, `industrialio-triggered-buffer`, `regmap-i2c`,
    `regmap-spi`, `i2c-bcm2835`, `i2c-dev`, `spi-bcm2835`, `bmp280`,
    `bmp280-i2c` and `mcp320x` from that deb, then starts a shell on `ttyAMA0`.
-4. `sbc-emu run --kernel Image-rpt --initrd rp4b-initramfs.cpio --shell serial
-   --ram-mb 512 --smp 1 --no-display --net local --no-bluetooth` with a script
-   that waits for `RP4B_DRIVERS_READY`, verifies both IIO devices, and saves
-   the machine (14 MiB). The runner restores with `sbc_smp(1)`, `ram_mb=512`,
-   `sectors=0` — the same options used to take the snapshot.
+4. `sbc-emu run --sd rp4b-sd.img --kernel Image-rpt --initrd rp4b-initramfs.cpio
+   --shell serial --ram-mb 512 --smp 1 --no-display --net local --no-bluetooth`
+   with a script that waits for `RP4B_DRIVERS_READY`, verifies both IIO devices,
+   and saves the machine (14 MiB). `rp4b-sd.img` is a 32 MiB FAT image with a
+   single `HELLO.TXT` containing `RP4B_SD_OK`, made with `mformat`/`mcopy`. The
+   runner restores with `sbc_smp(1)`, `ram_mb=512` and
+   `sectors = image.length / 512` — the same options used to take the snapshot.
 
 Because the snapshot is resumed, the guest starts at its shell prompt; there
-is no 160 s cold boot. No SD-card image is bundled: `sbc_disk_read` reads zeros
-and all guest writes stay in sbc-emu's overlay.
+is no 160 s cold boot. The SD image is served by `sbc_disk_read` from the
+repo-pinned bytes; guest writes go to sbc-emu's in-memory overlay. The C ABI
+has no export for that overlay and no snapshot-save call, so guest state does
+**not** survive a worker restart (see `docs/sbc-emu-rp4b.md`).
 
 See `PROVENANCE.md` for licence details and `docs/sbc-emu-rp4b.md` for the
 integration contract and measured performance.

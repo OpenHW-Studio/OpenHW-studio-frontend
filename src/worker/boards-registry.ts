@@ -93,7 +93,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     firmware: ['linux-shell'],
     language: 'python',
     limits: [
-      { code: 'snapshot-only', detail: 'Boots a 512 MB Pi 4 B machine snapshot with a BusyBox initramfs and IIO modules; no SD-card image, no cold boot, no persisted guest filesystem (writes live in the overlay).' },
+      { code: 'snapshot-only', detail: 'Boots a 512 MB Pi 4 B machine snapshot with a BusyBox initramfs and IIO modules plus a pinned 32 MiB FAT SD image; no cold boot, no persisted guest filesystem (writes live in sbc-emu\'s in-memory overlay; the C ABI has no save/overlay export).' },
       { code: 'four-hooks-only', detail: 'Only GPIO17 output, GPIO27 input, BME280 I2C and MCP3008 SPI are bridged to host component models. Other peripherals are not exposed to the circuit canvas.' },
       { code: 'no-pi3-pi5', detail: 'sbc-emu Pi 3 / Pi 5 boards are not available in this integration; rp4a Pyodide remains the Pi 3/4/5 peripheral-model family.' },
     ],

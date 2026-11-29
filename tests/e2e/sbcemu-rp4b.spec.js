@@ -138,6 +138,12 @@ test.describe('Raspberry Pi 4 B: rp4b (sbc-emu Linux) vs rp4a (Pyodide)', () => 
     console.log(`RP4B_BOOT_MS=${bootMs}`);
     expect(bootMs).toBeLessThan(60000); // snapshot, not the 160 s cold boot
 
+    // Bundled SD image: guest mounts the pinned FAT image and reads its file.
+    await typeGuest(page, 'mkdir -p /mnt/sd; mount -t vfat /dev/mmcblk0 /mnt/sd; echo RP4B_SD=$(cat /mnt/sd/HELLO.TXT) > /dev/ttyAMA0\n');
+    const disk = await waitSerialMatch(page, /RP4B_SD=RP4B_SD_OK/);
+    console.log('RP4B_SD:', disk.match[0]);
+    expect(disk.match[0]).toBe('RP4B_SD=RP4B_SD_OK');
+
     // GPIO17 output: guest drives the sysfs line; the wired LED model reacts.
     await typeGuest(page, 'echo 529 > /sys/class/gpio/export; echo out > /sys/class/gpio/gpio529/direction; echo 1 > /sys/class/gpio/gpio529/value; echo RP4B_GPIO_HI=$(cat /sys/class/gpio/gpio529/value) > /dev/ttyAMA0\n');
     serial = await waitSerial(page, 'RP4B_GPIO_HI=1');

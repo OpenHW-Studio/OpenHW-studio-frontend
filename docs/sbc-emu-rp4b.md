@@ -37,8 +37,10 @@ unrelated agents' edits from reloading the page mid-run.
 - Catalog/registry cell asserts both `openhw-rp4a` **and** `openhw-rp4b` in
   `LOCAL_CATALOG`, distinct engines/runners, `openhw-pi4` → rp4a alias, and
   Pi 3/Pi 5 still on Pyodide.
-- Boot cell: `RP4B_BOOT_MS=3941` to the guest's own `RP4B_BOOT_OK` on
+- Boot cell: `RP4B_BOOT_MS=4210` to the guest's own `RP4B_BOOT_OK` on
   `/dev/ttyAMA0` (resumed snapshot, not a cold boot).
+- SD cell: guest mounts `/dev/mmcblk0` (pinned 32 MiB FAT image) and prints
+  `RP4B_SD=RP4B_SD_OK` from `HELLO.TXT` (log line `RP4B_SD: RP4B_SD=RP4B_SD_OK`).
 - GPIO cell: guest sets `gpio529` HIGH, reads back `RP4B_GPIO_HI=1`, host LED
   telemetry `illuminated=true`.
 - Sensor/ADC cell: `RP4B_T0=25000… RP4B_A0=512` → host BME280 31 °C and pot
@@ -53,9 +55,9 @@ unrelated agents' edits from reloading the page mid-run.
 | metric | rp4b (sbc-emu) | rp4a (Pyodide Pi 4) |
 |---|---|---|
 | guest | real Linux 6.18 arm64 + device drivers | CPython shims over JS models |
-| boot to first command | ~3.9 s from 15 MB snapshot | ~4–6 s to first script (no boot at all) |
-| guest/wall ratio | `2.732` over a 2.5 s wall sample (guest clock paces wall; fast-forward while idle) | virtual time is fast-forwarded; ratio is a model parameter, **not** a real-time clock |
-| insns/s | 665 MIPS burst during restore, ~1 MIPS at idle shell (`[SBCSTAT …]` from emulator counters) | **not comparable**: no instruction emulation |
+| boot to first command | ~4.2 s from 15 MB snapshot + 32 MB SD image | ~4–6 s to first script (no boot at all) |
+| guest/wall ratio | `2.670` over a 2.5 s wall sample (guest clock paces wall; fast-forward while idle) | virtual time is fast-forwarded; ratio is a model parameter, **not** a real-time clock |
+| insns/s | 660 MIPS burst during restore, ~1 MIPS at idle shell (`[SBCSTAT …]` from emulator counters) | **not comparable**: no instruction emulation |
 | fidelity | real kernel, sysfs/IIO, UART | deterministic peripheral APIs only |
 
 Upstream sbc-emu reports a Pi OS cold boot in the browser of 313 s interpreted
@@ -64,10 +66,35 @@ replace rp4a: rp4a has far wider component coverage (I2C, SPI, PWM, UART,
 1-Wire, DHT, NeoPixel, camera) and instant virtual-time scripts. rp4b proves
 that real Linux can run here, with four hooks, at snapshot cost.
 
-Limits: no SD-card image is bundled (`sbc_disk_read` returns zeros, guest
-writes stay in the overlay); no guest filesystem persists between runs; only
-Pi 4 Model B is supported; the 15 MB snapshot and 6.4 MB WASM are downloaded
-from this repo, not from the network at runtime.
+## Persistence — blocker, not a silent gap
+
+A 32 MiB FAT SD image **is** bundled and byte-pinned; the guest can read it
+and Linux in-memory writes go to sbc-emu's overlay. Guest state still does not
+survive a worker restart. `wasm/src/lib.rs` at upstream `a881bf5` exports
+`sbc_restore` but **no `sbc_save` and no overlay dumper**: `WebDisk.overlay()`
+is private to the WASM module and no host callback receives guest writes
+(`sbc_disk_read` is read-only). OPFS can store bytes the host owns, but the
+host cannot obtain the machine image or disk overlay to put there. Adding
+persistence therefore requires an upstream C-ABI export (e.g.
+`sbc_overlay_take()` / `sbc_snapshot_take()`), which does not exist at the
+current upstream HEAD (`a881bf5` is `origin/main`). No weakened cell claims
+persistence.
+
+## Why no Pi 3 / Pi 5 sbc-emu modes exist
+
+- **Pi 3 B**: upstream `docs/decisions.md` states plainly that "the Pi 3B was
+  never started"; there is no BCM2837 machine crate, no Pi 3 board entry in
+  `sbc-emu boards list`, and no Pi 3 guest fixture/snapshot. The shared
+  `arm-a32` core exists for 32-bit code but only as a guest mode inside the
+  Pi 4 model.
+- **Pi 5**: sbc-emu has no BCM2712/RP1 machine model at all. Its ARM boards
+  stop at BCM2711 (Pi 4), RK3588S, RK3288, H3, Tegra X1/X1+ and JH7110. There
+  is no Pi 5 firmware/DTB, snapshot or host-hook path to bridge.
+- `openhw-pi3` and `openhw-pi5` therefore remain the Pyodide peripheral
+  models. rp4a/rp4b are both Pi 4 B only; no alias pretends otherwise.
+
+Other limits: only four host hooks are bridged; the snapshot (15 MB), WASM
+(6.4 MB) and SD image (32 MB) are served from this repo, not the network.
 
 ## Other sbc-emu boards — evaluated, not added
 

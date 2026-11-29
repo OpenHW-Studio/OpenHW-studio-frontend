@@ -24,9 +24,9 @@ import { AVRRunnerOptions } from '../registries/component-registry.ts';
 
 const WASM_URL = '/vendor/board-engines/sbc-emu/sbc-emu.wasm';
 const SNAPSHOT_URL = '/wasm/sbc-emu/rp4b-periph.snap';
+/** A 32 MiB FAT image with a marker file, served from the repo-pinned mirror. */
+const DISK_URL = '/wasm/sbc-emu/rp4b-sd.img';
 const RAM_MB = 512;
-/** The snapshot was taken without an SD card: reads see zeros, writes to the overlay. */
-const SD_SECTORS = 0;
 const STEP_BUDGET = 2_000_000;
 
 const PIN_MAP = [
@@ -77,17 +77,27 @@ class SbcEmuEngine implements ArmEngineHooks {
 
   constructor(private readonly owner: SbcEmuRunner) {}
 
+  /** Bytes of the pinned SD image; guest writes stay in sbc-emu's overlay. */
+  private disk: Uint8Array = new Uint8Array(0);
+
   async loadFirmware(_firmware: string, _boardType: string): Promise<void> {
     this.t0 = performance.now();
-    const [wasm, snapshot] = await Promise.all([
+    const [wasm, snapshot, disk] = await Promise.all([
       fetch(WASM_URL).then((r) => { if (!r.ok) throw new Error(`sbc-emu.wasm: ${r.status}`); return r.arrayBuffer(); }),
       fetch(SNAPSHOT_URL).then((r) => { if (!r.ok) throw new Error(`rp4b snapshot: ${r.status}`); return r.arrayBuffer(); }),
+      fetch(DISK_URL).then((r) => { if (!r.ok) throw new Error(`rp4b SD image: ${r.status}`); return r.arrayBuffer(); }),
     ]);
+    this.disk = new Uint8Array(disk);
     const env = {
-      // The snapshot has no image; sbc-emu's overlay keeps guest writes.
-      sbc_disk_read: (_lba: number, count: number, ptr: number) => {
+      // Serve the pinned image; sbc-emu applies guest-written sectors from its
+      // own in-memory overlay (no host write callback exists in the C ABI).
+      sbc_disk_read: (lba: number, count: number, ptr: number) => {
         const dst = ptr >>> 0;
-        new Uint8Array(this.ex.memory.buffer).fill(0, dst, dst + count * 512);
+        const from = Math.floor(lba) * 512;
+        const len = Math.floor(count) * 512;
+        new Uint8Array(this.ex.memory.buffer).set(
+          this.disk.subarray(from, Math.min(from + len, this.disk.length)), dst,
+        );
       },
       // Mirrors web/worker.js: each compiled block becomes one tiny wasm module.
       sbc_jit_compile: (ptr: number, len: number) => this.jitCompile(ptr, len),
@@ -102,7 +112,8 @@ class SbcEmuEngine implements ArmEngineHooks {
     const bytes = new Uint8Array(snapshot);
     const ptr = this.ex.sbc_alloc(bytes.length) >>> 0;
     new Uint8Array(this.ex.memory.buffer).set(bytes, ptr);
-    if (this.ex.sbc_restore(RAM_MB, SD_SECTORS, ptr, bytes.length) !== 0) {
+    const sectors = Math.floor(this.disk.length / 512);
+    if (this.ex.sbc_restore(RAM_MB, sectors, ptr, bytes.length) !== 0) {
       throw new Error('sbc-emu: Pi 4 B snapshot restore failed');
     }
     this.ex.sbc_jit(1);
