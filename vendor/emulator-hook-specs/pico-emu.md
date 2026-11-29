@@ -49,6 +49,7 @@ board attr `ble: 'hci'` (default off, so WiFi cells are untouched).
 | `_picoemu_bt_hci_enable(1)` | enable the JS H4 ring (calls `wifi_ensure_init()`; CYW43 WiFi must be up for BT firmware download). `0` on teardown |
 | `_picoemu_bt_hci_pop_tx(ptr, max)` | pop one guest→controller H4 packet `[type]+payload` (<=16 pops/tick, 1088-byte buffer); type `0x01` = HCI command |
 | `_picoemu_bt_hci_push_rx(ptr, len)` | inject one controller→guest H4 packet (type `0x04` = HCI event) |
+| `_picoemu_set_mac(ptr, 6)` | set the per-instance CYW43 MAC (native `-mac` parity). Call after `_picoemu_init`, before `_wifi_enable`. Shared rooms need distinct MACs: the engine drops BLE ADV frames whose source equals the receiver's own MAC |
 
 WS route: `ws://127.0.0.1:5030/api/ble-gateway` (same gateway, raw H4 bytes
 proxied to an external controller on TCP `127.0.0.1:9544` — Bumble or a test
