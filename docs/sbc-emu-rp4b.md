@@ -118,7 +118,7 @@ Other limits: only four host hooks are bridged; the snapshot (15 MB), WASM
 
 `tests/e2e/sbcemu-components.spec.js` inventories all **141** manifests in
 `openhw-studio-emulator/src/components/*/manifest.json`. It proves host truth
-for **17** component types and leaves **124** explicit `test.skip` cells with
+for **20** component types and leaves **121** explicit `test.skip` cells with
 an exact category/reason. The runner now samples **every wired GPIO pin**
 (`sbc_gpio_level`) and injects **every host-driven input pin**
 (`sbc_gpio_input`), so the four hooks are no longer limited to GPIO17/27.
@@ -134,12 +134,33 @@ an exact category/reason. The runner now samples **every wired GPIO pin**
 | Passive / visual | — | 14 resistor/breadboard/diode/supply/text types: no current/resistance hook |
 | Other | — | 12 types with no path beyond the four Pi hooks |
 
-Skip counts: 39 boards, 37 protocol/frame, 15 logic, 14 passive, 12 other, 6 timing, 1 analogue-needs-pad = 124.
+Skip counts: 39 boards, 34 protocol/frame, 15 logic, 14 passive, 12 other, 6 timing, 1 analogue-needs-pad = 121.
 
-The generic I2C/SPI/WS2812/PWM families remain blocked: the pinned guest is
+WS2812/PWM/1-Wire remain blocked: the pinned guest is
 BusyBox (no Python/i2c-dev/spidev), and upstream `wasm/src/lib.rs` at
 `a881bf5` has no generic bus-reply or PWM export. Adding one would require a
 new C ABI and a rebuilt WASM mirror; this loop did not do that.
+
+## Generic host-device bridge (clone commit `7ea9187`)
+
+The clone's `bcm2711/src/i2c.rs`, `spi.rs`, `fdt.rs` and `wasm/src/lib.rs` add
+additive exports: `sbc_i2c_reply(bus,addr,ptr,len)` installs arbitrary I2C
+reply bytes, `sbc_i2c_take()/ptr()` drains captured guest writes;
+`sbc_spi_reply(ptr,len)` + `sbc_spi_take()/ptr()` do the same for SPI0 CE1;
+`sbc_gpio_edges_take(pin)/ptr()` exposes timestamped levels for protocol
+timing; `sbc_uart_inject(ptr,len)` batches UART input. Stock Pi behaviour and
+the four original hooks are unchanged when the new bridges are unused.
+
+The snapshot gained `/bin/guestbus` (static ARM64 musl helper) and a
+`spidev@1` DT node exposing `/dev/spidev0.1`. Rebuilt WASM SHA-256
+`2eeef9795cb1fd0f695952456b8aab075a520f862a27e4847f1b1d368d2f5188`;
+snapshot SHA-256 `70289434168d275caccab64d41c78050329efb1d17f2fb5f1fb53ba781146404`.
+`npm run check:engine-bytes -- --repo-only` remains OK.
+
+PWM remains blocked with an exact source fact: `bcm2711/src/fdt.rs` has no
+`pwm` node and no LEDC/PWM register model; `sbc_gpio_edges_take` exposes the
+edges but guest BusyBox sysfs toggling cannot hold 20 Hz–20 kHz with the
+needed duty precision. 1-Wire (DS18B20) is likewise blocked on timing.
 
 ## Other sbc-emu boards — evaluated, not added
 

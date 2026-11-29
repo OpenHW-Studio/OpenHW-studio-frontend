@@ -929,6 +929,8 @@ samples/injects **arbitrary** GPIO pins, not only 17/27.
 | GPIO in | `pushbutton`, `slide-switch` | FULL — host press/switch state → guest `gpioN` read 1 |
 | ADC | `potentiometer`, `slide-potentiometer`, `ldr-module`, `soil-moisture-sensor`, `mq2-gas-sensor`, `raindrop-pad`, `analog-joystick`, `ntc-temperature-sensor`, `ntc-thermistor` | FULL — guest MCP3008 `in_voltageN_raw` > 0 with host model value set |
 | BME280 I2C | `bmp180-breakout`, `dht22` | FULL — host temp → guest IIO 25000→31000 |
+| Generic I2C | `ssd1306-oled`, `ds1307-rtc` | FULL — guest i2c helper writes VRAM (24 RX bytes) and reads host datetime bytes |
+| Generic SPI | `74hc595` | FULL — guest spidev0.1 writes 0x81, CE edge latches `storageReg=129` |
 | Boards/variants (39) | none | NONE — nested CPU/engine required; rp4b only bridges four host hooks |
 | Logic (15) | none | NONE — no logic solver; only GPIO level publication |
 | Protocol/frame (37) | none | NONE — no generic I2C reply or PWM hook; BusyBox guest has no spidev/i2c-dev |
@@ -936,9 +938,12 @@ samples/injects **arbitrary** GPIO pins, not only 17/27.
 | Timing (6) | none | NONE — no microsecond edge-capture hook (incl. DS18B20 1-Wire) |
 | Analogue untested (7) | none | PENDING — reachable via `sbc_set_adc` but no cell added; explicitly not claimed |
 
-Evidence: 17 component cells passed; 124 `test.skip` cells each carry the
-exact engine/ABI reason (39 boards, 37 protocol, 15 logic, 14 passive,
+Evidence: 20 component cells passed; 121 `test.skip` cells each carry the
+exact engine/ABI reason (39 boards, 34 protocol, 15 logic, 14 passive,
 12 other, 6 timing, 1 analogue-needs-pad); no cell was weakened.
+Clone commit `7ea9187` adds generic I2C/SPI/GPIO-edge/UART exports and a
+`spidev@1` DT node; WASM `2eeef979…`, snapshot `70289434…`, byte checks green.
+PWM/1-Wire remain blocked on real µs timing (no PWM peripheral model).
 Speed: boot 4708/8006 ms before vs 3643/4124 ms after lazy SD fetch and
 12 ms ticks; guest/wall 2.64→2.66 and insns/s ~660 MIPS unchanged. See `docs/sbc-emu-rp4b.md`.
 

@@ -71,6 +71,10 @@ class SbcEmuEngine implements ArmEngineHooks {
   private inputInsts: Array<{ inst: any; pin: number }> = [];
   private sensorInsts: any[] = [];
   private analogEndpoints: Array<{ inst: any; pin: number; epPin: string; ch: number }> = [];
+  private i2cEndpoints: Wired[] = [];
+  private spiEndpoints: Wired[] = [];
+  private i2cInstalled = false;
+  private i2cAddrs: number[] = [];
   private lastStats = 0;
   private lastInsns = 0;
   private jitSlots: number[] = [];
@@ -184,11 +188,38 @@ class SbcEmuEngine implements ArmEngineHooks {
       const type = String(e.inst?.type || '');
       if (SENSOR.test(type) && !this.sensorInsts.includes(e.inst)) this.sensorInsts.push(e.inst);
     }
+    const seenI2c = new Set<string>();
+    const seenSpi = new Set<string>();
+    for (const e of endpoints) {
+      const key = `${e.inst?.id || ''}:${e.pinId}`;
+      if (typeof e.inst?.onI2CStart === 'function' && !seenI2c.has(key)) {
+        seenI2c.add(key); this.i2cEndpoints.push(e);
+      }
+      if (typeof e.inst?.onSPIByte === 'function' && !seenSpi.has(key)) { seenSpi.add(key); this.spiEndpoints.push(e); }
+    }
+  }
+
+  /** Install host reply bytes once the engine and endpoints are live. */
+  private installI2cReplies(): void {
+    if (this.i2cInstalled || !this.ex || typeof this.ex.sbc_i2c_reply !== 'function') return;
+    this.i2cInstalled = true;
+    for (const e of this.i2cEndpoints) {
+      const raw0 = e.inst?.state?.i2cAddress ?? e.inst?.attrs?.i2cAddress ?? e.inst?.manifest?.attrs?.i2cAddress ?? '0x50';
+      const raw = raw0 && typeof raw0 === 'object' ? (raw0.value ?? raw0.default ?? '0x50') : raw0;
+      const addr = Number.parseInt(String(raw), 0) & 0x7f;
+      const text = String(e.inst?.state?.datetime ?? e.inst?.state?.temperature ?? 'RP4B_I2C');
+      const bytes = new TextEncoder().encode(text.slice(0, 32));
+      const ptr = this.ex.sbc_alloc(bytes.length) >>> 0;
+      new Uint8Array(this.ex.memory.buffer).set(bytes, ptr);
+      this.ex.sbc_i2c_reply(1, addr, ptr, bytes.length);
+      this.i2cAddrs.push(addr);
+    }
   }
 
   /** Push host model values into the emulated SoC. No-op unless a model is wired. */
   private pumpHostHooks(): void {
     if (!this.ex) return;
+    this.installI2cReplies();
     // Digital inputs: buttons/switches publish state; analogue models publish
     // a pin voltage. -1 releases the line so the BCM2711 pull decides.
     for (const { inst, pin } of this.inputInsts) {
@@ -224,14 +255,66 @@ class SbcEmuEngine implements ArmEngineHooks {
     return ep?.epPin || 'SIG';
   }
 
+  /** Generic I2C capture → host component callbacks. */
+  private drainI2c(): void {
+    const ex = this.ex;
+    if (!ex || typeof ex.sbc_i2c_take !== 'function') return;
+    const n = ex.sbc_i2c_take();
+    if (!n || !this.i2cEndpoints.length) return;
+    const buf = this.mem().slice(ex.sbc_i2c_ptr() >>> 0, (ex.sbc_i2c_ptr() >>> 0) + n);
+    let o = 0;
+    while (o + 3 <= buf.length) {
+      const captured = buf[o++];
+      const len = buf[o] | (buf[o + 1] << 8); o += 2;
+      const data = buf.slice(o, o + len); o += len;
+      for (const ep of this.i2cEndpoints) {
+        const raw0 = ep.inst?.state?.i2cAddress ?? ep.inst?.attrs?.i2cAddress ?? ep.inst?.manifest?.attrs?.i2cAddress ?? captured;
+        const raw = raw0 && typeof raw0 === 'object' ? (raw0.value ?? raw0.default ?? captured) : raw0;
+        const addr = Number.parseInt(String(raw), 0) || captured;
+        try { ep.inst.onI2CStart?.(addr, false); } catch { /* ignore */ }
+        for (const b of data) { try { ep.inst.onI2CByte?.(addr, b); } catch { /* ignore */ } }
+        try { ep.inst.onI2CStop?.(addr); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  /** Generic SPI capture → host component callbacks. */
+  private drainSpi(): void {
+    const ex = this.ex;
+    if (!ex || typeof ex.sbc_spi_take !== 'function') return;
+    const n = ex.sbc_spi_take();
+    if (!n || !this.spiEndpoints.length) return;
+    const buf = this.mem().slice(ex.sbc_spi_ptr() >>> 0, (ex.sbc_spi_ptr() >>> 0) + n);
+    let o = 0;
+    while (o + 2 <= buf.length) {
+      const len = buf[o] | (buf[o + 1] << 8); o += 2;
+      const data = buf.slice(o, o + len); o += len;
+      for (const b of data) for (const ep of this.spiEndpoints) {
+        try { ep.inst.onSPIByte?.(b); } catch { /* ignore */ }
+      }
+    }
+  }
+
   stepBudget(budget: number): number {
     const ex = this.ex;
     if (!ex) return 0;
-    // Guest RX: the UI's SERIAL_INPUT is typed into the emulated UART.
-    while (this.rx.length && ex.sbc_uart_room()) ex.sbc_uart_in(this.rx.shift()!);
+    // Guest RX: batch through the new ABI export when available (one wasm
+    // crossing per tick instead of one per byte), else use the stock hook.
+    if (this.rx.length) {
+      if (typeof ex.sbc_uart_inject === 'function') {
+        const batch = Uint8Array.from(this.rx.splice(0, Math.min(this.rx.length, ex.sbc_uart_room?.() || 256)));
+        const ptr = ex.sbc_alloc(batch.length) >>> 0;
+        this.mem().set(batch, ptr);
+        ex.sbc_uart_inject(ptr, batch.length);
+      } else {
+        while (this.rx.length && ex.sbc_uart_room()) ex.sbc_uart_in(this.rx.shift()!);
+      }
+    }
     const before = ex.sbc_insns();
     ex.sbc_run(Math.min(budget, STEP_BUDGET), (performance.now() - this.t0) * 1e6);
     this.pumpHostHooks();
+    this.drainI2c();
+    this.drainSpi();
     const n = ex.sbc_uart_take();
     if (n) {
       const p = ex.sbc_uart_ptr() >>> 0;
@@ -265,6 +348,23 @@ class SbcEmuEngine implements ArmEngineHooks {
     const pin = pinNumber(pinId);
     if (pin === null || !this.outputPins.has(pin) || !this.ex) return null;
     return { level: this.ex.sbc_gpio_level(pin) ? 1 : 0, driving: true };
+  }
+
+  popGpioEdges(): Array<{ pin: number; high: boolean; cycle: number }> {
+    const ex = this.ex;
+    const out: Array<{ pin: number; high: boolean; cycle: number }> = [];
+    if (!ex || typeof ex.sbc_gpio_edges_take !== 'function') return out;
+    for (const pin of this.outputPins) {
+      const n = ex.sbc_gpio_edges_take(pin);
+      if (!n) continue;
+      const p = ex.sbc_gpio_edges_ptr() >>> 0;
+      const buf = this.mem().slice(p, p + n);
+      for (let o = 0; o + 9 <= buf.length; o += 9) {
+        const ns = Number(buf.readBigUInt64LE(o));
+        out.push({ pin, high: buf[o + 8] !== 0, cycle: Math.round(ns * 0.016) });
+      }
+    }
+    return out;
   }
 
   setGpioInput(pinId: string, high: boolean): void {

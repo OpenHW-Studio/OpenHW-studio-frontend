@@ -7,16 +7,19 @@ never imports engine source, so the local owner folder stays out of the build.
 
 | file | sha256 | bytes | mirrors |
 |---|---|---|---|
-| `sbc-emu.wasm` | `fc8b9e2e6473bc3e7a6d755cd1632f5cf2b213b39717b1c5d96bd719ad61597e` | 6,636,729 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` |
-| `rp4b-periph.snap` | `0d1ed8cda697cde3a4ba80349d5b9533343a2dd8b27a383a3affcdc3a2c00aa5` | 15,288,417 | `public/wasm/sbc-emu/rp4b-periph.snap` |
+| `sbc-emu.wasm` | `2eeef9795cb1fd0f695952456b8aab075a520f862a27e4847f1b1d368d2f5188` | 6,648,847 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` |
+| `rp4b-periph.snap` | `70289434168d275caccab64d41c78050329efb1d17f2fb5f1fb53ba781146404` | 15,305,696 | `public/wasm/sbc-emu/rp4b-periph.snap` |
 | `rp4b-sd.img` | `bdc820191c83f93afaf7479a42e05496aa9964464f785c72f807fb60573c5df0` | 33,554,432 | `public/wasm/sbc-emu/rp4b-sd.img` |
 
 The wasm comes from the sbc-emu public demo site
 (`https://joakimeriksson.github.io/sbc-emu/wasm/sbc-emu.wasm`), built from the
-owner checkout `sperte/sbc-emu` pinned at `a881bf5`. Its C ABI and host hooks
+owner checkout `sperte/sbc-emu` rebuilt locally at `7ea9187` (based on upstream `a881bf5`) with the generic host-device bridge described below. Its C ABI and host hooks
 are defined in `wasm/src/lib.rs` of that checkout; `web/worker.js` there is the
-reference host. The four imports the runner supplies are `sbc_disk_read`,
-`sbc_jit_compile`, `sbc_jit_reset` and `sbc_host_now_ms`.
+reference host. The four imports the runner supplies are `sbc_disk_read`, `sbc_jit_compile`,
+`sbc_jit_reset` and `sbc_host_now_ms`. The rebuilt WASM adds additive exports
+`{sbc_i2c_reply, sbc_i2c_take, sbc_i2c_ptr, sbc_spi_reply, sbc_spi_take,
+sbc_spi_ptr, sbc_gpio_edges_take, sbc_gpio_edges_ptr, sbc_uart_inject}`; the
+four original Pi hooks are unchanged and default behaviour is preserved.
 
 `rp4b-periph.snap` was produced locally with the pinned sbc-emu CLI (same
 checkout) so the guest has the IIO drivers that the public `hello.snap` lacks:
@@ -31,7 +34,10 @@ checkout) so the guest has the IIO drivers that the public `hello.snap` lacks:
    `industrialio`, `kfifo_buf`, `industrialio-triggered-buffer`, `regmap-i2c`,
    `regmap-spi`, `i2c-bcm2835`, `i2c-dev`, `spi-bcm2835`, `bmp280`,
    `bmp280-i2c` and `mcp320x` from that deb, then starts a shell on `ttyAMA0`.
-4. `sbc-emu run --sd rp4b-sd.img --kernel Image-rpt --initrd rp4b-initramfs.cpio
+4. The snapshot also contains a statically linked ARM64 helper `/bin/guestbus`
+   (musl, built with clang) so Linux userspace can perform I2C/SPI ioctls;
+   the device tree gained a `spidev@1` node for `/dev/spidev0.1`.
+5. `sbc-emu run --sd rp4b-sd.img --kernel Image-rpt --initrd rp4b-initramfs.cpio
    --shell serial --ram-mb 512 --smp 1 --no-display --net local --no-bluetooth`
    with a script that waits for `RP4B_DRIVERS_READY`, verifies both IIO devices,
    and saves the machine (14 MiB). `rp4b-sd.img` is a 32 MiB FAT image with a

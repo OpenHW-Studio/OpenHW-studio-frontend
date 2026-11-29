@@ -1,7 +1,7 @@
 # Provenance and licences — sbc-emu / rp4b bytes
 
 - **sbc-emu WASM and emulator source** — BSD 3-Clause. Copyright (c) the
-  sbc-emu authors. `LICENSE` and `THIRD-PARTY-LICENSES` in the pinned owner
+  sbc-emu authors. The local bridge commit `7ea9187` is additive and keeps this licence. `LICENSE` and `THIRD-PARTY-LICENSES` in the pinned owner
   checkout `sperte/sbc-emu` at `a881bf5`. Third-party code linked into the
   binary (`miniz_oxide`, `adler2`) is used under its MIT licence, whose full
   notices are in `THIRD-PARTY-LICENSES`; crates inherited from esp32sim
