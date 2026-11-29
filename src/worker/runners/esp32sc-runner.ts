@@ -37,8 +37,12 @@
  *           and RW, no byte-pattern guessing), ADC source and I2S PCM through
  *           those exports and feeds the shared bus bridges (`bus-bridge.ts`)
  *           from host-captured guest traffic.
- *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel), camera or
- *           BLE on this runner — those cells stay explicitly skipped.
+ *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel) or camera;
+ *           those cells stay explicitly skipped.
+ *   BLE     opt-in built-in virtual controller (board attrs ble:1, bleElfUrl,
+ *           bleNearby, bleConnect): the runner installs the VHCI hooks from a
+ *           symbol-only ELF that matches the bundled firmware. Forwarded HCI
+ *           needs a worker relay op and is NOT exposed here; see the matrix.
  *   NETWORK  optional frame-level unified-gateway relay (ethernet relay ABI),
  *           OFF unless the board config carries gatewayUrl / gateway:1. With
  *           it off there is no socket, no poll and no extra WASM call.
@@ -279,6 +283,61 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private netFramesOut = 0;
     private netFramesIn = 0;
 
+    /** Opt-in virtual BLE: install only when board attrs ask for it. */
+    private bleEnabled = false;
+    private bleElfRc = -1;
+    private bleNearbyRc = -1;
+    private bleForwardRc = -1;
+    private bleForward = 0;
+    private bleConnectCmd = '';
+    private bleConnectRc = -1;
+    private bleLines: string[] = [];
+    private bleConnectedLogged = false;
+
+    /** Opt-in virtual BLE controller. Needs a symbol-only ELF whose hook
+     *  addresses match the firmware image; a different build would install
+     *  hooks at wrong addresses, so the URL is explicit board config. */
+    private async startBle(): Promise<void> {
+        const w = this.w;
+        if (!w || !this.emu) return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        const optIn = String(attrs.ble ?? '') === '1' || !!attrs.bleElfUrl;
+        if (!optIn || typeof w.esp32sim_ble_virtual !== 'function') return;
+        const url = String(attrs.bleElfUrl || '').trim();
+        if (!url) return;
+        let res: Response;
+        try { res = await fetch(url); } catch (e) { console.warn('[Esp32ScRunner] BLE ELF fetch failed', String(e)); return; }
+        if (!res.ok) { console.warn('[Esp32ScRunner] BLE ELF HTTP', res.status); return; }
+        const elf = new Uint8Array(await res.arrayBuffer());
+        this.bleElfRc = this.withBytes(elf, (p, n) => Number(w.esp32sim_ble_virtual(this.emu, p, n)) || 0) ?? -1;
+        if (this.bleElfRc !== 0) {
+            console.warn('[Esp32ScRunner] BLE ELF rejected', this.bleElfRc, this.logs.slice(-3));
+            return;
+        }
+        this.bleEnabled = true;
+        const nearby = String(attrs.bleNearby || '').trim();
+        if (nearby && typeof w.esp32sim_ble_nearby === 'function') {
+            this.bleNearbyRc = this.withText(nearby, (p, n) => Number(w.esp32sim_ble_nearby(this.emu, p, n)) || 0) ?? -1;
+        }
+        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode || 0) || 0));
+        if (this.bleForward && typeof w.esp32sim_ble_forward_mode === 'function') {
+            this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
+        }
+        this.bleConnectCmd = String(attrs.bleConnect || '').trim();
+        this.publishBleState();
+    }
+
+    /** Host truth from the built-in controller, published with the board state. */
+    private publishBleState(): void {
+        const state = { ble: {
+            enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
+            forward: this.bleForward, forwardRc: this.bleForwardRc,
+            connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+            lines: this.bleLines.slice(-12),
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
     /** Opt-in frame-level link to the unified gateway (:5030).
      *  Board attrs `gateway:1` / `gatewayUrl` (or runner options) turn it on;
      *  absent attrs leave the engine's internal VirtualNet path untouched. */
@@ -391,6 +450,36 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const dec = new TextDecoder();
         let n = 0;
         try { n = Number(w.esp32sim_out_take(this.emu)) || 0; } catch { return; }
+        if (this.bleEnabled && typeof w.esp32sim_ble_virtual_take === 'function' && typeof w.esp32sim_ble_ptr === 'function') {
+            try {
+                for (;;) {
+                    const c = Number(w.esp32sim_ble_virtual_take(this.emu)) || 0;
+                    if (!c) break;
+                    const bp = Number(w.esp32sim_ble_ptr(this.emu)) || 0;
+                    if (!bp) break;
+                    const line = dec.decode(new Uint8Array(w.memory.buffer, bp, c));
+                    if (this.bleLines.length < 64) this.bleLines.push(line);
+                }
+                // The virtual peer connects to the guest as soon as it advertises.
+                if (this.bleConnectCmd && this.bleConnectRc < 0
+                    && this.bleLines.some((l) => l.includes(' advertising '))
+                    && typeof w.esp32sim_ble_virtual_command === 'function') {
+                    this.bleConnectRc = this.withText(this.bleConnectCmd, (p, k) => Number(w.esp32sim_ble_virtual_command(this.emu, p, k)) || 0) ?? -1;
+                    this.publishBleState();
+                }
+                // Board-only circuits have no component model to publish state
+                // through; console lines are the host-truth tap. Log once after
+                // the emulator itself reports the connection.
+                if (!this.bleConnectedLogged && this.bleConnectRc === 0
+                    && this.bleLines.some((l) => l.includes('connected handle='))) {
+                    this.bleConnectedLogged = true;
+                    console.log('[Esp32ScRunner] BLE host truth', JSON.stringify({
+                        elfRc: this.bleElfRc, connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+                        lines: this.bleLines.slice(),
+                    }));
+                }
+            } catch { /* BLE telemetry never breaks the serial drain */ }
+        }
         for (let i = 0; i < n; i++) {
             try {
                 const kind = Number(w.esp32sim_out_kind(this.emu, i)) || 0;
@@ -799,11 +888,29 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } else {
                     console.error(`[Esp32ScRunner] ROM ${cfg.romUrl}: HTTP ${romRes.status}`);
                 }
-                // Whole flash image (kind 5) from the backend's merged bin.
-                const s = String(firmware || '').trim();
-                if (s) {
+                // Whole flash image (kind 5) from the backend's merged bin, or a
+                // FIXEDBIN: URL (curated image, same sentinel as the other runners).
+                let fw = String(firmware || '').trim();
+                let fixedBytes: Uint8Array | null = null;
+                if (fw.startsWith('FIXEDBIN:')) {
+                    const url = fw.slice('FIXEDBIN:'.length).trim();
+                    try {
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        fixedBytes = new Uint8Array(await res.arrayBuffer());
+                    } catch (e) {
+                        console.warn('[Esp32ScRunner] FIXEDBIN fetch failed', url, String(e));
+                    }
+                    fw = '';
+                }
+                const s = fw;
+                if (s || fixedBytes) {
                     let img: Uint8Array | null = null;
-                    if (s.startsWith(':')) {
+                    if (fixedBytes) {
+                        const flashSize = cfg.flashMb * 1024 * 1024;
+                        img = new Uint8Array(flashSize).fill(0xff);
+                        img.set(fixedBytes.subarray(0, flashSize), 0);
+                    } else if (s.startsWith(':')) {
                         img = intelHexToU8(s, cfg.flashMb * 1024 * 1024);
                     } else {
                         const raw = s.startsWith('UF2BASE64:') || s.startsWith('ELFBASE64:')
@@ -817,6 +924,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     }
                     if (img) self.withBytes(img, (p, n) => self.w.esp32sim_load(self.emu, 5, p, n));
                 }
+                // BLE hooks must be installed before boot; default-off path adds
+                // no fetch and no ABI call at all.
+                try { await self.startBle(); } catch (e) { console.warn('[Esp32ScRunner] BLE setup', String(e)); }
                 self.bootRc = Number(self.w.esp32sim_boot(self.emu, 0)) || 0;
                 self.bootAt = Date.now();
                 try { self.insnsAtBoot = Number(self.w.esp32sim_insns(self.emu)) || 0; } catch { self.insnsAtBoot = 0; }
@@ -964,6 +1074,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
             bridge: { ...this.bridgeStats, i2c: !!this.i2cBridge, spi: !!this.spiBridge },
             gateway: { enabled: !!this.netLink, up: this.netUp, ip: this.netIp, room: this.netRoom,
                        url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn },
+            ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
+                   forward: this.bleForward, forwardRc: this.bleForwardRc,
+                   connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+                   lines: this.bleLines.slice(-12) },
             logs: this.logs.slice(-6),
         };
     }

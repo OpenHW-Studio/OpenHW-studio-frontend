@@ -10,8 +10,9 @@ import { test, expect } from '@playwright/test';
 // component models / guest needles that were proven by the clone's
 // `wasm/openhw-{s3,c3,c6}-components-evidence.json`.
 //
-// Radio cells stay test.skip: the clone proves WiFi/BLE, this frontend has no
-// host cell for them (see boards-registry limits).
+// Radio cells stay test.skip here: WiFi forwarding and the multi-peer Bumble
+// network are proven in the clone. Frontend BLE (C3, built-in virtual
+// controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
 const PINNED_WASM_SHA256 = 'b5cddd6466d273edde3ad1bde8be58e59d6e1de233ea1b06b95f00ac456a1115';
 

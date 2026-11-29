@@ -1,0 +1,12 @@
+C3 BLE server image and symbol ELF used by the esp32sc frontend BLE cell.
+
+The 2 MiB flash image is assembled from the pinned fixtures in
+sperte/esp32sim/wasm/openhw-probe/fw/c3-ble-server/ (bootloader at 0x0,
+partition table at 0x8000, app at 0x10000). The 624-byte ELF is generated
+from that build's app.elf by tools/make-ble-symbols-elf.py: it only carries
+the ten VHCI hook symbols used by esp32sim_ble_virtual. Both are tied to
+that exact ESP-IDF v5.5.5 / NimBLE build; another build needs its own ELF.
+
+Source and licence details: sperte/esp32sim/web/wasm/fw/public/c3-ble-NOTICE.txt
+(MIT for the example, Apache-2.0 for ESP-IDF/BLE/PHY, Apache-2.0 NimBLE,
+FreeRTOS MIT, TLSF BSD-3-Clause, newlib per-file licences).
