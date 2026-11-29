@@ -90,6 +90,14 @@ because the pinned MicroPython image has `MICROBIT_BLE_ENABLED: 0`.
   `microbit-ble-phy` proves deterministic host path loss (57 dB -> −57) and
   JustWorks pairing/bond keys on the virtual air path; `microbit-nvs` is
   unskipped with owner-built `nvs_nrf.bin` (flash word 0xCAFEBABE).
+* **Two-device network (2026-11-29): `tests/e2e/microbit-ble-multidev.spec.js`.**
+  Two `openhw-microbit-v2` boards (mb1, mb2) each run the fixed
+  `ble_bumble_face.bin` in its own board worker, each with its own engine
+  instance and its own WebSocket to the SAME owner bridge process. The cell
+  asserts two `B:ALL-OK` guest serial markers, `overAir:true` plus a live
+  conn handle and GATT read 87 / write [90] host truth on BOTH boards, and
+  exactly two `connection open` lines in the bridge log. This is the connected
+  virtual network: two simultaneous GAP/GATT links on one owner air bridge.
 * A Linux `hciN`/BlueZ path in the browser is **not** supported: Bumble runs in the
   owner's Python bridge process, not in the browser. The wasm exports are
   synchronous take/complete calls with no HCI transport, so there is no
@@ -150,17 +158,74 @@ because the pinned MicroPython image has `MICROBIT_BLE_ENABLED: 0`.
   `EVENT_PAIRING` `PairingKeys`; the runner installs those stack-derived
   bytes (e.g. LTK `51 75 5f 6a 8e 0f 1e 92 ...`) instead of the old
   deterministic 16..31 pattern. Bumble implements Pairing
-  Request/Response/Confirm/Random/DHKey Check (`bumble/smp.py`). Honest
-  limit: the guest SoftDevice face exposes high-level pairing events and
-  reply SVCs plus `smp_crypto.rs` primitives, but **no raw SMP PDU take /
-  post API**, so the guest cannot itself run Confirm/Random/DHKey Check;
-  keys are derived by the Bumble stack and delivered to the guest.
-* **MicroPython BLE alternatives** — fetched the official v2.0.0-beta.5
-  hex (md5 `3b2e26ff3b18b6a87218195b390a6b80`) from the GitHub release;
-  its UICR app base is `0x77000` and direct-vector boot reaches PC
-  `0x77333` but emits no REPL in our harness, and the hex has no
-  `bluetooth` string. microbit-foundation issue #51 ("Full Bluetooth 5.1
-  stack for V2?") is open; micropython issue #7543 ("wanted: bluetooth
-  S113/S140") is closed; official BLE docs say V2 implements BLE
-  flashing only. No published image exposes `bluetooth`, so
-  `microbit-mp-ble` stays skipped.
+  Request/Response/Confirm/Random/DHKey Check (`bumble/smp.py`). The guest
+  cannot itself run Confirm/Random/DHKey Check — this is now **CLOSED BY
+  SOURCE, not an emulation shortcut**:
+
+  - Exact pinned surface: owner `nrf52833-periph-wasm/src/sd_ble.rs:203-272`
+    lists all 67 S132 SVC numbers the guest can invoke. Its security calls
+    are `0x7E AUTHENTICATE`, `0x7F SEC_PARAMS_REPLY`, `0x80 AUTH_KEY_REPLY`,
+    `0x81 LESC_DHKEY_REPLY`, `0x82 KEYPRESS_NOTIFY`,
+    `0x83/0x84 LESC_OOB_DATA_GET/SET`, `0x85 ENCRYPT`,
+    `0x86 SEC_INFO_REPLY`, `0x87 CONN_SEC_GET`; its security events are
+    `0x13 SEC_PARAMS_REQUEST`, `0x14 SEC_INFO_REQUEST`,
+    `0x15 PASSKEY_DISPLAY`, `0x16 KEY_PRESSED`,
+    `0x17 AUTH_KEY_REQUEST`, `0x18 LESC_DHKEY_REQUEST`,
+    `0x19 AUTH_STATUS`. Every one carries
+    semantic values (sec params, auth key, P-256 key/DHKey, keyset) —
+    none takes or returns an SMP PDU byte array.
+  - Nordic source of that surface: S132 API `ble_gap.h`, `enum BLE_GAP_SVCS`
+    (pinned header mirrors:
+    `https://raw.githubusercontent.com/NordicSemiconductor/nRF5-SDK-for-Mesh/master/external/softdevice/s132_5.0.0/s132_nrf52_5.0.0_API/include/ble_gap.h`
+    and `https://raw.githubusercontent.com/virtualabs/nrf5-sdk-gablys/master/components/softdevice/s132/headers/ble_gap.h`)
+    enumerates exactly those calls and `enum BLE_GAP_EVTS` exactly those
+    events. There is no `sd_ble_gap_smp_*` / PDU take-post function in any
+    `ble_*.h`: the SoftDevice's Security Manager owns the SMP state machine.
+  - `ble_ranges.h` (same directories) states that any SVC number inside a
+    module's allocated range that is not one of the enumerated calls returns
+    `BLE_ERROR_NOT_SUPPORTED` — an unimplemented number cannot be reused as
+    a raw-SMP escape hatch. The owner model matches this exactly:
+    `sd_ble.rs:1416` `handle_svc()` answers `NRF_ERROR_NOT_SUPPORTED` (6)
+    for every unallocated number in `0x60..=0xBF` while the stack is up,
+    so a guest cannot smuggle SMP PDUs through an undefined SVC.
+  - The wasm glue also exports `ble_smp_f4/f5/f6/g2` and
+    `ble_lesc_dhkey/public_key` from `smp_crypto.rs`, but those are HOST-side
+    calls (ordinary exports), not SVC numbers — guest firmware cannot reach
+    them via `svc`. They are crypto primitives, not SMP PDU transport.
+  - The real SMP wire exchange is on the air side: owner bridge
+    `tools/ble_air_bridge.py:987-999` runs `Connection.pair()` and captures
+    `EVENT_PAIRING`/`PairingKeys` (LTK/IRK/CSRK), delivered to the guest as
+    `bond_keys`. This is the only faithful guest-visible result of SMP.
+
+  Adding a non-S132 "SMP PDU take/post" SVC would break the pinned SoftDevice
+  ABI, so it is deliberately NOT added; the exact source is above.
+* **MicroPython BLE alternatives — searched + tried 2026-11-29.** Three
+  candidate images were fetched and boot-attempted against the byte-matched
+  owner engine (headless probe using the exact MBR→app pump from owner
+  `demo/parts/ble_lang/run_mpy_repl.mjs`, 20K-instruction slices):
+  1. Official MicroPython v2.0.0-beta.5 hex
+     (`https://github.com/microbit-foundation/micropython-microbit-v2/releases/download/v2.0.0-beta.5/micropython-microbit-v2.0.0-beta.5.hex`,
+     md5 `3b2e26ff3b18b6a87218195b390a6b80`). Earlier note claimed no REPL;
+     corrected: with the app vector at `0x1C000` (SP `0x20020000`,
+     PC `0x2de91`) it **does** boot to `MicroPython v1.13 ... >>>` with zero
+     faults. Typing `import bluetooth` into that live REPL returns
+     `ImportError: no module named 'bluetooth'`; the image has no
+     `bluetooth`/`_bleio` string. So it boots but has no BLE Python API.
+  2. CircuitPython 10.3.2 micro:bit v2 `.combined.hex`
+     (`https://downloads.circuitpython.org/bin/microbit_v2/en_US/adafruit-circuitpython-microbit_v2-en_US-10.3.2.combined.hex`).
+     This MicroPython fork DOES ship `_bleio` (string at image offset
+     344756) and is listed with feature Bluetooth/BTLE, but its two vector
+     tables (`0x1000` SP `0x200013C8` PC `0x25F41`, `0x27000` SP
+     `0x20020000` PC `0x28D01`) never reach a banner: with the driver's
+     watchdog hand-off it only repeats `Serial console setup` from the
+     bootloader, and with no watchdog reset it emits nothing at all across
+     240M instructions (zero faults). No `_bleio` import is reachable.
+  3. CircuitPython 11.0.0-beta.0 (same URL pattern, version 11.0.0-beta.0):
+     `_bleio` present (offset 350459); same boot stall, same result.
+  Source survey: microbit-foundation issue #51 ("Full Bluetooth 5.1 stack
+  for V2?") is open; `ble_ranges`/fork trees of micropython-microbit-v2
+  (`zzeekk`, `Marylo29`, `MinoruInachi`, GitHub API recursive trees) contain
+  no `modbluetooth.c`/`_bleio`; micropython issue #7543 ("wanted: bluetooth
+  S113/S140") is closed; official BLE docs say V2 implements BLE flashing
+  only. No published image gives us a working `bluetooth`/`_bleio` REPL, so
+  `microbit-mp-ble` stays skipped rather than faked.
