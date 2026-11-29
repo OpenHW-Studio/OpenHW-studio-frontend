@@ -194,6 +194,10 @@ export class PicoRunner extends ArmRunnerBase {
     // travel guest → engine ring → this WS → unified gateway `/api/ble-gateway`
     // → external controller (Bumble on :9544), and back. Host telemetry
     // (bleUp/bleTx/bleRx/bleCmds) is the proof, not just guest serial.
+    // Per-board CYW43 MAC (board attr `macAddress`, e.g. "DE:AD:BE:EF:00:01").
+    // Shared rooms need distinct MACs: the engine filters a BLE ADV whose
+    // source equals the receiver's own MAC.
+    private boardMac = '';
     private netBle = false;
     private bleWs: WebSocket | null = null;
     private bleQueue: Uint8Array[] = [];
@@ -299,6 +303,7 @@ export class PicoRunner extends ArmRunnerBase {
                 // stay byte-for-byte unchanged when the attr is absent.
                 const bleRaw = String(battrs?.ble ?? (options as any)?.bleHci ?? '').toLowerCase();
                 this.netBle = bleRaw === 'hci' || bleRaw === '1' || bleRaw === 'true' || bleRaw === 'on';
+                this.boardMac = String(battrs?.macAddress ?? '').trim();
             } catch { /* attr detection never breaks construction */ }
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2CStart === 'function') { this.wantI2CBridge = true; break; }
@@ -951,6 +956,22 @@ export class PicoRunner extends ArmRunnerBase {
         } catch { /* pump never breaks the tick */ }
     }
 
+    /** Per-board CYW43 MAC for shared rooms (native `-mac` parity). */
+    private applyBoardMac(): void {
+        const m = this.mod as any;
+        if (!m || typeof m._picoemu_set_mac !== 'function' || !this.boardMac) return;
+        const parts = this.boardMac.split(/[:-]/).map((s: string) => s.trim());
+        if (parts.length !== 6) return;
+        const bytes = parts.map((s: string) => Number.parseInt(s, 16));
+        if (bytes.some((b: number) => !Number.isFinite(b) || b < 0 || b > 255)) return;
+        try {
+            const p = m._malloc(6);
+            m.HEAPU8.set(bytes, p);
+            try { m._picoemu_set_mac(p, 6); } catch { /* older engines */ }
+            m._free(p);
+        } catch { /* MAC never breaks boot */ }
+    }
+
     /** BLE HCI gateway URL: same unified gateway, different WS route. The
      * gateway proxies raw H4 bytes to a host controller (Bumble on :9544). */
     private bleGatewayUrl(): string {
@@ -1177,6 +1198,7 @@ export class PicoRunner extends ArmRunnerBase {
                     self.arch = self.resolveArch(payloadToU8(firmware));
                     self.mod._picoemu_init(self.arch);
                 }
+                self.applyBoardMac();
                 // Guest clock: arch default (200 M0 / 150 M33), opt-in
                 // tickMHz attr — the engine honors it for guest timing
                 // (timers/SysTick/PWM divide by cycles_per_us).
@@ -1216,6 +1238,7 @@ export class PicoRunner extends ArmRunnerBase {
                             const buf = new Uint8Array(await res.arrayBuffer());
                             self.arch = self.resolveArch(buf);
                             self.mod._picoemu_init(self.arch);
+                            self.applyBoardMac();
                             self.applyPicoClock();
                             self.loadImage(buf);
                         } else {

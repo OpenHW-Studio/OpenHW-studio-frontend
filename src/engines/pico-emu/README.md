@@ -42,8 +42,13 @@ pin whose pad sat LOW produces the LOW edge component models watch (e-Paper DC/C
 
 | file | md5 | role |
 |---|---|---|
-| `picoemu.wasm.js` | `c59a1fe233b19def453009a260baf7f6` | emscripten glue (imports the wasm) |
-| `picoemu.wasm.wasm` | `5d494ac47c9a87cd2b33e404b8ea6f41` | engine wasm (CPU + peripherals) |
+| `picoemu.wasm.js` | `7439217292bdd7a65765ec9be7ec110f` | emscripten glue (imports the wasm) |
+| `picoemu.wasm.wasm` | `4479838a80199bf1830aee9dd2cd309c` | engine wasm (CPU + peripherals) |
+
+Rebuilt 2026-11-28 from ONE `./build_wasm.sh` run on the owner tree
+(`b83786f` + the RP2350 SIO GPIO map fix): RV32 `gpio_put(HIGH)` / `OE_SET`
+now land on the engine's RP2040 slots, so the Hazard3 core can drive pins.
+All three repo mirrors are byte-identical to this pair.
 
 The same two files were already committed in this repo under
 `public/vendor/board-engines/pico-emu/picoemu.wasm.js` (glue, md5 equal) and
