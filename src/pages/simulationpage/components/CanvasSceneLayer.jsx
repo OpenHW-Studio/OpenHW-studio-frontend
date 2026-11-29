@@ -70,7 +70,7 @@ WirePreviewPath.displayName = 'WirePreviewPath';
 // Hoisted out of the render body: the same function reference is reused
 // across renders, and all per-render values arrive through `ctx`.
 function renderSceneComponent(comp, ctx) {
-  const { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick } = ctx;
+  const { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick } = ctx;
   const pins = comp.pins || PIN_DEFS[comp.type] || COMPONENT_REGISTRY[comp.type]?.manifest?.pins || [];
   const hasError = errorCompIds.has(comp.id);
   const isSelected = selected === comp.id;
@@ -749,7 +749,7 @@ function CanvasSceneLayerBase({
 
       {/* Components (Layered: Breadboards on Bottom) */}
       {(() => {
-        const sceneCtx = { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick };
+        const sceneCtx = { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick };
 
         const breadboards = components.filter(c => c.type.startsWith('wokwi-breadboard') || c.type.startsWith('openhw-breadboard'));
         const others = components.filter(c => !c.type.startsWith('wokwi-breadboard') && !c.type.startsWith('openhw-breadboard'));

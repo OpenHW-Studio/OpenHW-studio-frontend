@@ -4,6 +4,25 @@ const MAX_CONSOLE_ENTRIES = 1500;
 const CONSOLE_OPEN_KEY = 'sim.console.open';
 const CONSOLE_HEIGHT_KEY = 'sim.console.height';
 
+// Pi-family board types -> the engine-facing family name used by the
+// registry (pi3 / rp4a / pi5 / rp4b). Kept here (not in boards-registry.ts)
+// so the console UI can label its own terminal tab without touching engine
+// code. `openhw-pi4` is the backward-compatible alias of `openhw-rp4a`.
+const PI_CONSOLE_FAMILIES = [
+  [/(?:^|[-_/])pi3(?:$|[-_/])|raspberry-pi-3/, 'pi3'],
+  [/(?:^|[-_/])rp4b(?:$|[-_/])|raspberry-pi-4-linux/, 'rp4b'],
+  [/(?:^|[-_/])rp4a(?:$|[-_/])|(?:^|[-_/])pi4(?:$|[-_/])|raspberry-pi-4/, 'rp4a'],
+  [/(?:^|[-_/])pi5(?:$|[-_/])|raspberry-pi-5/, 'pi5'],
+];
+
+export function piConsoleFamily(type) {
+  const s = String(type || '').toLowerCase();
+  for (const [re, family] of PI_CONSOLE_FAMILIES) {
+    if (re.test(s)) return family;
+  }
+  return null;
+}
+
 function stringifyArg(arg) {
   if (typeof arg === 'string') return arg;
   if (arg === null) return 'null';
@@ -295,6 +314,8 @@ export function SimulationConsolePanel({
   onClear,
   onDownload,
   onDownloadLog,
+  piConsoleBoards = [],
+  serialHistory = [],
 }) {
   const bodyRef = useRef(null);
   const shouldAutoScrollRef = useRef(true);
@@ -325,6 +346,24 @@ export function SimulationConsolePanel({
     return entries.filter(e => e.source === 'telemetry');
   }, [entries]);
 
+  // One terminal tab per placed Pi board. The family (pi3/rp4a/pi5/rp4b)
+  // comes from the component type, so the same section works for every
+  // engine (Pyodide, sbc-emu, and unkernel once it is wired).
+  const piTerminalTabs = useMemo(() => (piConsoleBoards || []).map((b) => ({
+    key: `board:${b.id}`,
+    id: String(b.id),
+    family: b.family,
+    label: `Pi Console (${b.family})`,
+  })), [piConsoleBoards]);
+  const activePiTab = piTerminalTabs.find((t) => t.key === activeTab) || null;
+
+  const boardSerialLines = useMemo(() => {
+    if (!activePiTab) return [];
+    return (serialHistory || [])
+      .filter((e) => String(e?.boardId) === activePiTab.id && String(e?.text ?? '').trim())
+      .slice(-300);
+  }, [serialHistory, activePiTab]);
+
   useEffect(() => {
     if (!isOpen || !bodyRef.current) return;
     if (!shouldAutoScrollRef.current) return;
@@ -339,6 +378,13 @@ export function SimulationConsolePanel({
   }, []);
 
   const emptyState = useMemo(() => {
+    if (activePiTab) {
+      return (
+        <div style={{ color: 'var(--text3)', fontSize: 12, padding: '14px 16px' }}>
+          Waiting for guest serial output from {activePiTab.id} ({activePiTab.family}). Run the board sketch or type into its console.
+        </div>
+      );
+    }
     if (activeTab === 'telemetry') {
       return (
         <div style={{ color: 'var(--text3)', fontSize: 12, padding: '14px 16px' }}>
@@ -351,7 +397,7 @@ export function SimulationConsolePanel({
         No logs yet. Actions like ZIP upload, compile, flashing, and Web Serial status will appear here.
       </div>
     );
-  }, [activeTab]);
+  }, [activeTab, activePiTab]);
 
   if (!isOpen) return null;
 
@@ -408,9 +454,12 @@ export function SimulationConsolePanel({
             {[
               { key: 'console', label: 'System Logs' },
               { key: 'telemetry', label: 'Telemetry & Protocol' },
+              ...piTerminalTabs,
             ].map((tab) => (
               <button
                 key={tab.key}
+                data-testid={tab.family ? `pi-console-tab-${tab.family}` : undefined}
+                title={tab.family ? `${tab.label} — ${tab.id} guest serial output` : undefined}
                 onClick={() => startTransition(() => setActiveTab(tab.key))}
                 style={{
                   padding: '4px 10px',
@@ -663,6 +712,33 @@ export function SimulationConsolePanel({
       >
         <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'auto' }}>
           <tbody>
+            {activePiTab && (
+              <>
+                <tr
+                  data-testid="pi-console-section"
+                  data-board-family={activePiTab.family}
+                  data-board-id={activePiTab.id}
+                >
+                  <td colSpan={2} style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', color: 'var(--accent)', fontWeight: 700, fontSize: 11, letterSpacing: '0.03em' }}>
+                    {activePiTab.label} — guest serial output ({activePiTab.id})
+                  </td>
+                </tr>
+                {boardSerialLines.length === 0 ? (
+                  <tr><td colSpan={2} style={{ padding: 20 }}>{emptyState}</td></tr>
+                ) : boardSerialLines.map((line) => (
+                  <tr key={`board-${line.id}`} data-testid="pi-console-line" style={{ borderBottom: '1px solid var(--border)', color: 'var(--text2)', verticalAlign: 'top' }}>
+                    <td style={{ padding: '6px 10px', whiteSpace: 'nowrap', color: 'var(--text3)', width: 190 }}>
+                      <span style={{ display: 'inline-block', width: 110 }}>{line.ts}</span>
+                      <span style={{ display: 'inline-block', width: 60, marginLeft: 10, textTransform: 'uppercase' }}>[{line.dir}]</span>
+                    </td>
+                    <td style={{ padding: '6px 10px', color: 'var(--text)', whiteSpace: 'pre-wrap', width: '100%' }}>
+                      {String(line.text ?? '')}
+                    </td>
+                  </tr>
+                ))}
+              </>
+            )}
+
             {activeTab === 'console' && (
               filteredEntries.length === 0 ? (
                 <tr><td style={{ padding: 20 }}>{emptyState}</td></tr>

@@ -5810,6 +5810,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               protocolLogs={protocolLogs}
               setProtocolLogs={setProtocolLogs}
               components={components}
+              serialHistory={serialHistory}
               componentTelemetryEnabled={componentTelemetryEnabled}
               setComponentTelemetryEnabled={setComponentTelemetryEnabled}
               telemetryMode={telemetryMode}
@@ -5823,6 +5824,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               onOpenTelemetryModal={() => setShowTelemetrySelectModal(true)}
               onMouseDownConsoleResize={onMouseDownConsoleResize}
               clearConsoleEntries={clearConsoleEntries}
+              clearSerialMonitor={clearSerialMonitor}
               downloadConsoleLog={downloadConsoleLog}
               showCanvasMenu={showCanvasMenu}
               setShowCanvasMenu={setShowCanvasMenu}
