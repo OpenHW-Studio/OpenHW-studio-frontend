@@ -158,6 +158,7 @@ import { CanvasSceneLayer } from "./components/CanvasSceneLayer";
 import { DisplayRenderProvider, ensureDisplayRenderContext } from "./context/DisplayRenderContext";
 import { CreateComponentModal } from "./components/CreateComponentModal";
 import { ComponentInspectorPanel } from "./components/ComponentInspectorPanel";
+import { resolveBoardEngineRequest } from "../../worker/boards-registry.ts";
 import { GamificationGuidePanel } from "./components/GamificationGuidePanel";
 import { SimulatorDialogsGroup } from "./components/SimulatorDialogsGroup";
 import { SimulatorChromeOverlays } from "./components/SimulatorChromeOverlays";
@@ -4612,6 +4613,35 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           return { ok: false, error: String(err?.message || err) };
         }
       },
+      // Board-mode / engine probe (e2e-only, read-only): the persisted
+      // attrs.engine value plus what the registry would actually run. Used
+      // by the Pi engine-selector spec to prove an honest fallback.
+      boardProbe({ ids = [] } = {}) {
+        try {
+          const want = Array.isArray(ids) && ids.length ? new Set(ids.map(String)) : null;
+          const comps = (componentsRef.current || []).filter(
+            (c) => !want || want.has(String(c?.id)),
+          );
+          return {
+            ok: true,
+            boards: comps.map((c) => {
+              const resolved = resolveBoardEngineRequest(c);
+              return {
+                id: String(c.id),
+                type: String(c.type || ""),
+                attrs: JSON.parse(JSON.stringify(c.attrs || {})),
+                family: resolved.family,
+                requested: resolved.requested,
+                engine: resolved.engine,
+                wired: resolved.wired,
+                reason: resolved.reason,
+              };
+            }),
+          };
+        } catch (err) {
+          return { ok: false, error: String(err?.message || err) };
+        }
+      },
       async run({ forMs = 8000, selectTelemetry = [], serialNeedle = null, telemetryMode: mode = "detail", events = [] } = {}) {
         // Stop any previous run FIRST and snapshot serial length AFTER the
         // stop settles — otherwise a prior run's leftover serial rows leak
@@ -5334,6 +5364,31 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             handleRespondToLiveEditRequest={handleRespondToLiveEditRequest}
             livePendingEditRequests={livePendingEditRequests}
           />
+
+          {(() => {
+            const experimental = components.filter(
+              (c) => resolveBoardEngineRequest(c).requested === "unkernel",
+            );
+            if (!experimental.length) return null;
+            const reason = resolveBoardEngineRequest(experimental[0]).reason;
+            return (
+              <div
+                data-testid="unkernel-engine-banner"
+                role="status"
+                style={{
+                  position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)",
+                  zIndex: 9998, maxWidth: "min(720px, 92vw)",
+                  background: "rgba(120, 53, 15, 0.96)", color: "#fff",
+                  border: "1px solid var(--amber, #f59e0b)", borderRadius: 8,
+                  padding: "7px 12px", fontSize: 11, lineHeight: 1.35,
+                  boxShadow: "0 8px 28px rgba(0,0,0,0.45)", textAlign: "center",
+                }}
+              >
+                <strong>unkernel engine selected — experimental / not wired.</strong>{" "}
+                {experimental.map((c) => c.id).join(", ")}: {reason}
+              </div>
+            );
+          })()}
 
           <SimulatorDialogsGroup
             activeUser={activeUser}
@@ -6454,6 +6509,35 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 })()}
                 visible={!!compContextMenu}
                 onClose={() => setCompContextMenu(null)}
+                onProperties={(target) => {
+                  const id = target?.id || compContextMenu?.compId;
+                  if (!id) return;
+                  setSelected(id);
+                  setShowComponentDesc(true);
+                }}
+                onDuplicate={(target) => {
+                  if (liveEditingDisabled) return;
+                  const id = target?.id || compContextMenu?.compId;
+                  const src = components.find((c) => c.id === id);
+                  if (!src) return;
+                  const used = new Set(components.map((c) => c.id));
+                  let newId = `${id}_copy`;
+                  let n = 1;
+                  while (used.has(newId)) newId = `${id}_copy${n++}`;
+                  saveHistory();
+                  setComponents((prev) => [
+                    ...prev,
+                    {
+                      ...src,
+                      id: newId,
+                      label: src.label ? `${src.label} copy` : src.label,
+                      x: (src.x || 0) + 24,
+                      y: (src.y || 0) + 24,
+                      attrs: { ...(src.attrs || {}) },
+                    },
+                  ]);
+                  setSelected(newId);
+                }}
                 onRename={() => {
                   const id = compContextMenu.compId;
                   const comp = components.find((c) => c.id === id);

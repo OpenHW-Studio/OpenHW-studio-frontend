@@ -1,3 +1,4 @@
+import { normalizeBoardKind } from '../simulationpage/utils/hardwareUtils';
 import { TopToolbox } from './TopToolbox';
 import { handleAutoSetup } from './utils/autoSetup';
 import { Btn } from './Btn';
@@ -800,49 +801,8 @@ function allocateComponentId(type, usedIdsInput) {
   return candidate;
 }
 
-function normalizeBoardKind(source) {
-  const s = String(source || '').toLowerCase();
-  if (s.includes('openhw-pi3') || s.includes('raspberry-pi-3') || s === 'pi3') return 'pi3';
-  if (s.includes('openhw-pi4') || s.includes('raspberry-pi-4') || s === 'pi4') return 'pi4';
-  if (s.includes('openhw-pi5') || s.includes('raspberry-pi-5') || s === 'pi5') return 'pi5';
-  if (s.includes('microbit') || s.includes('micro-bit')) return 'microbit_v2';
-  if (s.includes('nano')) return 'arduino_nano';
-  // W5500-EVB-Pico carriers before bare pico (type contains 'pico' too).
-  if (s.includes('pico-2-eth') || s.includes('pico2-eth') || s.includes('5500_evb_pico2') || s.includes('pico2eth')) return 'pico_2_eth';
-  if (s.includes('pico-eth') || s.includes('picoeth') || s.includes('5500_evb_pico') || s.includes('w5500')) return 'pico_eth';
-  // Pico W before bare pico ('pico-w' contains 'pico'; 'rpipicow' too).
-  if (s.includes('pico-2-w') || s.includes('pico2w') || s.includes('rpipico2w')) return 'pico_2_w';
-  if (s.includes('pico-w') || s.includes('picow') || s.includes('rpipicow')) return 'pico_w';
-  // STM32F4 variants before the F4 catch-all.
-  if (s.includes('429') || s.includes('f429')) return 'stm32f429';
-  if (s.includes('407ve') || s.includes('407ze') || s.includes('f407ve')) return 'stm32f407ve';
-  if (s.includes('401') || s.includes('f401')) return 'stm32f401';
-  if (s.includes('411') || s.includes('f411')) return 'stm32f411';
-  if (s.includes('stm32f4') || s.includes('f407') || s.includes('discovery') || s.includes('f4')) return 'stm32f4';
-  // STM32F1 variants before the F1 catch-all.
-  if (s.includes('maple')) return 'stm32_maple_mini';
-  if (s.includes('nucleo')) return 'stm32_nucleo_f103rb';
-  if (s.includes('gd32')) {
-    if (s.includes('rb')) return 'stm32_gd32f103rb';
-    if (s.includes('cb')) return 'stm32_gd32f103cb';
-    return 'stm32_gd32f103c8';
-  }
-  if (s.includes('f103cb') || s.includes('103cb')) return 'stm32f103cb';
-  if (s.includes('f103rc') || s.includes('103rc')) return 'stm32f103rc';
-  if (s.includes('stm32f1') || s.includes('bluepill') || s.includes('blue-pill') || s.includes('103') || s.includes('stm32')) return 'stm32f1';
-  if (s.includes('esp32')) return 'esp32';
-  // Pico 2 / RP2350 before Pico 1: 'pico-2' contains 'pico'.
-  if (s.includes('pico-2') || s.includes('pico2') || s.includes('rp2350') || s.includes('2350')) return 'rp2350';
-  if (s.includes('rp2040') || s.includes('pico')) return 'rp2040';
-  if (s.includes('8086') || s.includes('8088')) return 'retro_8086';
-  if (s.includes('8085')) return 'retro_8085';
-  if (s.includes('8051') || s.includes('mcs-51') || s.includes('mcs51')) return 'retro_8051';
-  if (s.includes('6502')) return 'retro_6502';
-  if (s.includes('z80') || s.includes('z-80')) return 'retro_z80';
-  if (s.includes('rv32') || s.includes('risc-v') || s.includes('riscv')) return 'retro_rv32';
-  if (s.includes('retro')) return 'retro_8086';
-  return 'arduino_uno';
-}
+// normalizeBoardKind is imported from ../simulationpage/utils/hardwareUtils:
+// the old local copy here missed rp4a/rp4b and the Raspberry Pi ordering.
 
 // ── Breadboard Snapping Helpers ─────────────────────────────────────────────
 const BREADBOARD_PITCH = 15;

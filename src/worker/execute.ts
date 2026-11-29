@@ -1,4 +1,5 @@
 import { BoardRunner, AVRRunnerOptions } from './registries/component-registry.ts';
+import { resolveBoardEngineRequest } from './boards-registry.ts';
 
 // Merge user-selected attrs (chip, arch, board, …) into runner options.
 // Attrs arrive as plain strings OR {value}/{default} wrapper objects (the
@@ -72,8 +73,16 @@ export async function createRunnerForBoard(
     if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
+        // attrs.engine is a user-visible selector on these boards. Only
+        // 'pyodide' is RUNNABLE in this frontend; an 'unkernel' request is
+        // persisted and reported but never silently passed off as a Linux
+        // boot. resolveBoardEngineRequest gives the exact reason.
+        const engine = resolveBoardEngineRequest(comp);
+        if (engine.requested === 'unkernel') {
+            console.warn(`[board-engine ${String(comp?.id || boardType)}] ${engine.reason}`);
+        }
         const { RpiPyodideRunner } = await import('./runners/rpi-pyodide-runner.ts');
-        return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+        return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
     }
     // Pico (RP2040) + Pico 2 (RP2350) over pico-emu. Matches openhw-pico,
     // openhw-pico-2/-w/2-w/-eth/-2-eth + wokwi aliases. boardType flows into

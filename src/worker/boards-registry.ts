@@ -486,6 +486,66 @@ export function matchBoardFamily(boardType: string): BoardFamily {
   return UNKNOWN_BOARD_FAMILY;
 }
 
+/**
+ * Pi board families that expose the right-click Engine selector. rp4b is
+ * deliberately absent: it is a different board identity (sbc-emu Linux).
+ */
+export const PI_ENGINE_FAMILIES: string[] = ['pi3', 'rp4a', 'pi5'];
+
+export const UNKERNEL_NOT_WIRED_REASON =
+  'unkernel is experimental and not wired in this frontend: the spike has no browser-ready SDK bundle and no GpioHost/I2cHost/SpiHost/PwmHost/AdcHost bridge runner here, so the Pyodide peripheral model runs instead';
+
+export interface BoardEngineRequest {
+  /** Registry family (pi3 / rp4a / pi5 / rp4b / …). */
+  family: string;
+  /** Value stored in attrs.engine, or the family's fixed engine. */
+  requested: string;
+  /** Engine that will ACTUALLY run — never 'unkernel' in this frontend. */
+  engine: string;
+  /** Whether the requested engine is a runnable path here. */
+  wired: boolean;
+  /** Precise reason, shown in the context menu and the canvas banner. */
+  reason: string;
+}
+
+/**
+ * Resolve a board component's engine selection. Only pi3/rp4a/pi5 have a
+ * selector; every other family (including rp4b on sbc-emu) keeps its fixed
+ * registry engine. An unkernel request is preserved for persistence/UI but
+ * resolves to the Pyodide runner — we never claim to boot Linux here.
+ */
+export function resolveBoardEngineRequest(boardComp: any): BoardEngineRequest {
+  const fam = matchBoardFamily(String(boardComp?.type || ''));
+  if (!PI_ENGINE_FAMILIES.includes(fam.family)) {
+    return {
+      family: fam.family,
+      requested: fam.engine,
+      engine: fam.engine,
+      wired: true,
+      reason: 'fixed engine for this board family (no selector)',
+    };
+  }
+  const raw = boardComp?.attrs?.engine;
+  const value = typeof raw === 'string' ? raw : (raw?.value ?? raw?.default);
+  const requested = String(value || '').trim().toLowerCase() === 'unkernel' ? 'unkernel' : 'pyodide';
+  if (requested === 'unkernel') {
+    return {
+      family: fam.family,
+      requested,
+      engine: 'pyodide',
+      wired: false,
+      reason: UNKERNEL_NOT_WIRED_REASON,
+    };
+  }
+  return {
+    family: fam.family,
+    requested,
+    engine: 'pyodide',
+    wired: true,
+    reason: 'Pyodide peripheral model (default)',
+  };
+}
+
 /** Capability predicate used by the conformance matrix. */
 export function boardHasCapability(boardType: string, capability: string): boolean {
   return matchBoardFamily(boardType).capabilities.includes(String(capability || ''));

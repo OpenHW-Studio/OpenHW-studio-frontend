@@ -1,5 +1,12 @@
 # Board × Protocol Coverage Matrix
 
+- **2026-11-29** — Pi 3 / rp4a (Pi 4) / Pi 5 right-click **Engine** selector:
+  `attrs.engine='pyodide'|'unkernel'` persists in the circuit; only Pyodide is
+  runnable. unkernel is selectable but **NOT WIRED** (no browser SDK bundle or
+  host-bridge runner) — the registry falls back to Pyodide and the UI says so.
+  rp4b keeps its separate sbc-emu Linux identity. See the section below and
+  `docs/pi-engine-selector.md`.
+
 Living tracker of what each board family actually does — and, just as
 important, what it does **not**. Every cell carries a **value AND its
 reason**. The reason is either a **cell** (a spec file + the serial needle
@@ -859,6 +866,25 @@ Both specs run serially (`--workers=1`), `TMPDIR=$PWD/.tmp-vitest`. The cells
 assert host telemetry (LED VRAM, matrix, pot value, USB echo, sensor state,
 pixel frame, servo angle) and guest-side readbacks — never a guest "OK" print
 alone. Existing ESP32 runners are untouched.
+
+### Engine selector — Pyodide vs unkernel (2026-11-29)
+
+| Family | Engine menu | `attrs.engine` persisted | Actually runs | Verdict | Cell |
+|---|---|---|---|---|---|
+| `pi3`, `rp4a`, `pi5` | Pyodide (default, active) + unkernel (`NOT WIRED`, precise reason) | yes, both values, switchable back | Pyodide peripheral model in both cases | FULL for selection/persistence/fallback; **NO-GO** for unkernel execution | `pi-engine-selector` (3 cells) + `component-context-menu` (4 cells) |
+| `rp4b` | none — fixed sbc-emu Linux identity | n/a | sbc-emu | FULL (unchanged) | `component-context-menu` + `sbcemu-rp4b` |
+
+**Honest boundary:** `sperte/unkernel` commit `d633e65` proves paravirtual
+GPIO/I2C/SPI/PWM/ADC with Debian **in Node**, using synchronous wasm imports
+and `GpioHost`/`I2cHost`/`SpiHost`/`PwmHost`/`AdcHost`. It is **not** a
+browser-ready npm SDK here: the frontend has no built kernel/SDK bundle, no
+JSPI path in this app's workers, and no runner bridging those hosts to our
+component models. We therefore did **not** wire an `unkernel-runner.ts`.
+Selecting unkernel stores the attr, shows a persistent canvas banner
+(`experimental / not wired` + the reason), logs a worker warning, and resolves
+through `resolveBoardEngineRequest()` to the Pyodide runner with
+`wired: false`. No Linux boot, aarch64 guest or paravirtual peripheral is
+claimed. Details and the upgrade path: `docs/pi-engine-selector.md`.
 
 ## Raspberry Pi 4 B (rp4b) — Linux on sbc-emu WASM (opt-in, 2026-11-28)
 
