@@ -70,12 +70,11 @@ export function useRunTimingEffects({
             // Guest/wall totals + MIPS when the runner publishes them
             // (sbc-emu does; board-level models don't have an instruction
             // counter, so they simply omit MIPS).
-            const simMs = Number(entry.simMs);
-            const firstSimMs = Number(entry.firstSimMs);
-            const firstWallMs = Number(entry.firstWallMs);
+            const guestMs = Number(entry.winGuestMs);
+            const wallMs = Number(entry.winWallMs);
             const detail = [];
-            if (Number.isFinite(simMs) && Number.isFinite(firstSimMs) && Number.isFinite(firstWallMs) && now > firstWallMs) {
-              detail.push(`guest ${Math.round(simMs - firstSimMs)}ms / wall ${Math.round(now - firstWallMs)}ms`);
+            if (Number.isFinite(guestMs) && Number.isFinite(wallMs) && now > wallMs) {
+              detail.push(`guest ${Math.round(guestMs)}ms / wall ${Math.round(now - wallMs)}ms`);
             }
             const mips = Number(entry.mips);
             if (Number.isFinite(mips) && mips > 0) detail.push(`${mips.toFixed(1)} MIPS`);
