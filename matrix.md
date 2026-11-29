@@ -1382,3 +1382,49 @@ Regression cells after the swap (owner engine, `tb` on, gateway :5030 up):
 passed, `stm32f4-spi` 1 passed, `stm32f4-pace` 1 passed, `stm32f4-eth-gateway`
 1 passed (DHCP ack + DORA). `stm32f4-1wire` remains 5 failed — the documented
 pre-existing NO-GO (`SysTick->VAL` latch, patch delivered, not applied).
+
+## ESP32-S3 / C3 / C6 chip boards on esp32sim (2026-11-29)
+
+Three new Boards-palette shells (`openhw-esp32s3` "ESP32-S3 (esp32sim)",
+`openhw-esp32c3` "ESP32-C3 (esp32sim)", `openhw-esp32c6` "ESP32-C6 (esp32sim)")
+resolve to `runners/esp32sc-runner.ts` / engine `esp32sim` (same runner as the
+classic A/B board, which is unchanged). `execute.ts` matches the chip tokens
+before the generic esp32-emu branch; board type (or a `chip` attr) selects the
+boot arg, mask ROM, flash/PSRAM and clock. The frontend compiles each chip's
+own merged Arduino `.bin` (`esp32:esp32:esp32{s3,c3,c6}` FQBN) and the pinned
+rebuilt bridge WASM (sha256 `c4a02c870…`) is byte-identical in all three repo
+mirrors.
+
+| Chip | Board arg | Mask ROM (sha256 prefix) | Clock | Flash / PSRAM | Guest GPIO map used by the host-truth cell |
+|---|---|---|---|---|---|
+| S3 | `none` (bare module) | `c0ce0f33` | 240 MHz | 4 MB / 2 MB | LED 5, button 4, I2C SDA 6 / SCL 7, SPI SCLK 12 / MISO 13 / MOSI 14 / CS 15, LEDC 16, ADC1 2 |
+| C3 | `esp32c3` | `19ac22e0` | 160 MHz | 4 MB / 0 | same pin numbers; SPI 12–15 are bridge-mapped in the C3 chip model (see `sperte/esp32sim/docs/esp32c3.md`) |
+| C6 | `esp32c6` | `788e1d38` | 160 MHz | 4 MB / 0 | same pin numbers; C6 pin map also exposes GPIO 22/23 (`docs/esp32c6.md`, Xiao/Waveshare boards) |
+
+**Provenance of the guest:** the host-truth circuit runs the same operations as
+`sperte/esp32sim/wasm/openhw-{s3,c3,c6}-components-evidence.json` (GPIO LED,
+button input, I2C SSD1306, SPI MAX7219, LEDC PWM, ADC1 potentiometer); the
+frontend runner now also feeds the LEDC snapshot into host actuator models.
+
+**Exact e2e output** (`tests/e2e/esp32sim-chips.spec.js`, serial workers, final
+run: **10 passed / 3 skipped / 0 failed**):
+
+- Catalog: `{"catalog":[true,true,true],"families":[esp32s3/esp32c3/esp32c6 → esp32sim + runners/esp32sc-runner.ts],"classic":esp32sc → esp32sim,"old":esp32 → esp32-emu}`.
+- Boot (each): pinned WASM SHA-256 asserted in-page; `boot rc=0 chip=[{"name":"host-bridge","chip":"esp32s3"}]` (also `esp32c3`, `esp32c6`); compile probe `fqbn=esp32:esp32:esp32s3|c3|c6`, `artifacts=["bin","elf"]`.
+- Matrix (identical on all three): `ADC=2048`; LED `status=dim`, `current=8.18 mA`; PWM LED `status=dim`, `glow=true`; SSD1306 `vramFillPercentage=0.5`, `displayOn=On`; MAX7219 `matrix=[126,48,0,0,0,0,0,0]`, `shutdown=false`; potentiometer `resistanceRatio=0.5`, `signalVoltage=1.65`.
+- Button (each): scripted press/release observed by the guest as `BTN=1`, `BTN=0`, `BTN=1` with host `totalPresses=1`.
+- Skipped (3): WiFi/BLE host cells — no frontend host cell exists; the clone's `openhw-{s3,c3,c6}-{wifi,ble}-evidence.json` is engine evidence only, not claimed as frontend proof.
+
+**Classic esp32sc regression after the swap:** `esp32sc-vs-esp32.spec.js` A/B
+numbers: `openhw-esp32sc` needle 3554 ms wall, guest/wall 0.999; `openhw-esp32`
+needle 3822 ms, guest/wall 2.798; the LED and PWM-buzzer host cells passed.
+The gateway adapter was observed with `up:true` and frames `out:1, in:1`, but
+the full `esp32sc-gateway.spec.js` cell could not finish: concurrent agents'
+`npm run build` and Vite full reloads destroyed the evaluate context three
+times (also reproducible on an isolated snapshot server). This is reported as
+a blocker, not claimed green.
+
+**Honest gaps:** no one-wire/RMT (DS18B20/DHT22/NeoPixel), camera or
+MicroPython bridge on this runner; WiFi/BLE stay `test.skip`. The unrelated
+`[Validation] Engine failed: showAutofix is not defined` console line comes
+from `useValidationCore.js` (another lane) and the run continues.
