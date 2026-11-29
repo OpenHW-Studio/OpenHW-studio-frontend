@@ -18,11 +18,11 @@ const frontendRoot = path.resolve(here, '../../..');
 // Glue + wasm MUST stay from the same build — a mixed pair misbinds exports.
 //
 // md5 of the same bytes (the owner's numbers):
-//   glue 9a337fb4c028a49b79ad36e09610b8c6
-//   wasm e0dc16143df228d989183c19d0dd83ed
+//   glue 923f8ed420ff4086a90923a097aeb6bd
+//   wasm cd1f7ad390ae6afad26f6ab1b0b756b4
 const OWNER_PKG_SHA256 = {
-  glue: '4fa322c3bf61c75b3a935d7c9fa58e70271fb7c9045d1efbeeceb21875fe0ca9',
-  wasm: 'c99f48290b238689f0a0c51b3ccef24c95bf356b39f0f70f0c00c2eb462d1140',
+  glue: '9e4a9402c7b6ee341fbba85a0f080790dd5b4c6a68a3438bac62fafafae77ef1',
+  wasm: '28359a1fb407fedc4105d4602a38bc2d35e73583b4d626d734fb975905918283',
 };
 
 const GLUE_COPIES = [

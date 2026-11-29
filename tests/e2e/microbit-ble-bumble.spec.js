@@ -141,6 +141,12 @@ test.describe('micro:bit v2 BLE over real Bumble air (opt-in)', () => {
     expect(st.bleRssiDbm).toBeLessThanOrEqual(-40);
     expect(st.bleBondHasKeys).toBe(true);
     expect(st.bleBondKeyBytes?.length).toBe(58);
+    // Real SMP: Bumble derived the LTK over Pairing Confirm/Random/DHKey
+    // Check traffic; it must not be the old deterministic 16..31 pattern.
+    expect(st.bleSmpSource).toBe('bumble');
+    expect(st.bleRealLtk?.length).toBe(16);
+    expect(st.bleRealLtk).not.toEqual(Array.from({ length: 16 }, (_, i) => i + 16));
+    expect(st.bleBondKeyBytes.slice(0, 16)).toEqual(st.bleRealLtk);
     expect(errors).toEqual([]);
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(2000);

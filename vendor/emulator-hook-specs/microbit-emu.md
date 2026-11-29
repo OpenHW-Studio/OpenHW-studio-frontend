@@ -135,3 +135,32 @@ because the pinned MicroPython image has `MICROBIT_BLE_ENABLED: 0`.
   yet.
 - **OVERRUN pacing** — the runner's one-byte-per-frame drip works around
   the single-byte RXD; a bulk-inject API would remove the workaround.
+
+## Remaining-limit closure (2026-11-29)
+
+* **RF/multipath** — `sd_ble::air_path_loss_computed_db()` now combines
+  free-space loss, a specular two-ray ground reflection (Γ=-1, antenna
+  heights 1.0/1.5 m) and a bounded channel term; `ble_set_air_distance_m`,
+  `ble_set_air_channel`, `ble_air_model` expose it. Measured cells:
+  1 m/ch0 (2402 MHz) → loss 53 dB, guest RSSI −53; 40 m/ch39 (2480 MHz)
+  → loss 76 dB, guest RSSI −76, with host/guest agreement. Still not
+  physical RF: no random fading, no spectrum analyser, no silicon timing.
+* **SMP crypto** — owner `tools/ble_air_bridge.py` now performs real
+  Bumble `Connection.pair()` (JustWorks SC) over LocalLink and captures
+  `EVENT_PAIRING` `PairingKeys`; the runner installs those stack-derived
+  bytes (e.g. LTK `51 75 5f 6a 8e 0f 1e 92 ...`) instead of the old
+  deterministic 16..31 pattern. Bumble implements Pairing
+  Request/Response/Confirm/Random/DHKey Check (`bumble/smp.py`). Honest
+  limit: the guest SoftDevice face exposes high-level pairing events and
+  reply SVCs plus `smp_crypto.rs` primitives, but **no raw SMP PDU take /
+  post API**, so the guest cannot itself run Confirm/Random/DHKey Check;
+  keys are derived by the Bumble stack and delivered to the guest.
+* **MicroPython BLE alternatives** — fetched the official v2.0.0-beta.5
+  hex (md5 `3b2e26ff3b18b6a87218195b390a6b80`) from the GitHub release;
+  its UICR app base is `0x77000` and direct-vector boot reaches PC
+  `0x77333` but emits no REPL in our harness, and the hex has no
+  `bluetooth` string. microbit-foundation issue #51 ("Full Bluetooth 5.1
+  stack for V2?") is open; micropython issue #7543 ("wanted: bluetooth
+  S113/S140") is closed; official BLE docs say V2 implements BLE
+  flashing only. No published image exposes `bluetooth`, so
+  `microbit-mp-ble` stays skipped.

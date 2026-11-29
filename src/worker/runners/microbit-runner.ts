@@ -256,6 +256,16 @@ export class MicrobitRunner extends ArmRunnerBase {
                     const attrs0: any = (self as any).compAttrById?.get?.(self.boardId) || {};
                     if (Number.isFinite(Number(attrs0.blePathLossDb))) {
                         wasm.ble_set_air_path_loss_db?.(Number(attrs0.blePathLossDb) & 0xff);
+                    } else {
+                        // No explicit dB override: use the deterministic
+                        // two-ray/channel model driven by distance/channel.
+                        wasm.ble_clear_air_path_loss_db?.();
+                        if (Number.isFinite(Number(attrs0.bleDistanceM))) {
+                            wasm.ble_set_air_distance_m?.(Number(attrs0.bleDistanceM) & 0xffff);
+                        }
+                        if (Number.isFinite(Number(attrs0.bleChannel))) {
+                            wasm.ble_set_air_channel?.(Number(attrs0.bleChannel) & 0xff);
+                        }
                     }
                 } catch { /* BLE path-loss attr never breaks boot */ }
                 self.mod = wasm;
@@ -882,6 +892,8 @@ export class MicrobitRunner extends ArmRunnerBase {
     private bleWriteError = -1;
     private bleLastReply: any = null;
     private bleRssiDbm = 0;
+    private bleSmpSource = 'none';
+    private bleRealLtk: number[] = [];
     private bleBondHasKeys = false;
     private bleBondKeyBytes: number[] = [];
     private bleJobCount = 0;
@@ -909,7 +921,29 @@ export class MicrobitRunner extends ArmRunnerBase {
         if (this.bleBridgeRequested && (!this.bleWs || this.bleWs.readyState !== 1)) return;
         const bridged = !!this.bleWs && this.bleWs.readyState === 1;
         let changed = false;
-        // 1) Apply replies from the real Bumble bridge (async, one per job).
+        // 1a) Bumble emits SMP-derived bond keys as a follow-up message
+        // after `paired`; it is not a reply to a staged wasm job.
+        if (bridged) {
+            const bi = this.bleReplies.findIndex((r: any) => r?.t === 'bond_keys');
+            if (bi >= 0) {
+                const k: any = this.bleReplies.splice(bi, 1)[0];
+                try {
+                    const wasmK = this.mod as any;
+                    const peer = Array.from(k.peer || []).map((b: any) => Number(b) & 0xff);
+                    const ltk = Array.from(k.ltk || []).map((b: any) => Number(b) & 0xff);
+                    const irk = Array.from(k.irk || ltk).map((b: any) => Number(b) & 0xff);
+                    const csrk = Array.from(k.csrk || ltk).map((b: any) => Number(b) & 0xff);
+                    const mid = Array.from(k.master_id || []).map((b: any) => Number(b) & 0xff);
+                    wasmK.ble_store_bond?.(peer, ltk, irk, csrk, mid);
+                    this.bleBondHasKeys = !!wasmK.ble_bond_has_keys?.(peer, mid);
+                    this.bleBondKeyBytes = Array.from(wasmK.ble_bond_read_keys?.(peer) || []).map((b: any) => Number(b));
+                    this.bleRealLtk = ltk;
+                    this.bleSmpSource = String(k.smp || 'stub');
+                } catch { /* key install never breaks the tick */ }
+                changed = true;
+            }
+        }
+        // 1b) Apply replies from the real Bumble bridge (async, one per job).
         if (bridged && this.blePending) {
             // The bridge sends a `hello` greeting on connect; never let
             // it (or an unrelated reply) clear an in-flight job.
@@ -940,7 +974,10 @@ export class MicrobitRunner extends ArmRunnerBase {
                     this.bleRssiDbm = dbm;
                     this.bleOverAir = r.overAir === true;
                 } else if (r.t === 'paired' && p.tag === 11) {
-                    this.finishBlePairing(p.conn);
+                    // Real air: Bumble performed SMP; keys arrive separately
+                    // as bond_keys. Do NOT install deterministic keys here.
+                    wasm.ble_complete_pairing?.(p.conn, true);
+                    this.bleSmpSource = String(r.smp || 'stub');
                     this.bleOverAir = r.overAir === true;
                 } else if ((r.t === 'write_rsp' || r.t === 'cancel') && p.tag === 8) {
                     const vals = Array.from(r.data || []).map((b: any) => Number(b) & 0xff);
@@ -1012,6 +1049,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                     this.bleRssiDbm = rssi;
                 } else if (tag === 11) {
                     this.finishBlePairing(conn);
+                    this.bleSmpSource = 'virtual-stub';
                 } else {
                     break;
                 }
@@ -1037,7 +1075,10 @@ export class MicrobitRunner extends ArmRunnerBase {
                     bleLastReply: this.bleLastReply,
                     bleQueuedTypes: this.bleReplies.map((r: any) => r?.t),
                     blePathLossDb: Number(wasm.ble_air_path_loss_db?.()) || 0,
+                    bleAirModel: Array.from(wasm.ble_air_model?.() || []).map((b: any) => Number(b)),
                     bleRssiDbm: this.bleRssiDbm,
+                    bleSmpSource: this.bleSmpSource,
+                    bleRealLtk: this.bleRealLtk,
                     bleBondHasKeys: this.bleBondHasKeys,
                     bleBondKeyBytes: this.bleBondKeyBytes,
                 });
