@@ -99,7 +99,9 @@ const STEPS = [
   },
   {
     id: 'boards-pi4',
-    target: '[data-tour-type="openhw-pi4"]',
+    // The legacy openhw-pi4 tile is hidden (runtime alias only); the tour
+    // highlights the canonical Pyodide Pi 4 instead.
+    target: '[data-tour-type="openhw-rp4a"]',
     title: 'New Board: Raspberry Pi 4',
     content: 'Raspberry Pi 4 is available in the same Boards group. Each board carries its own pin map and compile target.',
     position: 'right',
@@ -323,7 +325,7 @@ const GHOST_SELECTORS = {
   'autowiring-controls': '[data-tour-id="menu-item-assist"], [data-tour-id="menu-help"]',
   'components-palette': '[data-tour-id="palette-panel"]',
   'boards-pi3': '[data-tour-type="openhw-pi3"], [data-tour-id="palette-panel"]',
-  'boards-pi4': '[data-tour-type="openhw-pi4"], [data-tour-id="palette-panel"]',
+  'boards-pi4': '[data-tour-type="openhw-rp4a"], [data-tour-id="palette-panel"]',
   'boards-pi5': '[data-tour-type="openhw-pi5"], [data-tour-id="palette-panel"]',
   'boards-esp32sc': '[data-tour-type="openhw-esp32sc"], [data-tour-id="palette-panel"]',
   projects: '[data-tour-id="menu-file"]',

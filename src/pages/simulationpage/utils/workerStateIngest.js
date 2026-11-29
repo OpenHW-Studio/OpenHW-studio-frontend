@@ -233,19 +233,38 @@ export function handleWorkerStateMessage(msg, msgArrivalMs, ctx) {
               if (Number.isFinite(simMs) && typeof window !== 'undefined') {
                 const store = (window.__simPaceByBoard = window.__simPaceByBoard || {});
                 const prev = store[boardIdKey] || null;
-                if (prev && Number.isFinite(prev.simMs) && Number.isFinite(prev.wallMs) && nowMs > prev.wallMs) {
+                // Optional engine telemetry (sbc-emu publishes MIPS from its
+                // own instruction counter). Kept out of the pace math — it is
+                // display-only, so a missing/bad value can never skew EMA.
+                const pacePerf = msg.perf && typeof msg.perf === 'object' ? msg.perf : null;
+                const mips = Number(pacePerf?.mips);
+                // A gap after a stop/restart rebases the guest/wall window;
+                // otherwise the panel would divide by seconds of idle time.
+                const stale = prev && nowMs - Number(prev.wallMs || 0) > 3000;
+                const firstWallMs = !stale && Number.isFinite(prev?.firstWallMs)
+                  ? Number(prev.firstWallMs) : nowMs;
+                const firstSimMs = !stale && Number.isFinite(prev?.firstSimMs)
+                  ? Number(prev.firstSimMs) : simMs;
+                if (prev && Number.isFinite(prev.simMs) && Number.isFinite(prev.wallMs) && nowMs > prev.wallMs && !stale) {
                   const inst = (simMs - prev.simMs) / (nowMs - prev.wallMs);
                   if (inst >= 0 && inst < 10) {
                     // Slow EMA: engine pace arrives in bursts (WFI
                     // fast-forwards, host GC) — converge on the truth
                     // without whiplash. Same fixed point, less jump.
                     const ema = prev.ema === undefined ? inst : prev.ema * 0.85 + inst * 0.15;
-                    store[boardIdKey] = { wallMs: nowMs, simMs, ema, at: nowMs };
+                    store[boardIdKey] = {
+                      wallMs: nowMs, simMs, ema, at: nowMs, firstWallMs, firstSimMs,
+                      ...(Number.isFinite(mips) ? { mips } : {}),
+                    };
                   } else {
                     store[boardIdKey] = { ...(prev || {}), at: nowMs };
                   }
                 } else {
-                  store[boardIdKey] = { wallMs: nowMs, simMs, ema: prev && prev.ema, at: nowMs };
+                  store[boardIdKey] = {
+                    wallMs: nowMs, simMs, ema: prev && !stale ? prev.ema : undefined,
+                    at: nowMs, firstWallMs, firstSimMs,
+                    ...(Number.isFinite(mips) ? { mips } : {}),
+                  };
                 }
               }
             } catch { /* pace tracking never breaks ingest */ }

@@ -10,7 +10,9 @@ import { test, expect } from '@playwright/test';
  */
 const BOARDS = [
   { type: 'openhw-pi3', label: 'Raspberry Pi 3 B+ (Pyodide)' },
-  { type: 'openhw-pi4', label: 'Raspberry Pi 4 B (Pyodide)' },
+  // Legacy openhw-pi4 is a hidden runtime alias; the canonical visible
+  // Pyodide Pi 4 tile is rp4a (same engine, unambiguous label).
+  { type: 'openhw-rp4a', label: 'Raspberry Pi 4 B (Pyodide / rp4a)' },
   { type: 'openhw-pi5', label: 'Raspberry Pi 5 (Pyodide)' },
   { type: 'openhw-esp32sc', label: 'ESP32 (esp32sim classic)' },
   { type: 'openhw-microbit-v2', label: 'BBC micro:bit v2' },

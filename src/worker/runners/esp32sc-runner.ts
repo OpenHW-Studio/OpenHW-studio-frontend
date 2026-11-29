@@ -153,7 +153,22 @@ export class Esp32ScRunner extends ArmRunnerBase {
         onStateUpdate: (state: any) => void,
         options: AVRRunnerOptions & { gatewayUrl?: string; sessionId?: string } = {},
     ) {
-        super(hexData, componentsDef, wiresDef, onStateUpdate, options);
+        // Telemetry-only wrapper: esp32sc's base simTimeMs is already guest
+        // cycles ÷ 240 MHz, so just mirror it as `guestMs` on the state
+        // message. No runner pacing is changed.
+        const self: { runner?: Esp32ScRunner } = {};
+        super(hexData, componentsDef, wiresDef, (state: any) => {
+            if (state && state.type === 'state' && self.runner) {
+                try {
+                    const guestMs = Number(state.simTimeMs);
+                    if (Number.isFinite(guestMs) && guestMs >= 0) {
+                        state.perf = { ...(state.perf || {}), guestMs };
+                    }
+                } catch { /* telemetry never breaks the state channel */ }
+            }
+            onStateUpdate(state);
+        }, options);
+        self.runner = this;
         try {
             for (const c of (componentsDef || [])) {
                 if (c && c.id !== undefined) this.compAttrById.set(String(c.id), (c as any).attrs || {});

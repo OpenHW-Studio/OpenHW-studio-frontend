@@ -26,6 +26,8 @@ const WASM_URL = '/vendor/board-engines/sbc-emu/sbc-emu.wasm';
 const SNAPSHOT_URL = '/wasm/sbc-emu/rp4b-periph.snap';
 /** A 32 MiB FAT image with a marker file, served from the repo-pinned mirror. */
 const DISK_URL = '/wasm/sbc-emu/rp4b-sd.img';
+/** Pinned image is 32 MiB = 65536 sectors; the bytes are fetched lazily. */
+const DISK_SECTORS = 65536;
 const RAM_MB = 512;
 const STEP_BUDGET = 2_000_000;
 
@@ -73,7 +75,7 @@ class SbcEmuEngine implements ArmEngineHooks {
   private lastInsns = 0;
   private jitSlots: number[] = [];
   private jitFree: number[] = [];
-  stats = { insns: 0, simNs: 0, wallMs: 0, ready: false, bootMs: 0 };
+  stats = { insns: 0, simNs: 0, wallMs: 0, ready: false, bootMs: 0, mips: 0 };
 
   constructor(private readonly owner: SbcEmuRunner) {}
 
@@ -82,16 +84,25 @@ class SbcEmuEngine implements ArmEngineHooks {
 
   async loadFirmware(_firmware: string, _boardType: string): Promise<void> {
     this.t0 = performance.now();
-    const [wasm, snapshot, disk] = await Promise.all([
+    // Only wasm + snapshot are on the boot critical path. The 32 MiB card is
+    // fetched synchronously on the first guest disk read (the upstream browser
+    // host does the same), so boot no longer waits for that download.
+    const [wasm, snapshot] = await Promise.all([
       fetch(WASM_URL).then((r) => { if (!r.ok) throw new Error(`sbc-emu.wasm: ${r.status}`); return r.arrayBuffer(); }),
       fetch(SNAPSHOT_URL).then((r) => { if (!r.ok) throw new Error(`rp4b snapshot: ${r.status}`); return r.arrayBuffer(); }),
-      fetch(DISK_URL).then((r) => { if (!r.ok) throw new Error(`rp4b SD image: ${r.status}`); return r.arrayBuffer(); }),
     ]);
-    this.disk = new Uint8Array(disk);
     const env = {
       // Serve the pinned image; sbc-emu applies guest-written sectors from its
       // own in-memory overlay (no host write callback exists in the C ABI).
       sbc_disk_read: (lba: number, count: number, ptr: number) => {
+        if (this.disk.length === 0) {
+          const xhr = new XMLHttpRequest();
+          xhr.open('GET', DISK_URL, false);
+          xhr.responseType = 'arraybuffer';
+          xhr.send();
+          if (xhr.status !== 200 && xhr.status !== 206) throw new Error(`rp4b SD image: ${xhr.status}`);
+          this.disk = new Uint8Array(xhr.response as ArrayBuffer);
+        }
         const dst = ptr >>> 0;
         const from = Math.floor(lba) * 512;
         const len = Math.floor(count) * 512;
@@ -112,8 +123,7 @@ class SbcEmuEngine implements ArmEngineHooks {
     const bytes = new Uint8Array(snapshot);
     const ptr = this.ex.sbc_alloc(bytes.length) >>> 0;
     new Uint8Array(this.ex.memory.buffer).set(bytes, ptr);
-    const sectors = Math.floor(this.disk.length / 512);
-    if (this.ex.sbc_restore(RAM_MB, sectors, ptr, bytes.length) !== 0) {
+    if (this.ex.sbc_restore(RAM_MB, DISK_SECTORS, ptr, bytes.length) !== 0) {
       throw new Error('sbc-emu: Pi 4 B snapshot restore failed');
     }
     this.ex.sbc_jit(1);
@@ -230,12 +240,17 @@ class SbcEmuEngine implements ArmEngineHooks {
     }
     const insns = ex.sbc_insns();
     this.stats.insns = insns;
-    this.stats.simNs = ex.sbc_now_ns();
     const wall = performance.now() - this.t0;
     this.stats.wallMs = wall;
+    // Guest wall clock from the engine itself (virtual ns, monotonic). Sampled
+    // every tick so the host pace store sees a smooth sim-ms/wall-ms stream —
+    // the runtime pill divides this by the speed setting. One wasm crossing
+    // per 8 ms tick is negligible; do NOT fold this into the 2 s log block.
+    this.stats.simNs = ex.sbc_now_ns();
     // Host telemetry, clearly labelled: guest bytes never contain this prefix.
     if (wall - this.lastStats >= 2000) {
       const mips = (insns - this.lastInsns) / ((wall - this.lastStats) * 1e3);
+      this.stats.mips = mips;
       this.tx.push(...new TextEncoder().encode(`[SBCSTAT insns=${insns} simNs=${Math.round(this.stats.simNs)} mips=${mips.toFixed(2)}]\r\n`));
       this.lastInsns = insns; this.lastStats = wall;
     }
@@ -279,7 +294,29 @@ export class SbcEmuRunner extends ArmRunnerBase {
     onStateUpdate: (state: any) => void,
     options: AVRRunnerOptions & { boardType?: string } = {},
   ) {
-    super(hexData, componentsDef, wiresDef, onStateUpdate, options);
+    // Telemetry-only wrapper: the base runner's step-counted time drives its
+    // pace governor; the HOST pace pill instead needs the guest's own clock.
+    // Overwrite simTimeMs on the outgoing state message (never the runner's
+    // internal clock) and attach MIPS. No pacing code is touched here.
+    const self: { runner?: SbcEmuRunner } = {};
+    super(hexData, componentsDef, wiresDef, (state: any) => {
+      if (state && state.type === 'state' && self.runner) {
+        try {
+          const s = (self.runner.engine as SbcEmuEngine).stats;
+          const guestMs = Number(s.simNs) / 1e6;
+          if (Number.isFinite(guestMs) && guestMs >= 0) {
+            state.simTimeMs = guestMs;
+            state.perf = {
+              ...(state.perf || {}),
+              guestMs,
+              ...(Number.isFinite(s.mips) ? { mips: s.mips } : {}),
+            };
+          }
+        } catch { /* telemetry never breaks the state channel */ }
+      }
+      onStateUpdate(state);
+    }, options);
+    self.runner = this;
     // boardPinMap() caches on first call — never call it before the fallback
     // list is installed, or the GPIO poll loop would stay empty for this boot.
     if (this.boardPinList.length === 0) this.boardPinList = PIN_MAP.slice();
@@ -293,7 +330,7 @@ export class SbcEmuRunner extends ArmRunnerBase {
     return Math.min(STEP_BUDGET, Math.floor(Math.max(0, deltaMs) * 1000 * Math.max(0.05, Number(this.speed) || 1)));
   }
   protected maxBudgetPerTick(): number { return STEP_BUDGET; }
-  protected tickIntervalMs(): number { return 8; }
+  protected tickIntervalMs(): number { return 12; }
 
   /** All wired host components reachable from this board (deduped by instance). */
   wiredBoardEndpoints(): Wired[] {

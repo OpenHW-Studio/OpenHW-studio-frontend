@@ -118,6 +118,32 @@ test.describe('Raspberry Pi 4 B: rp4b (sbc-emu Linux) vs rp4a (Pyodide)', () => 
     expect(found.pi5.engine).toBe('pyodide');
   });
 
+  test('Boards palette has exactly one rp4a + one rp4b; no duplicate "Raspberry Pi 4 B (Pyodide)"', async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem('openhw-tour-completed', 'true'));
+    await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForSelector('[data-tour-id="palette-panel"]', { timeout: 60000 });
+    await expect(page.locator('[data-tour-id="palette-panel"]')).toHaveAttribute('aria-busy', 'false', { timeout: 60000 });
+    await page.locator('[data-tour-id="palette-panel"]').hover();
+    await page.waitForTimeout(300);
+
+    const tiles = await page.evaluate(() => Array.from(document.querySelectorAll('[data-tour-type]')).map((el) => ({
+      type: String(el.getAttribute('data-tour-type') || ''),
+      label: String(el.lastElementChild?.textContent || '').trim(),
+      title: String(el.getAttribute('title') || ''),
+    })));
+    const ofType = (t) => tiles.filter((x) => x.type === t);
+    const rp4a = ofType('openhw-rp4a');
+    const rp4b = ofType('openhw-rp4b');
+    console.log('CATALOG PI4 TILES:', JSON.stringify({ rp4a, rp4b, legacy: ofType('openhw-pi4').length }));
+
+    expect(rp4a, 'exactly one visible rp4a tile').toHaveLength(1);
+    expect(rp4b, 'exactly one visible rp4b tile').toHaveLength(1);
+    expect(ofType('openhw-pi4'), 'legacy pi4 must be hidden from the palette').toHaveLength(0);
+    expect(tiles.filter((x) => x.label === 'Raspberry Pi 4 B (Pyodide)')).toHaveLength(0);
+    expect(rp4a[0].title).toContain('Pyodide');
+    expect(rp4b[0].title).toContain('Linux');
+  });
+
   test('rp4b: Linux boot needle, GPIO17 LED, GPIO27 button, BME280 and MCP3008 IIO round trips', async ({ page }) => {
     await setup(page);
     const t0 = Date.now();
