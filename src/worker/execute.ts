@@ -73,13 +73,14 @@ export async function createRunnerForBoard(
     if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
-        // attrs.engine is a user-visible selector on these boards. Only
-        // 'pyodide' is RUNNABLE in this frontend; an 'unkernel' request is
-        // persisted and reported but never silently passed off as a Linux
-        // boot. resolveBoardEngineRequest gives the exact reason.
+        // attrs.engine is a user-visible selector on these boards. Both
+        // values are RUNNABLE now: pyodide is the unchanged peripheral model
+        // (default), unkernel boots a real Debian aarch64 guest in WASM.
+        // rp4b above keeps its fixed sbc-emu identity; never route here.
         const engine = resolveBoardEngineRequest(comp);
-        if (engine.requested === 'unkernel') {
-            console.warn(`[board-engine ${String(comp?.id || boardType)}] ${engine.reason}`);
+        if (engine.engine === 'unkernel' && engine.wired) {
+            const { UnkernelRunner } = await import('./runners/unkernel-runner.ts');
+            return new UnkernelRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
         }
         const { RpiPyodideRunner } = await import('./runners/rpi-pyodide-runner.ts');
         return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);

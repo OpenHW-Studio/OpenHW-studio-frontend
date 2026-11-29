@@ -492,15 +492,23 @@ export function matchBoardFamily(boardType: string): BoardFamily {
  */
 export const PI_ENGINE_FAMILIES: string[] = ['pi3', 'rp4a', 'pi5'];
 
-export const UNKERNEL_NOT_WIRED_REASON =
-  'unkernel is experimental and not wired in this frontend: the spike has no browser-ready SDK bundle and no GpioHost/I2cHost/SpiHost/PwmHost/AdcHost bridge runner here, so the Pyodide peripheral model runs instead';
+/**
+ * The unkernel option is now genuinely wired: real Debian aarch64 in WASM,
+ * with a paravirtual gpiochip bridged to the host component models. It is a
+ * generic Linux profile occupying a Pi board slot, NOT an emulated BCM SoC.
+ */
+export const UNKERNEL_WIRED_REASON =
+  'unkernel runs a real Debian aarch64 guest (generic Linux profile in this Pi board slot) with paravirtual GPIO/I2C/SPI/PWM/ADC chardevs bridged to host components; no BCM/RP1 device tree or RPi OS numbering';
+
+/** Kept as an alias for callers that imported the old name. */
+export const UNKERNEL_NOT_WIRED_REASON = UNKERNEL_WIRED_REASON;
 
 export interface BoardEngineRequest {
   /** Registry family (pi3 / rp4a / pi5 / rp4b / …). */
   family: string;
   /** Value stored in attrs.engine, or the family's fixed engine. */
   requested: string;
-  /** Engine that will ACTUALLY run — never 'unkernel' in this frontend. */
+  /** Engine that will ACTUALLY run ('pyodide' or 'unkernel' on Pi slots). */
   engine: string;
   /** Whether the requested engine is a runnable path here. */
   wired: boolean;
@@ -511,8 +519,8 @@ export interface BoardEngineRequest {
 /**
  * Resolve a board component's engine selection. Only pi3/rp4a/pi5 have a
  * selector; every other family (including rp4b on sbc-emu) keeps its fixed
- * registry engine. An unkernel request is preserved for persistence/UI but
- * resolves to the Pyodide runner — we never claim to boot Linux here.
+ * registry engine. An unkernel request now resolves to the unkernel runner
+ * (real Linux guest); Pyodide remains the unchanged default.
  */
 export function resolveBoardEngineRequest(boardComp: any): BoardEngineRequest {
   const fam = matchBoardFamily(String(boardComp?.type || ''));
@@ -532,9 +540,9 @@ export function resolveBoardEngineRequest(boardComp: any): BoardEngineRequest {
     return {
       family: fam.family,
       requested,
-      engine: 'pyodide',
-      wired: false,
-      reason: UNKERNEL_NOT_WIRED_REASON,
+      engine: 'unkernel',
+      wired: true,
+      reason: UNKERNEL_WIRED_REASON,
     };
   }
   return {

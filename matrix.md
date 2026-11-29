@@ -1,11 +1,20 @@
 # Board × Protocol Coverage Matrix
 
-- **2026-11-29** — Pi 3 / rp4a (Pi 4) / Pi 5 right-click **Engine** selector:
-  `attrs.engine='pyodide'|'unkernel'` persists in the circuit; only Pyodide is
-  runnable. unkernel is selectable but **NOT WIRED** (no browser SDK bundle or
-  host-bridge runner) — the registry falls back to Pyodide and the UI says so.
-  rp4b keeps its separate sbc-emu Linux identity. See the section below and
-  `docs/pi-engine-selector.md`.
+- **2026-11-29 (approach A, wired)** — Pi 3 / rp4a (Pi 4) / Pi 5 right-click
+  **Engine** selector: `attrs.engine='pyodide'|'unkernel'` persists in the
+  circuit and **both are runnable**. `unkernel` now boots a real Debian 13.7
+  aarch64 Linux kernel in WASM (generic Linux profile in a Pi board slot,
+  NOT a BCM/RP1 emulation), runs guest CPython + `gpiod` verbatim, and drives
+  wired host components through the paravirtual gpiochip. Pyodide remains the
+  unchanged default; rp4b keeps its sbc-emu identity. Evidence:
+  `tests/e2e/pi-unkernel.spec.js`, assets/provenance in
+  `src/engines/unkernel/{README,PROVENANCE}.md`.
+- **2026-11-29 (superseded approach B)** — the selector originally shipped
+  unkernel as selectable-but-NOT-WIRED with a Pyodide fallback; that state is
+  gone from the registry/runner. `docs/pi-engine-selector.md` describes the
+  historical approach B and the older `pi-engine-selector.spec.js` still
+  asserts it — those two need their owner's update; do not read them as the
+  current engine contract.
 
 Living tracker of what each board family actually does — and, just as
 important, what it does **not**. Every cell carries a **value AND its
@@ -867,24 +876,34 @@ assert host telemetry (LED VRAM, matrix, pot value, USB echo, sensor state,
 pixel frame, servo angle) and guest-side readbacks — never a guest "OK" print
 alone. Existing ESP32 runners are untouched.
 
-### Engine selector — Pyodide vs unkernel (2026-11-29)
+### Engine selector — Pyodide vs unkernel (2026-11-29, approach A)
 
 | Family | Engine menu | `attrs.engine` persisted | Actually runs | Verdict | Cell |
 |---|---|---|---|---|---|
-| `pi3`, `rp4a`, `pi5` | Pyodide (default, active) + unkernel (`NOT WIRED`, precise reason) | yes, both values, switchable back | Pyodide peripheral model in both cases | FULL for selection/persistence/fallback; **NO-GO** for unkernel execution | `pi-engine-selector` (3 cells) + `component-context-menu` (4 cells) |
-| `rp4b` | none — fixed sbc-emu Linux identity | n/a | sbc-emu | FULL (unchanged) | `component-context-menu` + `sbcemu-rp4b` |
+| `pi3`, `rp4a`, `pi5` | Pyodide (default) + unkernel (real Linux profile) | yes, both values, switchable back | Pyodide peripheral model **or** Debian aarch64 in WASM | FULL for both engines — GPIO→LED host truth proved on all three slots | `pi-unkernel.spec.js` (3 board cells + 2 unchanged-path cells) |
+| `rp4b` | none — fixed sbc-emu Linux identity | n/a | sbc-emu | FULL (unchanged) | `component-context-menu` + `sbcemu-rp4b` + `pi-unkernel` |
 
-**Honest boundary:** `sperte/unkernel` commit `d633e65` proves paravirtual
-GPIO/I2C/SPI/PWM/ADC with Debian **in Node**, using synchronous wasm imports
-and `GpioHost`/`I2cHost`/`SpiHost`/`PwmHost`/`AdcHost`. It is **not** a
-browser-ready npm SDK here: the frontend has no built kernel/SDK bundle, no
-JSPI path in this app's workers, and no runner bridging those hosts to our
-component models. We therefore did **not** wire an `unkernel-runner.ts`.
-Selecting unkernel stores the attr, shows a persistent canvas banner
-(`experimental / not wired` + the reason), logs a worker warning, and resolves
-through `resolveBoardEngineRequest()` to the Pyodide runner with
-`wired: false`. No Linux boot, aarch64 guest or paravirtual peripheral is
-claimed. Details and the upgrade path: `docs/pi-engine-selector.md`.
+**What unkernel is:** a **generic aarch64 Linux profile** occupying a Pi
+board slot. It boots `d633e65`'s patched UP kernel bundle and Debian 13.7
+(read-only erofs) in the worker SDK (`unkernel/web` export shape, committed
+under `public/vendor/board-engines/unkernel/sdk/`), with a prepared data disk
+carrying CPython 3.13 + `python3-libgpiod`. The editor's Python is executed
+by the guest, not a JS shim: `gpiod.Chip('/dev/gpiochip0')
+.request_lines({17: …}).set_value(17, Value.ACTIVE)` reaches the kernel's
+`synchronous` `wasm_driver_gpio_set` import and the runner samples that line
+into the wired LED model (3.3 V, illuminated). Pyodide is untouched; there is
+no fallback for this selection — a boot failure is reported on serial.
+
+**Honest boundary:** no device tree, BCM/RP1 SoC, VC4/DRM, RPi OS line
+numbering, IRQ edges, I2C/SPI clock stretching or electrical timing. The
+GPIO/I2C/SPI/PWM/ADC devices are synthetic chardevs; only the **GPIO** hook is
+currently bridged to host component models (the other four are wired to the
+kernel with defaults, `PARTIAL`). `gpiozero` 1.6.2 has no gpiod pin factory
+(`BadPinFactory`); use `gpiod` directly. Assets are ~106 MB and the worker
+needs JSPI. Details: `src/engines/unkernel/{README,PROVENANCE}.md`.
+The older `pi-engine-selector.spec.js` and `docs/pi-engine-selector.md` still
+describe approach B and are owned by another agent; they are not the current
+contract.
 
 ## Raspberry Pi 4 B (rp4b) — Linux on sbc-emu WASM (opt-in, 2026-11-28)
 
