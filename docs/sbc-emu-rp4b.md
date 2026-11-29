@@ -50,6 +50,24 @@ unrelated agents' edits from reloading the page mid-run.
 - Regression: `rpi-boards.spec.js` + `board-file-extension.spec.js`
   **12 passed** with the rp4a alias.
 
+## Speed optimisation (2026-11-29)
+
+Measured twice each with this spec (`-g GPIO17`, warm no-HMR server):
+
+| run | boot to guest needle | guest/wall | insns/s |
+|---|---|---|---|
+| before 1 / 2 | 4708 / 8006 ms | 2.635 / 2.584 | 662.67 / 659.93 MIPS |
+| after 1 / 2 | 3643 / 4124 ms | 2.648 / 2.679 | 659.57 / 660.21 MIPS |
+
+The boot path now fetches only WASM + snapshot; the 32 MiB SD image is read
+lazily with a synchronous XHR on the first guest disk access (as upstream's
+`web/worker.js` does). `sbc_now_ns()` is sampled only with the 2 s stats line,
+and the tick interval moved 8→12 ms. Average boot fell from ~6.4 s to ~3.9 s;
+guest/wall and insns/s are unchanged within noise. No snapshot shrink was
+needed: the 15 MB image is already a resumed machine with only the IIO modules
+and BusyBox loaded; trimming further would remove the drivers the green cells
+need.
+
 ## Performance — honest comparison
 
 | metric | rp4b (sbc-emu) | rp4a (Pyodide Pi 4) |
@@ -100,7 +118,7 @@ Other limits: only four host hooks are bridged; the snapshot (15 MB), WASM
 
 `tests/e2e/sbcemu-components.spec.js` inventories all **141** manifests in
 `openhw-studio-emulator/src/components/*/manifest.json`. It proves host truth
-for **12** component types and leaves **129** explicit `test.skip` cells with
+for **17** component types and leaves **124** explicit `test.skip` cells with
 an exact category/reason. The runner now samples **every wired GPIO pin**
 (`sbc_gpio_level`) and injects **every host-driven input pin**
 (`sbc_gpio_input`), so the four hooks are no longer limited to GPIO17/27.
@@ -108,13 +126,15 @@ an exact category/reason. The runner now samples **every wired GPIO pin**
 | family | green types (host truth) | skipped / reason |
 |---|---|---|
 | GPIO output | `openhw-rgb-led`, `openhw-relay-module`, `openhw-stepper-motor`, `openhw-motor-driver` | 37 protocol/frame types: no generic I2C reply or PWM hook, BusyBox guest has no spidev/i2c-dev |
-| GPIO input | `openhw-pushbutton`, `openhw-slide-switch` | 5 timing types (PIR/IR/HC-SR04/encoder/logic analyzer): no microsecond edge-capture hook |
-| ADC / analogue | `openhw-potentiometer`, `openhw-slide-potentiometer`, `openhw-ldr-module`, `openhw-soil-moisture-sensor` | 7 analogue types reachable via `sbc_set_adc` but **untested in this loop** — not claimed |
+| GPIO input | `openhw-pushbutton`, `openhw-slide-switch` | 6 timing types (PIR/IR/HC-SR04/encoder/logic analyzer): no microsecond edge-capture hook |
+| ADC / analogue | `openhw-potentiometer`, `openhw-slide-potentiometer`, `openhw-ldr-module`, `openhw-soil-moisture-sensor`, `openhw-mq2-gas-sensor`, `openhw-raindrop-pad`, `openhw-analog-joystick`, `openhw-ntc-temperature-sensor`, `openhw-ntc-thermistor` | 1: raindrop-module AO needs a paired pad to set shared state; DS18B20 moved to timing (no 1-Wire hook) |
 | BME280 I2C | `openhw-bmp180-breakout`, `openhw-dht22` | other I2C sensors need a generic reply hook absent at upstream `a881bf5` |
 | Boards / board variants | — | 39 nested boards: would need a second CPU/engine; rp4b only bridges host hooks |
 | Logic | — | 15 gate/74xx/mux/flip-flop types: no logic solver, only GPIO level publication |
 | Passive / visual | — | 14 resistor/breadboard/diode/supply/text types: no current/resistance hook |
 | Other | — | 12 types with no path beyond the four Pi hooks |
+
+Skip counts: 39 boards, 37 protocol/frame, 15 logic, 14 passive, 12 other, 6 timing, 1 analogue-needs-pad = 124.
 
 The generic I2C/SPI/WS2812/PWM families remain blocked: the pinned guest is
 BusyBox (no Python/i2c-dev/spidev), and upstream `wasm/src/lib.rs` at

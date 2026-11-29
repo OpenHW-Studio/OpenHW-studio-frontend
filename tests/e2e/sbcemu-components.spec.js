@@ -161,6 +161,47 @@ const CASES = [
     need: 'RP4B_SOIL=',
     check: (v, extra) => { expect(Number(extra.soil)).toBeGreaterThan(100); expect(Number(st(v, 'c1').moisture)).toBe(60); },
   },
+  {
+    name: 'mq2-gas-adc', family: 'adc', type: 'openhw-mq2-gas-sensor',
+    wires: [{ from: 'rp4b1:1', to: 'c1:AO' }, { from: 'rp4b1:3V3', to: 'c1:VCC' }, { from: 'rp4b1:GND.1', to: 'c1:GND' }],
+    interact: { id: 'c1', event: { type: 'gas_level', value: 700 } },
+    script: ['echo RP4B_MQ2=$(cat /sys/bus/iio/devices/iio:device1/in_voltage1_raw) > /dev/ttyAMA0\n'],
+    need: 'RP4B_MQ2=',
+    check: (v, extra) => { expect(Number(extra.mq2)).toBeGreaterThan(100); expect(Number(st(v, 'c1').gasLevel)).toBe(700); },
+  },
+  {
+    name: 'raindrop-pad-adc', family: 'adc', type: 'openhw-raindrop-pad',
+    wires: [{ from: 'rp4b1:1', to: 'c1:AOUT' }, { from: 'rp4b1:GND.1', to: 'c1:GND' }],
+    interact: { id: 'c1', event: { type: 'rain_level', value: 300 } },
+    script: ['echo RP4B_RAIN=$(cat /sys/bus/iio/devices/iio:device1/in_voltage1_raw) > /dev/ttyAMA0\n'],
+    need: 'RP4B_RAIN=',
+    // RaindropPadLogic updates AOUT from shared state but never copies rainLevel into state; the guest IIO read is the host-model truth here.
+    check: (v, extra) => expect(Number(extra.rain)).toBeGreaterThan(100),
+  },
+  {
+    name: 'analog-joystick-adc', family: 'adc', type: 'openhw-analog-joystick',
+    wires: [{ from: 'rp4b1:1', to: 'c1:HORZ' }, { from: 'rp4b1:2', to: 'c1:VERT' }, { from: 'rp4b1:3V3', to: 'c1:VCC' }, { from: 'rp4b1:GND.1', to: 'c1:GND' }],
+    interact: { id: 'c1', event: { type: 'move', x: 0.8, y: 0.2 } },
+    script: ['echo RP4B_JOY=$(cat /sys/bus/iio/devices/iio:device1/in_voltage1_raw) > /dev/ttyAMA0\n'],
+    need: 'RP4B_JOY=',
+    check: (v, extra) => { expect(Number(extra.joy)).toBeGreaterThan(100); expect(Number(st(v, 'c1').x)).toBe(0.8); },
+  },
+  {
+    name: 'ntc-temperature-adc', family: 'adc', type: 'openhw-ntc-temperature-sensor',
+    attrs: { temperature: '40' },
+    wires: [{ from: 'rp4b1:1', to: 'c1:OUT' }, { from: 'rp4b1:3V3', to: 'c1:VCC' }, { from: 'rp4b1:GND.1', to: 'c1:GND' }],
+    script: ['echo RP4B_NTCT=$(cat /sys/bus/iio/devices/iio:device1/in_voltage1_raw) > /dev/ttyAMA0\n'],
+    need: 'RP4B_NTCT=',
+    check: (v, extra) => { expect(Number(extra.ntct)).toBeGreaterThan(0); expect(Number(st(v, 'c1').temperature)).toBe(40); },
+  },
+  {
+    name: 'ntc-thermistor-adc', family: 'adc', type: 'openhw-ntc-thermistor',
+    attrs: { temperature: '40' },
+    wires: [{ from: 'rp4b1:1', to: 'c1:A0' }, { from: 'rp4b1:3V3', to: 'c1:VCC' }, { from: 'rp4b1:GND.1', to: 'c1:GND' }],
+    script: ['echo RP4B_NTCH=$(cat /sys/bus/iio/devices/iio:device1/in_voltage1_raw) > /dev/ttyAMA0\n'],
+    need: 'RP4B_NTCH=',
+    check: (v, extra) => { expect(Number(extra.ntch)).toBeGreaterThan(0); expect(Number(st(v, 'c1').temperature)).toBe(40); },
+  },
 ];
 
 test.describe('rp4b — component families on real Linux GPIO/IIO hooks', () => {
@@ -180,7 +221,7 @@ test.describe('rp4b — component families on real Linux GPIO/IIO hooks', () => 
         while (Date.now() < end) {
           const text = await page.evaluate(() => String(window.OpenHWE2E.snapshot()?.serialText || ''));
           const m = re.exec(text);
-          if (m) { extra = c.name.startsWith('potentiometer') ? { adc: m[1] } : c.name.startsWith('rgb') ? { rgb: m[1] } : c.name.startsWith('pushbutton') ? { btn: m[1] } : c.name.startsWith('slide-switch') ? { sw: m[1] } : c.name.startsWith('dht22') ? { dht: m[1] } : c.name.startsWith('stepper') ? { stp: m[1] } : c.name.startsWith('motor-driver') ? { mdr: m[1] } : c.name.startsWith('slide-potentiometer') ? { slide: m[1] } : c.name.startsWith('ldr-module') ? { ldr: m[1] } : c.name.startsWith('soil-moisture') ? { soil: m[1] } : { temp: m[1] }; break; }
+          if (m) { extra = c.name.startsWith('potentiometer') ? { adc: m[1] } : c.name.startsWith('rgb') ? { rgb: m[1] } : c.name.startsWith('pushbutton') ? { btn: m[1] } : c.name.startsWith('slide-switch') ? { sw: m[1] } : c.name.startsWith('dht22') ? { dht: m[1] } : c.name.startsWith('stepper') ? { stp: m[1] } : c.name.startsWith('motor-driver') ? { mdr: m[1] } : c.name.startsWith('slide-potentiometer') ? { slide: m[1] } : c.name.startsWith('ldr-module') ? { ldr: m[1] } : c.name.startsWith('soil-moisture') ? { soil: m[1] } : c.name.startsWith('mq2') ? { mq2: m[1] } : c.name.startsWith('raindrop-pad') ? { rain: m[1] } : c.name.startsWith('analog-joystick') ? { joy: m[1] } : c.name.startsWith('ntc-temperature') ? { ntct: m[1] } : c.name.startsWith('ntc-thermistor') ? { ntch: m[1] } : { temp: m[1] }; break; }
           await page.waitForTimeout(150);
         }
         expect(extra, `serial needle ${c.need}`).not.toEqual({});
@@ -203,15 +244,13 @@ test.describe('rp4b — component families on real Linux GPIO/IIO hooks', () => 
 const SKIP_CASES = [
   { category: "board", type: "openhw-esp32", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "board", type: "openhw-esp32sc", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
-  { category: "analog-not-proven", type: "openhw-mq2-gas-sensor", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
   { category: "board", type: "openhw-pi3", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "board", type: "openhw-pi4", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "board", type: "openhw-pi5", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "timing", type: "wokwi-pir-motion-sensor", reason: "needs microsecond-level edge timing or scan protocol; guest shell sysfs toggling cannot meet the model timing window and no dedicated capture hook exists" },
   { category: "board", type: "openhw-rp4a", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "board", type: "openhw-rp4b", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
-  { category: "analog-not-proven", type: "openhw-raindrop-module", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
-  { category: "analog-not-proven", type: "openhw-raindrop-pad", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
+  { category: "analog-not-proven", type: "openhw-raindrop-module", reason: "AO is driven from raindropSharedState, which only a paired raindrop pad can set; no pad in this circuit, so ADC reads stay 0" },
   { category: "logic", type: "logic-and-gate", reason: "guest GPIO edges are published as levels only; rp4b has no combinational/sequential logic solver to propagate gate/74xx/mux/flip-flop outputs" },
   { category: "logic", type: "logic-buffer-gate", reason: "guest GPIO edges are published as levels only; rp4b has no combinational/sequential logic solver to propagate gate/74xx/mux/flip-flop outputs" },
   { category: "logic", type: "logic-clock-generator", reason: "guest GPIO edges are published as levels only; rp4b has no combinational/sequential logic solver to propagate gate/74xx/mux/flip-flop outputs" },
@@ -239,7 +278,6 @@ const SKIP_CASES = [
   { category: "board", type: "openhw-8088", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "other", type: "openhw-a4988", reason: "no rp4b host hook or guest userspace driver reaches this model; requires an upstream ABI extension beyond the four Pi hooks" },
   { category: "protocol", type: "openhw-adxl345", reason: "needs SPI/I2C register readback from guest; rp4b has no MISO/I2C reply hook and the pinned guest has no spidev/i2c-dev tools" },
-  { category: "analog-not-proven", type: "openhw-analog-joystick", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
   { category: "board", type: "openhw-arduino-mega", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "board", type: "openhw-arduino-nano", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "other", type: "openhw-arduino-sensor-shield", reason: "no rp4b host hook or guest userspace driver reaches this model; requires an upstream ABI extension beyond the four Pi hooks" },
@@ -256,7 +294,7 @@ const SKIP_CASES = [
   { category: "passive", type: "openhw-charger", reason: "passive/visual part: rp4b exposes only GPIO levels plus BME280/MCP3008 hooks, no current/resistance or coil-rail model the guest can observe" },
   { category: "passive", type: "openhw-diode", reason: "passive/visual part: rp4b exposes only GPIO levels plus BME280/MCP3008 hooks, no current/resistance or coil-rail model the guest can observe" },
   { category: "protocol", type: "openhw-ds1307-rtc", reason: "needs SPI/I2C register readback from guest; rp4b has no MISO/I2C reply hook and the pinned guest has no spidev/i2c-dev tools" },
-  { category: "analog-not-proven", type: "openhw-ds18b20", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
+  { category: "timing", type: "openhw-ds18b20", reason: "1-Wire needs 480us reset, 70us presence and 15us read slots; guest BusyBox sysfs toggling cannot meet that timing and sbc-emu has no 1-Wire host hook" },
   { category: "protocol", type: "openhw-ePaperDisplay", reason: "host model needs I2C/SPI/WS2812 or PWM frames; guest shell cannot synthesize frames/PWM and sbc-emu has no generic bus-reply or PWM hook" },
   { category: "board", type: "openhw-esp32-cam", reason: "nested board execution requires a second CPU/engine; rp4b only bridges GPIO/I2C/ADC hooks to host models" },
   { category: "timing", type: "openhw-hc-sr04", reason: "needs microsecond-level edge timing or scan protocol; guest shell sysfs toggling cannot meet the model timing window and no dedicated capture hook exists" },
@@ -291,8 +329,6 @@ const SKIP_CASES = [
   { category: "protocol", type: "openhw-nokia-5110", reason: "host model needs I2C/SPI/WS2812 or PWM frames; guest shell cannot synthesize frames/PWM and sbc-emu has no generic bus-reply or PWM hook" },
   { category: "passive", type: "openhw-npn-transistor", reason: "passive/visual part: rp4b exposes only GPIO levels plus BME280/MCP3008 hooks, no current/resistance or coil-rail model the guest can observe" },
   { category: "protocol", type: "openhw-nrf24l01", reason: "needs SPI/I2C register readback from guest; rp4b has no MISO/I2C reply hook and the pinned guest has no spidev/i2c-dev tools" },
-  { category: "analog-not-proven", type: "openhw-ntc-temperature-sensor", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
-  { category: "analog-not-proven", type: "openhw-ntc-thermistor", reason: "reachable in principle via sbc_set_adc/BME280 hooks, but no e2e cell was added for this type in this loop; not claimed" },
   { category: "other", type: "openhw-pca9685", reason: "no rp4b host hook or guest userspace driver reaches this model; requires an upstream ABI extension beyond the four Pi hooks" },
   { category: "other", type: "openhw-pca9865", reason: "no rp4b host hook or guest userspace driver reaches this model; requires an upstream ABI extension beyond the four Pi hooks" },
   { category: "protocol", type: "openhw-pcm5102", reason: "guest is BusyBox with no i2c-dev/spidev userspace driver and sbc-emu a881bf5 has no generic I2C reply hook; no host bytes reach this model" },

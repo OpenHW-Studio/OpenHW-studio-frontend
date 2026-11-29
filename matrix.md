@@ -901,17 +901,20 @@ samples/injects **arbitrary** GPIO pins, not only 17/27.
 |---|---|---|
 | GPIO out | `rgb-led`, `relay-module`, `stepper-motor`, `motor-driver` | FULL — host `r/g/b`, `energised`, `angle`, `active` changed by guest sysfs writes |
 | GPIO in | `pushbutton`, `slide-switch` | FULL — host press/switch state → guest `gpioN` read 1 |
-| ADC | `potentiometer`, `slide-potentiometer`, `ldr-module`, `soil-moisture-sensor` | FULL — guest MCP3008 `in_voltageN_raw` > 0 with host model value set |
+| ADC | `potentiometer`, `slide-potentiometer`, `ldr-module`, `soil-moisture-sensor`, `mq2-gas-sensor`, `raindrop-pad`, `analog-joystick`, `ntc-temperature-sensor`, `ntc-thermistor` | FULL — guest MCP3008 `in_voltageN_raw` > 0 with host model value set |
 | BME280 I2C | `bmp180-breakout`, `dht22` | FULL — host temp → guest IIO 25000→31000 |
 | Boards/variants (39) | none | NONE — nested CPU/engine required; rp4b only bridges four host hooks |
 | Logic (15) | none | NONE — no logic solver; only GPIO level publication |
 | Protocol/frame (37) | none | NONE — no generic I2C reply or PWM hook; BusyBox guest has no spidev/i2c-dev |
 | Passive/visual (14) | none | NONE — no current/resistance/coil-rail hook |
-| Timing (5) | none | NONE — no microsecond edge-capture hook |
+| Timing (6) | none | NONE — no microsecond edge-capture hook (incl. DS18B20 1-Wire) |
 | Analogue untested (7) | none | PENDING — reachable via `sbc_set_adc` but no cell added; explicitly not claimed |
 
-Evidence: 12 component cells passed; 129 `test.skip` cells each carry the
-exact engine/ABI reason; no cell was weakened. See `docs/sbc-emu-rp4b.md`.
+Evidence: 17 component cells passed; 124 `test.skip` cells each carry the
+exact engine/ABI reason (39 boards, 37 protocol, 15 logic, 14 passive,
+12 other, 6 timing, 1 analogue-needs-pad); no cell was weakened.
+Speed: boot 4708/8006 ms before vs 3643/4124 ms after lazy SD fetch and
+12 ms ticks; guest/wall 2.64→2.66 and insns/s ~660 MIPS unchanged. See `docs/sbc-emu-rp4b.md`.
 
 ## micro:bit v2 / Retro (survey-verified 2026-10-09; re-swept 2026-10-20)
 
