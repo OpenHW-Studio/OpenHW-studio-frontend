@@ -564,6 +564,13 @@ Two new cells close the two remaining radio gaps in the previous section:
   needed for a connected virtual BLE network in the browser.
 - Native `ctest`: **510/510** (new `test_gatt_guest_db_bridge` verifies
   register → connect → read "GUESTDB!" → write "BUMBLE!!" → read-back).
+- Regression on the final bytes: the original 8 BLE cells + WiFi
+  gateway/LAN/DNS/AP specs 15/15 (the two `pico-ble-real` runs needed the
+  scanner script, so it is now committed at
+  `tests/e2e/fixtures/bumble_scan.py` instead of an untracked `/tmp` file),
+  plus both new cells 3/3 and the Pico component matrix
+  (`picow,pico2w` × led/pushbutton/oled/max7219/potentiometer/servo/ds18b20)
+  14/14.
 
 Engine bytes now glue `6db7199b` + wasm `c52436a0`, rebuilt from ONE
 `./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
