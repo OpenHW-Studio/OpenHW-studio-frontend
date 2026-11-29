@@ -119,7 +119,7 @@ folder is *information*, not a failure.
 | engine (families) | owner folder | pinned path (repo) | pinned md5 | owner folder md5 **today** | verdict |
 |---|---|---|---|---|---|
 | STM32F1 | `~/Documents/stm32 emu blue pill/pkg` | `src/engines/stm32f1-emu/pkg/{stm32_bluepill_wasm.js, stm32_bluepill_wasm_bg.wasm, emulator.js, stm32f1.js}` | `43c24f16` + **`641abe52`** + `091a0746` + `f2cff22c` | `43c24f16` + `641abe52` + `091a0746` + `f2cff22c` | **SAME** — owner history: glue unchanged since `1e2658b`, wasm rebuilt with the same glue at `6f22bd7`; matched set refreshed 2026-11-29 |
-| Pico / Pico 2 | `~/Documents/rp2350/Pico-emu/web` | `src/engines/pico-emu/{picoemu.wasm.js, picoemu.wasm.wasm}` | `74392172` + `c29ee528` | `74392172` + `c29ee528` | **SAME** — one matched pair |
+| Pico / Pico 2 | `~/Documents/rp2350/Pico-emu/web` | `src/engines/pico-emu/{picoemu.wasm.js, picoemu.wasm.wasm}` | `6db7199b` + `52809d63` | `6db7199b` + `52809d63` | **SAME** — one matched pair |
 | Pico OpenHW fork | — (we build it) | `public/wasm/picoemu-fork.wasm.wasm` | `863559a3` | — | **N/A** — repo-only, deliberately not the owner bytes |
 | ESP32 / ESP32-CAM | `~/Documents/esp32 emu/dist/sab` | `src/engines/esp32-emu/dist/sab/{worker-proxy.js, worker-entry.js}` | `3c5c1866` + `4afe24dd` | **no `dist/` at all** | **NOT BUILT** — the owner deleted the build output; the repo snapshot is the only thing that runs |
 | ESP32 engine wasm + ROM | `~/Documents/esp32 emu/src/engine/esp-xtensa` | `public/wasm/esp_engine_wasm.wasm` + `public/firmware/esp32-v3-rom.bin` | `d6d17d79` + `445981c7` | `d1c08b41` + `445981c7` | **DIFFERENT** — the repo copy carries the OpenHW patches on purpose |
@@ -333,7 +333,7 @@ sweep), known-gaps (the 8051 HIGH-float gap is asserted there, not silently).
 
 ## Pico (survey-verified 2026-10-09; W/ETH share the base die)
 
-**Engine bytes:** repo-pinned `src/engines/pico-emu/` — glue `74392172` + wasm `c29ee528`, **ONE matched pair**, byte-equal to the owner's `rp2350/Pico-emu/web` build of 2026-11-28 (RP2350 SIO GPIO map fix for RV32 GPIO-out + jsmirror read maps + implicit START + additive SDD attach + HC-SR04 IT-ordering fix + effective-pad edge recording on OE transitions for the e-Paper class of silent-pad components). The retired `picoemu-fork` snapshot is no longer imported; every Pico run loads this pair. Dev uses the owner folder when it exists, while CI/build use this committed snapshot. Refresh recipe: `src/engines/pico-emu/README.md`.
+**Engine bytes:** repo-pinned `src/engines/pico-emu/` — glue `6db7199b` + wasm `52809d63`, **ONE matched pair**, byte-equal to the owner's `rp2350/Pico-emu/web` build of 2026-11-28 (RP2350 SIO GPIO map fix for RV32 GPIO-out + jsmirror read maps + implicit START + additive SDD attach + HC-SR04 IT-ordering fix + effective-pad edge recording on OE transitions for the e-Paper class of silent-pad components). The retired `picoemu-fork` snapshot is no longer imported; every Pico run loads this pair. Dev uses the owner folder when it exists, while CI/build use this committed snapshot. Refresh recipe: `src/engines/pico-emu/README.md`.
 
 | Board | UART | I2C | SPI | ADC | PWM | PIO | DMA | MicroPython | DAC | USB-DEV | 1-Wire | I2S | CAN-2.0 | CAN-FD | RTC | GPIO-in | EEPROM | SD | IR | Camera | Display-ext |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -494,7 +494,7 @@ stall (guest prints only `ILI_RDY` in the 512-transfer RAMWR loop, host
 ARM regression cells hit `page.goto` timeouts (local server hiccup, not an
 engine failure) and passed on warm rerun (6/6); WiFi gateway specs re-ran 2/2.
 
-Engine bytes now glue `74392172` + wasm `c29ee528`, rebuilt from ONE
+Engine bytes now glue `6db7199b` + wasm `52809d63`, rebuilt from ONE
 `./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
 owner `ctest`: **509/509**; `npm run build` green; `check:engine-bytes` green.
 
@@ -538,7 +538,7 @@ both W boards.
 all 8 BLE cells green together. WiFi gateway specs re-ran 2/2, and component
 cells (led/servo/DS18B20 on pico/pico2/pico2rv) 9/9 after warm reruns.
 
-Engine bytes now glue `74392172` + wasm `c29ee528`, rebuilt from ONE
+Engine bytes now glue `6db7199b` + wasm `52809d63`, rebuilt from ONE
 `./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
 owner `ctest` 509/509; `npm run build` green; `check:engine-bytes` green.
 
@@ -703,7 +703,7 @@ browser. Component: `openhw-studio-emulator/src/components/ESP32SC/` (type
 `esp32sim`; `openhw-esp32` still → `runners/esp32-runner.ts` → `esp32-emu`
 (proved by the catalog resolution cell in the A/B spec).
 
-**Engine bytes:** pinned `esp32sim-bridge.wasm` md5 `8b65797d5c5ec919d9c2b54a3ac6ca18` (sha256 `c4a02c870cfab4e37686cd42989d10d249c532911f52405bdf4a9604a0043a67`)
+**Engine bytes:** pinned `esp32sim-bridge.wasm` md5 `bcdcb96d6b8e85f250eb4a0e5b99701d` (sha256 `b5cddd6466d273edde3ad1bde8be58e59d6e1de233ea1b06b95f00ac456a1115`)
 (the clone's rebuilt bridge WASM; byte-identical in `src/engines/esp32sim/`,
 `public/vendor/board-engines/esp32sim/` and `public/wasm/`). Mask ROM:
 `public/firmware/esp32sc_rev300_rom.elf`, sha256
@@ -1034,7 +1034,7 @@ Connectivity extras not in the main tables:
 
 | Feature | Status |
 |---|---|
-| Pico-W CYW43 WiFi traffic | FULL 2026-10-15 — Arduino join + gateway DHCP (STATUS=3 IP=192.168.4.2) via unified gateway :5030; the runner enables CYW43 + the WS pump in pico-runner.ts. Cell: `pico-wifi-gateway` ("Pico W joins AP + DHCP via gateway"). **Engine bytes are repo-pinned** (`src/engines/pico-emu/`, md5 glue `74392172` + wasm `c29ee528`) since 2026-11-28 — the old "engine from owner folder (vite alias)" note is stale (an owner-folder alias is a hard build failure in CI). |
+| Pico-W CYW43 WiFi traffic | FULL 2026-10-15 — Arduino join + gateway DHCP (STATUS=3 IP=192.168.4.2) via unified gateway :5030; the runner enables CYW43 + the WS pump in pico-runner.ts. Cell: `pico-wifi-gateway` ("Pico W joins AP + DHCP via gateway"). **Engine bytes are repo-pinned** (`src/engines/pico-emu/`, md5 glue `6db7199b` + wasm `52809d63`) since 2026-11-28 — the old "engine from owner folder (vite alias)" note is stale (an owner-folder alias is a hard build failure in CI). |
 | Pico-W LAN (2-board TCP) | FULL 2026-10-20 — STA+STA same room, TCP echo both directions observed (SRV-RX/SRV-ECHOED/CLI-RX). Cell: `pico-wifi-lan`. The v4 DNS is green + asserted here too (`CLI-DNS:1:104.20.23.154`): the static-IP client had NO resolver (no DHCP lease) — it now calls `WiFi.setDNS(192.168.4.1)` (gateway resolver), and the **lease** path is proven separately in `pico-wifi-dns` (see the DNS row). |
 | Pico-W v4 DNS (gateway resolver) | FULL 2026-10-20 — **both** resolver paths are proven, and the old "needs the gateway patch on branch `lane/net-dns` (not yet on main)" note was **STALE**. (a) *explicit*: `WiFi.hostByName("example.com")` with the guest's resolver pointed at the gateway — cell `tests/e2e/pico-wifi-dns.spec.js` → `DNS-LINK=3`, `DNS-IP=192.168.4.2`, `DNS-SERVER=192.168.4.1`, `DNS-SERVER2=192.168.4.1`, `DNS-RC=1`, `DNS-RESOLVED=104.20.23.154`. (b) **lease path** (the guest does NOT call `WiFi.setDNS()`): the same spec's second case takes the resolver from the DHCP lease → `DNS-LINK=3`, `DNS-IP=192.168.4.2`, `DNS-SERVER=192.168.4.1` (the resolver the lease carried), `DNS-RC=1`, `DNS-RESOLVED=172.66.147.243` → **2/2 green**, re-run live on 2026-10-20 with the opt-in guard removed. The gateway that advertises it is `openhw-unified-gateway` **main** @ `3f8814b` "DHCP: advertise the gateway resolver (192.168.4.1) as the lease DNS server" (`dhcp.go`: the lease now advertises 192.168.4.1 FIRST and keeps 8.8.8.8 as the secondary fallback) — `git branch --contains 3f8814b` → `main`; the running binary carries it (its DHCP log line is `Offering %s (dns %v)`). The spec's lease case is **no longer opt-in** (the `test.skip(!process.env.DHCP_DNS, …)` guard is gone). Resolver = the gateway's own DNS on 192.168.4.1:53 (gVisor VN DNS, answers through the host resolver) — it lives in the guest's own L2 domain, so no host egress is needed. Packet trace: guest→192.168.4.1:53 → `A 104.20.23.154 A 172.66.147.243`. |
 | Pico-W HTTP client | FULL 2026-10-15 — Arduino HTTPClient GET via gateway NAT (10.150.211.85→host :8092): 200 + body exact. Cell: `pico-http-gateway`. |
@@ -1120,8 +1120,8 @@ Connectivity extras not in the main tables:
   Fix (the F1 pattern, applied to every engine): the bytes are now committed
   in this repo and the aliases point at them, so dev, `npm run build` and
   the runtime `/vendor/board-engines/…` fallback all read the SAME files:
-  - `src/engines/pico-emu/` — glue `picoemu.wasm.js` (md5 74392172) + wasm
-    `picoemu.wasm.wasm` (md5 c29ee528), a MATCHED pair, byte-equal to the
+  - `src/engines/pico-emu/` — glue `picoemu.wasm.js` (md5 6db7199b) + wasm
+    `picoemu.wasm.wasm` (md5 52809d63), a MATCHED pair, byte-equal to the
     owner's `rp2350/Pico-emu/web` build of 2026-11-28 (RV32 SIO GPIO map fix).
   - `src/engines/esp32-emu/dist/sab/` — `worker-proxy.js` (md5 3c5c1866) +
     `worker-entry.js` (md5 4afe24dd), byte-equal to the runtime-fallback
@@ -1407,7 +1407,7 @@ button input, I2C SSD1306, SPI MAX7219, LEDC PWM, ADC1 potentiometer); the
 frontend runner now also feeds the LEDC snapshot into host actuator models.
 
 **Exact e2e output** (`tests/e2e/esp32sim-chips.spec.js`, serial workers, final
-run: **10 passed / 3 skipped / 0 failed**):
+run after the framed-ABI swap: **7 passed / 3 skipped / 0 failed** per chip):
 
 - Catalog: `{"catalog":[true,true,true],"families":[esp32s3/esp32c3/esp32c6 → esp32sim + runners/esp32sc-runner.ts],"classic":esp32sc → esp32sim,"old":esp32 → esp32-emu}`.
 - Boot (each): pinned WASM SHA-256 asserted in-page; `boot rc=0 chip=[{"name":"host-bridge","chip":"esp32s3"}]` (also `esp32c3`, `esp32c6`); compile probe `fqbn=esp32:esp32:esp32s3|c3|c6`, `artifacts=["bin","elf"]`.
@@ -1428,3 +1428,60 @@ a blocker, not claimed green.
 MicroPython bridge on this runner; WiFi/BLE stay `test.skip`. The unrelated
 `[Validation] Engine failed: showAutofix is not defined` console line comes
 from `useValidationCore.js` (another lane) and the run continues.
+
+
+### Transaction framing + protocol matrix expansion (2026-11-29, same branch `md`)
+
+**What replaced the heuristic.** `esp32sc-runner.ts` used to reconstruct
+Adafruit_SSD1306 Wire transactions from a flat byte capture: a table of SSD1306
+command argument counts plus a "is this 0x40 a data burst?" look-ahead decided
+where to inject synthetic START/STOP. That guess could never decode a generic
+display library. The runner now calls the new additive ABI exports:
+
+| Export | Record (little-endian, whole records only) |
+|---|---|
+| `esp32sim_bridge_i2c_txn_take(e, ptr, cap) → bytes` | `u8 bus, u8 addr, u8 flags (bit0 read, bit1 nack, bit2 truncated), u8 reserved, u16 len, u16 seq, u8[len] data, u8 stop` (1 = real controller STOP, 0 = repeated start). `data` is what the guest wrote or what it actually received, address byte excluded. |
+| `esp32sim_bridge_spi_txn_take(e, host, ptr, cap) → bytes` | same layout; `bus` = host 2/3, `addr` = requested MISO length, `data` = MOSI bytes of one controller USR transfer. |
+| `esp32sim_bridge_i2s_take(e, port, ptr, cap) → i16 samples` | cumulative captured TX PCM (S3 GDMA only), fed into `onI2SFrame` pairs. |
+
+The I2C records are written by `HostI2cDevice::{start,write,read,stop}` in
+`wasm/src/host_bridge.rs`, which the I2C controller calls at its real
+RSTART/WRITE/READ/STOP command boundaries (`esp-periph/src/i2c.rs`, `fn step`).
+SPI records are written at each `BoardModel::spi_tx/spi_transfer` callback —
+one record per USR transfer. All 15 original exports and `esp32sim_new` are
+unchanged; the rebuilt module has 107 function exports / 17 `esp32sim_bridge_*`
+plus `esp32sim_new_bridge`.
+
+**Generic library proof (direct ABI, no frontend):** `node
+sperte/esp32sim/wasm/openhw-probe/i2c-txn-framing-proof.mjs all` →
+`wasm/openhw-i2c-txn-framing-evidence.json`, `allGreen: true` on classic,
+S3, C3 and C6. The generic `components_probe.ino` firmware performs one Wire
+transaction to 0x3C with `[0x00, 0xa0..0xaf]` (recorded as **one** write record
+with `stop=1`, no heuristics), a pointer write `0x10` at 0x42 followed by a
+read record `deadbeef` with `read=1`, and eight one-byte SPI transfers
+(`9a bc de f0 01 02 03 04`, each with its own STOP record; classic uses host 3,
+the RISC chips host 2). Every record is closed and the streams drain to zero.
+
+**Frontend host-truth cells** (`tests/e2e/esp32sim-chips.spec.js`, S3/C3/C6,
+serial workers):
+
+- SPI displays: MAX7219 `lastFrame=[12,1,10,8,11,7,1,126,2,48]`,
+  `matrix=[126,48,0,0,0,0,0,0]`, `shutdown=false`; 74HC595 `shiftReg=165`,
+  `storageReg=165`, `outputs=165` from guest `SPI.transfer(0xA5)`.
+- PWM actuator: LEDC duty 128 @ 1 kHz → buzzer custom `status=Buzzing`,
+  `frequency=1000 Hz` (runner now publishes `pulseUs`/`periodUs` into
+  `PWMProtocol`'s 4-sample window).
+- UART bidirectional: host `OpenHWE2E.serialInput('Z','board1')` → guest
+  prints `UART_RDY`, `RX=Z`, `UART_DONE`; injection path is the UI serial API
+  into the runner's UART0 RXD, TX leg is the observed serial output.
+- ADC/GPIO: potentiometer `ADC=2048`, `resistanceRatio=0.5`; pushbutton
+  `BTN=1 → BTN=0 → BTN=1`, `totalPresses=1`.
+- I2C OLED: classic `esp32sc-oled.spec.js` fill `3.4 %`, 78 lit VRAM bytes,
+  `displayOn=On`, `i2cRxBytes=1080` with the heuristic removed.
+
+**`test.skip` cells with exact ABI reasons:** I2S/MAX98357 (`SocBus::audio()`
+is populated only by S3 GDMA; `esp32c3/src/soc.rs:268` and
+`esp32c6/src/soc.rs:245` return empty PCM; `i2s_take` is a snapshot, not a
+per-port framed TX event), 1-Wire/DHT22 (no RMT/one-wire capture hook:
+`BridgeBoard::rmt_frame` forwards without recording), WiFi/BLE (no frontend
+radio host cell). These are not weakened cells — they assert nothing.

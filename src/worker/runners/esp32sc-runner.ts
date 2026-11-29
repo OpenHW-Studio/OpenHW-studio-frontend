@@ -12,8 +12,9 @@
  * instantiated here from `/wasm/esp32sim-bridge.wasm` (byte-identical to
  * `src/engines/esp32sim/esp32sim-bridge.wasm` and the vendor mirror). The
  * pinned rebuilt bridge (sha256
- * c4a02c870cfab4e37686cd42989d10d249c532911f52405bdf4a9604a0043a67) is the
- * one the clone's boot/component proofs used for all four chips. Each chip
+ * b5cddd6466d273edde3ad1bde8be58e59d6e1de233ea1b06b95f00ac456a1115) adds
+ * controller-framed I2C/SPI transaction exports to the artifact the clone's
+ * boot/component proofs use for all four chips. Each chip
  * loads its OWN mask ROM from `/firmware/<chip>_rom.elf`. When esp32sim
  * becomes an npm package only these fetch pairs move; the runner ABI calls
  * and family registration stay put.
@@ -30,11 +31,12 @@
  *
  * PROVEN / NOT PROVEN (see boards-registry family `esp32sc`):
  *   PROVEN  boot to setup()/loop(), guest serial TX, guest millis()/delay().
- *   PROVEN  classic `esp32sim_new_bridge` now creates the machine; all 15
+ *   PROVEN  classic `esp32sim_new_bridge` now creates the machine; all 17
  *           bridge exports are reachable. The runner drives GPIO readback /
- *           input, I2C EEPROM + display replies, SPI shift-register replies,
- *           ADC source and I2S PCM through those exports and feeds the shared
- *           bus bridges (`bus-bridge.ts`) from host-captured guest traffic.
+ *           input, controller-framed I2C + SPI transactions (real START/STOP
+ *           and RW, no byte-pattern guessing), ADC source and I2S PCM through
+ *           those exports and feeds the shared bus bridges (`bus-bridge.ts`)
+ *           from host-captured guest traffic.
  *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel), camera or
  *           BLE on this runner — those cells stay explicitly skipped.
  *   NETWORK  optional frame-level unified-gateway relay (ethernet relay ABI),
@@ -264,7 +266,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private i2cBridge: any = null;
     private spiBridge: any = null;
     private i2cAddrs: number[] = [];
-    private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, spiBytes: 0, gpioEdges: 0, adcSets: 0, pcmFrames: 0 };
+    private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, i2cTxns: 0, spiBytes: 0, spiTxns: 0, gpioEdges: 0, adcSets: 0, pcmFrames: 0, i2sFrames: 0 };
+    /** Samples already published from the cumulative I2S TX snapshot. */
+    private i2sFed = 0;
     /** Opt-in unified-gateway frame relay (never allocated when disabled). */
     private netLink: GatewayLink | null = null;
     private netRx: Uint8Array[] = [];
@@ -525,23 +529,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
         } catch { /* ADC translator never breaks a tick */ }
     }
 
-    /** Only devices that actually answer master reads (EEPROM/sensors) get a
-     *  staged reply queue. Write-only sinks such as SSD1306 must not see a
-     *  synthetic read-mode START every tick — it resets their frame state. */
-    private i2cCanRead(addr: number): boolean {
-        try {
-            for (const inst of this.instances.values()) {
-                if (typeof inst?.onI2CReadByte !== 'function' && typeof inst?.readByte !== 'function') continue;
-                const attrs: any = this.compAttrById.get(String(inst?.id || '')) || {};
-                for (const c of [inst?.i2cAddr, typeof inst?.getI2CAddress === 'function' ? inst.getI2CAddress() : NaN,
-                                 attrs.address, attrs.i2cAddress, attrs.addr]) {
-                    if (Number(c) === (addr & 0x7f)) return true;
-                }
-            }
-        } catch { /* ignore */ }
-        return false;
-    }
-
     /** Drain host-observed traffic from the WASM bridge into the shared model
      *  bridges, and stage their replies back into WASM for the next slice. */
     private tickBridge(): void {
@@ -564,137 +551,100 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } finally { try { w.esp32sim_free(p, 16 * 128); } catch { /* ignore */ } }
             }
         } catch { /* GPIO tap never breaks a tick */ }
-        // I2C: captured writes into the model, model reads back into WASM.
+        // I2C: replay the controller's framed transactions into the host model.
+        // The ABI reports real START/STOP/RW boundaries, so no display-library
+        // byte heuristics are needed: each record is one guest Wire transaction
+        // with the exact bytes it wrote or received.
         if (this.i2cBridge) {
-            try {
-                for (const addr of this.i2cAddrs.slice(0, 8)) {
-                    // The engine's per-device capture buffer holds up to 8192
-                    // bytes. Drain it in ONE batch: a smaller cap cuts a guest
-                    // display frame (0x40 control + 1 KiB VRAM) across ticks,
-                    // and each synthetic STOP resets the SSD1306 control-byte
-                    // state so the pixels are decoded as commands instead.
-                    const cap = 8192;
-                    const p = Number(w.esp32sim_alloc(cap)) || 0;
-                    if (!p) continue;
-                    let wrote = 0;
-                    try {
-                        // ABI: (emu, bus, addr, ptr, cap). The bridge proof
-                        // (openhw-probe/components-proof.mjs) stages devices
-                        // on bus 0; omitting `bus` made JS pass addr as bus,
-                        // p as addr and cap=undefined→0, so NO guest I2C
-                        // traffic ever reached the host models (dark OLED).
-                        wrote = Number(w.esp32sim_bridge_i2c_take(this.emu, 0, addr & 0x7f, p, cap)) || 0;
-                        if (wrote) {
-                            const bytes = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, wrote).slice();
-                            try { this.i2cBridge.start(addr & 0x7f, false); } catch { /* ignore */ }
-                            // The WASM bridge exposes captured bytes but not
-                            // guest START/STOP edges. Adafruit_SSD1306 opens
-                            // every Wire transaction with a control byte
-                            // (0x00 command stream / 0x40 display-data
-                            // stream), which the model decodes as control
-                            // only right after a START. Re-open the synthetic
-                            // transaction at control bytes, but NOT at a
-                            // command argument that happens to be 0x00/0x40
-                            // (e.g. 0xDB's VCOMH value) — splitting there
-                            // would swallow the following commands such as
-                            // 0xAF (display on).
-                            const argCount: Record<number, number> = {
-                                0x20: 1, 0x21: 2, 0x22: 2, 0x81: 1, 0xa8: 1,
-                                0xd3: 1, 0xd5: 1, 0xd9: 1, 0xda: 1, 0xdb: 1,
-                            };
-                            let pending = 0;
-                            let splitArgZero = false;
-                            const reopen = () => {
-                                try { this.i2cBridge.stop(); } catch { /* ignore */ }
-                                try { this.i2cBridge.start(addr & 0x7f, false); } catch { /* ignore */ }
-                            };
-                            // Once a 0x40 data burst starts, a 0x00 pixel
-                            // byte is NOT a control byte — re-framing it
-                            // would flip the model back into command mode
-                            // and drop most of the glyphs. Leave the burst
-                            // intact until a 0x00 is followed by a command.
-                            const CMD_OPS = new Set([
-                                0xae, 0xaf, 0xa8, 0xd3, 0xd5, 0x81, 0x8d, 0x14,
-                                0x20, 0x21, 0x22, 0xa1, 0xc8, 0xda, 0x12, 0xd9,
-                                0xf1, 0xdb, 0xa4, 0xa5, 0xa6, 0xa7, 0x2e, 0x40,
-                                ...Array.from({ length: 8 }, (_, i) => 0xb0 + i),
-                            ]);
-                            const isDataBurst = (at: number): boolean => {
-                                for (let i = at + 1; i < Math.min(at + 17, bytes.length); i++) {
-                                    if (CMD_OPS.has(bytes[i])) return false;
-                                }
-                                return true;
-                            };
-                            let inData = false;
-                            for (let i = 0; i < bytes.length; i++) {
-                                const b = bytes[i];
-                                if (inData) {
-                                    if (b === 0x00 && i + 1 < bytes.length && CMD_OPS.has(bytes[i + 1])) {
-                                        reopen();
-                                        inData = false;
+            const cap = 32768;
+            const p = Number(w.esp32sim_alloc(cap)) || 0;
+            if (p) {
+                try {
+                    const n = Number(w.esp32sim_bridge_i2c_txn_take(this.emu, p, cap)) || 0;
+                    if (n) {
+                        const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n).slice();
+                        const dv = new DataView(buf.buffer, buf.byteOffset);
+                        const staged = new Map<number, number[]>();
+                        let off = 0;
+                        while (off + 9 <= n) {
+                            const addr = buf[off + 1] & 0x7f;
+                            const flags = buf[off + 2];
+                            const len = dv.getUint16(off + 4, true);
+                            const end = off + 8 + len + 1;
+                            if (end > n) break; // whole records only; the rest waits for the next tick
+                            const read = (flags & 1) !== 0;
+                            const data = buf.subarray(off + 8, off + 8 + len);
+                            this.bridgeStats.i2cTxns++;
+                            if (this.i2cAddrs.slice(0, 8).includes(addr)) {
+                                try {
+                                    // One model transaction per guest transaction: the
+                                    // model sees the control byte at its real START and
+                                    // commits its frame on its real STOP.
+                                    this.i2cBridge.start(addr, read);
+                                    for (let i = 0; i < data.length; i++) {
+                                        if (read) {
+                                            const b = Number(this.i2cBridge.read()) & 0xff;
+                                            const queue = staged.get(addr) || [];
+                                            queue.push(b);
+                                            staged.set(addr, queue);
+                                        } else {
+                                            this.i2cBridge.write(data[i]);
+                                            this.bridgeStats.i2cWrites++;
+                                        }
                                     }
-                                } else if (pending > 0) {
-                                    // Adafruit sends 0x21/0x22 arguments in
-                                    // their own Wire transactions: the 0x00
-                                    // before each argument is a control byte,
-                                    // not the argument itself.
-                                    if (b === 0x00 && splitArgZero) {
-                                        reopen();
-                                        splitArgZero = false;
-                                    } else {
-                                        pending--;
-                                        splitArgZero = true;
-                                    }
-                                } else {
-                                    if (b === 0x40 && isDataBurst(i)) {
-                                        inData = true;
-                                        reopen();
-                                    } else if (b === 0x00) {
-                                        reopen();
-                                    }
-                                    if (!inData) {
-                                        pending = argCount[b] || 0;
-                                        // 0x20's argument is inline; 0x21/0x22's
-                                        // are separate command1() transactions.
-                                        splitArgZero = b === 0x21;
-                                    }
-                                }
-                                try { this.i2cBridge.write(b); } catch { /* ignore */ }
+                                    try { this.i2cBridge.stop(); } catch { /* ignore */ }
+                                } catch { /* model replay never breaks a tick */ }
                             }
-                            try { this.i2cBridge.stop(); } catch { /* ignore */ }
-                            this.bridgeStats.i2cWrites += wrote;
+                            off = end;
                         }
-                    } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
-                    // Stage the model's read bytes only after a captured guest
-                    // write (register pointer). Staging on every tick drove the
-                    // model's i2cTxBytes to 533088 and starved real reads.
-                    if (!wrote || !this.i2cCanRead(addr & 0x7f)) continue;
-                    try {
-                        this.i2cBridge.start(addr & 0x7f, true);
-                        const reply = new Uint8Array(6);
-                        for (let i = 0; i < reply.length; i++) reply[i] = Number(this.i2cBridge.read()) & 0xff;
-                        try { this.i2cBridge.stop(); } catch { /* ignore */ }
-                        this.bridgeStats.i2cReadBytes += reply.length;
-                        this.withBytes(reply, (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr & 0x7f, rp, rn));
-                    } catch { /* reply stage never breaks a tick */ }
-                }
-            } catch { /* I2C tap never breaks a tick */ }
+                        // Reply bytes the host model produced for read-mode
+                        // transactions are staged back for the guest's NEXT read.
+                        // Driven by real guest read records, not a synthetic poll.
+                        for (const [addr, reply] of staged) {
+                            if (!reply.length) continue;
+                            this.bridgeStats.i2cReadBytes += reply.length;
+                            try {
+                                this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr, rp, rn));
+                            } catch { /* reply stage never breaks a tick */ }
+                        }
+                    }
+                } catch { /* I2C tap never breaks a tick */ }
+                finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
+            }
         }
-        // SPI: captured MOSI into the model, model MISO back into WASM.
+        // SPI: controller-framed transfers into the model, MISO back into WASM.
         if (this.spiBridge) {
             try {
                 for (const host of [2, 3]) {
-                    const p = Number(w.esp32sim_alloc(256)) || 0;
+                    const cap = 4096;
+                    const p = Number(w.esp32sim_alloc(cap)) || 0;
                     if (!p) continue;
                     try {
-                        const n = Number(w.esp32sim_bridge_spi_take(this.emu, host, p, 256)) || 0;
+                        const n = Number(w.esp32sim_bridge_spi_txn_take(this.emu, host, p, cap)) || 0;
                         if (!n) continue;
-                        const mosi = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n).slice();
-                        const reply = new Uint8Array(n);
-                        for (let i = 0; i < n; i++) reply[i] = Number(this.spiBridge.exchange(mosi[i], i)) & 0xff;
+                        const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n).slice();
+                        const dv = new DataView(buf.buffer, buf.byteOffset);
+                        const reply: number[] = [];
+                        let off = 0;
+                        let byteIndex = 0;
+                        while (off + 9 <= n) {
+                            const len = dv.getUint16(off + 4, true);
+                            const end = off + 8 + len + 1;
+                            if (end > n) break;
+                            for (let i = 0; i < len; i++) {
+                                reply.push(Number(this.spiBridge.exchange(buf[off + 8 + i], byteIndex++)) & 0xff);
+                            }
+                            this.bridgeStats.spiTxns++;
+                            // NOTE: do NOT call spiBridge.frame(true) per record:
+                            // Arduino emits one USR transfer per byte, and a
+                            // gap-close there would split a MAX7219 register
+                            // write into ten one-byte frames. The single-slave
+                            // CS synthesis below owns frame commit (as before).
+                            off = end;
+                        }
                         // Single-slave models (MAX7219) commit the frame on CS
-                        // deassert; our capture sees bytes, not the deassert
-                        // instant, so synthesize it after the frame.
+                        // deassert; our records carry MOSI boundaries but not the
+                        // deassert instant, so synthesize it after the frame.
                         let slaves: any[] = [];
                         try {
                             for (const inst of this.instances.values()) {
@@ -712,14 +662,54 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 }
                             } catch { /* ignore */ }
                         }
-                        this.bridgeStats.spiBytes += n;
-                        this.withBytes(reply, (rp, rn) => w.esp32sim_bridge_spi_set(this.emu, host, rp, rn));
-                    } finally { try { w.esp32sim_free(p, 256); } catch { /* ignore */ } }
+                        this.bridgeStats.spiBytes += reply.length;
+                        this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_spi_set(this.emu, host, rp, rn));
+                    } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
                 }
             } catch { /* SPI tap never breaks a tick */ }
         }
         this.driveEsp32Adc();
         this.driveEsp32Pwm();
+        this.driveEsp32I2s();
+    }
+
+    /** Guest I2S TX → host DAC/amplifier models (MAX98357/PCM5102 frames).
+     *  The engine's audio capture is cumulative, so only samples beyond the
+     *  last published count are decoded into `onI2SFrame` pairs — the same
+     *  entry point the esp32-emu I2S pump uses. Chips without TX capture
+     *  (C3/C6) simply return zero samples and stay silent. */
+    private driveEsp32I2s(): void {
+        const w = this.w;
+        if (!w || !this.emu) return;
+        try {
+            let hasDac = false;
+            for (const inst of this.instances.values()) {
+                if (typeof (inst as any)?.onI2SFrame === 'function') { hasDac = true; break; }
+            }
+            if (!hasDac) return;
+            const cap = 8192;
+            const p = Number(w.esp32sim_alloc(cap)) || 0;
+            if (!p) return;
+            try {
+                const n = Number(w.esp32sim_bridge_i2s_take(this.emu, 0, p, cap)) || 0;
+                if (n <= this.i2sFed) return;
+                const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n * 2).slice();
+                const dv = new DataView(buf.buffer, buf.byteOffset);
+                for (let i = this.i2sFed; i + 1 < n; i += 2) {
+                    const l = dv.getInt16(i * 2, true);
+                    const r = dv.getInt16(i * 2 + 2, true);
+                    for (const inst of this.instances.values()) {
+                        try {
+                            if (typeof (inst as any).onI2SFrame !== 'function') continue;
+                            (inst as any).onI2SFrame(0, (l << 16) | 0, 16);
+                            (inst as any).onI2SFrame(1, (r << 16) | 0, 16);
+                            this.bridgeStats.i2sFrames++;
+                        } catch { /* one DAC never breaks a tick */ }
+                    }
+                }
+                this.i2sFed = n;
+            } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
+        } catch { /* I2S TX tap never breaks a tick */ }
     }
 
     /** Feed the engine's LEDC snapshot into wired host actuator models. The
@@ -742,6 +732,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } catch { continue; }
                 if (hz <= 0 || !Number.isFinite(raw) || raw < 0 || raw > 0xffff) continue;
                 const duty = raw / 0xffff;
+                // LEDC's raw duty is a known fraction of 65535, so the pulse
+                // width is exact enough for servos/buzzers; publishing only
+                // frequency+duty left PWMProtocol's 4-sample window with an
+                // undefined pulseUs and no settled signal.
+                const pulseUs = duty > 0 ? (duty / hz) * 1e6 : 0;
+                const periodUs = 1e6 / hz;
                 for (const [node2, net2] of (this as any).pinToNet) {
                     if (net2 !== netId) continue;
                     const s2 = String(node2).indexOf(':');
@@ -749,8 +745,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     const inst = this.instances.get(String(node2).slice(0, s2));
                     if (!inst) continue;
                     const pinId = String(node2).slice(s2 + 1);
-                    try { (inst as any).onPWM?.(pinId, { boardPin: `GPIO${pin}`, frequencyHz: hz, dutyCycle: duty, isHigh: duty > 0 }); } catch { /* one model never breaks a tick */ }
-                    try { (inst as any).onPWMSignal?.(pinId, hz, duty, duty > 0 ? (duty / hz) * 1e6 : 0); } catch { /* ditto */ }
+                    try { (inst as any).state.pwmWidthExact = true; } catch { /* model state optional */ }
+                    try { (inst as any).onPWM?.(pinId, { boardPin: `GPIO${pin}`, frequencyHz: hz, dutyCycle: duty, pulseUs, periodUs, isHigh: duty > 0 }); } catch { /* one model never breaks a tick */ }
+                    try { (inst as any).onPWMSignal?.(pinId, hz, duty, pulseUs); } catch { /* ditto */ }
                 }
             }
         } catch { /* PWM translator never breaks a tick */ }
@@ -788,6 +785,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     console.error('[Esp32ScRunner] esp32sim_new failed:', self.logs.slice(-6));
                     return;
                 }
+                self.i2sFed = 0;
                 try { self.w.esp32sim_set_jit(self.emu, 1); } catch { /* JIT optional */ }
                 // Attach host I2C/SPI devices before the first instruction.
                 self.wireBusBridges();

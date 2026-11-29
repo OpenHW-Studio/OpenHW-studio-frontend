@@ -13,7 +13,7 @@ import { test, expect } from '@playwright/test';
 // Radio cells stay test.skip: the clone proves WiFi/BLE, this frontend has no
 // host cell for them (see boards-registry limits).
 
-const PINNED_WASM_SHA256 = 'c4a02c870cfab4e37686cd42989d10d249c532911f52405bdf4a9604a0043a67';
+const PINNED_WASM_SHA256 = 'b5cddd6466d273edde3ad1bde8be58e59d6e1de233ea1b06b95f00ac456a1115';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },
@@ -66,6 +66,10 @@ function board(chip) { return { id: 'board1', type: chip.type, attrs: {}, x: 100
 const custom = (v, id) => {
   const t = (v.telemetry || []).find((x) => String(x.id) === String(id));
   return t?.details?.custom || t?.details?.metrics?.custom || {};
+};
+const stateOf = (v, id) => {
+  const t = (v.telemetry || []).find((x) => String(x.id) === String(id));
+  return t?.details?.state || {};
 };
 const isLit = (c) => Boolean(c.glow)
   || Number(c.brightness ?? 0) > 0
@@ -263,6 +267,161 @@ test.describe('esp32sim chips (S3 / C3 / C6)', () => {
       expect(low).toBeGreaterThan(serial.indexOf('BTN=1'));
       expect(serial.indexOf('BTN=1', low)).toBeGreaterThan(low);
       expect(Number(btn.totalPresses ?? 0)).toBeGreaterThan(0);
+    });
+
+    const HC595_CODE = [
+      '#include <SPI.h>',
+      'void setup(){',
+      '  Serial.begin(115200);',
+      '  pinMode(16,OUTPUT);digitalWrite(16,LOW);',
+      '  SPI.begin(12,13,14,15);',
+      '  digitalWrite(15,LOW);SPI.transfer(0xA5);digitalWrite(15,HIGH);',
+      '  delay(10);digitalWrite(16,HIGH);delay(10);',
+      '  Serial.println("HC595=DONE");',
+      '}',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+
+    test(`${chip.type} SPI 74HC595 shift register (host shift register truth)`, async ({ page }) => {
+      const cfg = {
+        components: [
+          board(chip),
+          { id: 'sr1', type: 'openhw-74hc595', attrs: {}, x: 430, y: 120 },
+        ],
+        wires: [
+          { from: 'board1:14', to: 'sr1:ser' },
+          { from: 'board1:12', to: 'sr1:srclk' },
+          { from: 'board1:16', to: 'sr1:rclk' },
+          { from: 'board1:3V3', to: 'sr1:srclr' },
+          { from: 'board1:GND.1', to: 'sr1:oe' },
+          { from: 'board1:3V3', to: 'sr1:vcc' },
+          { from: 'board1:GND.1', to: 'sr1:gnd' },
+        ],
+        code: HC595_CODE,
+      };
+      const verdict = await runCircuit(page, cfg, {
+        forMs: 25000, selectTelemetry: ['sr1'], serialNeedle: 'HC595=DONE',
+      });
+      expect(verdict.serial || '').toContain('HC595=DONE');
+      const st = stateOf(verdict, 'sr1');
+      console.log('CHIP_HC595', chip.key, JSON.stringify(st));
+      // Host model state, not a guest self-report: the SPI byte 0xA5 arrived
+      // at the model's onSPIByte and was shifted into its 8-bit register.
+      expect(Number(st.shiftReg ?? -1)).toBe(0xa5);
+      expect(Number(st.storageReg ?? -1)).toBe(0xa5);
+    });
+
+    const BUZZER_CODE = [
+      'void setup(){',
+      '  Serial.begin(115200);',
+      '  ledcAttach(16,1000,8);',
+      '  ledcWrite(16,128);',
+      '  Serial.println("BZ=DONE");',
+      '}',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+
+    test(`${chip.type} PWM buzzer duty → host isBuzzing (1 kHz)`, async ({ page }) => {
+      const verdict = await runCircuit(page, {
+        components: [
+          board(chip),
+          { id: 'bz1', type: 'openhw-buzzer', attrs: {}, x: 430, y: 120 },
+        ],
+        wires: [
+          { from: 'board1:GPIO16', to: 'bz1:SIG' },
+          { from: 'board1:GND.1', to: 'bz1:GND' },
+        ],
+        code: BUZZER_CODE,
+      }, {
+        forMs: 25000, selectTelemetry: ['bz1'], serialNeedle: 'BZ=DONE',
+      });
+      expect(verdict.serial || '').toContain('BZ=DONE');
+      const bz = custom(verdict, 'bz1');
+      console.log('CHIP_BUZZER', chip.key, JSON.stringify(bz));
+      expect(String(bz.status || '')).toBe('Buzzing');
+      expect(String(bz.frequency || '')).toContain('1000');
+    });
+
+    const UART_CODE = [
+      'void setup(){',
+      '  Serial.begin(115200);',
+      '  Serial.println("UART_RDY");',
+      '  while(!Serial.available()){delay(10);}',
+      '  int c=Serial.read();',
+      '  Serial.print("RX=");Serial.println((char)c);',
+      '  Serial.println("UART_DONE");',
+      '}',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+
+    test(`${chip.type} UART bidirectional (host RX injected → guest RXD → guest TX)`, async ({ page }) => {
+      let verdict = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 30000 });
+          const setup = await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), {
+            components: [board(chip)],
+            wires: [],
+            code: UART_CODE,
+          });
+          expect(setup.ok).toBe(true);
+          const runP = page.evaluate(() => window.OpenHWE2E.run({
+            forMs: 25000, serialNeedle: 'UART_DONE', telemetryMode: 'detail',
+          }));
+          await page.waitForTimeout(9000);
+          const pushed = await page.evaluate(() => {
+            try {
+              if (typeof window.OpenHWE2E?.serialInput === 'function') {
+                const r = window.OpenHWE2E.serialInput('Z', 'board1');
+                if (r?.ok !== false) return 'api:board1';
+              }
+              if (typeof window.__sabSerialRxPushToBoard === 'function') {
+                return window.__sabSerialRxPushToBoard('board1', 'Z') ? 'ring:board1' : 'ring:refused';
+              }
+              return typeof window.__sabSerialRxPush === 'function'
+                ? (window.__sabSerialRxPush('Z') ? 'ring:shared' : 'ring:refused') : 'no-push-helper';
+            } catch (e) { return 'push-threw:' + String(e?.message || e); }
+          });
+          console.log('CHIP_UART_PUSH', chip.key, pushed);
+          expect(pushed).toMatch(/^(api|ring):/);
+          verdict = await runP;
+          console.log('CHIP_UART_VERDICT', chip.key, JSON.stringify({ ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons, tail: String(verdict.serial || '').slice(-260) }));
+          expect(verdict.ok).toBe(true);
+          expect(verdict.pass).toBe(true);
+          break;
+        } catch (e) {
+          const msg = String(e?.message || e);
+          if (!/Execution context was destroyed|navigation|Target closed/i.test(msg) || attempt === 2) throw e;
+          await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+          await page.waitForTimeout(3000);
+        }
+      }
+      const serial = String(verdict?.serial || '');
+      console.log('CHIP_UART', chip.key, JSON.stringify({ tail: serial.slice(-220) }));
+      // TX leg: guest printed both needles over UART0. RX leg: the byte the
+      // guest actually read out of UART0 RXD after the host injected it.
+      expect(serial).toContain('UART_RDY');
+      expect(serial).toContain('RX=Z');
+      expect(serial).toContain('UART_DONE');
+      await page.evaluate(() => window.OpenHWE2E.stop());
+    });
+
+    test.skip(`${chip.type} I2S MAX98357 host frame`, async () => {
+      // ABI reason: SocBus::audio() is populated only by the S3 GDMA TX path
+      // (esp32s3/src/bus/dma.rs:390); esp32c3/src/soc.rs:268 and
+      // esp32c6/src/soc.rs:245 return an empty slice, so there is no guest TX
+      // PCM to feed onI2SFrame on those chips. The new
+      // esp32sim_bridge_i2s_take export exposes only that snapshot, not a
+      // per-port framed TX event, and no page-side cell compiles an S3-only
+      // I2S TX sketch yet. Not weakened — no host-frame assertion is claimed.
+    });
+
+    test.skip(`${chip.type} 1-Wire / DHT22 host cell`, async () => {
+      // ABI reason: the bridge observes board GPIO edges (gpio_take) and I2C
+      // transactions (i2c_txn_take) but has no RMT/one-wire transaction hook.
+      // BridgeBoard::rmt_frame forwards to the inner board without capture,
+      // and DHT22/DS18B20 models need bit-level read-slot timing that the ABI
+      // cannot expose. Not weakened — no component-truth assertion is claimed.
     });
 
     test.skip(`${chip.type} WiFi/BLE host cell`, async () => {

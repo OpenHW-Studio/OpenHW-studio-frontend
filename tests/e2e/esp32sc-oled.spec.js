@@ -73,36 +73,55 @@ test.describe('ESP32sc user OLED — "Hello!" host-model truth', () => {
   });
 
   test('guest needle + non-dark OLED VRAM (I2C 0x3C, GPIO21/22)', async ({ page }) => {
-    const setup = await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), CIRCUIT);
-    expect(setup.ok).toBe(true);
+    // Other lanes edit shared sources while this suite runs; a Vite HMR full
+    // reload can destroy the evaluate context mid-run. Restart the WHOLE
+    // circuit on a fresh page rather than reporting a false OLED failure.
+    // Assertions are unchanged — only navigation errors are retried.
+    let lastError = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 30000 });
+        const setup = await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), CIRCUIT);
+        expect(setup.ok).toBe(true);
 
-    const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 15000, selectTelemetry: ['oled1'], serialNeedle: 'SC_OLED_HELLO', telemetryMode: 'detail',
-    }));
-    const snap = await page.evaluate(() => window.OpenHWE2E.snapshot() || {});
-    console.log('SC_OLED_VERDICT:', JSON.stringify({
-      ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons,
-      serialLines: verdict.serialLines, serial: String(verdict.serial || '').slice(-1200),
-    }));
-    console.log('SC_OLED_HOST:', JSON.stringify(oledFrom(snap)));
+        const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+          forMs: 15000, selectTelemetry: ['oled1'], serialNeedle: 'SC_OLED_HELLO', telemetryMode: 'detail',
+        }));
+        const snap = await page.evaluate(() => window.OpenHWE2E.snapshot() || {});
+        console.log('SC_OLED_VERDICT:', JSON.stringify({
+          ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons,
+          serialLines: verdict.serialLines, serial: String(verdict.serial || '').slice(-1200),
+        }));
+        console.log('SC_OLED_HOST:', JSON.stringify(oledFrom(snap)));
 
-    const shot = '/tmp/opencode/esp32sc-oled-' + (process.env.SC_OLED_PHASE || 'final') + '.png';
-    await page.screenshot({ path: shot, fullPage: true });
-    console.log('SC_OLED_SCREENSHOT:', shot);
+        const shot = '/tmp/opencode/esp32sc-oled-' + (process.env.SC_OLED_PHASE || 'final') + '.png';
+        await page.screenshot({ path: shot, fullPage: true });
+        console.log('SC_OLED_SCREENSHOT:', shot);
 
-    expect(verdict.ok).toBe(true);
-    expect(verdict.pass).toBe(true);
-    expect(verdict.serial || '').toContain('SC_OLED_SETUP');
-    expect(verdict.serial || '').toContain('SC_OLED_HELLO');
-    // HOST TRUTH: pixels lit, display on, model saw the guest bytes.
-    // Require a legible glyph bitmap, not one stray lit pixel: the full
-    // "Hello!" text lights ~3.4 % of VRAM / ~78 bytes on this sketch.
-    expect(oledFrom(snap).fill).toBeGreaterThan(1);
-    expect(oledFrom(snap).vramLitBytes).toBeGreaterThan(40);
-    expect(oledFrom(snap).displayOn === true || oledFrom(snap).displayOn === 'On').toBe(true);
-    expect(oledFrom(snap).i2cRxBytes).toBeGreaterThan(0);
+        expect(verdict.ok).toBe(true);
+        expect(verdict.pass).toBe(true);
+        expect(verdict.serial || '').toContain('SC_OLED_SETUP');
+        expect(verdict.serial || '').toContain('SC_OLED_HELLO');
+        // HOST TRUTH: pixels lit, display on, model saw the guest bytes.
+        // Require a legible glyph bitmap, not one stray lit pixel: the full
+        // "Hello!" text lights ~3.4 % of VRAM / ~78 bytes on this sketch.
+        expect(oledFrom(snap).fill).toBeGreaterThan(1);
+        expect(oledFrom(snap).vramLitBytes).toBeGreaterThan(40);
+        expect(oledFrom(snap).displayOn === true || oledFrom(snap).displayOn === 'On').toBe(true);
+        expect(oledFrom(snap).i2cRxBytes).toBeGreaterThan(0);
 
-    await page.evaluate(() => window.OpenHWE2E.stop());
-    await page.waitForTimeout(800);
+        await page.evaluate(() => window.OpenHWE2E.stop());
+        await page.waitForTimeout(800);
+        return;
+      } catch (e) {
+        const msg = String(e?.message || e);
+        if (!/Execution context was destroyed|navigation|Target closed/i.test(msg) || attempt === 2) throw e;
+        console.log('SC_OLED_RETRY after HMR', attempt, msg.slice(0, 160));
+        lastError = e;
+        await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+        await page.waitForTimeout(3000);
+      }
+    }
+    throw lastError;
   });
 });
