@@ -703,8 +703,8 @@ browser. Component: `openhw-studio-emulator/src/components/ESP32SC/` (type
 `esp32sim`; `openhw-esp32` still → `runners/esp32-runner.ts` → `esp32-emu`
 (proved by the catalog resolution cell in the A/B spec).
 
-**Engine bytes:** `esp32sim-bridge.wasm` md5 `13228d2a1a67073efd20fbc5fc1f000d` (sha256 `895173d62567d99bcec475198fc8dba49702e7959b8f851fbe3524040b6f9b5b`)
-(15 bridge exports; byte-identical in `src/engines/esp32sim/`,
+**Engine bytes:** pinned `esp32sim-bridge.wasm` md5 `8b65797d5c5ec919d9c2b54a3ac6ca18` (sha256 `c4a02c870cfab4e37686cd42989d10d249c532911f52405bdf4a9604a0043a67`)
+(the clone's rebuilt bridge WASM; byte-identical in `src/engines/esp32sim/`,
 `public/vendor/board-engines/esp32sim/` and `public/wasm/`). Mask ROM:
 `public/firmware/esp32sc_rev300_rom.elf`, sha256
 `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31`
@@ -730,7 +730,26 @@ runner is classic-only.
 
 | Board | Engine | Host serial component (guest needle) | Capabilities claimed | Hard gaps |
 |---|---|---|---|---|
-| `openhw-esp32sc` | esp32sim | FULL — `AB_NEEDLE` + repeated `ABT <millis> <counter>` rows | `uart`, digital GPIO in/out, I2C/SPI/ADC/PWM/I2S host bridge, opt-in frame-level unified-gateway WiFi relay | host I2C sensor cell blocked in the page runner (direct classic ABI proves 0x42/0x3c); no one-wire/RMT, camera, BLE or MicroPython |
+| `openhw-esp32sc` | esp32sim | FULL — `AB_NEEDLE` + repeated `ABT <millis> <counter>` rows | `uart`, digital GPIO in/out, I2C/SPI/ADC/PWM/I2S host bridge, SSD1306 OLED + MPU6050 host truth, opt-in frame-level unified-gateway WiFi relay | no one-wire/RMT, camera, BLE or MicroPython |
+
+**I2C host-device fix (2026-11-29):** a wired SSD1306 OLED stayed dark even
+though the guest printed its `SC_OLED_HELLO` needle. Three runner-side faults
+were proven and fixed in `src/worker/runners/esp32sc-runner.ts` (evidence:
+`tests/e2e/esp32sc-oled.spec.js`, `wasm/openhw-probe/esp32sc-oled-abi-proof.mjs`):
+1. `esp32sim_bridge_i2c_take` was called with 4 args instead of the ABI's 5
+   `(emu, bus, addr, ptr, cap)`, so `cap` arrived as `undefined→0` and no
+   guest bytes were ever drained (`i2cWrites=0`).
+2. The shared GPIO input pump pushed the OLED's idle-0 V SDA pin into GPIO21
+   as a constant LOW; the classic I2C controller refuses to enable when
+   SCL/SDA read low, so `Wire.begin()` silently failed. Wired SDA/SCL pins
+   are now held at their open-drain pull-up HIGH level in this runner.
+3. The byte-only WASM capture loses guest START/STOP edges, so the synthetic
+   per-batch STOP reset the SSD1306 control-byte state and its `0x40` data
+   burst was decoded as commands. The runner now drains one 8 KiB batch and
+   reconstructs Adafruit control-byte framing (argument-aware). Host truth:
+   `SC_OLED_HELLO` on serial, SSD1306 `vramFillPercentage` 0 → 0.5,
+   `i2cRxBytes` 0 → 1080, `displayOn` On; screenshot
+   `/tmp/opencode/esp32sc-oled-resume3.png`.
 | `openhw-esp32` | esp32-emu | FULL — same sketch, same needles | unchanged (see rows above) | unchanged |
 
 **A/B numbers** (`tests/e2e/esp32sc-vs-esp32.spec.js`, one cell per board,

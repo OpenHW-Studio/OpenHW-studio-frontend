@@ -227,13 +227,45 @@ test.describe('ESP32 A/B — esp32sim classic vs esp32-emu', () => {
     test.info().annotations.push({ type: 'component-speed', description: `spi wallMs=${Date.now() - t0}` });
   });
 
-  test.skip('openhw-esp32sc answers an I2C sensor / EEPROM (host model truth)', async () => {
-    // BLOCKED in the runner, not in the engine. The direct-WASM classic ABI
-    // proof (wasm/openhw-esp32-components-evidence.json) shows guest writes
-    // 0x10 and reply DE AD BE EF at 0x42 on esp32sim. In this page runner a
-    // wired MPU6050 at 0x68 stayed at i2cTxBytes=0 / lastRegister=null: the
-    // guest's I2C writes never reached the host bridge capture, so no model
-    // read bytes could be staged. Not weakened into a serial-only assertion.
+  test('openhw-esp32sc reads an I2C sensor (host model truth)', async ({ page }) => {
+    // FIXED: the runner now keeps wired SDA/SCL at their idle-HIGH pull-up,
+    // uses the 5-argument i2c_take ABI, and drains one full capture batch.
+    // Both the guest bytes and the MPU6050 model state are asserted.
+    const verdict = await runComponent(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32sc', attrs: {}, x: 100, y: 100 },
+        { id: 'mpu1', type: 'openhw-mpu6050', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:21', to: 'mpu1:SDA' },
+        { from: 'board1:22', to: 'mpu1:SCL' },
+        { from: 'board1:3V3', to: 'mpu1:VIN' },
+        { from: 'board1:GND.1', to: 'mpu1:GND' },
+      ],
+      code: [
+        '#include <Wire.h>',
+        'void setup(){ Serial.begin(115200); Wire.begin(21,22); Serial.println("SC_I2C_RDY"); }',
+        'void loop(){',
+        '  Wire.beginTransmission(0x68); Wire.write(0x3B); Wire.endTransmission(false);',
+        '  Wire.requestFrom((uint8_t)0x68,(uint8_t)6);',
+        '  int n=0; while(Wire.available() && n<6){ if(n) Serial.print(","); Serial.print(Wire.read()); n++; }',
+        '  Serial.println(); delay(400);',
+        '}',
+      ].join('\n'),
+      needle: 'SC_I2C_RDY', select: ['mpu1'], runMs: 90000,
+    });
+    const mpu = (verdict.telemetry || []).find((t) => t.id === 'mpu1');
+    expect(mpu).toBeTruthy();
+    const c = mpu.details?.custom || mpu.details?.metrics?.custom || {};
+    console.log('SC_I2C mpu:', JSON.stringify(c).slice(0, 240));
+    // Host model truth: the MPU6050 reports its configured 1 g on Z and a
+    // plausible temperature, proving the guest register read reached it.
+    expect(Number(c.az ?? NaN)).toBeCloseTo(1, 1);
+    expect(Number(c.temp ?? NaN)).toBeGreaterThan(0);
+    const rows = String(verdict.serial || '').split(/\r?\n/)
+      .filter((l) => /^\d+(,\d+){5,}$/.test(l.trim()));
+    console.log('SC_I2C guest rows:', rows.length, JSON.stringify(rows.slice(0, 3)));
+    expect(rows.length).toBeGreaterThan(0);
   });
 
   test('openhw-esp32sc reads a host potentiometer through ADC1', async ({ page }) => {
@@ -258,6 +290,49 @@ test.describe('ESP32 A/B — esp32sim classic vs esp32-emu', () => {
     test.info().annotations.push({ type: 'component-speed', description: `adc wallMs=${Date.now() - t0}` });
   });
 
+  test('openhw-esp32sc drives a PWM buzzer (host model truth)', async ({ page }) => {
+    const setup = await page.evaluate(() => window.OpenHWE2E.setupCircuit({
+      components: [
+        { id: 'board1', type: 'openhw-esp32sc', attrs: {}, x: 100, y: 100 },
+        { id: 'bz1', type: 'openhw-buzzer', attrs: {}, x: 430, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:25', to: 'bz1:SIG' },
+        { from: 'board1:GND.1', to: 'bz1:GND' },
+      ],
+      code: [
+        'void setup(){ Serial.begin(115200); ledcAttach(25,1000,10); ledcWrite(25,512); Serial.println("SC_BZ_RDY"); }',
+        'void loop(){ ledcWrite(25,512); delay(200); }',
+      ].join('\n'),
+    }));
+    expect(setup.ok).toBe(true);
+    const runP = page.evaluate(() => window.OpenHWE2E.run({
+      forMs: 50000, selectTelemetry: ['bz1'], serialNeedle: 'SC_BZ_RDY', telemetryMode: 'detail',
+    }));
+    // The buzzer's live state is transient in the post-run verdict, so sample
+    // the host model while the guest is running (same as esp32-actuators).
+    const rows = await page.evaluate(async () => {
+      await new Promise((r) => setTimeout(r, 12000));
+      const out = [];
+      for (let i = 0; i < 14; i++) {
+        const st = (window.OpenHWTelemetry?.getLatestTelemetry?.() || [])
+          .find((x) => x.id === 'bz1')?.details?.state || {};
+        out.push({ buzzing: st.isBuzzing, hz: st.frequency });
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      return out;
+    });
+    const verdict = await runP;
+    const buzzing = rows.filter((r) => r.buzzing === true).map((r) => Math.round(Number(r.hz) || 0));
+    console.log('SC_BZ live:', JSON.stringify(rows.slice(0, 6)), 'buzzing hz:', JSON.stringify(buzzing));
+    expect(verdict.ok).toBe(true);
+    expect(verdict.serial || '').toContain('SC_BZ_RDY');
+    expect(buzzing.length).toBeGreaterThan(2);
+    expect(buzzing.every((hz) => hz === 1000)).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    await page.waitForTimeout(800);
+  });
+
   // Honest gaps: each has a concrete missing model/export on this runner.
   test.skip('openhw-esp32sc reads DS18B20 one-wire', async () => {
     // The esp32sim host bridge has no one-wire transaction export; DS18B20
@@ -272,7 +347,12 @@ test.describe('ESP32 A/B — esp32sim classic vs esp32-emu', () => {
   test.skip('openhw-esp32sc captures a camera frame', async () => {
     // No camera/SCCB/DVP host bridge is wired into this runner.
   });
-  test.skip('openhw-esp32sc joins WiFi / advertises BLE', async () => {
-    // Radio transports are not wired into the esp32sc runner component models.
+  test.skip('openhw-esp32sc advertises BLE', async () => {
+    // Honest engine gap: the classic WASM exposes esp32sim_ble_hci_* exports
+    // and the clone proves HCI/GATT at the ABI level, but this runner wires
+    // only the GPIO/I2C/SPI/ADC/PWM/I2S bridges plus the optional Ethernet
+    // frame relay — there is no BLE HCI transport or host BLE model bridge.
+    // WiFi is NOT skipped: esp32sc-gateway.spec.js proves guest STATUS=3,
+    // DHCP IP and HTTP through the unified gateway with frame out/in truth.
   });
 });
