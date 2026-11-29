@@ -9,11 +9,10 @@ import { test, expect } from '@playwright/test';
 // the guest come from the engine's host-side GATT database — they are NOT
 // fabricated from advertising bytes.
 //
-// SKIPPED with exact evidence: an Arduino BTstack GATT peripheral
-// (BLE.h/BLEDevice, firmware pico-gatt.uf2 / pico2-gatt.uf2) stalls inside
-// BLE.begin() with either real controller, and the bare-metal loopback
-// firmware fails when the HCI uplink is attached. These are reported, not
-// weakened into fake passes.
+// A TRUE external-central ATT read/write on both W boards is proved by
+// pico-ble-gatt-external.spec.js: the engine bridges Bumble's ACL/ATT onto
+// this same host-side GATT DB when ble:'hci' is set. The earlier BTstack
+// guest bring-up stall is superseded, not papered over.
 test.describe('Pico BLE GATT', () => {
   test.setTimeout(300000);
 
@@ -68,29 +67,4 @@ test.describe('Pico BLE GATT', () => {
     await page.waitForTimeout(1500);
   });
 
-  test.skip('Pico W external Bumble GATT read/write (BTstack guest)', async () => {
-    // Evidence 2026-11-29 (see matrix.md):
-    //  - arduino-cli compile with FQBN rpipicow:ipbtstack=ipv4btcble and
-    //    rpipico2w:... succeeds (BLE 0.9.0, ~456 KB UF2).
-    //  - With real Bumble on :9544/:9545 the guest prints only "BLE_RDY":
-    //    BLE.begin() never returns, so BLE_ADV / GATT_CONN never appear and
-    //    the independent Bumble central sees no advertisement in 25 s.
-    //  - With RootCanal's full virtual controller on :6402 (forwarded to
-    //    :9544) the same stall occurs — so it is not a Bumble-only shim gap.
-    //  - HCI command trace with a permissive controller ends at
-    //    0x0C03,0x1001,0xC14,0x1002,0xFC01,0x1009,0x1003,0xC33,0xC31,
-    //    0xC01,0xC45,0xC24,0xC13,0xC52,0x80F,0xC18,0xC1A,0x2018×4,0x200B
-    //    (BTstack waits for controller-specific reply parameters the current
-    //    engine/HCI bridge does not supply).
-    // No GATT bytes can be asserted honestly; do not fake them.
-  });
-
-  test.skip('Pico 2 W external Bumble GATT with internal-loopback firmware', async () => {
-    // The bare-metal GATT guest above passes with the HCI uplink OFF but
-    // prints "RV32 BLE GATT-FAIL" repeatedly when ble:'hci' is set and Bumble
-    // is attached: its LE_Create_Connection (0x200D) to its own address is
-    // forwarded to a controller with no LL peer, so Connection Complete
-    // never arrives. Owner docs record the same behaviour for RootCanal.
-    // Therefore no external-central ATT exchange exists on this path.
-  });
 });

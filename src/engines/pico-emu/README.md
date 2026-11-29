@@ -43,7 +43,7 @@ pin whose pad sat LOW produces the LOW edge component models watch (e-Paper DC/C
 | file | md5 | role |
 |---|---|---|
 | `picoemu.wasm.js` | `7439217292bdd7a65765ec9be7ec110f` | emscripten glue (imports the wasm) |
-| `picoemu.wasm.wasm` | `4479838a80199bf1830aee9dd2cd309c` | engine wasm (CPU + peripherals) |
+| `picoemu.wasm.wasm` | `c29ee528c02f73b9188a1d491bfe3692` | engine wasm (CPU + peripherals) |
 
 Rebuilt 2026-11-28 from ONE `./build_wasm.sh` run on the owner tree
 (`b83786f` + the RP2350 SIO GPIO map fix): RV32 `gpio_put(HIGH)` / `OE_SET`

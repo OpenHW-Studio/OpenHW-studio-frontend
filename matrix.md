@@ -484,37 +484,54 @@ owner `ctest`: **509/509**; `npm run build` green; `check:engine-bytes` green.
 
 ### BLE GATT (2026-11-29)
 
-`tests/e2e/pico-ble-gatt.spec.js`: **1 passed, 2 skipped with exact evidence**.
+`tests/e2e/pico-ble-gatt.spec.js` (internal) **1 passed**; new
+`pico-ble-gatt-external.spec.js` **2 passed** — TRUE external-central GATT on
+both W boards.
 
-- GREEN: Pico 2 W in RV32 mode (`openhw-pico-2-w`, `arch=rv32`, owner's
+- Internal: Pico 2 W in RV32 mode (`openhw-pico-2-w`, `arch=rv32`, owner's
   `wifi_ble_gatt_rv32.uf2`) performs a real LE connection via the engine's
-  host-side GATT database and prints, in order,
-  `GATT_CONN → GATT-MTU-OK → GATT-READ-OK → GATT-WRITE-OK → GATT-DONE`;
-  no `GATT-FAIL`. The read/write values come from the engine's ATT handling,
-  not from advertising bytes.
-- SKIPPED: external Bumble GATT read/write with an Arduino BTstack peripheral
-  (`BLE.h`, compiled for `rpipicow:ipbtstack=ipv4btcble` and `rpipico2w:...`).
-  Guest prints only `BLE_RDY` — `BLE.begin()` never returns — with both real
-  Bumble on :9544 and RootCanal on :6402; the independent Bumble central sees
-  no advertisement in 25 s. HCI command trace with a permissive controller
-  ends at `0x2018×4, 0x200B`; BTstack waits for controller-specific reply
-  parameters the current HCI bridge does not supply.
-- SKIPPED: external Bumble GATT using the bare-metal loopback firmware — with
-  `ble:'hci'` the guest prints `GATT-FAIL` repeatedly because its self-connect
-  `LE_Create_Connection` (`0x200D`) is forwarded to a controller with no LL
-  peer, so Connection Complete never arrives (owner docs record the same for
-  RootCanal).
+  host-side GATT DB and prints, in order,
+  `GATT_CONN → GATT-MTU-OK → GATT-READ-OK → GATT-WRITE-OK → GATT-DONE`.
+- External: Pico W (`openhw-pico-w`) and Pico 2 W (`openhw-pico-2-w`) run the
+  owner's `ble_adv{,_pico2}.uf2` with `ble:'hci'`; a REAL Bumble central
+  (`bumble.apps.controllers` on :9544/:9545, `Peer` GATT client) scans,
+  connects, and performs ATT read/write against the engine's host-side GATT
+  DB through the new engine bridge. Exact bytes from both boards:
+  `CENTRAL_READ1:5069636f2d656d` (7-byte DB value "Pico-em" at handle 0x0011),
+  `CENTRAL_WRITE:aabbccdd` (handle 0x0012),
+  `CENTRAL_READ2:aabbccdd` (write persisted in the DB), `CENTRAL_DONE`.
+  Guest serial: `ADV-OK → LISTEN`; the ATT operations are external-controller
+  truth, not guest serial claims.
+- The engine bridge (`src/cyw43.c`): while in JS H4 mode, LE Connection
+  Complete from the external controller allocates a GATT link with the
+  controller's handle, and incoming ACL/ATT requests (CID 4) on that handle
+  are served from the same host-side DB; `bt_gatt_send_acl()` emits the ATT
+  reply back onto the H4 TX ring instead of the guest's B2H ring.
+- Research that identified the path: pico-sdk's
+  `btstack_hci_transport_cyw43.c` (https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2_common/pico_cyw43_driver/btstack_hci_transport_cyw43.c)
+  shows BTstack needs the CYW43 chipset script and a polled H4 read path;
+  Bumble's virtual controllers (https://github.com/google/bumble,
+  https://google.github.io/bumble/) provide linked H4 TCP transports;
+  RootCanal (https://github.com/google/rootcanal) confirmed the stall was not
+  a Bumble-only shim gap. The Arduino BTstack guest stalled in `BLE.begin()`
+  with both controllers (trace `…0x2018×4, 0x200B`), so the engine-side bridge
+  onto the proven GATT DB is used instead — no fake bytes.
 
-`pico-ble-real.spec.js` advertising proof re-ran **2/2** with real Bumble after
-the GATT work; independent scanner again saw `…4241524d00` (BARM).
+`pico-ble-real.spec.js` advertising proof re-ran **2/2** with real Bumble;
+`pico-ble.spec.js` fake-controller cell 2/2; `pico-ble-room.spec.js` 1/1 —
+all 8 BLE cells green together. WiFi gateway specs re-ran 2/2, and component
+cells (led/servo/DS18B20 on pico/pico2/pico2rv) 9/9 after warm reruns.
+
+Engine bytes now glue `74392172` + wasm `c29ee528`, rebuilt from ONE
+`./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
+owner `ctest` 509/509; `npm run build` green; `check:engine-bytes` green.
 
 Honest remaining limits: (1) RV32 ILI9341 large SPI frame stall (skipped with
 exact reason, not weakened); (2) full family chunks on the W variants were not
 re-swept (only the 7 representatives); (3) ARM-family board counters are not
-surfaced in e2e `liveOop`, so HCI host truth comes from the external controller
-trace; (4) a **true external-central ATT read/write is not proven** — GATT is
-proven only through the engine's internal host-side GATT database on Pico 2 W
-RV32, and the external paths are skipped with the evidence above; (5) the
+surfaced in e2e `liveOop`; (4) the external GATT DB is the engine's static
+host-side DB (handles 0x0011/0x0012), not a BTstack-created DB inside the
+guest — guest-visible GATT is proven separately by the internal cell; (5) the
 fake-controller cell (`pico-ble.spec.js`) is retained and labelled separately
 from the real-Bumble cell.
 

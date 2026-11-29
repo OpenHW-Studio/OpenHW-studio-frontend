@@ -51,6 +51,12 @@ board attr `ble: 'hci'` (default off, so WiFi cells are untouched).
 | `_picoemu_bt_hci_push_rx(ptr, len)` | inject one controller→guest H4 packet (type `0x04` = HCI event) |
 | `_picoemu_set_mac(ptr, 6)` | set the per-instance CYW43 MAC (native `-mac` parity). Call after `_picoemu_init`, before `_wifi_enable`. Shared rooms need distinct MACs: the engine drops BLE ADV frames whose source equals the receiver's own MAC |
 
+With `ble:'hci'` set, an external controller's LE Connection Complete and
+ACL/ATT packets are bridged into the engine's host-side GATT DB (handles
+0x0011 read, 0x0012 read/write) and the ATT replies are emitted on the same
+H4 TX ring — proved by `pico-ble-gatt-external.spec.js` with a real Bumble
+central on both W boards. Without the attr, nothing changes.
+
 WS route: `ws://127.0.0.1:5030/api/ble-gateway` (same gateway, raw H4 bytes
 proxied to an external controller on TCP `127.0.0.1:9544` — Bumble or a test
 controller). Proved by `tests/e2e/pico-ble.spec.js`: Pico W and Pico 2 W boot
