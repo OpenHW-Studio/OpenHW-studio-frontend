@@ -39,6 +39,11 @@ export function normalizeBoardKind(source) {
   if (s.includes('f103cb') || s.includes('103cb')) return 'stm32f103cb';
   if (s.includes('f103rc') || s.includes('103rc')) return 'stm32f103rc';
   if (s.includes('stm32f1') || s.includes('bluepill') || s.includes('blue-pill') || s.includes('103') || s.includes('stm32')) return 'stm32f1';
+  // esp32sim chip boards before the generic esp32/esp32-emu fallback: their
+  // FQBNs and merged-bin boot args differ from the classic DevKit.
+  if (s.includes('esp32s3')) return 'esp32s3';
+  if (s.includes('esp32c3')) return 'esp32c3';
+  if (s.includes('esp32c6')) return 'esp32c6';
   if (s.includes('esp32')) return 'esp32';
   // Pico 2 / RP2350 before Pico 1: 'pico-2' contains 'pico'.
   if (s.includes('pico-2') || s.includes('pico2') || s.includes('rp2350') || s.includes('2350')) return 'rp2350';

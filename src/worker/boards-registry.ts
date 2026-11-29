@@ -219,6 +219,54 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     limits: NO_LIMITS,
   },
   {
+    family: 'esp32s3',
+    // Specific before the generic `esp32` row: these type tokens contain
+    // 'esp32'. The same esp32sim host-bridge runner boots board arg 'none'
+    // on the S3 with its own mask ROM and 160/240 MHz chip clock.
+    match: ['esp32s3'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+    ],
+  },
+  {
+    family: 'esp32c3',
+    match: ['esp32c3'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+    ],
+  },
+  {
+    family: 'esp32c6',
+    match: ['esp32c6'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+    ],
+  },
+  {
     family: 'esp32sc',
     // Specific before the generic `esp32` family below: 'openhw-esp32sc'
     // contains 'esp32', so this row must win. No exclude — the component is

@@ -236,16 +236,16 @@ const ENGINES = [
   },
   {
     id: 'esp32sim',
-    label: 'esp32sim (A/B board openhw-esp32sc — classic ESP32 Xtensa LX6)',
+    label: 'esp32sim (openhw-esp32sc / esp32s3 / esp32c3 / esp32c6)',
     ownerRoot: null,
     ownerBuild: null,
-    ownerNoneReason: 'the rebuilt bridge WASM is staged from the engine source tree; integrity here = the three repo mirrors + the pinned mask ROM, verified byte-identical on 2026-11-28',
+    ownerNoneReason: 'the rebuilt bridge WASM is staged from the engine source tree; integrity here = three byte-identical repo mirrors plus the four per-chip mask ROMs',
     refreshRecipe: 'docs/engine-bytes.md (esp32sim row)',
     groups: [
       {
         id: 'bridge-wasm',
         pair: false,
-        note: '15-export bridge wasm, fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; the three repo copies must stay byte-identical',
+        note: 'pinned rebuilt bridge wasm sha256 c4a02c870cfab4e37686cd42989d10d249c532911f52405bdf4a9604a0043a67; fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
         files: [
           {
             name: 'esp32sim-bridge.wasm',
@@ -260,14 +260,35 @@ const ENGINES = [
         ],
       },
       {
-        id: 'mask-rom',
+        id: 'mask-roms',
         pair: false,
-        note: 'Espressif esp-rom-elfs 20241011, sha256 920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31',
+        note: 'one mask ROM per chip; the runner selects by board type. Mixing them fails before setup().',
         files: [
           {
             name: 'esp32sc_rev300_rom.elf',
-            role: 'rom',
+            role: 'rom-classic',
             pinned: 'public/firmware/esp32sc_rev300_rom.elf',
+            copies: [],
+            owner: null,
+          },
+          {
+            name: 'esp32s3_rev0_rom.elf',
+            role: 'rom-s3',
+            pinned: 'public/firmware/esp32s3_rev0_rom.elf',
+            copies: [],
+            owner: null,
+          },
+          {
+            name: 'esp32c3_rev3_rom.elf',
+            role: 'rom-c3',
+            pinned: 'public/firmware/esp32c3_rev3_rom.elf',
+            copies: [],
+            owner: null,
+          },
+          {
+            name: 'esp32c6_rev0_rom.elf',
+            role: 'rom-c6',
+            pinned: 'public/firmware/esp32c6_rev0_rom.elf',
             copies: [],
             owner: null,
           },

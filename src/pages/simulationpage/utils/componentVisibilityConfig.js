@@ -126,6 +126,33 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Runs the same Arduino merged .bin as openhw-esp32 on a different engine for A/B comparison.'
   },
 
+  'openhw-esp32s3': {
+    status: 'beta',
+    summary: 'ESP32-S3 (Xtensa LX7 @ 240 MHz) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the S3 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'none' (bare S3 module), S3 GPIO pin map; same runner as classic esp32sc."
+  },
+
+  'openhw-esp32c3': {
+    status: 'beta',
+    summary: 'ESP32-C3 (RISC-V @ 160 MHz) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the C3 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'esp32c3'; C3 GPIO pin map with bridge-mapped SPI pins 12–15."
+  },
+
+  'openhw-esp32c6': {
+    status: 'beta',
+    summary: 'ESP32-C6 (RISC-V @ 160 MHz, Wi-Fi 6 / 802.15.4) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the C6 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE/802.15.4 are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'esp32c6'; C6 GPIO pin map."
+  },
+
   'openhw-esp32': {
     status: 'beta',
     summary: 'Tensilica Xtensa Dual-Core 32-bit LX6 @ 240 MHz',
