@@ -9,8 +9,8 @@ Three copies of each byte live in this repo, and they are the same build:
 
 | file | md5 | copies |
 |---|---|---|
-| `nrf52833_periph_wasm.js` (glue) | `ebb8a52a3a57fb3a12b26528b7799cf8` | `public/vendor/board-engines/microbit/` (runtime fallback) + `src/worker/engines/microbit/` (bundler path) |
-| `nrf52833_periph_wasm_bg.wasm` | `3741f211e991f3fdb1f5d3c85544fed1` | `public/vendor/board-engines/microbit/` + `public/wasm/` |
+| `nrf52833_periph_wasm.js` (glue) | `9a337fb4c028a49b79ad36e09610b8c6` | `public/vendor/board-engines/microbit/` (runtime fallback) + `src/worker/engines/microbit/` (bundler path) |
+| `nrf52833_periph_wasm_bg.wasm` | `e0dc16143df228d989183c19d0dd83ed` | `public/vendor/board-engines/microbit/` + `public/wasm/` |
 
 `src/worker/runners/microbit-runner.ts` resolves them through
 `importEngine` (`src/worker/runners/arm-runner-base.ts`): the bundler path

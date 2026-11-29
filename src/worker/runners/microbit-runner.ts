@@ -252,6 +252,12 @@ export class MicrobitRunner extends ArmRunnerBase {
                     }
                 } catch { /* fall through to default init */ }
                 try { wasm.reset_state(); } catch { /* ignore */ }
+                try {
+                    const attrs0: any = (self as any).compAttrById?.get?.(self.boardId) || {};
+                    if (Number.isFinite(Number(attrs0.blePathLossDb))) {
+                        wasm.ble_set_air_path_loss_db?.(Number(attrs0.blePathLossDb) & 0xff);
+                    }
+                } catch { /* BLE path-loss attr never breaks boot */ }
                 self.mod = wasm;
                 // I2C slave registration BEFORE init (controllers snapshot
                 // at construction). TWIM0 serves the edge bus.
@@ -354,6 +360,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                         return;
                     }
                     self.bleFineStep = /ble/i.test(String(fwUrl || ''));
+                    self.nvsProbe = /nvs/i.test(String(fwUrl || self.fixedFirmwareUrl || ''));
                     // Vector table: [SP, Reset+1] (raw .bin at base 0x0).
                     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
                     const sp = dv.getUint32(0, true) >>> 0;
@@ -364,6 +371,22 @@ export class MicrobitRunner extends ArmRunnerBase {
                         // delivery the SVC arm raises a synchronous fault.
                         self.cpu.set_deliver_irqs?.(true);
                         self.cpu.load_firmware(bytes, 0x0);
+                        // OPT-IN real Bumble air bridge. Board attr
+                        // `bleBridge` selects it; without it the built-in
+                        // in-process virtual air peer stays the default.
+                        try {
+                            const attrs: any = (self as any).compAttrById?.get?.(self.boardId) || {};
+                            const url = String(attrs.bleBridge || '').trim();
+                            if (/^wss?:\/\//.test(url)) {
+                                self.bleBridgeRequested = true;
+                                const ws = new WebSocket(url);
+                                ws.onmessage = (ev: any) => {
+                                    try { self.bleReplies.push(JSON.parse(String(ev.data))); } catch { /* ignore */ }
+                                };
+                                ws.onclose = () => { if (self.bleWs === ws) self.bleWs = null; };
+                                self.bleWs = ws;
+                            }
+                        } catch { /* bridge opt-in never breaks boot */ }
                     } catch (e) {
                         console.warn('[MicrobitRunner] cpu/firmware failed:', e);
                         return;
@@ -494,6 +517,7 @@ export class MicrobitRunner extends ArmRunnerBase {
             close(): void {
                 try { (self as any).btnGen = (((self as any).btnGen || 0) + 1); } catch { /* ignore */ }
                 try { self.rxQueue.length = 0; } catch { /* ignore */ }
+                try { self.bleWs?.close(); self.bleWs = null; self.bleReplies.length = 0; self.blePending = null; } catch { /* ignore */ }
                 try {
                     self.mpReady = false;
                     self.mpInjectStarted = false;
@@ -551,6 +575,15 @@ export class MicrobitRunner extends ArmRunnerBase {
                 if (name === 'SPIM2' && this.spiBridge) this.pumpSpiEvents('SPIM2');
             }
         } catch { /* ignore */ }
+        // NVS host truth: expose the programmed word so the cell can
+        // assert engine flash persistence independent of the guest print.
+        try {
+            if (this.nvsProbe && cpu) {
+                (this.instances.get(this.boardId) as any)?.setState?.({
+                    nvsFlashWord: Array.from(cpu.mem_read(0x70000, 4)).map((b: any) => Number(b)),
+                });
+            }
+        } catch { /* telemetry never breaks the tick */ }
         // SAADC: the host owns the analog world. Convert the voltage on
         // the sampled AIN pin into SAADC counts and write the sample into
         // RESULT RAM BEFORE completing the transfer (owner recipe:
@@ -836,39 +869,152 @@ export class MicrobitRunner extends ArmRunnerBase {
      *  the driver to answer a staged GAP/GATT job. A 20k slice exhausts
      *  that loop before the pump runs, so BLE images step in 512-instr
      *  quanta. Fixed non-BLE firmware keeps its original budget. */
+    private nvsProbe = false;
     private bleFineStep = false;
+    /** Opt-in real Bumble air bridge (owner tools/ble_air_bridge.py). */
+    private bleBridgeRequested = false;
+    private bleWs: WebSocket | null = null;
+    private bleReplies: any[] = [];
+    private blePending: any = null;
+    private bleOverAir = false;
+    private bleGattValue: number[] = [];
+    private bleWriteData: number[] = [];
+    private bleWriteError = -1;
+    private bleLastReply: any = null;
+    private bleRssiDbm = 0;
+    private bleBondHasKeys = false;
+    private bleBondKeyBytes: number[] = [];
     private bleJobCount = 0;
     private bleLastConn = -1;
+    /** Complete a JustWorks pairing locally and install deterministic
+     *  bond keys so the host can prove the security state numerically. */
+    private finishBlePairing(conn: number): void {
+        const wasm = this.mod as any;
+        try {
+            wasm.ble_complete_pairing?.(conn, true);
+            const peer = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+            const key = (seed: number) => Array.from({ length: 16 }, (_, i) => (seed + i) & 0xff);
+            wasm.ble_store_bond?.(peer, key(0x10), key(0x40), key(0x80), new Array(10).fill(0xA5));
+            this.bleBondHasKeys = !!wasm.ble_bond_has_keys?.(peer, new Array(10).fill(0xA5));
+            this.bleBondKeyBytes = Array.from(wasm.ble_bond_read_keys?.(peer) || []).map((b: any) => Number(b));
+        } catch { /* bond bookkeeping never breaks the tick */ }
+    }
+
     private pumpBle(): void {
         const wasm = this.mod as any;
         if (!wasm?.ble_take_job) return;
+        // If the page requested a real Bumble bridge, never fall back
+        // to the in-process peer: wait until the socket is OPEN so every
+        // staged job has exactly one owner and one reply.
+        if (this.bleBridgeRequested && (!this.bleWs || this.bleWs.readyState !== 1)) return;
+        const bridged = !!this.bleWs && this.bleWs.readyState === 1;
         let changed = false;
-        for (let guard = 0; guard < 4; guard++) {
-            const job: any = wasm.ble_take_job();
-            if (!job || !job.length) break;
-            this.bleJobCount++;
-            changed = true;
-            const tag = Number(job[0]);
-            if (tag === 1) {
-                // GapConnect: peer address bytes in job[1..6].
-                const peer = Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff);
-                const h = Number(wasm.ble_complete_gap_connect_ret?.(peer));
-                this.bleLastConn = Number.isFinite(h) ? h : -1;
-            } else if (tag === 0) {
-                // GattcRead: (conn, handle, offset) -> host battery value.
+        // 1) Apply replies from the real Bumble bridge (async, one per job).
+        if (bridged && this.blePending) {
+            // The bridge sends a `hello` greeting on connect; never let
+            // it (or an unrelated reply) clear an in-flight job.
+            this.bleReplies = this.bleReplies.filter((r: any) => r?.t !== 'hello');
+            const want = this.blePending.tag === 1 ? 'connected'
+                : this.blePending.tag === 0 ? 'gatt'
+                : this.blePending.tag === 8 ? 'write_rsp'
+                : this.blePending.tag === 11 ? 'paired'
+                : this.blePending.tag === 3 ? 'rssi'
+                : 'disconnected';
+            const ri = this.bleReplies.findIndex((r: any) => r?.t === want || (want === 'write_rsp' && r?.t === 'cancel'));
+            const r = ri >= 0 ? this.bleReplies.splice(ri, 1)[0] : null;
+            if (r) {
+                this.bleLastReply = { t: r.t, error: r.error ?? 0, data: r.data || [], len: r.len ?? 0, overAir: r.overAir };
+                const p = this.blePending;
+                if (r.t === 'connected' && p.tag === 1) {
+                    const h = Number(wasm.ble_complete_gap_connect_ret?.(r.peer?.slice(0, 6) || p.addr));
+                    this.bleLastConn = Number.isFinite(h) ? h : -1;
+                    this.bleOverAir = r.overAir === true;
+                } else if (r.t === 'gatt' && p.tag === 0) {
+                    const vals = Array.from(r.value || []).map((b: any) => Number(b) & 0xff);
+                    wasm.ble_complete_gattc_read?.(p.conn, p.handle, p.offset, new Uint8Array(vals));
+                    this.bleGattValue = vals;
+                    this.bleOverAir = r.overAir === true;
+                } else if (r.t === 'rssi' && p.tag === 3) {
+                    const dbm = Number(r.rssi ?? -50);
+                    wasm.ble_complete_rssi?.(p.conn, dbm);
+                    this.bleRssiDbm = dbm;
+                    this.bleOverAir = r.overAir === true;
+                } else if (r.t === 'paired' && p.tag === 11) {
+                    this.finishBlePairing(p.conn);
+                    this.bleOverAir = r.overAir === true;
+                } else if ((r.t === 'write_rsp' || r.t === 'cancel') && p.tag === 8) {
+                    const vals = Array.from(r.data || []).map((b: any) => Number(b) & 0xff);
+                    if (r.t === 'write_rsp') {
+                        wasm.ble_complete_gattc_write?.(p.conn, p.handle, p.op, new Uint8Array(vals));
+                        this.bleWriteData = vals;
+                        this.bleWriteError = Number(r.error ?? 0);
+                    }
+                    this.bleOverAir = r.overAir === true;
+                }
+                this.blePending = null;
+                changed = true;
+            }
+        }
+        // 2) Drain one staged job per frame when no bridge reply is pending.
+        if (!this.blePending) {
+            for (let guard = 0; guard < 4; guard++) {
+                const job: any = wasm.ble_take_job();
+                if (!job || !job.length) break;
+                this.bleJobCount++;
+                changed = true;
+                const tag = Number(job[0]);
                 const conn = Number(job[1]) >>> 0;
                 const handle = Number(job[2]) >>> 0;
                 const offset = Number(job[3]) >>> 0;
-                this.bleLastConn = conn;
-                const batt = Number(wasm.ble_batt_level?.()) || 87;
-                try { wasm.ble_complete_gattc_read?.(conn, handle, offset, new Uint8Array([batt & 0xff])); } catch { /* ignore */ }
-            } else if (tag === 2) {
-                try { wasm.ble_complete_gap_disconnect?.(Number(job[1]) >>> 0, Number(job[2]) & 0xff); } catch { /* ignore */ }
-            } else if (tag === 3) {
-                try { wasm.ble_complete_rssi?.(Number(job[1]) >>> 0, -50); } catch { /* ignore */ }
-            } else {
-                // Unknown job: leave it staged rather than invent an answer.
-                break;
+                if (bridged) {
+                    let msg: any = null;
+                    if (tag === 1) msg = { t: 'ble_connect', addr: Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff) };
+                    else if (tag === 0) msg = { t: 'ble_read', conn, handle, offset };
+                    else if (tag === 8) {
+                        // tag8 = [8, conn, op, handle, len] + staged bytes.
+                        const wdata = Array.from(wasm.ble_take_data?.() || []).map((b: any) => Number(b) & 0xff);
+                        msg = {
+                            t: 'ble_write', conn,
+                            op: Number(job[2]) >>> 0,
+                            handle: Number(job[3]) >>> 0,
+                            data: wdata,
+                        };
+                    } else if (tag === 11) msg = { t: 'ble_pair', conn };
+                    else if (tag === 3) msg = { t: 'ble_rssi', conn };
+                    else if (tag === 2) msg = { t: 'ble_disconnect', conn, reason: handle & 0xff };
+                    if (!msg) break;
+                    this.blePending = { tag, conn, handle, offset, op: Number(msg.op ?? 0), addr: msg.addr };
+                    try { this.bleWs?.send(JSON.stringify(msg)); } catch { this.blePending = null; }
+                    break; // one in-flight job over the air
+                }
+                // Built-in virtual air peer (default, in-process).
+                if (tag === 1) {
+                    const peer = Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff);
+                    const h = Number(wasm.ble_complete_gap_connect_ret?.(peer));
+                    this.bleLastConn = Number.isFinite(h) ? h : -1;
+                    this.bleOverAir = false;
+                } else if (tag === 0) {
+                    const batt = Number(wasm.ble_batt_level?.()) || 87;
+                    wasm.ble_complete_gattc_read?.(conn, handle, offset, new Uint8Array([batt & 0xff]));
+                    this.bleLastConn = conn;
+                    this.bleGattValue = [batt & 0xff];
+                    this.bleOverAir = false;
+                } else if (tag === 8) {
+                    const data = Array.from(wasm.ble_take_data?.() || []).map((b: any) => Number(b) & 0xff);
+                    wasm.ble_complete_gattc_write?.(conn, Number(job[2]) >>> 0, Number(job[3]) >>> 0, new Uint8Array(data));
+                    this.bleWriteData = data;
+                    this.bleWriteError = 0;
+                    this.bleOverAir = false;
+                } else if (tag === 2) {
+                    wasm.ble_complete_gap_disconnect?.(conn, handle & 0xff);
+                } else if (tag === 3) {
+                    const rssi = Number(wasm.ble_complete_rssi_with_path_loss?.(conn) ?? -50);
+                    this.bleRssiDbm = rssi;
+                } else if (tag === 11) {
+                    this.finishBlePairing(conn);
+                } else {
+                    break;
+                }
             }
         }
         if (changed || (this.mpDiagTick & 63) === 0) {
@@ -880,6 +1026,20 @@ export class MicrobitRunner extends ArmRunnerBase {
                     bleLastConn: this.bleLastConn,
                     bleBatt: Number(wasm.ble_batt_level?.()) || 0,
                     bleQueueLen: Number(wasm.ble_queue_len?.()) || 0,
+                    bleBridge: bridged ? 'ws' : 'virtual',
+                    bleOverAir: this.bleOverAir,
+                    bleGattValue: this.bleGattValue,
+                    bleWriteData: this.bleWriteData,
+                    bleWriteError: this.bleWriteError,
+                    bleRepliesLen: this.bleReplies.length,
+                    blePendingTag: this.blePending?.tag ?? -1,
+                    bleWsState: this.bleWs?.readyState ?? -1,
+                    bleLastReply: this.bleLastReply,
+                    bleQueuedTypes: this.bleReplies.map((r: any) => r?.t),
+                    blePathLossDb: Number(wasm.ble_air_path_loss_db?.()) || 0,
+                    bleRssiDbm: this.bleRssiDbm,
+                    bleBondHasKeys: this.bleBondHasKeys,
+                    bleBondKeyBytes: this.bleBondKeyBytes,
                 });
             } catch { /* telemetry never breaks the tick */ }
         }

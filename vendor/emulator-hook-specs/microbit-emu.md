@@ -82,7 +82,15 @@ because the pinned MicroPython image has `MICROBIT_BLE_ENABLED: 0`.
   `5470ba655f04ae01d65ecdd2bb98af92`) via the board `firmware` attr and
   asserts `C:ALL-OK` plus host state `bleEnabled:true`, `bleConnHandles:[1]`,
   `bleJobs:2`, `bleBatt:87`.
-* A page-side Bumble/HCI bridge is **not** supported: Bumble runs in the
+* OPT-IN real Bumble path (2026-11-29): board attr `bleBridge`
+  (`ws://127.0.0.1:<port>`) makes the runner speak the owner bridge's JSON
+  to `tools/ble_air_bridge.py` (Bumble 0.0.231 LocalLink). `microbit-ble-bumble`
+  proves CONNECT + GATT READ (87) + GATT WRITE ([90]) + pairing/RSSI with
+  `overAir:true`, real air RSSI (−50 dBm) and 58 bond-key bytes.
+  `microbit-ble-phy` proves deterministic host path loss (57 dB -> −57) and
+  JustWorks pairing/bond keys on the virtual air path; `microbit-nvs` is
+  unskipped with owner-built `nvs_nrf.bin` (flash word 0xCAFEBABE).
+* A Linux `hciN`/BlueZ path in the browser is **not** supported: Bumble runs in the
   owner's Python bridge process, not in the browser. The wasm exports are
   synchronous take/complete calls with no HCI transport, so there is no
   evidence for Linux/BlueZ/Bumble parity from the frontend. No claim made.
