@@ -89,7 +89,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'sbc-emu',
     runner: 'runners/sbcemu-runner.ts',
-    capabilities: ['digital-gpio', 'analog-adc'],
+    capabilities: ['digital-gpio', 'analog-adc', 'i2c-target'],
     firmware: ['linux-shell'],
     language: 'python',
     limits: [

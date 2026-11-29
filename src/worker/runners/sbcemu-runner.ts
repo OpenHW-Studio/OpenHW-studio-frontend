@@ -62,13 +62,13 @@ class SbcEmuEngine implements ArmEngineHooks {
   private t0 = 0;
   private rx: number[] = [];
   private tx: number[] = [];
-  private ledAttached = false;
-  private buttonInst: any = null;
-  private buttonPinId = '';
-  private sensorInst: any = null;
-  private analogInst: any | null = null;
-  private analogBoardPin = '';
-  private lastLed = -1;
+  /** Board GPIO numbers the guest can drive (published to host models). */
+  private outputPins = new Set<number>();
+  /** Board GPIO numbers a host model can drive (injected into the guest). */
+  private inputPins = new Set<number>();
+  private inputInsts: Array<{ inst: any; pin: number }> = [];
+  private sensorInsts: any[] = [];
+  private analogEndpoints: Array<{ inst: any; pin: number; epPin: string; ch: number }> = [];
   private lastStats = 0;
   private lastInsns = 0;
   private jitSlots: number[] = [];
@@ -145,49 +145,73 @@ class SbcEmuEngine implements ArmEngineHooks {
 
   /** Discover wired host models once at boot; without these the hooks stay inert. */
   private discoverHostHooks(): void {
+    // The GPIO ABI takes ARBITRARY pin numbers: every wired board GPIO can be
+    // sampled as an output, and every host-driven input can be injected. This
+    // is what makes bit-banged I2C/SPI/OneWire/DHT components reachable from
+    // a Linux userspace script toggling sysfs GPIO lines.
+    const INPUT_ONLY = /button|switch|keypad|potentiometer|slide-pot|joystick|encoder|pir|sensor|thermistor|photoresistor|ldr|ntc|soil|raindrop|dht|ds18/i;
+    const SENSOR = /bme|bmp|dht|sensor|thermistor|ntc|soil|raindrop|ldr|photodiode|photoresistor/i;
+    const ANALOG = /potentiometer|joystick|ldr|ntc|thermistor|soil|raindrop|photoresistor|photodiode|analog/i;
     const endpoints = this.owner.wiredBoardEndpoints();
-    this.ledAttached = endpoints.some((e) => pinNumber(e.boardPin) === 17 && /led|lamp/i.test(String(e.inst?.type || '')));
-    const button = endpoints.find((e) => pinNumber(e.boardPin) === 27
-      && /button|switch|keypad/i.test(String(e.inst?.type || '')));
-    this.buttonInst = button?.inst || null;
-    this.buttonPinId = button?.pinId || '';
-    this.sensorInst = endpoints.find((e) => /bme|bmp|dht|sensor/i.test(String(e.inst?.type || '')))?.inst || null;
-    const analog = endpoints.find((e) => typeof e.inst?.getPinVoltage === 'function'
-      && /potentiometer|joystick|ldr|thermistor|sensor/i.test(String(e.inst?.type || '')));
-    this.analogInst = analog?.inst || null;
-    this.analogBoardPin = analog?.boardPin || '';
+    const seenInput = new Set<string>();
+    for (const e of endpoints) {
+      const pin = pinNumber(e.boardPin);
+      if (pin === null) continue;
+      const type = String(e.inst?.type || '');
+      if (INPUT_ONLY.test(type)) {
+        this.inputPins.add(pin);
+        const key = `${e.inst?.id || ''}:${pin}`;
+        if (!seenInput.has(key)) { seenInput.add(key); this.inputInsts.push({ inst: e.inst, pin }); }
+      } else {
+        this.outputPins.add(pin);
+      }
+      if (typeof e.inst?.getPinVoltage === 'function' && ANALOG.test(type)) {
+        let ch = pin < 8 ? pin : this.analogEndpoints.length % 8;
+        this.analogEndpoints.push({ inst: e.inst, pin, epPin: e.pinId, ch });
+      }
+    }
+    for (const e of endpoints) {
+      const type = String(e.inst?.type || '');
+      if (SENSOR.test(type) && !this.sensorInsts.includes(e.inst)) this.sensorInsts.push(e.inst);
+    }
   }
 
   /** Push host model values into the emulated SoC. No-op unless a model is wired. */
   private pumpHostHooks(): void {
     if (!this.ex) return;
-    if (this.buttonInst) {
-      // Button models publish `pressed` in state (they do not source a pin
-      // voltage), so read the model directly. `sbc_gpio_input(-1)` releases
-      // the line and lets the BCM2711 pull decide when it is not pressed.
-      const s = this.buttonInst.state || {};
-      const pressed = !!(s.pressed ?? s.value ?? false);
-      this.ex.sbc_gpio_input(27, pressed ? 1 : -1);
+    // Digital inputs: buttons/switches publish state; analogue models publish
+    // a pin voltage. -1 releases the line so the BCM2711 pull decides.
+    for (const { inst, pin } of this.inputInsts) {
+      // Every component inherits BaseComponent.getPinVoltage (0 for unknown
+      // pins), so NEVER use it to override a button/switch's own state here.
+      // Analogue models are handled by the MCP3008 loop below.
+      const s = inst?.state || {};
+      const high = !!(s.pressed ?? s.on ?? s.closed ?? (s.value === true || s.value === '1' || s.value === 1));
+      this.ex.sbc_gpio_input(pin, high ? 1 : -1);
     }
-    if (this.sensorInst) {
-      const temp = sensorField(this.sensorInst, ['temperature', 'temp', 'temperatureC', 'temperature_c']);
-      const pressure = sensorField(this.sensorInst, ['pressure', 'pressurePa', 'pressure_hpa']);
-      const humidity = sensorField(this.sensorInst, ['humidity', 'humidityRH', 'humidity_rh']);
+    for (const inst of this.sensorInsts) {
+      const temp = sensorField(inst, ['temperature', 'temp', 'temperatureC', 'temperature_c']);
+      const pressure = sensorField(inst, ['pressure', 'pressurePa', 'pressure_hpa']);
+      const humidity = sensorField(inst, ['humidity', 'humidityRH', 'humidity_rh']);
       if (temp !== null) this.ex.sbc_set_sensor(0, temp);
       // BMP180-family models publish pascals; BME280's IIO input is hPa.
       if (pressure !== null) this.ex.sbc_set_sensor(1, pressure > 5000 ? pressure / 100 : pressure);
       if (humidity !== null) this.ex.sbc_set_sensor(2, humidity);
     }
-    if (this.analogInst && this.analogBoardPin) {
-      const ch = pinNumber(this.analogBoardPin);
-      if (ch !== null && ch < 8) {
-        let volts = NaN;
-        for (const p of ['SIG', 'A0', 'p2', '2', 'WIPER', 'HORZ', 'VERT']) {
-          try { const v = Number(this.analogInst.getPinVoltage(p)); if (Number.isFinite(v) && v > 0) { volts = v; break; } } catch { /* next */ }
+    for (const { inst, epPin, ch } of this.analogEndpoints) {
+      let volts = Number(inst?.getPinVoltage?.(epPin));
+      if (!Number.isFinite(volts) || volts <= 0) {
+        for (const p of ['SIG', 'A0', 'p2', '2', 'WIPER', 'HORZ', 'VERT', 'OUT', 'AO']) {
+          try { const v = Number(inst.getPinVoltage(p)); if (Number.isFinite(v) && v > 0) { volts = v; break; } } catch { /* next */ }
         }
-        if (Number.isFinite(volts)) this.ex.sbc_set_adc(ch, Math.min(3.3, Math.max(0, volts)));
       }
+      if (Number.isFinite(volts)) this.ex.sbc_set_adc(ch, Math.min(3.3, Math.max(0, volts)));
     }
+  }
+
+  private pinLabelOf(inst: any, pin: number): string {
+    const ep = this.analogEndpoints.find((a) => a.inst === inst && a.pin === pin);
+    return ep?.epPin || 'SIG';
   }
 
   stepBudget(budget: number): number {
@@ -223,16 +247,20 @@ class SbcEmuEngine implements ArmEngineHooks {
   isHalted(): boolean { return false; }
 
   sampleGpioOut(pinId: string): { level: number; driving: boolean } | null {
-    if (!this.ledAttached || pinNumber(pinId) !== 17 || !this.ex) return null;
-    const level = this.ex.sbc_gpio_level(17) ? 1 : 0;
-    if (level === this.lastLed) return { level, driving: true };
-    this.lastLed = level;
-    return { level, driving: true };
+    const pin = pinNumber(pinId);
+    if (pin === null || !this.outputPins.has(pin) || !this.ex) return null;
+    return { level: this.ex.sbc_gpio_level(pin) ? 1 : 0, driving: true };
   }
 
   setGpioInput(pinId: string, high: boolean): void {
-    if (!this.buttonInst || pinNumber(pinId) !== 27 || !this.ex) return;
-    this.ex.sbc_gpio_input(27, high ? 1 : 0);
+    const pin = pinNumber(pinId);
+    if (pin === null || !this.inputPins.has(pin) || !this.ex) return;
+    // The base runner's generic input pump calls this with the component's
+    // pin voltage; buttons/switches have none (BaseComponent returns 0), so
+    // their HIGH state would be overwritten every tick. pumpHostHooks owns
+    // these pins from the model state instead.
+    if (this.inputInsts.some((i) => i.pin === pin)) return;
+    this.ex.sbc_gpio_input(pin, high ? 1 : 0);
   }
 
   close(): void { this.running = false; }
@@ -252,7 +280,10 @@ export class SbcEmuRunner extends ArmRunnerBase {
     options: AVRRunnerOptions & { boardType?: string } = {},
   ) {
     super(hexData, componentsDef, wiresDef, onStateUpdate, options);
-    if (this.boardPinMap().length === 0) this.boardPinList = PIN_MAP.slice();
+    // boardPinMap() caches on first call — never call it before the fallback
+    // list is installed, or the GPIO poll loop would stay empty for this boot.
+    if (this.boardPinList.length === 0) this.boardPinList = PIN_MAP.slice();
+    (this as any).pinPollCache = null;
     void this.boot(String(options.boardType || 'openhw-rp4b'));
   }
 
@@ -270,8 +301,10 @@ export class SbcEmuRunner extends ArmRunnerBase {
     for (const pin of this.boardPinMap()) {
       for (const ep of this.getProtocolEndpointsForPin(pin)) {
         const id = String(ep.inst?.id || '');
-        if (!id || out.has(id)) continue;
-        out.set(id, { inst: ep.inst, pinId: String(ep.pinId), boardPin: String(pin) });
+        if (!id) continue;
+        const key = `${id}:${pin}`;
+        if (out.has(key)) continue;
+        out.set(key, { inst: ep.inst, pinId: String(ep.pinId), boardPin: String(pin) });
       }
     }
     return Array.from(out.values());

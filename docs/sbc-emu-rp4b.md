@@ -96,6 +96,31 @@ persistence.
 Other limits: only four host hooks are bridged; the snapshot (15 MB), WASM
 (6.4 MB) and SD image (32 MB) are served from this repo, not the network.
 
+## Component sweep (2026-11-29)
+
+`tests/e2e/sbcemu-components.spec.js` inventories all **141** manifests in
+`openhw-studio-emulator/src/components/*/manifest.json`. It proves host truth
+for **12** component types and leaves **129** explicit `test.skip` cells with
+an exact category/reason. The runner now samples **every wired GPIO pin**
+(`sbc_gpio_level`) and injects **every host-driven input pin**
+(`sbc_gpio_input`), so the four hooks are no longer limited to GPIO17/27.
+
+| family | green types (host truth) | skipped / reason |
+|---|---|---|
+| GPIO output | `openhw-rgb-led`, `openhw-relay-module`, `openhw-stepper-motor`, `openhw-motor-driver` | 37 protocol/frame types: no generic I2C reply or PWM hook, BusyBox guest has no spidev/i2c-dev |
+| GPIO input | `openhw-pushbutton`, `openhw-slide-switch` | 5 timing types (PIR/IR/HC-SR04/encoder/logic analyzer): no microsecond edge-capture hook |
+| ADC / analogue | `openhw-potentiometer`, `openhw-slide-potentiometer`, `openhw-ldr-module`, `openhw-soil-moisture-sensor` | 7 analogue types reachable via `sbc_set_adc` but **untested in this loop** — not claimed |
+| BME280 I2C | `openhw-bmp180-breakout`, `openhw-dht22` | other I2C sensors need a generic reply hook absent at upstream `a881bf5` |
+| Boards / board variants | — | 39 nested boards: would need a second CPU/engine; rp4b only bridges host hooks |
+| Logic | — | 15 gate/74xx/mux/flip-flop types: no logic solver, only GPIO level publication |
+| Passive / visual | — | 14 resistor/breadboard/diode/supply/text types: no current/resistance hook |
+| Other | — | 12 types with no path beyond the four Pi hooks |
+
+The generic I2C/SPI/WS2812/PWM families remain blocked: the pinned guest is
+BusyBox (no Python/i2c-dev/spidev), and upstream `wasm/src/lib.rs` at
+`a881bf5` has no generic bus-reply or PWM export. Adding one would require a
+new C ABI and a rebuilt WASM mirror; this loop did not do that.
+
 ## Other sbc-emu boards — evaluated, not added
 
 The same `wasm/src/lib.rs` implements `sbc_gpio_level` / `sbc_gpio_input` /

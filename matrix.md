@@ -874,6 +874,28 @@ overlay-export C ABI, so OPFS persistence is **blocked**, not claimed
 (`docs/sbc-emu-rp4b.md`). Pi 3 was never started upstream and there is no
 BCM2712/RP1 Pi 5 machine; both remain Pyodide-only.
 
+### Component sweep (2026-11-29): 141 manifests inventoried
+
+`tests/e2e/sbcemu-components.spec.js` boots rp4b per reachable family and reads
+host component telemetry after Linux sysfs GPIO / IIO activity. Runner now
+samples/injects **arbitrary** GPIO pins, not only 17/27.
+
+| family | green types | value / reason for the rest |
+|---|---|---|
+| GPIO out | `rgb-led`, `relay-module`, `stepper-motor`, `motor-driver` | FULL — host `r/g/b`, `energised`, `angle`, `active` changed by guest sysfs writes |
+| GPIO in | `pushbutton`, `slide-switch` | FULL — host press/switch state → guest `gpioN` read 1 |
+| ADC | `potentiometer`, `slide-potentiometer`, `ldr-module`, `soil-moisture-sensor` | FULL — guest MCP3008 `in_voltageN_raw` > 0 with host model value set |
+| BME280 I2C | `bmp180-breakout`, `dht22` | FULL — host temp → guest IIO 25000→31000 |
+| Boards/variants (39) | none | NONE — nested CPU/engine required; rp4b only bridges four host hooks |
+| Logic (15) | none | NONE — no logic solver; only GPIO level publication |
+| Protocol/frame (37) | none | NONE — no generic I2C reply or PWM hook; BusyBox guest has no spidev/i2c-dev |
+| Passive/visual (14) | none | NONE — no current/resistance/coil-rail hook |
+| Timing (5) | none | NONE — no microsecond edge-capture hook |
+| Analogue untested (7) | none | PENDING — reachable via `sbc_set_adc` but no cell added; explicitly not claimed |
+
+Evidence: 12 component cells passed; 129 `test.skip` cells each carry the
+exact engine/ABI reason; no cell was weakened. See `docs/sbc-emu-rp4b.md`.
+
 ## micro:bit v2 / Retro (survey-verified 2026-10-09; re-swept 2026-10-20)
 
 **Engine bytes (micro:bit):** repo-pinned `public/vendor/board-engines/microbit/` + `src/worker/engines/microbit/` + `public/wasm/nrf52833_periph_wasm_bg.wasm` — glue `112f7ab3` + wasm `d5a0e574`, **ONE** pair, byte-equal to the owner's `microbit-v2/demo/pkg` freeze (owner commit `4a46800`). Owner folder verdict 2026-10-20: **SAME**. Refresh recipe: `public/vendor/board-engines/microbit/README.md`.
