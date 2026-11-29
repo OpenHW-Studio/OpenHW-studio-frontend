@@ -747,9 +747,9 @@ were proven and fixed in `src/worker/runners/esp32sc-runner.ts` (evidence:
    per-batch STOP reset the SSD1306 control-byte state and its `0x40` data
    burst was decoded as commands. The runner now drains one 8 KiB batch and
    reconstructs Adafruit control-byte framing (argument-aware). Host truth:
-   `SC_OLED_HELLO` on serial, SSD1306 `vramFillPercentage` 0 → 0.5,
-   `i2cRxBytes` 0 → 1080, `displayOn` On; screenshot
-   `/tmp/opencode/esp32sc-oled-resume3.png`.
+   `SC_OLED_HELLO` on serial, SSD1306 `vramFillPercentage` 0 → 3.4
+   (78 lit VRAM bytes, the glyphs are legible), `i2cRxBytes` 0 → 1080,
+   `displayOn` On; screenshot `/tmp/opencode/esp32sc-oled-improved.png`.
 | `openhw-esp32` | esp32-emu | FULL — same sketch, same needles | unchanged (see rows above) | unchanged |
 
 **A/B numbers** (`tests/e2e/esp32sc-vs-esp32.spec.js`, one cell per board,

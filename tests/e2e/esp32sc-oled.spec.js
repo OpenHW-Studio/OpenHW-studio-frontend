@@ -95,7 +95,10 @@ test.describe('ESP32sc user OLED — "Hello!" host-model truth', () => {
     expect(verdict.serial || '').toContain('SC_OLED_SETUP');
     expect(verdict.serial || '').toContain('SC_OLED_HELLO');
     // HOST TRUTH: pixels lit, display on, model saw the guest bytes.
-    expect(oledFrom(snap).fill).toBeGreaterThan(0);
+    // Require a legible glyph bitmap, not one stray lit pixel: the full
+    // "Hello!" text lights ~3.4 % of VRAM / ~78 bytes on this sketch.
+    expect(oledFrom(snap).fill).toBeGreaterThan(1);
+    expect(oledFrom(snap).vramLitBytes).toBeGreaterThan(40);
     expect(oledFrom(snap).displayOn === true || oledFrom(snap).displayOn === 'On').toBe(true);
     expect(oledFrom(snap).i2cRxBytes).toBeGreaterThan(0);
 

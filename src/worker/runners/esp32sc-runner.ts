@@ -608,8 +608,32 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 try { this.i2cBridge.stop(); } catch { /* ignore */ }
                                 try { this.i2cBridge.start(addr & 0x7f, false); } catch { /* ignore */ }
                             };
-                            for (const b of bytes) {
-                                if (pending > 0) {
+                            // Once a 0x40 data burst starts, a 0x00 pixel
+                            // byte is NOT a control byte — re-framing it
+                            // would flip the model back into command mode
+                            // and drop most of the glyphs. Leave the burst
+                            // intact until a 0x00 is followed by a command.
+                            const CMD_OPS = new Set([
+                                0xae, 0xaf, 0xa8, 0xd3, 0xd5, 0x81, 0x8d, 0x14,
+                                0x20, 0x21, 0x22, 0xa1, 0xc8, 0xda, 0x12, 0xd9,
+                                0xf1, 0xdb, 0xa4, 0xa5, 0xa6, 0xa7, 0x2e, 0x40,
+                                ...Array.from({ length: 8 }, (_, i) => 0xb0 + i),
+                            ]);
+                            const isDataBurst = (at: number): boolean => {
+                                for (let i = at + 1; i < Math.min(at + 17, bytes.length); i++) {
+                                    if (CMD_OPS.has(bytes[i])) return false;
+                                }
+                                return true;
+                            };
+                            let inData = false;
+                            for (let i = 0; i < bytes.length; i++) {
+                                const b = bytes[i];
+                                if (inData) {
+                                    if (b === 0x00 && i + 1 < bytes.length && CMD_OPS.has(bytes[i + 1])) {
+                                        reopen();
+                                        inData = false;
+                                    }
+                                } else if (pending > 0) {
                                     // Adafruit sends 0x21/0x22 arguments in
                                     // their own Wire transactions: the 0x00
                                     // before each argument is a control byte,
@@ -622,11 +646,18 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                         splitArgZero = true;
                                     }
                                 } else {
-                                    if (b === 0x00 || b === 0x40) reopen();
-                                    pending = argCount[b] || 0;
-                                    // 0x20's argument is inline; 0x21/0x22's
-                                    // are separate command1() transactions.
-                                    splitArgZero = b === 0x21;
+                                    if (b === 0x40 && isDataBurst(i)) {
+                                        inData = true;
+                                        reopen();
+                                    } else if (b === 0x00) {
+                                        reopen();
+                                    }
+                                    if (!inData) {
+                                        pending = argCount[b] || 0;
+                                        // 0x20's argument is inline; 0x21/0x22's
+                                        // are separate command1() transactions.
+                                        splitArgZero = b === 0x21;
+                                    }
                                 }
                                 try { this.i2cBridge.write(b); } catch { /* ignore */ }
                             }
