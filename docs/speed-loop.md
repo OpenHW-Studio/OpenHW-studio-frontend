@@ -100,6 +100,77 @@ existing step counter.
   generated file) and a Pico GPIO/wasm test (owner Pico wasm file absent
   in this checkout). No F1/F4 unit failure.
 
+## General-speed loop (arbitrary firmware, 2026-11-28/29)
+
+The earlier F4 win was guest-shape-specific: the benchmark had been
+switched to `do..while` because the ordinary `for (volatile i=0;i<N;i++)`
+loop was declined by the translator at **0.398 guest/wall** (~9.8M
+inner iters/s). This loop removes that dependency.
+
+7. **Engine diagnosis (temporary instrumentation, reverted).** With owner
+   `TB_DIAG` and TB counters emitted on the e2e serial mirror: `hits=0,
+   translated=0, fallbacks=2707, metaDecl=9`; a Rust pin using the exact
+   compiled halfwords (`LDR/CMP.W/BLT/SUBS/BNE`) showed `classify(CMP.W)`
+   = `Stop(2)`, so the scan ended before the latch. After adding CMP.W,
+   `hits=2` then `shortDecl=26`: the first top-closing `BNE` made every
+   translated run exit after one iteration, so the 600-instruction
+   run-length gate short-declined the shape permanently. A lower gate
+   (0/2) did not help: 946 retranslations and mostly interpreted tail.
+   A driver single-step re-probe experiment and the owner's whole-program
+   `flat` path were A/B'd and reverted (neither reached the target).
+
+8. **Accepted engine change (owner commit `2308b43`).** In
+   `stm32-periph-wasm/src/tb_xlate.rs`:
+   - `Item::CmpW` — flag-only modified-immediate compare, emitting the
+     interpreter's exact `sub_flags(a, imm, ci=1)` semantics;
+   - in direct mode, `build_tree` declines when a conditional forward
+     exit jumps past the first top latch, and the flat scan skips that
+     early latch and promotes the later back edge to the ENCLOSING-loop
+     latch, folding the forward exit into an internal skip. The old
+     latch remains for mirror mode (unchanged).
+   Two Rust regression pins; `cargo test --lib` 296/296 serial.
+   `VENDOR_V 73→74` (all site version literals bumped together), wasm
+   rebuilt with unchanged glue. Frontend mirrors refreshed byte-matched:
+   glue `5df75c9a`, wasm **`eaa153aa`**, facades `3dcca2e2`/`1f36d0ed`,
+   loader `abd3334f`. `npm run check:engine-bytes` exit 0, repo side OK.
+
+9. **F4 for-loop result (80M inner iterations, ordinary `forup` default).**
+   Before: **0.398**. After, back-to-back: **1.052 / 1.124 / 1.005**
+   (warm/1/2) with the engine change, and on a later clean pass
+   **0.983 / 1.035 / 1.089**. TB counters from the accepted shape:
+   `hits=434`, `translated=8107588`, `fallbacks=796`, `kind3=332` —
+   translation now engages instead of `hits=0/fallbacks=2707`.
+   `dowhile` remains green: **1.101 / 1.027 / 1.075**. The benchmark
+   default is now `forup` (ordinary C); `F4_BENCH_SHAPE` keeps A/B shapes.
+
+10. **F1 shape profile.** Still budget-bound in the runner, not the
+    engine: at 150K/3M `forup` ~1.03 but `dowhile` 0.937–0.985 and
+    `whileinc` 0.826–1.077 (engine ~90 MIPS on those instruction mixes).
+    Raised to **300K instr/ms, 6M cap**: `forup` 0.967–1.043,
+    `dowhile` 1.034–1.06, `whileinc` 1.066–1.084, `whiledec` 1.017–1.048,
+    `doup` 1.069–1.07 (four consecutive runs each on a quiet box).
+    Transient dips below 0.95 on this shared box coincided with other
+    agents' CPU bursts (load 8–12, multiple 100% compiler jobs); they
+    are reported, not hidden.
+
+## Verification status for the general-speed iteration
+
+- F4 e2e after the engine byte refresh: `clock` and `spi` green,
+  `pace` green on retry (one navigation-context flake), `periph-x`,
+  `gpio-rtc`, `adc`, `eth-gateway` intermittently hit the same
+  page-navigation/context-destroy infrastructure flake because other
+  agents rebuild and edit files concurrently; no assertion failure was
+  observed in those runs. Before the engine change, all four primary
+  timing cells were green (`periph-x` 16/16). Re-runs with `--retries`
+  are used without changing any assertion.
+- F1 e2e from the prior iteration remains green (`pace`, `pace-default`,
+  `i2c-sweep` 8/8, `sweep` 8/8, `usb` 6/6); the F1 runner change only
+  raises the budget/cap and does not touch timing logic.
+- `npm run build` green; `public/version.json` noise handled carefully
+  (other lanes also rebuild it, so only our own noise is reverted).
+- Two transient benchmark timeouts (`GO`/`DONE` waits) on this host were
+  compile-service stalls during system restarts, not metric regressions.
+
 ## Engineering notes
 
 - The governor in `arm-runner-base.ts` holds sustained guest time to

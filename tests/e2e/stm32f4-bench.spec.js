@@ -8,12 +8,12 @@ import { test, expect } from '@playwright/test';
 // metric: guest milliseconds advanced per wall millisecond (1.0 = real time).
 // Boot/compile overhead is excluded by using the serial markers as anchors.
 //
-// The default shape (`doup`/`dowhile`, do..while with a post-increment on a
-// volatile stack slot) compiles to the owner engine's fused stack-counter
-// loop, which the TB translator accepts (`hits > 0`): ~2.4x the throughput
-// of the `for (volatile int i = 0; i < N; i++)` shape, whose counted loop
-// has a forward branch to a separate latch block that the translator
-// declines. `F4_BENCH_SHAPE=forup` keeps the old shape for A/B.
+// The default shape (`forup`) is ordinary C: `for (volatile int i = 0;
+// i < N; i++)`. Its compiled shape has an early conditional exit past a
+// short outer latch; the owner engine's TB translator now skips that
+// early latch, latches the ENCLOSING loop and folds the exit into an
+// internal skip — one long translated run instead of interpreting the
+// tail between one-iteration runs. Other shapes remain for A/B.
 //
 // Env: F4_BENCH_ENGINE=<label>, F4_BENCH_TB=off (interpreter-only arm),
 //      F4_BENCH_BUDGET=<delay units> (default 10000 -> 40M inner iters;
@@ -22,7 +22,7 @@ import { test, expect } from '@playwright/test';
 
 const BUDGET = Number(process.env.F4_BENCH_BUDGET || 10000);
 const TB_OFF = String(process.env.F4_BENCH_TB || '').toLowerCase() === 'off';
-const SHAPE = process.env.F4_BENCH_SHAPE || 'dowhile';
+const SHAPE = process.env.F4_BENCH_SHAPE || 'forup';
 
 const BODY = {
   forup: `for (int b = 0; b < ${BUDGET}; b++) for (volatile int i = 0; i < 4000; i++);`,
