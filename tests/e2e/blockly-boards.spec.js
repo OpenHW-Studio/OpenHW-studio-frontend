@@ -418,30 +418,42 @@ test.describe('Board/component-specific Blockly blocks', () => {
 
     // Feed the GENERATED shell lines into a real rp4b Linux guest. Relay on
     // GPIO 21 gates the sysfs write; the echo gives run() its serial needle.
-    await page.evaluate(() => window.OpenHWE2E.setupCircuit({
-      components: [
-        { id: 'rp4b1', type: 'openhw-rp4b', attrs: {}, x: 100, y: 100 },
-        { id: 'relay1', type: 'openhw-relay-module', attrs: {}, x: 420, y: 120 },
-      ],
-      wires: [
-        { from: 'rp4b1:3V3', to: 'relay1:VCC' },
-        { from: 'rp4b1:GND.1', to: 'relay1:GND' },
-        { from: 'rp4b1:21', to: 'relay1:IN' },
-      ],
-      code: '# shell code is typed into the guest UART\n',
-    }));
-    const runP = page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 25000, serialNeedle: 'BLOCKLY_SHELL_OK', telemetryMode: 'detail',
-      selectTelemetry: ['relay1'],
-    }));
-    await waitSerialInput(page, 'rp4b1', 'echo READY > /dev/ttyAMA0\n');
-    for (const line of code.split('\n')) {
-      const t = line.trim();
-      if (!t || t.startsWith('#') || t.startsWith('!')) continue;
-      await page.evaluate((text) => window.OpenHWE2E.serialInput(text + '\n', 'rp4b1'), t);
-      await page.waitForTimeout(250);
+    // Other lanes edit this tree in parallel, so retry from a fresh navigation
+    // if Vite HMR destroys the evaluate context mid-boot.
+    let verdict;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (attempt > 0) await openSimulator(page);
+        await page.evaluate(() => window.OpenHWE2E.setupCircuit({
+          components: [
+            { id: 'rp4b1', type: 'openhw-rp4b', attrs: {}, x: 100, y: 100 },
+            { id: 'relay1', type: 'openhw-relay-module', attrs: {}, x: 420, y: 120 },
+          ],
+          wires: [
+            { from: 'rp4b1:3V3', to: 'relay1:VCC' },
+            { from: 'rp4b1:GND.1', to: 'relay1:GND' },
+            { from: 'rp4b1:21', to: 'relay1:IN' },
+          ],
+          code: '# shell code is typed into the guest UART\n',
+        }));
+        const runP = page.evaluate(() => window.OpenHWE2E.run({
+          forMs: 25000, serialNeedle: 'BLOCKLY_SHELL_OK', telemetryMode: 'detail',
+          selectTelemetry: ['relay1'],
+        }));
+        await waitSerialInput(page, 'rp4b1', 'echo READY > /dev/ttyAMA0\n');
+        for (const line of code.split('\n')) {
+          const t = line.trim();
+          if (!t || t.startsWith('#') || t.startsWith('!')) continue;
+          await page.evaluate((text) => window.OpenHWE2E.serialInput(text + '\n', 'rp4b1'), t);
+          await page.waitForTimeout(250);
+        }
+        verdict = await runP;
+        break;
+      } catch (err) {
+        if (attempt === 2) throw err;
+        await page.waitForTimeout(500);
+      }
     }
-    const verdict = await runP;
     console.log('RP4B_SHELL_RUN_VERDICT:', JSON.stringify({
       ok: verdict.ok, pass: verdict.pass, serial: (verdict.serial || '').slice(0, 200),
     }));
