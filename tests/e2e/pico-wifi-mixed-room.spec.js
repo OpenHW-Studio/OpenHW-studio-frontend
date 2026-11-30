@@ -117,9 +117,9 @@ test.describe('Pico W + Pico 2 W concurrent stations (mixed-arch gateway room)',
     }), CLIENT_CODE);
     expect(setup2.ok).toBe(true);
 
-    const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 300000, serialNeedle: 'CLI-MIXED-DONE', telemetryMode: 'detail',
-    }));
+    const verdict = await page.evaluate((forMs) => window.OpenHWE2E.run({
+      forMs, serialNeedle: 'CLI-MIXED-DONE', telemetryMode: 'detail',
+    }), Number(process.env.PICO_E2E_FOR_MS || 300000));
     expect(verdict.ok).toBe(true);
     console.log('MIXEDWiFi verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines);
     console.log('MIXEDWiFi serial:', (verdict.serial || '').slice(0, 1600));
