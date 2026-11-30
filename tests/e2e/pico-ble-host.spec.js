@@ -94,8 +94,8 @@ test.describe('Pico BLE visible frontend host component/test (testid + host trut
       // (1) VISIBLE DOM host component: the Pico W / Pico 2 W board UI now
       //     renders a `pico-ble-status` badge from the runner's published
       //     state. Assert the ON-SCREEN attributes, not just evaluate data.
-      const badge = page.getByTestId('pico-ble-status');
-      await expect(badge, `${board.key} BLE status badge not visible`).toHaveCount(1);
+      const badge = page.locator('[data-testid="pico-ble-status"]:visible').first();
+      await expect(badge, `${board.key} BLE status badge not visible`).toBeVisible();
       await expect(badge).toHaveAttribute('data-ble-up', 'true');
       const domTx = Number(await badge.getAttribute('data-tx'));
       const domRx = Number(await badge.getAttribute('data-rx'));
