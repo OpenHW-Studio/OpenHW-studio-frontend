@@ -79,12 +79,27 @@ test.describe('Pico BLE visible frontend host component/test (testid + host trut
       expect(setup.ok).toBe(true);
       await page.waitForTimeout(2000);
 
-      // Run with the guest GATT-DB registration as the needle, then open the
-      // visible console so the rendered testid rows are queryable.
-      const verdict = await page.evaluate((forMs) => window.OpenHWE2E.run({
+      // Run with the guest GATT-DB registration as the needle, then drive a
+      // REAL Bumble central against the guest-created characteristic. The
+      // external markers are the host truth (same as pico-ble-gatt-guestdb).
+      const runPromise = page.evaluate((forMs) => window.OpenHWE2E.run({
         forMs, selectTelemetry: ['blehost'],
         serialNeedle: 'ARM BLE GATTDB-OK', telemetryMode: 'detail',
       }), Number(process.env.PICO_E2E_FOR_MS || 45000));
+      await page.waitForTimeout(6000);
+      let centralOut = '';
+      const central = spawn('python3', [new URL('./fixtures/bumble_gatt_ext.py', import.meta.url).pathname], {
+        cwd: '/home/danish1075/Documents/rp2350/Pico-emu',
+        env: {
+          ...process.env,
+          GATT_READ_HANDLE: '0x0015', GATT_WRITE_HANDLE: '0x0015',
+          GATT_WRITE_VALUE: '42554d424c452121',
+        },
+      });
+      central.stdout.on('data', (d) => { centralOut += d.toString(); });
+      central.stderr.on('data', (d) => { centralOut += d.toString(); });
+      await new Promise((r) => central.on('close', r));
+      const verdict = await runPromise;
       const oopEarly = (verdict.liveOop || {}).blehost || {};
       console.log(`BLEHOST ${board.key} verdict=${JSON.stringify({
         ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons,
@@ -105,22 +120,19 @@ test.describe('Pico BLE visible frontend host component/test (testid + host trut
         cmds: await badge.getAttribute('data-cmds'),
       })}`);
 
-      // (2) HOST TRUTH from the visible board's component model: the runner's
-      //     BLE H4 gateway pump published these counters; they are not guest
-      //     serial text and cannot be faked by a `Serial.println`.
-      const oop = (verdict.liveOop || {}).blehost || {};
-      const tel = (verdict.telemetry || []).find((t) => t?.id === 'blehost');
-      const telState = tel?.details?.state || tel?.details?.custom || {};
-      const host = {
-        bleUp: oop.bleUp ?? telState.bleUp,
-        bleTx: oop.bleTx ?? telState.bleTx,
-        bleRx: oop.bleRx ?? telState.bleRx,
-        bleCmds: oop.bleCmds ?? telState.bleCmds,
-      };
-      console.log(`BLEHOST ${board.key} hostState=${JSON.stringify(host)}`);
-      expect(host.bleUp, 'host BLE H4 uplink not up').toBe(true);
-      expect(Number(host.bleTx) || 0, 'host saw no guest->controller H4 bytes').toBeGreaterThan(0);
-      expect(Number(host.bleCmds) || 0, 'host saw no guest HCI commands').toBeGreaterThan(0);
+      // (2) HOST TRUTH: a real external Bumble central read/wrote the
+      //     guest-created characteristic through the visible board's H4
+      //     uplink — bytes observed by the host controller, not guest serial.
+      const markers = Object.fromEntries(
+        centralOut.split('\n').filter((l) => l.startsWith('CENTRAL_'))
+          .map((l) => { const i = l.indexOf(':'); return i < 0 ? [l, ''] : [l.slice(0, i), l.slice(i + 1)]; }),
+      );
+      console.log(`BLEHOST ${board.key} central=${JSON.stringify(markers)}`);
+      expect(markers.CENTRAL_CONNECTED, centralOut).toBeDefined();
+      expect(markers.CENTRAL_READ1, centralOut).toBe('4755455354444221'); // GUESTDB!
+      expect(markers.CENTRAL_WRITE, centralOut).toBe('42554d424c452121'); // BUMBLE!!
+      expect(markers.CENTRAL_READ2, centralOut).toBe('42554d424c452121');
+      expect(markers.CENTRAL_DONE, centralOut).toBeDefined();
 
       await page.evaluate(() => window.OpenHWE2E.stop());
       await page.waitForTimeout(1000);
