@@ -82,7 +82,8 @@ test.describe('Pico BLE visible frontend host component/test (testid + host trut
       // Run with the guest GATT-DB registration as the needle, then open the
       // visible console so the rendered testid rows are queryable.
       const verdict = await page.evaluate((forMs) => window.OpenHWE2E.run({
-        forMs, serialNeedle: 'ARM BLE GATTDB-OK', telemetryMode: 'detail',
+        forMs, selectTelemetry: ['blehost'],
+        serialNeedle: 'ARM BLE GATTDB-OK', telemetryMode: 'detail',
       }), Number(process.env.PICO_E2E_FOR_MS || 45000));
       const oopEarly = (verdict.liveOop || {}).blehost || {};
       console.log(`BLEHOST ${board.key} verdict=${JSON.stringify({
