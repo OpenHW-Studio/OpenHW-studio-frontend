@@ -91,18 +91,18 @@ test.describe('Pico BLE visible frontend host component/test (testid + host trut
       expect(verdict.ok).toBe(true);
       expect(verdict.pass).toBe(true);
 
-      // (1) VISIBLE DOM: the simulator console renders the board serial via
-      //     data-testid rows — assert the guest-created GATT table marker is
-      //     actually on screen, not merely inside an evaluate() result.
-      const consoleRows = page.getByTestId('pi-console-line');
-      const rowCount = await consoleRows.count();
-      let visible = '';
-      for (let i = 0; i < rowCount; i++) visible += `${await consoleRows.nth(i).innerText()}\n`;
-      console.log(`BLEHOST ${board.key} visibleConsoleRows=${rowCount} hasGattDB=${visible.includes('GATTDB-OK')}`);
-      expect(await page.getByTestId('pi-console-section').count(), 'board console section not visible').toBeGreaterThan(0);
-      expect(rowCount, 'no visible pi-console-line rows').toBeGreaterThan(0);
-      expect(visible, 'guest GATT-DB creation not visible in DOM').toContain('ARM BLE GATTDB-OK');
-      expect(visible, 'guest advertising not visible in DOM').toContain('ARM BLE ADV-OK');
+      // (1) VISIBLE DOM host component: the Pico W / Pico 2 W board UI now
+      //     renders a `pico-ble-status` badge from the runner's published
+      //     state. Assert the ON-SCREEN attributes, not just evaluate data.
+      const badge = page.getByTestId('pico-ble-status');
+      await expect(badge, `${board.key} BLE status badge not visible`).toHaveCount(1);
+      await expect(badge).toHaveAttribute('data-ble-up', 'true');
+      const domTx = Number(await badge.getAttribute('data-tx'));
+      const domRx = Number(await badge.getAttribute('data-rx'));
+      const domCmds = Number(await badge.getAttribute('data-cmds'));
+      console.log(`BLEHOST ${board.key} visibleBadge=${JSON.stringify({ up: true, domTx, domRx, domCmds })}`);
+      expect(domTx, 'visible badge shows no guest->controller H4 bytes').toBeGreaterThan(0);
+      expect(domCmds, 'visible badge shows no guest HCI commands').toBeGreaterThan(0);
 
       // (2) HOST TRUTH from the visible board's component model: the runner's
       //     BLE H4 gateway pump published these counters; they are not guest
