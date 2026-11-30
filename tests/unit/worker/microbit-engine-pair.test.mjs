@@ -13,16 +13,16 @@ const frontendRoot = path.resolve(here, '../../..');
 // with a confusing "missing export" instead of a clear error.
 //
 // Canonical bytes = the owner's committed demo/pkg of the nrf52833-periph-wasm
-// Refreshed 2026-11-28 from one owner build of nrf52833-periph-wasm
-// (SAADC channel latch, NVMC program/SVC flash path, SPIM2 END handshake).
+// Refreshed 2026-11-30 from ONE owner build adding the additive owner raw-SMP
+// ABI (guest SVC 0xC0..0xC3 + the three ble_owner_smp_* host exports).
 // Glue + wasm MUST stay from the same build — a mixed pair misbinds exports.
 //
 // md5 of the same bytes (the owner's numbers):
-//   glue 923f8ed420ff4086a90923a097aeb6bd
-//   wasm cd1f7ad390ae6afad26f6ab1b0b756b4
+//   glue 5ba8007f45f9d337af71b947514b3d2b
+//   wasm ec355ec4cd33c023fbb416d572092d79
 const OWNER_PKG_SHA256 = {
-  glue: '9e4a9402c7b6ee341fbba85a0f080790dd5b4c6a68a3438bac62fafafae77ef1',
-  wasm: '28359a1fb407fedc4105d4602a38bc2d35e73583b4d626d734fb975905918283',
+  glue: '9a50c29f713def7764d5d8a230e5b6904b488f6a2ac2244ef76fd31072275026',
+  wasm: '966294e54ec964ad9fcd15557a3f51546aa28a696be6a71e715eb93306d4f161',
 };
 
 const GLUE_COPIES = [
@@ -98,6 +98,7 @@ describe('micro:bit engine pair integrity (nrf52833-periph-wasm)', () => {
       'gpio_read_output', 'gpio_set_input', 'gpio_read_dir', 'matrix_state',
       'periph_read', 'periph_write',
       'pwm_get_duty', 'pwm_get_freq_hz', 'pwm_observe_seq_word',
+      'ble_owner_smp_pdu_inject', 'ble_owner_smp_take_post', 'ble_owner_smp_guest_ltk',
     ];
     for (const name of required) {
       assert.ok(exported.has(name), `glue is missing export ${name} (mismatched pair?)`);

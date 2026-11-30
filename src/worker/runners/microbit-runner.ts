@@ -370,6 +370,10 @@ export class MicrobitRunner extends ArmRunnerBase {
                         return;
                     }
                     self.bleFineStep = /ble/i.test(String(fwUrl || ''));
+                    // Owner additive raw-SMP guest image: drives SVC 0xC0..C3
+                    // against the bridge's real Bumble pairing (both sides
+                    // derive the LTK). Never changes any other BLE cell.
+                    self.bleSmpGuest = /ble_smp_guest/i.test(String(fwUrl || ''));
                     self.nvsProbe = /nvs/i.test(String(fwUrl || self.fixedFirmwareUrl || ''));
                     // Vector table: [SP, Reset+1] (raw .bin at base 0x0).
                     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -881,6 +885,13 @@ export class MicrobitRunner extends ArmRunnerBase {
      *  quanta. Fixed non-BLE firmware keeps its original budget. */
     private nvsProbe = false;
     private bleFineStep = false;
+    /** Owner additive raw-SMP ABI guest (ble_smp_guest.bin). */
+    private bleSmpGuest = false;
+    private bleSmpPairSent = false;
+    private bleOwnerGuestLtk: number[] = [];
+    private bleOwnerBumbleLtk: number[] = [];
+    private bleOwnerSmpPdusIn = 0;
+    private bleOwnerSmpPdusOut = 0;
     /** Opt-in real Bumble air bridge (owner tools/ble_air_bridge.py). */
     private bleBridgeRequested = false;
     private bleWs: WebSocket | null = null;
@@ -921,6 +932,52 @@ export class MicrobitRunner extends ArmRunnerBase {
         if (this.bleBridgeRequested && (!this.bleWs || this.bleWs.readyState !== 1)) return;
         const bridged = !!this.bleWs && this.bleWs.readyState === 1;
         let changed = false;
+        // 0) Owner additive raw-SMP ABI (guest SVC 0xC0..0xC3). The guest
+        // stack takes the bridge's real Bumble PublicKey/Random PDUs and
+        // derives its own LTK; the bridge derives the other one. Shuttle
+        // both directions over the same socket, then publish both keys so
+        // the cell can prove they match. Inert on every other BLE image.
+        if (bridged && this.bleSmpGuest) {
+            // FIFO order matters: the guest expects PublicKey, Random,
+            // Random, addresses in the order the bridge captured them.
+            const take: any[] = [];
+            this.bleReplies = this.bleReplies.filter((r: any) => {
+                if (r?.t === 'smp_pdu' || r?.t === 'smp_keys') { take.push(r); return false; }
+                return true;
+            });
+            for (const r of take) {
+                if (r.t === 'smp_pdu') {
+                    try { wasm.ble_owner_smp_pdu_inject?.(new Uint8Array(r.pdu || [])); } catch { /* never breaks tick */ }
+                    this.bleOwnerSmpPdusIn++;
+                } else {
+                    this.bleOwnerBumbleLtk = Array.from(r.ltk || []).map((b: any) => Number(b) & 0xff);
+                    this.bleSmpSource = String(r.smp || 'stub');
+                }
+                changed = true;
+            }
+            if (!this.bleSmpPairSent) {
+                this.bleSmpPairSent = true;
+                try { this.bleWs?.send(JSON.stringify({ t: 'smp_pair' })); }
+                catch { this.bleSmpPairSent = false; }
+            }
+            // Guest-posted raw PDUs (SVC 0xC1) -> bridge: the guest is a
+            // real PDU participant, not a passive receiver of bond keys.
+            try {
+                const posted: any = wasm.ble_owner_smp_take_post?.() || [];
+                let off = 0;
+                while (off < posted.length) {
+                    const n = Number(posted[off]) | 0; off++;
+                    if (n <= 0 || off + n > posted.length) break;
+                    const pdu = Array.from(posted.slice(off, off + n)).map((b: any) => Number(b) & 0xff);
+                    off += n;
+                    this.bleOwnerSmpPdusOut++;
+                    try { this.bleWs?.send(JSON.stringify({ t: 'smp_guest_pdu', data: pdu })); } catch { /* ignore */ }
+                    changed = true;
+                }
+                this.bleOwnerGuestLtk = Array.from(wasm.ble_owner_smp_guest_ltk?.() || [])
+                    .map((b: any) => Number(b) & 0xff);
+            } catch { /* owner ABI telemetry never breaks the tick */ }
+        }
         // 1a) Bumble emits SMP-derived bond keys as a follow-up message
         // after `paired`; it is not a reply to a staged wasm job.
         if (bridged) {
@@ -1081,6 +1138,10 @@ export class MicrobitRunner extends ArmRunnerBase {
                     bleRealLtk: this.bleRealLtk,
                     bleBondHasKeys: this.bleBondHasKeys,
                     bleBondKeyBytes: this.bleBondKeyBytes,
+                    bleOwnerGuestLtk: this.bleOwnerGuestLtk,
+                    bleOwnerBumbleLtk: this.bleOwnerBumbleLtk,
+                    bleOwnerSmpPdusIn: this.bleOwnerSmpPdusIn,
+                    bleOwnerSmpPdusOut: this.bleOwnerSmpPdusOut,
                 });
             } catch { /* telemetry never breaks the tick */ }
         }
