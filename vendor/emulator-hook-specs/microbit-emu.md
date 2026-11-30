@@ -229,3 +229,66 @@ because the pinned MicroPython image has `MICROBIT_BLE_ENABLED: 0`.
   S113/S140") is closed; official BLE docs say V2 implements BLE flashing
   only. No published image gives us a working `bluetooth`/`_bleio` REPL, so
   `microbit-mp-ble` stays skipped rather than faked.
+
+## Raw-SMP ABI — both sides derive the pairing key (2026-11-30)
+
+The S132 source survey above is still the reason a guest cannot run SMP
+through the PINNED SoftDevice face (67 SVCs + ble_ranges.h NOT_SUPPORTED).
+It is now COMPLEMENTED by an **additive owner ABI outside that range**:
+
+* Guest SVCs **0xC0..0xC3** (`sd_ble.rs` `owner_dispatch`, routed by
+  `thumb.rs` before the S132 range): `SMP_PDU_TAKE` (host raw PDU -> guest
+  RAM), `SMP_PDU_POST` (guest raw PDU -> host), `SMP_DERIVE` (mode 1
+  public-key, 2 ECDH DHKey, 3 f5 MacKey+LTK through `smp_crypto.rs`), and
+  `SMP_STORE_LTK`. Zero pinned SVC numbers changed; S132 behavior is bit
+  identical.
+* Host exports `ble_owner_smp_pdu_inject` / `ble_owner_smp_take_post` /
+  `ble_owner_smp_guest_ltk`; engine pair refreshed byte-for-byte
+  (glue md5 `5ba8007f`, wasm `ec355ec4`, owner commit `6c1eba2`).
+* Bridge `smp_pair` runs a real Bumble LE Secure Connections pairing with
+  `debug_mode=True` (fixed Core Spec debug scalar), hooks
+  `smp_manager.send_command/on_smp_pdu`, and captures the actual 0x0C
+  PublicKey + two 0x04 Random PDUs (65/17/17 B) plus the session addresses;
+  `smp_keys` publishes Bumble's stack-derived LTK.
+* Guest firmware `blinky/ble_fw/ble_smp_guest.c/.bin` (1104 B, md5
+  `4c06bc07`) takes those four PDUs, derives DHKey + LTK via SVC 0xC2,
+  stores the LTK via 0xC3, posts a 0x0D DHKey-Check PDU via 0xC1.
+* `tests/e2e/microbit-smp-both.spec.js` asserts guest UART LTK hex ==
+  host `bleOwnerGuestLtk` == Bumble `bleOwnerBumbleLtk` (16 B), PDUs in
+  both directions, and the bridge's `real SMP pairing completed` log.
+  Headless proof (`.probe-tmp/probe-smp-bumble.mjs`): Bumble LTK
+  `2C25B510EF6E22115CD66722B7AC0280` == guest LTK on a fresh pairing.
+  This is a REAL two-sided derivation, not a stub: Bumble ran Confirm /
+  Random / DHKey-Check over LocalLink; the guest ran the same SVC-exposed
+  crypto on the captured wire values.
+
+## Three-participant air network (2026-11-30)
+
+`tests/e2e/microbit-ble-three.spec.js` extends the two-board cell to
+**three** board workers (mb1/mb2/mb3), each with its own engine instance
+and WebSocket to the same owner bridge. It asserts three `B:ALL-OK`
+markers, three `overAir:true` GATT read 87 / write [90] truth sets, and
+exactly three bridge `connection open` lines — three simultaneous GATT
+flows on one Bumble LocalLink.
+
+## MicroPython/CircuitPython BLE image — expanded search (2026-11-30)
+
+Added to the candidate list above (all still blocked):
+
+* Official **v2.1.2** source (tag commit `0697c6d`, 98 files, GitHub API
+  recursive tree): no BLE-named source at all. Community fork
+  `jareds/microbit-micropython-bluetooth` (97 files) is a V1 codal port
+  with no V2 module or prebuilt HEX.
+* CircuitPython **8.2.0** and **9.2.0** `.combined.hex` (same download URL
+  pattern): `_bleio` present; boot probe against the byte-matched engine
+  (`.probe-tmp/probe-cp-boot.mjs` / `probe-cp-app.mjs`) shows the
+  bootloader table 0x1000 (SP `0x200013C8`, PC `0x25F40`) faults/stalls
+  and the application table 0x27000 (9.2.0 SP `0x20020000`, PC `0x28D10`)
+  prints only `Serial console setup` then never reaches a banner or REPL
+  (80M instructions, zero faults). The bootloader hand-off into
+  CircuitPython is the blocker, so `_bleio` cannot be imported. No custom
+  MicroPython `modbluetooth` build is feasible: upstream
+  `extmod/modbluetooth.c` requires an HCI BLE host stack
+  (NimBLE/Zephyr/BlueDroid), which has no transport in this S132-SVC-only
+  engine; no published v2 image bridges it. `microbit-mp-ble` therefore
+  stays skipped with this evidence.

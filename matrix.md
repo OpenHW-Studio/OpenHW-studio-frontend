@@ -1311,16 +1311,27 @@ Ordered by leverage — the top of the list is where the next hour should go.
    `.bin` image (I2S, NFC) or a runner patch + image (NVS, TEMP) that
    nobody has produced yet. `[user decision]` (produce the images) +
    `[frontend]` (the runner patches).
-9. **micro:bit BLE** — CLOSED 2026-11-29. Cells: `microbit-ble`
+9. **micro:bit BLE** — CLOSED 2026-11-30. Cells: `microbit-ble`
    (in-process virtual air), `microbit-ble-bumble` (real Bumble air GATT +
    stack-derived SMP keys), `microbit-ble-phy` / `microbit-ble-multipath`
-   (two-ray RSSI host/guest agreement), `microbit-ble-multidev` (two boards
-   connected simultaneously on ONE owner air bridge, both with GAP/GATT
-   host truth). Raw SMP PDUs are NOT guest-visible by SoftDevice source
-   (`sd_ble.rs:203-272` SVC table + Nordic `ble_gap.h`/`ble_ranges.h` enum;
-   unimplemented SVCs return `BLE_ERROR_NOT_SUPPORTED`); SMP stays in the
-   air-side Bumble stack. MicroPython BLE remains blocked: no reachable
-   image exposes a working `bluetooth`/`_bleio` REPL. `[source proof + frontend]`
+   (two-ray RSSI host/guest agreement), `microbit-ble-multidev` (two boards),
+   **`microbit-ble-three`** (THREE board workers, each with its own engine
+   and WebSocket on ONE owner Bumble air bridge, three simultaneous GAP/GATT
+   flows, three `connection open` lines). Raw SMP PDUs are NOT guest-visible
+   through the PINNED S132 SVC face by source (`sd_ble.rs` SVC table + Nordic
+   `ble_gap.h`/`ble_ranges.h`; unimplemented SVCs return
+   `BLE_ERROR_NOT_SUPPORTED`), so the owner adds an **additive** ABI outside
+   that range: guest SVC 0xC0..0xC3 + three `ble_owner_smp_*` host exports.
+   **`microbit-smp-both`** proves both sides derive the LTK: Bumble runs a
+   real SMP pairing (debug scalar) and publishes its stack LTK + the actual
+   0x0C/0x04 air PDUs; the guest takes those PDUs, derives DHKey + LTK via
+   SVC 0xC2/C3, and posts its own DHKey-Check PDU via 0xC1 — host truth
+   asserts guest LTK hex == Bumble LTK byte-for-byte. MicroPython BLE remains
+   BLOCKED: v2.1.2 source has no BLE module; v2.0.0-beta.5 boots but raises
+   ImportError on `bluetooth`; CircuitPython 8.2/9.2/10.3.2/11.0.0-beta.0
+   ship `_bleio` but never hand off from bootloader to REPL in this engine.
+   Exact URLs/vectors in `microbit-mp-ble.spec.js` + hook spec.
+   `[source proof + frontend + owner ABI]`
 10. **Retro 8086 PIC / 8237 DMA** — the engine exposes `dma_status`
     (multi_cpu_emu.js:119) but no cell drives a transfer; the 8259 PIC's
     other IRQ lines are unproven too (the four timer-IRQ cells only cover
