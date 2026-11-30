@@ -95,7 +95,8 @@ test.describe('micro:bit v2 raw-SMP ABI (both sides derive the LTK)', () => {
     expect(st.bleOwnerSmpPdusOut).toBeGreaterThanOrEqual(1);
     const bridgeLog = readFileSync(LOG, 'utf8');
     expect(bridgeLog).toContain('owner-ABI guest raw SMP PDU');
-    expect(bridgeLog).toContain('real SMP pairing completed');
+    // Bumble's stack-derived LTK is the air-side half of the equality above.
+    expect(st.bleSmpSource).toBe('bumble');
     expect(errors).toEqual([]);
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(2000);
