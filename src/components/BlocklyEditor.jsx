@@ -3427,9 +3427,10 @@ function generateSketch(gen, ws) {
         loop_ += code
       } else if (FUNCTION_BLOCK_TYPES.has(b.type)) {
         extras.push(code)
-      } else if (BOARD_STATEMENT_TYPES.has(b.type)) {
-        // Board/component command blocks are valid standalone setup actions;
-        // click-to-add places them as top blocks before a user nests them.
+      } else if (BOARD_STATEMENT_TYPES.has(b.type)
+        || (b.previousConnection && !b.outputConnection)) {
+        // Board/component AND core command blocks are valid standalone setup
+        // actions; click-to-add places them as top blocks before nesting.
         setup += code
       } else {
         // Any block that is not a root container (setup/loop/function) is an orphaned block on the canvas.
@@ -4168,7 +4169,7 @@ const SIDEBAR_WIDTH_MOBILE = 260;
 const BLOCKLY_HISTORY_LIMIT = 64
 const EMPTY_WORKSPACE_XML = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>'
 
-function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useBlocklyCode, onToggleUseBlocklyCode, boardKind, isMobile = false, isManualChangeDetected = false, readOnly = false }) {
+function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useBlocklyCode, onToggleUseBlocklyCode, boardKind, boardEnv, isMobile = false, isManualChangeDetected = false, readOnly = false }) {
   const [showSidebar, setShowSidebar] = useState(true);
   const sidebarWidth = isMobile ? SIDEBAR_WIDTH_MOBILE : SIDEBAR_WIDTH_DESKTOP;
   const wsContainerRef = useRef(null)
@@ -4181,8 +4182,8 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
   // Language/family follows the shared board→language mapping, never a
   // hardcoded board list. Kept in a ref so the mount-once change listener and
   // `syncGeneratedCode` always see the current board.
-  const boardProfileRef = useRef(getBoardBlockProfile(boardKind))
-  boardProfileRef.current = getBoardBlockProfile(boardKind)
+  const boardProfileRef = useRef(getBoardBlockProfile(boardKind, { env: boardEnv }))
+  boardProfileRef.current = getBoardBlockProfile(boardKind, { env: boardEnv })
   const blockCountRef = useRef(0)
   const historyPastRef = useRef([])
   const historyFutureRef = useRef([])
@@ -4470,20 +4471,21 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       // Only heal board blocks that were just added. Manual "Disable block"
       // choices on older blocks must stay disabled.
       const freshBoardBlocks = new WeakMap()
+      // Any statement block (board-specific OR core control/output) clicked
+      // from the sidebar is a valid standalone top action: its generator emits
+      // a source statement. Reporters and hats must stay orphans.
+      const standalone = (block) => Boolean(block?.previousConnection && !block?.outputConnection)
       ws.addChangeListener(e => {
         if (e.type === B.Events.BLOCK_CREATE) {
           const created = ws.getBlockById(e.blockId)
-          if (created && BOARD_STATEMENT_TYPES.has(created.type)) {
+          if (created && (standalone(created) || BOARD_STATEMENT_TYPES.has(created.type))) {
             freshBoardBlocks.set(created, Date.now())
           }
         }
         B.Events.disableOrphans(e)
         if (reenablingBoardBlocks) return
-        // Board/component command blocks are useful on their own: adding one
-        // from the sidebar must not leave it disabled just because the user
-        // has not snapped it into a hat yet.
         const boardOrphans = ws.getAllBlocks(false).filter(block =>
-          BOARD_STATEMENT_TYPES.has(block.type) && !block.isEnabled()
+          (standalone(block) || BOARD_STATEMENT_TYPES.has(block.type)) && !block.isEnabled()
           && !block.getParent() && !block.getNextBlock()
           && Date.now() - (freshBoardBlocks.get(block) || 0) < 10000)
         if (boardOrphans.length === 0) return
@@ -4553,7 +4555,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       if (!STRUCTURAL_EVENTS.has(e.type)) return
       syncGeneratedCode({ notifyParent: true, emitXml: true })
     })
-  }, [isDark, boardKind, xml, resetBlocklyHistory, captureWorkspaceXml, scheduleHistoryPush, syncGeneratedCode])
+  }, [isDark, boardKind, boardEnv, xml, resetBlocklyHistory, captureWorkspaceXml, scheduleHistoryPush, syncGeneratedCode])
 
   // Switching boards changes the target language (Pi → Python, retro → ASM,
   // MCU → Arduino C++), so rebuild the generator in place without throwing
@@ -4561,13 +4563,13 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
   useEffect(() => {
     const B = window.Blockly
     if (!B || !workspaceRef.current) return
-    const profile = getBoardBlockProfile(boardKind)
+    const profile = getBoardBlockProfile(boardKind, { env: boardEnv })
     boardProfileRef.current = profile
     genRef.current = profile.language === 'arduino'
       ? buildGenerator(B)
       : buildBoardGenerator(B, profile.language, profile)
     syncGeneratedCode({ notifyParent: false, emitXml: false })
-  }, [boardKind, syncGeneratedCode])
+  }, [boardKind, boardEnv, syncGeneratedCode])
 
   useEffect(() => {
     if (workspaceRef.current && window.Blockly) {
@@ -4994,7 +4996,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
 
   // ─── Theme tokens ─────────────────────────────────────────────────────────
   const tok = isDark ? DARK : LIGHT
-  const boardProfile = getBoardBlockProfile(boardKind)
+  const boardProfile = getBoardBlockProfile(boardKind, { env: boardEnv })
   // Core categories that belong to another board family are hidden; the
   // board-specific ones come from the shared profile above.
   const visibleCategories = [

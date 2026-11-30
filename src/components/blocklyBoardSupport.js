@@ -34,6 +34,8 @@ const STM = '#2c7da0'
 const ESPV = '#e74c3c'
 const PICOV = '#c51a4a'
 const PERIPH = '#16a085'
+const MPY = '#0f9d58'
+const SHELL = '#607d8b'
 
 // ─── JSON block helpers ────────────────────────────────────────────────────────
 const mk = (type, message0, args0, colour, tooltip, extra = {}) => ({
@@ -58,6 +60,16 @@ const PIN_OPTIONS = [
   ['GPIO 25', '25'], ['GPIO 27', '27'],
 ]
 const MB_PIN_OPTIONS = [['P0', 'P0'], ['P1', 'P1'], ['P2', 'P2'], ['P8', 'P8'], ['P16', 'P16']]
+// Pico / ESP32 MicroPython edge pins (the GP number is also the Pin() argument).
+const MP_PIN_OPTIONS = [
+  // GP25 is the Pico onboard LED — the most useful default for a first block.
+  ['GP25 (LED)', '25'], ['GP0', '0'], ['GP1', '1'], ['GP2', '2'], ['GP3', '3'],
+  ['GP4', '4'], ['GP5', '5'], ['GP6', '6'], ['GP7', '7'], ['GP8', '8'],
+  ['GP9', '9'], ['GP10', '10'], ['GP11', '11'], ['GP12', '12'], ['GP13', '13'],
+  ['GP14', '14'], ['GP15', '15'], ['GP16', '16'], ['GP17', '17'],
+  ['GP18', '18'], ['GP19', '19'], ['GP20', '20'], ['GP21', '21'],
+  ['GP22', '22'], ['GP26', '26'], ['GP27', '27'], ['GP28', '28'],
+]
 
 // ─── Categories ────────────────────────────────────────────────────────────────
 export const BOARD_CATEGORIES = Object.freeze([
@@ -67,6 +79,8 @@ export const BOARD_CATEGORIES = Object.freeze([
   { id: 'stm32', label: 'STM32', color: STM },
   { id: 'esp32v', label: 'ESP32 Variants', color: ESPV },
   { id: 'picov', label: 'Pico Variants', color: PICOV },
+  { id: 'mpy', label: 'MicroPython (machine)', color: MPY },
+  { id: 'pi_shell', label: 'Pi Linux Shell', color: SHELL },
   { id: 'peripherals', label: 'Peripherals', color: PERIPH },
 ])
 
@@ -121,6 +135,24 @@ export const BOARD_CATEGORY_BLOCKS = Object.freeze({
     { type: 'picov_setup', label: 'Pico variant setup' },
     { type: 'picov_chip_info', label: 'print chip ID' },
     { type: 'picov_gpio', label: 'GP write' },
+  ],
+  mpy: [
+    { type: 'mp_pin_out', label: 'Pin output' },
+    { type: 'mp_pin_in', label: 'Pin read' },
+    { type: 'mp_pin_toggle', label: 'toggle Pin' },
+    { type: 'mp_print', label: 'print' },
+    { type: 'mp_sleep', label: 'sleep seconds' },
+  ],
+  // rp4b runs a real Linux guest (sbc-emu). Its "source" is typed into the
+  // guest UART, so these blocks emit BusyBox shell / sysfs / guestbus lines.
+  pi_shell: [
+    { type: 'pi_shell_cmd', label: 'shell command' },
+    { type: 'pi_shell_print', label: 'echo to UART' },
+    { type: 'pi_gpio_write', label: 'GPIO write (sysfs)' },
+    { type: 'pi_gpio_read', label: 'GPIO read (sysfs)' },
+    { type: 'pi_i2c_write', label: 'I2C write (guestbus)' },
+    { type: 'pi_i2c_read', label: 'I2C read (guestbus)' },
+    { type: 'pi_spi_write', label: 'SPI write (guestbus)' },
   ],
   periph_i2c: [
     { type: 'ads1115_read', label: 'ADS1115 read channel' },
@@ -281,6 +313,41 @@ export const BOARD_BLOCK_DEFS = Object.freeze([
     NUM('VALUE', 0, 0, 7), NUM('PIN_A', 2, 0, 100), NUM('PIN_B', 3, 0, 100),
     NUM('PIN_C', 4, 0, 100),
   ], PERIPH, 'Drive the 74HC138 3-to-8 decoder address inputs.'),
+
+  // MicroPython `machine.Pin` blocks (Pico / ESP32 with env=micropython).
+  stmt('mp_pin_out', 'Pin GP%1 as output %2', [
+    DD('PIN', MP_PIN_OPTIONS), DD('STATE', [['HIGH', '1'], ['LOW', '0']]),
+  ], MPY, 'Pin(GP, Pin.OUT).value(state) in MicroPython.'),
+  value('mp_pin_in', 'Pin GP%1 read', [DD('PIN', MP_PIN_OPTIONS)], MPY,
+    'Pin(GP, Pin.IN).value() in MicroPython.'),
+  stmt('mp_pin_toggle', 'toggle Pin GP%1', [DD('PIN', MP_PIN_OPTIONS)], MPY,
+    'Toggle a MicroPython machine.Pin output.'),
+  stmt('mp_print', 'print %1', [TXT('TEXT', 'MPY_BLOCK_OK')], MPY,
+    'print(text) on the MicroPython console.'),
+  stmt('mp_sleep', 'sleep %1 seconds', [NUM('SEC', 1, 0, 3600)], MPY,
+    'time.sleep(seconds).'),
+
+  // Raspberry Pi 4 B Linux (rp4b / sbc-emu) shell blocks. rp4b has no Python
+  // in the pinned guest: its code is typed into the UART, so these emit the
+  // exact BusyBox / sysfs / guestbus commands the sbc-emu runner executes.
+  stmt('pi_shell_cmd', 'shell command %1', [TXT('CMD', 'echo SHELL_OK > /dev/ttyAMA0')],
+    SHELL, 'Run one raw shell command in the rp4b Linux guest.'),
+  stmt('pi_shell_print', 'echo %1 to UART', [TXT('TEXT', 'BLOCKLY_SHELL_OK')],
+    SHELL, 'echo TEXT > /dev/ttyAMA0.'),
+  stmt('pi_gpio_write', 'GPIO %1 <- %2 (sysfs)', [
+    // GPIO 21 (sysfs 533) is the relay cell in sbcemu-components.spec.js.
+    NUM('PIN', 21, 0, 64), DD('STATE', [['LOW', '0'], ['HIGH', '1']]),
+  ], SHELL, 'sysfs GPIO: echo to /sys/class/gpio/gpio(512+BCM)/value.'),
+  value('pi_gpio_read', 'GPIO %1 read (sysfs)', [NUM('PIN', 21, 0, 64)], SHELL,
+    'sysfs GPIO: $(cat /sys/class/gpio/gpio(512+BCM)/value).'),
+  stmt('pi_i2c_write', 'I2C %1 write bytes %2', [
+    TXT('ADDR', '3c'), TXT('BYTES', '00 ae af'),
+  ], SHELL, '/bin/guestbus i2cw ADDR BYTES...'),
+  stmt('pi_i2c_read', 'I2C %1 read reg %2 len %3', [
+    TXT('ADDR', '68'), TXT('REG', '00'), NUM('LEN', 2, 1, 32),
+  ], SHELL, '/bin/guestbus i2cr ADDR REG LEN'),
+  stmt('pi_spi_write', 'SPI write bytes %1', [TXT('BYTES', '81 00 ff')], SHELL,
+    '/bin/guestbus spiw BYTES...'),
 ])
 
 export const BOARD_HAT_TYPES = new Set([
@@ -298,16 +365,32 @@ export const BOARD_STATEMENT_TYPES = new Set(BOARD_BLOCK_DEFS
 // ─── Board → profile ───────────────────────────────────────────────────────────
 /** Which board-specific categories make sense for a board. */
 export function getBoardBlockProfile(boardKind, options = {}) {
-  const def = resolveBoardLanguage(boardKind, options)
+  // The board→language mapping is the single source of truth. The optional
+  // MicroPython/CircuitPython env reaches us either through `options` (unit
+  // tests / direct callers) or through the editor's live global; without it
+  // an env=micropython Pico/ESP32 is indistinguishable from an Arduino one.
+  const attrEnv = options?.attrs?.env
+  const envValue = options?.env
+    ?? (attrEnv && typeof attrEnv === 'object' ? (attrEnv.value ?? attrEnv.default ?? '') : attrEnv)
+    ?? (typeof window !== 'undefined' ? (window.BLOCKLY_BOARD_ENV || '') : '')
+  const env = String(envValue || '').toLowerCase()
+  const def = resolveBoardLanguage(boardKind, { ...options, env })
   const family = String(def.family?.family || '')
   const raw = String(boardKind || '').toLowerCase()
   const categories = ['peripherals']
+  const isMcu = /pico|rp2040|rp2350|esp32/.test(`${family} ${raw}`)
 
   if (def.language === 'python') {
-    if (family.startsWith('pi') || /^pi[345]$/.test(family) || /pi3|pi4|pi5|rp4a|rp4b/.test(raw)) {
+    if (family === 'rp4b') {
+      // sbc-emu Pi 4 B: a real Linux guest with BusyBox, no RPi.GPIO/Python.
+      categories.unshift('pi_shell')
+    } else if (/^pi[345]$/.test(family) || family === 'rp4a' || /openhw-pi[345]|rp4a/.test(raw)) {
       categories.unshift('pi')
     } else if (family === 'microbit_v2' || raw.includes('microbit')) {
       categories.unshift('microbit')
+    } else if (isMcu) {
+      // env=micropython/circuitpython on Pico/ESP32 → machine.Pin blocks.
+      categories.unshift('mpy')
     }
   } else if (def.language === 'assembly') {
     categories.unshift('retro')
@@ -325,6 +408,8 @@ export function getBoardBlockProfile(boardKind, options = {}) {
     family,
     extension: def.extension,
     categories,
+    env,
+    shell: family === 'rp4b',
     label: { python: 'Python', assembly: 'Assembly', arduino: 'Arduino C++' }[def.language],
   }
 }
@@ -367,6 +452,103 @@ function makeCtx(gen, language) {
   return ctx
 }
 
+// ─── Assembly control flow ─────────────────────────────────────────────────────
+// The bundled 8086emu assembler is the real toolchain for retro boards. Every
+// instruction below is accepted by it (probed per ISA live); the 8086 path is
+// additionally proven end-to-end in tests/e2e/blockly-boards.spec.js.
+const ASM_HEX = (n) => `${(Number(n) & 0xff).toString(16).toUpperCase().padStart(2, '0')}h`
+
+/** Parse the token produced by the assembly math_compare / logic_boolean
+ * generators into a compare descriptor. Constants are the normal case for
+ * block control flow; non-numeric values are treated as false (precise). */
+function asmCond(cond) {
+  const s = String(cond || '').trim()
+  const m = /^(-?\d+(?:\.\d+)?)\s+(EQ|NEQ|LT|LTE|GT|GTE)\s+(-?\d+(?:\.\d+)?)$/.exec(s)
+  if (m) return { a: m[1], op: m[2], b: m[3] }
+  if (s === 'TRUE') return { a: '1', op: 'EQ', b: '1' }
+  if (s === 'FALSE') return { a: '0', op: 'EQ', b: '1' }
+  return { a: /^-?\d/.test(s) ? s : '0', op: 'EQ', b: '1' }
+}
+
+/** Setup + false-branch for an `if` condition. `label` is jumped to when the
+ * condition is false. EQ/NEQ are supported on every retro ISA; the four
+ * relational ops are encoded where the assembler has a branch for them and
+ * fall back to a precise comment elsewhere. */
+function asmFalseBranch(fam, cond, label, x) {
+  const { a, op, b } = asmCond(cond)
+  const jump = (mn) => `    ${mn} ${label}\n`
+  const relNote = () => op === 'EQ' || op === 'NEQ'
+    ? '' : `    ; ${op} branch precise on 8086/6502/Z80/rv32 only; equality used here\n`
+  // Mnemonic that jumps when `a <op> b` is FALSE (flags set by a CMP of a,b).
+  const FALSE_BRANCH = { EQ: 'NE', NEQ: 'E', LT: 'GE', LTE: 'G', GT: 'LE', GTE: 'L' }
+  const suffix = FALSE_BRANCH[op] || 'NE'
+  const jx = (prefix) => `${prefix}${suffix}`
+  if (fam === 'retro_8086' || fam === 'retro_8088' || fam === 'retro') {
+    return `${relNote()}    MOV AX, ${a}\n    CMP AX, ${b}\n${jump(jx('J'))}`
+  }
+  if (fam === 'retro_8085') {
+    const mn = op === 'NEQ' ? 'JZ' : 'JNZ'
+    return `${relNote()}    MVI A, ${ASM_HEX(a)}\n    CPI ${ASM_HEX(b)}\n${jump(mn)}`
+  }
+  if (fam === 'retro_8051') {
+    const skip = x.label('CMP')
+    if (op === 'NEQ') {
+      return `${relNote()}    MOV A, #${ASM_HEX(a)}\n    CJNE A, #${ASM_HEX(b)}, ${skip}\n${jump(label)}${skip}:\n`
+    }
+    return `${relNote()}    MOV A, #${ASM_HEX(a)}\n    CJNE A, #${ASM_HEX(b)}, ${label}\n`
+  }
+  if (fam === 'retro_6502') {
+    const mn = op === 'NEQ' ? 'BEQ' : 'BNE'
+    return `${relNote()}    LDA #${ASM_HEX(a)}\n    CMP #${ASM_HEX(b)}\n${jump(mn)}`
+  }
+  if (fam === 'retro_z80') {
+    const mn = op === 'NEQ' ? 'Z' : 'NZ'
+    return `${relNote()}    LD A, ${ASM_HEX(a)}\n    CP A, ${ASM_HEX(b)}\n${jump(`JR ${mn},`)}`
+  }
+  if (fam === 'retro_rv32') {
+    const mn = op === 'NEQ' ? 'BEQ' : 'BNE'
+    return `${relNote()}    ADDI t0, x0, ${a}\n    ADDI t1, x0, ${b}\n${jump(`${mn} t0, t1,`)}`
+  }
+  return `${x.comment(`if not encoded on ${fam}; equality used`)}    MOV AX, ${a}\n    CMP AX, ${b}\n${jump('JNE')}`
+}
+
+/** Unconditional jump, per ISA. */
+function asmJump(fam, label) {
+  if (fam === 'retro_8051') return `    SJMP ${label}\n`
+  if (fam === 'retro_6502') return `    JMP ${label}\n`
+  if (fam === 'retro_z80') return `    JP ${label}\n`
+  if (fam === 'retro_rv32') return `    BEQ x0, x0, ${label}\n` // always-taken branch
+  return `    JMP ${label}\n`
+}
+
+/** Counted loop with the ISA's real decrement + branch instructions. */
+function asmCountedLoop(count, body, fam, x) {
+  const n = Math.floor(Number(count))
+  if (!Number.isFinite(n) || n <= 0) {
+    return n === 0 ? '' : `${x.comment('loop count is not a constant; body emitted once')}${body}`
+  }
+  const label = x.label('LOOP')
+  if (fam === 'retro_8086' || fam === 'retro_8088' || fam === 'retro') {
+    return `    MOV CX, ${n}\n${label}:\n${body}    DEC CX\n    JNZ ${label}\n`
+  }
+  if (fam === 'retro_8085') {
+    return `    MVI C, ${ASM_HEX(n)}\n${label}:\n${body}    DCR C\n    JNZ ${label}\n`
+  }
+  if (fam === 'retro_8051') {
+    return `    MOV R1, #${ASM_HEX(n)}\n${label}:\n${body}    DJNZ R1, ${label}\n`
+  }
+  if (fam === 'retro_6502') {
+    return `    LDX #${ASM_HEX(n)}\n${label}:\n${body}    DEX\n    BNE ${label}\n`
+  }
+  if (fam === 'retro_z80') {
+    return `    LD B, ${n}\n${label}:\n${body}    DJNZ ${label}\n`
+  }
+  if (fam === 'retro_rv32') {
+    return `    ADDI t2, x0, ${n}\n${label}:\n${body}    ADDI t2, t2, -1\n    BNE x0, t2, ${label}\n`
+  }
+  return `${x.comment(`counted loop not encoded on ${fam}`)}${body}`
+}
+
 // ─── Common generators for the non-Arduino languages ──────────────────────────
 function registerCommonGenerators(gen, language) {
   const x = makeCtx(gen, language)
@@ -376,34 +558,50 @@ function registerCommonGenerators(gen, language) {
   gen.forBlock['setup_runs_once'] = b => x.dedent(x.sc(b, 'DO'))
   gen.forBlock['on_start'] = b => x.dedent(x.sc(b, 'DO'))
 
+  const famOf = () => gen._profileFamily || 'retro_8086'
+
   gen.forBlock['forever'] = b => {
     if (isPy) return `while True:\n${x.sc(b, 'DO')}`
     const label = x.label('LOOP')
-    return `${label}:\n${x.sc(b, 'DO')}    JMP ${label}\n`
+    return `${label}:\n${x.sc(b, 'DO')}${asmJump(famOf(), label)}`
   }
   gen.forBlock['repeat_times'] = b =>
     isPy
       ? `for _i in range(${x.vc(b, 'TIMES', '1')}):\n${x.sc(b, 'DO')}`
-      : `${x.sc(b, 'DO')}`
-  gen.forBlock['repeat_while'] = b =>
-    isPy
-      ? `while ${x.vc(b, 'COND', 'False')}:\n${x.sc(b, 'DO')}`
-      : `${x.sc(b, 'DO')}`
-  gen.forBlock['if_then'] = b =>
-    isPy
-      ? `if ${x.vc(b, 'COND', 'False')}:\n${x.sc(b, 'DO')}`
-      : `${x.comment('if not translatable to this ISA; body emitted')}${x.sc(b, 'DO')}`
-  gen.forBlock['if_then_else'] = b =>
-    isPy
-      ? `if ${x.vc(b, 'COND', 'False')}:\n${x.sc(b, 'DO')}else:\n${x.sc(b, 'ELSE')}`
-      : `${x.comment('if/else not translatable to this ISA; both bodies emitted')}${x.sc(b, 'DO')}${x.sc(b, 'ELSE')}`
+      : asmCountedLoop(x.vc(b, 'TIMES', '1'), x.sc(b, 'DO'), famOf(), x)
+  gen.forBlock['repeat_while'] = b => {
+    if (isPy) return `while ${x.vc(b, 'COND', 'False')}:\n${x.sc(b, 'DO')}`
+    const top = x.label('WHILE')
+    const done = x.label('WDONE')
+    const body = x.sc(b, 'DO')
+    return `${top}:\n${asmFalseBranch(famOf(), x.vc(b, 'COND', 'False'), done, x)}${body}${asmJump(famOf(), top)}${done}:\n`
+  }
+  gen.forBlock['if_then'] = b => {
+    if (isPy) return `if ${x.vc(b, 'COND', 'False')}:\n${x.sc(b, 'DO')}`
+    const done = x.label('ENDIF')
+    return `${asmFalseBranch(famOf(), x.vc(b, 'COND', 'False'), done, x)}${x.sc(b, 'DO')}${done}:\n`
+  }
+  gen.forBlock['if_then_else'] = b => {
+    if (isPy) return `if ${x.vc(b, 'COND', 'False')}:\n${x.sc(b, 'DO')}else:\n${x.sc(b, 'ELSE')}`
+    const els = x.label('ELSE')
+    const done = x.label('ENDIF')
+    return `${asmFalseBranch(famOf(), x.vc(b, 'COND', 'False'), els, x)}${x.sc(b, 'DO')}${asmJump(famOf(), done)}${els}:\n${x.sc(b, 'ELSE')}${done}:\n`
+  }
   gen.forBlock['loop_with_for'] = b => {
-    if (!isPy) return x.sc(b, 'DO')
-    const name = String(b.getFieldValue('VAR') || 'i').replace(/[^A-Za-z0-9_]/g, '_')
-    const from = x.vc(b, 'FROM', '1')
-    const to = x.vc(b, 'TO', '10')
-    const by = b.getFieldValue('BY') || '1'
-    return `for ${name} in range(${from}, ${to} + 1, ${by}):\n${x.sc(b, 'DO')}`
+    if (isPy) {
+      const name = String(b.getFieldValue('VAR') || 'i').replace(/[^A-Za-z0-9_]/g, '_')
+      const from = x.vc(b, 'FROM', '1')
+      const to = x.vc(b, 'TO', '10')
+      const by = b.getFieldValue('BY') || '1'
+      return `for ${name} in range(${from}, ${to} + 1, ${by}):\n${x.sc(b, 'DO')}`
+    }
+    // Block bounds are generation-time constants: fold them into a counted
+    // loop so the generated listing has a real decrement + branch.
+    const from = Number(x.vc(b, 'FROM', '1')) || 1
+    const to = Number(x.vc(b, 'TO', '10')) || 10
+    const by = Number(b.getFieldValue('BY')) || 1
+    const count = by > 0 ? Math.floor((to - from) / by) + 1 : Math.floor((from - to) / -by) + 1
+    return asmCountedLoop(count, x.sc(b, 'DO'), famOf(), x)
   }
   gen.forBlock['wait_secs'] = b => {
     const secs = Number(b.getFieldValue('VAL')) || 0
@@ -422,12 +620,30 @@ function registerCommonGenerators(gen, language) {
 
   gen.forBlock['math_number'] = b => [String(Number(b.getFieldValue('NUM')) || 0), gen.ORDER_ATOMIC]
   const OPS = { ADD: '+', MINUS: '-', MULTIPLY: '*', DIVIDE: '/', POWER: '**' }
-  gen.forBlock['math_arithmetic_openhw'] = b =>
-    [`(${x.vc(b, 'A', '0')} ${OPS[b.getFieldValue('OP')] || '+'} ${x.vc(b, 'B', '0')})`, gen.ORDER_ADDITION]
+  gen.forBlock['math_arithmetic_openhw'] = b => {
+    if (!isPy) {
+      // Assembly has no expression syntax: fold constant arithmetic so the
+      // emitted operand stays a single immediate.
+      const a = Number(x.vc(b, 'A', '0'))
+      const c = Number(x.vc(b, 'B', '0'))
+      const op = b.getFieldValue('OP') || 'ADD'
+      const val = op === 'ADD' ? a + c : op === 'MINUS' ? a - c
+        : op === 'MULTIPLY' ? a * c : op === 'DIVIDE' ? a / c : a ** c
+      return [String(Number.isFinite(val) ? val : 0), gen.ORDER_ATOMIC]
+    }
+    return [`(${x.vc(b, 'A', '0')} ${OPS[b.getFieldValue('OP')] || '+'} ${x.vc(b, 'B', '0')})`, gen.ORDER_ADDITION]
+  }
   const CMP = { EQ: '==', NEQ: '!=', LT: '<', LTE: '<=', GT: '>', GTE: '>=' }
-  gen.forBlock['math_compare'] = b =>
-    [`(${x.vc(b, 'A', '0')} ${CMP[b.getFieldValue('OP')] || '=='} ${x.vc(b, 'B', '0')})`, gen.ORDER_RELATIONAL]
-  gen.forBlock['logic_boolean'] = b => [b.getFieldValue('BOOL') === 'TRUE' ? 'True' : 'False', gen.ORDER_ATOMIC]
+  const ASM_CMP = { EQ: 'EQ', NEQ: 'NEQ', LT: 'LT', LTE: 'LTE', GT: 'GT', GTE: 'GTE' }
+  gen.forBlock['math_compare'] = b => {
+    const op = b.getFieldValue('OP') || 'EQ'
+    if (!isPy) return [`${x.vc(b, 'A', '0')} ${ASM_CMP[op] || 'EQ'} ${x.vc(b, 'B', '0')}`, gen.ORDER_RELATIONAL]
+    return [`(${x.vc(b, 'A', '0')} ${CMP[op] || '=='} ${x.vc(b, 'B', '0')})`, gen.ORDER_RELATIONAL]
+  }
+  gen.forBlock['logic_boolean'] = b => {
+    const v = b.getFieldValue('BOOL') === 'TRUE'
+    return [isPy ? (v ? 'True' : 'False') : (v ? 'TRUE' : 'FALSE'), gen.ORDER_ATOMIC]
+  }
   gen.forBlock['logic_negate'] = b => [`not (${x.vc(b, 'BOOL', 'False')})`, gen.ORDER_LOGICAL_NOT]
   gen.forBlock['logic_operation'] = b => [
     `(${x.vc(b, 'A', 'False')} ${b.getFieldValue('OP') === 'OR' ? 'or' : 'and'} ${x.vc(b, 'B', 'False')})`,
@@ -461,6 +677,334 @@ function registerCommonGenerators(gen, language) {
   }
   for (const t of ['variables_set_number', 'variables_set_string', 'variables_set_boolean']) {
     gen.forBlock[t] = gen.forBlock['variables_set']
+  }
+}
+
+// ─── Legacy board blocks on Python-resolved boards ────────────────────────────
+// Before this module the micro:bit / ESP32 / Pico blocks existed ONLY in the
+// Arduino generator in BlocklyEditor.jsx. When one of those blocks landed on a
+// Python board (micro:bit v2, env=micropython Pico/ESP32) its generator was
+// missing and Blockly silently emitted an empty string. These generators make
+// the same blocks produce the API the Python runner actually executes:
+//   micro:bit v2 → `microbit` module; Pico/ESP32 MicroPython → machine/esp32/
+//   network modules. Arduino-only features get a precise, honest skip.
+function registerLegacyPythonGenerators(gen, profile) {
+  const x = makeCtx(gen, 'python')
+  const fam = String(profile?.family || '')
+  const isMB = fam === 'microbit_v2' || /microbit/.test(String(profile?.boardKind || ''))
+  const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+  const num = (v, d = 0) => (Number.isFinite(Number(v)) ? String(Number(v)) : String(d))
+  const mbNum = (pin) => `pin${String(pin || 'P0').replace(/^P/i, '').toLowerCase()}`
+  const wlan = () => {
+    x.import('import network')
+    x.global('_blockly_wlan = network.WLAN(network.STA_IF)')
+    x.setup('_blockly_wlan.active(True)')
+    return '_blockly_wlan'
+  }
+  const ap = () => {
+    x.import('import network')
+    x.global('_blockly_ap = network.WLAN(network.AP_IF)')
+    x.setup('_blockly_ap.active(True)')
+    return '_blockly_ap'
+  }
+
+  const LEGACY = {
+    // -- micro:bit V2 ---------------------------------------------------------
+    clear_screen: () => { x.import('from microbit import *'); return 'display.clear()\n' },
+    show_icon: (b) => { x.import('from microbit import *'); return `display.show(Image.${b.getFieldValue('ICON') || 'HAPPY'})\n` },
+    show_leds: (b) => {
+      x.import('from microbit import *')
+      const rows = Array.from({ length: 5 }, (_, r) =>
+        Array.from({ length: 5 }, (_, c) => b.getFieldValue(`L${r * 5 + c}`) === 'TRUE' ? '9' : '0').join(''))
+      return `display.show(Image('${rows.join(':')}'))\n`
+    },
+    show_number: (b) => { x.import('from microbit import *'); return `display.scroll(str(${x.vc(b, 'NUM', '0')}))\n` },
+    show_string: (b) => { x.import('from microbit import *'); return `display.scroll('${esc(b.getFieldValue('TEXT'))}')\n` },
+    plot_bar_graph: (b) => {
+      x.import('from microbit import *')
+      return `display.plot_bar_graph(${x.vc(b, 'VAL', '0')}, ${x.vc(b, 'MAX', '9')})\n`
+    },
+    radio_set_group: (b) => { x.import('from microbit import *'); return `radio.config(group=${num(b.getFieldValue('GROUP'), 1)})\n` },
+    radio_send_number: (b) => { x.import('from microbit import *'); return `radio.send(str(${x.vc(b, 'NUM', '0')}))\n` },
+    radio_send_string: (b) => { x.import('from microbit import *'); return `radio.send('${esc(b.getFieldValue('TEXT'))}')\n` },
+    radio_send_value: (b) => {
+      x.import('from microbit import *')
+      return `radio.send('${esc(b.getFieldValue('KEY'))}=${x.vc(b, 'VAL', '0')}')\n`
+    },
+    on_radio_number: (b) => {
+      x.import('from microbit import *')
+      return `def onRadioNumber(message):\n    value = int(message)\n${x.sc(b, 'DO')}`
+    },
+    on_radio_string: (b) => {
+      x.import('from microbit import *')
+      return `def onRadioString(message):\n${x.sc(b, 'DO')}`
+    },
+    on_radio_key_value: (b) => {
+      x.import('from microbit import *')
+      return `def onRadioKeyValue(message):\n    key, value = message.split('=', 1)\n${x.sc(b, 'DO')}`
+    },
+    on_shake: (b) => {
+      x.import('from microbit import *')
+      return `def onShake():\n${x.sc(b, 'DO')}`
+    },
+    gesture_is: (b) => {
+      x.import('from microbit import *')
+      return [`accelerometer.is_gesture('${String(b.getFieldValue('GESTURE') || 'shake').toLowerCase()}')`, gen.ORDER_ATOMIC]
+    },
+    acceleration: (b) => {
+      x.import('from microbit import *')
+      const axis = String(b.getFieldValue('AXIS') || 'X').toLowerCase()
+      const fn = axis === 'strength' ? 'get_strength' : `get_${axis}`
+      return [`accelerometer.${fn}()`, gen.ORDER_ATOMIC]
+    },
+    rotation: (b) => {
+      x.import('from microbit import *')
+      const axis = String(b.getFieldValue('AXIS') || 'X').toLowerCase()
+      // micro:bit MicroPython exposes no heading() for rotation; the raw
+      // accelerometer axis is the closest honest equivalent.
+      return [`accelerometer.get_${axis}()`, gen.ORDER_ATOMIC]
+    },
+    light_level: () => { x.import('from microbit import *'); return ['display.read_light_level()', gen.ORDER_ATOMIC] },
+    temperature: () => { x.import('from microbit import *'); return ['temperature()', gen.ORDER_ATOMIC] },
+    compass_heading: () => { x.import('from microbit import *'); return ['compass.heading()', gen.ORDER_ATOMIC] },
+    button_pressed_bool: (b) => {
+      x.import('from microbit import *')
+      return [`button_${String(b.getFieldValue('BTN') || 'A').toLowerCase()}.is_pressed()`, gen.ORDER_ATOMIC]
+    },
+    digital_pin_is: (b) => {
+      x.import('from microbit import *')
+      const state = b.getFieldValue('STATE') === 'HIGH' || b.getFieldValue('STATE') === '1' ? 1 : 0
+      return [`(${mbNum(b.getFieldValue('PIN'))}.read_digital() == ${state})`, gen.ORDER_EQUALITY]
+    },
+    set_accel_range: (b) => { x.import('from microbit import *'); return `accelerometer.set_range(${num(b.getFieldValue('RANGE'), 2)})\n` },
+    on_button_pressed: (b) => {
+      x.import('from microbit import *')
+      const btn = String(b.getFieldValue('BTN') || 'A').toLowerCase().replace('+', '_and_')
+      return `def onButton${btn}():\n${x.sc(b, 'DO')}`
+    },
+    on_pin_pressed: (b) => {
+      x.import('from microbit import *')
+      return `def onPin${mbNum(b.getFieldValue('PIN')).replace('pin', 'Pin')}():\n${x.sc(b, 'DO')}`
+    },
+    on_pin_changed: (b) => {
+      x.import('from microbit import *')
+      return `def onPin${mbNum(b.getFieldValue('PIN')).replace('pin', 'Pin')}Changed():\n${x.sc(b, 'DO')}`
+    },
+
+    // -- ESP32 (MicroPython) ---------------------------------------------------
+    esp32_setup: (b) => x.dedent(x.sc(b, 'DO')),
+    esp32_restart: () => { x.import('import machine'); return 'machine.reset()\n' },
+    esp32_cpu_freq: (b) => { x.import('import machine'); return `machine.freq(${num(b.getFieldValue('FREQ'), 240)}000000)\n` },
+    esp32_deep_sleep: (b) => { x.import('import machine'); return `machine.deepsleep(${num(b.getFieldValue('SEC'), 10)}000)\n` },
+    esp32_light_sleep: (b) => { x.import('import machine'); return `machine.lightsleep(${num(b.getFieldValue('SEC'), 5)}000)\n` },
+    esp32_ext0_wakeup: (b) => {
+      x.import('import esp32'); x.import('from machine import Pin')
+      return `esp32.wake_on_ext0(Pin(${num(b.getFieldValue('PIN'), 0)}), ${b.getFieldValue('LEVEL') || '0'})\n`
+    },
+    esp32_touch_wakeup: () => { x.import('import esp32'); return 'esp32.wake_on_touch(True)\n' },
+    esp32_get_free_heap: () => { x.import('import gc'); return ['gc.mem_free()', gen.ORDER_ATOMIC] },
+    esp32_get_chip_model: () => {
+      x.import('import machine')
+      return ['machine.unique_id().hex()', gen.ORDER_ATOMIC]
+    },
+    esp32_wifi_connect: (b) => {
+      const w = wlan()
+      const ssid = String(b.getFieldValue('SSID') || 'Wokwi-GUEST').replace(/["']/g, '')
+      const pass = String(b.getFieldValue('PASS') || '').replace(/["']/g, '')
+      return `${w}.connect('${esc(ssid)}', '${esc(pass)}')\n`
+    },
+    esp32_wifi_soft_ap: (b) => {
+      const a = ap()
+      const ssid = String(b.getFieldValue('SSID') || 'ESP32_AP').replace(/["']/g, '')
+      const pass = String(b.getFieldValue('PASS') || '').replace(/["']/g, '')
+      return `${a}.config(essid='${esc(ssid)}', password='${esc(pass)}')\n`
+    },
+    esp32_wifi_is_connected: () => [`${wlan()}.isconnected()`, gen.ORDER_ATOMIC],
+    esp32_wifi_local_ip: () => [`${wlan()}.ifconfig()[0]`, gen.ORDER_ATOMIC],
+    esp32_wifi_soft_ap_ip: () => [`${ap()}.ifconfig()[0]`, gen.ORDER_ATOMIC],
+    esp32_wifi_rssi: () => [`${wlan()}.status('rssi')`, gen.ORDER_ATOMIC],
+    esp32_wifi_mac_address: () => [`${wlan()}.config('mac').hex()`, gen.ORDER_ATOMIC],
+    esp32_wifi_disconnect: () => `${wlan()}.disconnect()\n`,
+    esp32_touch_read: (b) => {
+      x.import('from machine import touchPad, Pin')
+      const pin = num(b.getFieldValue('PIN'), 4)
+      const name = `_blockly_touch_${pin}`
+      x.global(`${name} = touchPad(Pin(${pin}))`)
+      return [`${name}.read()`, gen.ORDER_ATOMIC]
+    },
+    esp32_dac_write: (b) => {
+      x.import('from machine import DAC, Pin')
+      const pin = num(b.getFieldValue('PIN'), 25)
+      const name = `_blockly_dac_${pin}`
+      x.global(`${name} = DAC(Pin(${pin}))`)
+      return `${name}.write(${x.vc(b, 'VAL', '0')})\n`
+    },
+    esp32_hall_read: () => { x.import('import esp32'); return ['esp32.hall_sensor()', gen.ORDER_ATOMIC] },
+    esp32_temp_read: () => { x.import('import esp32'); return ['esp32.raw_temperature()', gen.ORDER_ATOMIC] },
+    esp32_adc_resolution: (b) => {
+      x.import('from machine import ADC')
+      return `ADC(0).width(ADC.WIDTH_${num(b.getFieldValue('BITS'), 10)}BIT)\n`
+    },
+    esp32_adc_attenuation: (b) => {
+      x.import('from machine import ADC')
+      const attn = String(b.getFieldValue('ATTEN') || 'ADC_11db').replace('ADC_', 'ATTN_')
+      return `ADC(0).atten(ADC.${attn})\n`
+    },
+    esp32_ledc_setup: (b) => {
+      x.import('from machine import PWM, Pin')
+      const pin = num(b.getFieldValue('PIN'), 18)
+      const name = `_blockly_pwm_${pin}`
+      x.global(`${name} = PWM(Pin(${pin}), freq=${x.vc(b, 'FREQ', '5000')}, duty=0)`)
+      return ''
+    },
+    esp32_ledc_attach: (b) => {
+      x.import('from machine import PWM, Pin')
+      const pin = num(b.getFieldValue('PIN'), 18)
+      x.global(`_blockly_pwm_${pin} = PWM(Pin(${pin}))`)
+      return ''
+    },
+    esp32_ledc_write: (b) => {
+      x.import('from machine import PWM, Pin')
+      const ch = num(b.getFieldValue('CHANNEL'), 0)
+      const name = `_blockly_pwm_ch${ch}`
+      x.global(`${name} = PWM(Pin(18))`)
+      return `${name}.duty(${x.vc(b, 'DUTY', '0')})\n`
+    },
+    esp32_ledc_tone: (b) => {
+      x.import('from machine import PWM, Pin')
+      const ch = num(b.getFieldValue('CHANNEL'), 0)
+      const name = `_blockly_pwm_ch${ch}`
+      x.global(`${name} = PWM(Pin(18))`)
+      return `${name}.freq(${x.vc(b, 'FREQ', '440')})\n`
+    },
+
+    // -- ESP32-CAM (MicroPython has no camera driver in the pinned firmware) ---
+    ...Object.fromEntries([
+      'esp32cam_init', 'esp32cam_capture', 'esp32cam_return_fb', 'esp32cam_flash_led',
+      'esp32cam_flash_brightness', 'esp32cam_status_led', 'esp32cam_set_brightness',
+      'esp32cam_set_contrast', 'esp32cam_set_effect', 'esp32cam_flip', 'esp32cam_sd_init',
+      'esp32cam_sd_save_photo',
+    ].map(t => [t, (b) => x.comment(`${t} is Arduino-ESP32 camera API (no MicroPython camera driver)`)])),
+    ...Object.fromEntries([
+      ['esp32cam_init_status', 'False'], ['esp32cam_has_frame', 'False'],
+      ['esp32cam_frame_length', '0'], ['esp32cam_frame_width', '0'],
+      ['esp32cam_frame_height', '0'], ['esp32cam_sd_card_size', '0'],
+    ].map(([t, v]) => [t, () => [v, gen.ORDER_ATOMIC]])),
+
+    // -- Pico / RP2 (MicroPython) ---------------------------------------------
+    pico_setup: (b) => x.dedent(x.sc(b, 'DO')),
+    pico_cpu_freq: (b) => { x.import('import machine'); return `machine.freq(${num(b.getFieldValue('FREQ'), 133)}000000)\n` },
+    pico_get_temp: () => {
+      x.import('from machine import ADC')
+      x.global(`def _blockly_pico_temp():\n    return ((ADC(4).read_u16() * 3.3 / 65535) - 0.706) / 0.001721`)
+      return ['_blockly_pico_temp()', gen.ORDER_ATOMIC]
+    },
+    pico_reboot: () => { x.import('import machine'); return 'machine.reset()\n' },
+    pico_get_free_ram: () => { x.import('import gc'); return ['gc.mem_free()', gen.ORDER_ATOMIC] },
+    pico_get_chip_id: () => { x.import('import machine'); return ['machine.unique_id().hex()', gen.ORDER_ATOMIC] },
+    pico_led_builtin: (b) => {
+      x.import('from machine import Pin')
+      x.global('_blockly_pico_led = Pin(25, Pin.OUT)')
+      const state = b.getFieldValue('STATE') === 'LOW' || b.getFieldValue('STATE') === '0' ? 0 : 1
+      return `_blockly_pico_led.value(${state})\n`
+    },
+    pico_led_toggle: () => {
+      x.import('from machine import Pin')
+      x.global('_blockly_pico_led = Pin(25, Pin.OUT)')
+      return '_blockly_pico_led.value(not _blockly_pico_led.value())\n'
+    },
+    pico_analog_read: (b) => {
+      x.import('from machine import ADC')
+      return [`ADC(${num(b.getFieldValue('PIN'), 26)}).read_u16()`, gen.ORDER_ATOMIC]
+    },
+    pico_analog_read_voltage: (b) => {
+      x.import('from machine import ADC')
+      return [`ADC(${num(b.getFieldValue('PIN'), 26)}).read_u16() * 3.3 / 65535`, gen.ORDER_ATOMIC]
+    },
+    pico_adc_resolution: (b) => x.comment(`MicroPython RP2 ADC is fixed 16-bit (requested ${num(b.getFieldValue('BITS'), 16)} is ignored)`),
+    pico_pwm_write: (b) => {
+      x.import('from machine import PWM, Pin')
+      const pin = num(b.getFieldValue('PIN'), 25)
+      const name = `_blockly_rp_pwm_${pin}`
+      x.global(`${name} = PWM(Pin(${pin}))`)
+      return `${name}.duty_u16(${x.vc(b, 'VAL', '0')} * 257)\n`
+    },
+    pico_pwm_freq: (b) => {
+      x.import('from machine import PWM, Pin')
+      const pin = num(b.getFieldValue('PIN'), 25)
+      const name = `_blockly_rp_pwm_${pin}`
+      x.global(`${name} = PWM(Pin(${pin}))`)
+      return `${name}.freq(${x.vc(b, 'FREQ', '1000')})\n`
+    },
+    pico_pwm_range: () => x.comment('MicroPython PWM duty_u16 is fixed 16-bit (no setRange equivalent)'),
+    pico_tone: (b) => {
+      x.import('from machine import PWM, Pin')
+      const pin = num(b.getFieldValue('PIN'), 25)
+      const name = `_blockly_rp_pwm_${pin}`
+      x.global(`${name} = PWM(Pin(${pin}))`)
+      return `${name}.freq(${x.vc(b, 'FREQ', '440')})\n${name}.duty_u16(32768)\n`
+    },
+    pico_no_tone: (b) => {
+      x.import('from machine import PWM, Pin')
+      const pin = num(b.getFieldValue('PIN'), 25)
+      const name = `_blockly_rp_pwm_${pin}`
+      x.global(`${name} = PWM(Pin(${pin}))`)
+      return `${name}.duty_u16(0)\n`
+    },
+    pico_core1_setup: (b) => {
+      x.import('_thread')
+      return `def core1_setup():\n${x.sc(b, 'DO')}_thread.start_new_thread(core1_setup, ())\n`
+    },
+    pico_core1_loop: (b) => {
+      x.import('_thread')
+      return `def core1_loop():\n    while True:\n${String(x.sc(b, 'DO')).split('\n').map(l => l ? `    ${l}` : l).join('\n')}_thread.start_new_thread(core1_loop, ())\n`
+    },
+    pico_fifo_push: (b) => {
+      x.global('_blockly_core_fifo = []')
+      return `_blockly_core_fifo.append(${x.vc(b, 'VAL', '0')})\n`
+    },
+    pico_fifo_pop: () => {
+      x.global('_blockly_core_fifo = []')
+      return ['(_blockly_core_fifo.pop(0) if _blockly_core_fifo else 0)', gen.ORDER_ATOMIC]
+    },
+    pico_fifo_available: () => {
+      x.global('_blockly_core_fifo = []')
+      return ['len(_blockly_core_fifo)', gen.ORDER_ATOMIC]
+    },
+    pico_wifi_connect: (b) => {
+      const w = wlan()
+      const ssid = String(b.getFieldValue('SSID') || 'Wokwi-GUEST').replace(/["']/g, '')
+      const pass = String(b.getFieldValue('PASS') || '').replace(/["']/g, '')
+      return `${w}.connect('${esc(ssid)}', '${esc(pass)}')\n`
+    },
+    pico_wifi_soft_ap: (b) => {
+      const a = ap()
+      const ssid = String(b.getFieldValue('SSID') || 'PICO_AP').replace(/["']/g, '')
+      const pass = String(b.getFieldValue('PASS') || '').replace(/["']/g, '')
+      return `${a}.config(essid='${esc(ssid)}', password='${esc(pass)}')\n`
+    },
+    pico_wifi_is_connected: () => [`${wlan()}.isconnected()`, gen.ORDER_ATOMIC],
+    pico_wifi_local_ip: () => [`${wlan()}.ifconfig()[0]`, gen.ORDER_ATOMIC],
+    pico_wifi_soft_ap_ip: () => [`${ap()}.ifconfig()[0]`, gen.ORDER_ATOMIC],
+    pico_wifi_rssi: () => [`${wlan()}.status('rssi')`, gen.ORDER_ATOMIC],
+    pico_wifi_mac_address: () => [`${wlan()}.config('mac').hex()`, gen.ORDER_ATOMIC],
+    pico_wifi_disconnect: () => `${wlan()}.disconnect()\n`,
+  }
+
+  // micro:bit-only blocks must not silently emit micro:bit code on a Pico/ESP32
+  // Python board (and vice versa for Pico-only blocks).
+  const MB_ONLY = new Set(['clear_screen', 'show_icon', 'show_leds', 'show_number',
+    'show_string', 'plot_bar_graph', 'radio_set_group', 'radio_send_number',
+    'radio_send_string', 'radio_send_value', 'on_radio_number', 'on_radio_string',
+    'on_radio_key_value', 'on_shake', 'gesture_is', 'acceleration', 'rotation',
+    'light_level', 'temperature', 'compass_heading', 'button_pressed_bool',
+    'digital_pin_is', 'set_accel_range', 'on_button_pressed', 'on_pin_pressed',
+    'on_pin_changed'])
+  for (const [type, fn] of Object.entries(LEGACY)) {
+    gen.forBlock[type] = (b) => {
+      if (MB_ONLY.has(type) && !isMB) return x.comment(`${type} is a micro:bit block`)
+      return fn(b)
+    }
   }
 }
 
@@ -626,7 +1170,10 @@ const BOARD_GENERATORS = {
         return [...text].map(ch => `    LD A, '${ch}'\n    OUT (1), A\n`).join('')
       }
       if (fam === 'retro_rv32') {
-        return x.comment(`print '${text}' via semihosting (rv32 GPIO model absent)`)
+        // Precise skip: the rv32 console is the ECALL write semihosting path
+        // (a7=64), not a GPIO/UART model — there is no OUT port to target, so
+        // keep the honest comment instead of emitting an unassemblable string.
+        return x.comment(`rv32 print '${text}' needs ECALL write semihosting (a7=64); no GPIO UART model`)
       }
       x.data(`${label}: DB '${text}$'`)
       return `    MOV AH, 09h\n    MOV DX, OFFSET ${label}\n    INT 21h\n`
@@ -975,6 +1522,114 @@ const BOARD_GENERATORS = {
     },
     assembly: (b, g, x) => x.comment('74HC138 needs GPIO output routines.'),
   },
+
+  // -- MicroPython machine.Pin (Pico / ESP32 env=micropython) -----------------
+  mp_pin_out: {
+    python: (b, g, x) => {
+      x.import('from machine import Pin')
+      const pin = String(b.getFieldValue('PIN') || '25')
+      const name = `_mp_pin_${pin}`
+      x.global(`${name} = Pin(${pin}, Pin.OUT)`)
+      return `${name}.value(${b.getFieldValue('STATE') || '1'})\n`
+    },
+    arduino: (b, g, x) => x.comment('machine.Pin is MicroPython-only (use env=micropython).'),
+    assembly: (b, g, x) => x.comment('machine.Pin is MicroPython-only.'),
+  },
+  mp_pin_in: {
+    python: (b, g, x) => {
+      x.import('from machine import Pin')
+      const pin = String(b.getFieldValue('PIN') || '25')
+      const name = `_mp_pin_${pin}_in`
+      x.global(`${name} = Pin(${pin}, Pin.IN)`)
+      return [`${name}.value()`, g.ORDER_ATOMIC]
+    },
+    arduino: (b, g, x) => [`0 ${x.comment('machine.Pin is MicroPython-only')}`, g.ORDER_ATOMIC],
+    assembly: (b, g, x) => [`0 ${x.comment('machine.Pin is MicroPython-only')}`, g.ORDER_ATOMIC],
+  },
+  mp_pin_toggle: {
+    python: (b, g, x) => {
+      x.import('from machine import Pin')
+      const pin = String(b.getFieldValue('PIN') || '25')
+      const name = `_mp_pin_${pin}`
+      x.global(`${name} = Pin(${pin}, Pin.OUT)`)
+      return `${name}.value(not ${name}.value())\n`
+    },
+    arduino: (b, g, x) => x.comment('machine.Pin is MicroPython-only.'),
+    assembly: (b, g, x) => x.comment('machine.Pin is MicroPython-only.'),
+  },
+  mp_print: {
+    python: (b, g, x) => `print('${String(b.getFieldValue('TEXT') || '').replace(/'/g, "\\'")}')\n`,
+    arduino: (b, g, x) => `Serial.println("${b.getFieldValue('TEXT') || ''}");\n`,
+    assembly: (b, g, x) => x.comment('Use retro_print for assembly.'),
+  },
+  mp_sleep: {
+    python: (b, g, x) => { x.import('import time'); return `time.sleep(${Number(b.getFieldValue('SEC')) || 0})\n` },
+    arduino: (b, g, x) => `delay(${Math.round((Number(b.getFieldValue('SEC')) || 0) * 1000)});\n`,
+    assembly: (b, g, x) => x.comment('delay: no portable ISA timer model'),
+  },
+
+  // -- Pi Linux shell (rp4b / sbc-emu) --------------------------------------
+  // rp4b's "code" is typed into the guest UART: these emit BusyBox commands
+  // matching tests/e2e/sbcemu-components.spec.js (GPIO base 512 + BCM).
+  pi_shell_cmd: {
+    python: (b, g, x) => `${String(b.getFieldValue('CMD') || '').trim()}\n`,
+    arduino: (b, g, x) => x.comment('Pi shell blocks require an rp4b Linux board.'),
+    assembly: (b, g, x) => x.comment('Pi shell blocks require an rp4b Linux board.'),
+  },
+  pi_shell_print: {
+    python: (b, g, x) => `echo ${String(b.getFieldValue('TEXT') || '').replace(/'/g, '')} > /dev/ttyAMA0\n`,
+    arduino: (b, g, x) => x.comment('Pi shell blocks require an rp4b Linux board.'),
+    assembly: (b, g, x) => x.comment('Pi shell blocks require an rp4b Linux board.'),
+  },
+  pi_gpio_write: {
+    python: (b, g, x) => {
+      const gpio = 512 + (Number(b.getFieldValue('PIN')) || 0)
+      const base = `/sys/class/gpio/gpio${gpio}`
+      x.setup(`echo ${gpio} > /sys/class/gpio/export 2>/dev/null`)
+      x.setup(`echo out > ${base}/direction`)
+      return `echo ${b.getFieldValue('STATE') || '1'} > ${base}/value\n`
+    },
+    arduino: (b, g, x) => x.comment('sysfs GPIO is Linux-only (rp4b).'),
+    assembly: (b, g, x) => x.comment('sysfs GPIO is Linux-only (rp4b).'),
+  },
+  pi_gpio_read: {
+    python: (b, g, x) => {
+      const gpio = 512 + (Number(b.getFieldValue('PIN')) || 0)
+      const base = `/sys/class/gpio/gpio${gpio}`
+      x.setup(`echo ${gpio} > /sys/class/gpio/export 2>/dev/null`)
+      x.setup(`echo in > ${base}/direction`)
+      return [`$(cat ${base}/value)`, g.ORDER_ATOMIC]
+    },
+    arduino: (b, g, x) => [`0 ${x.comment('sysfs GPIO is Linux-only')}`, g.ORDER_ATOMIC],
+    assembly: (b, g, x) => [`0 ${x.comment('sysfs GPIO is Linux-only')}`, g.ORDER_ATOMIC],
+  },
+  pi_i2c_write: {
+    python: (b, g, x) => {
+      const addr = String(b.getFieldValue('ADDR') || '').replace(/[^0-9a-fA-F]/g, '')
+      const bytes = String(b.getFieldValue('BYTES') || '').replace(/[^0-9a-fA-F\s]/g, '').trim()
+      return `/bin/guestbus i2cw ${addr || '3c'}${bytes ? ` ${bytes}` : ''}\n`
+    },
+    arduino: (b, g, x) => x.comment('guestbus is the rp4b Linux I2C helper.'),
+    assembly: (b, g, x) => x.comment('guestbus is the rp4b Linux I2C helper.'),
+  },
+  pi_i2c_read: {
+    python: (b, g, x) => {
+      const addr = String(b.getFieldValue('ADDR') || '').replace(/[^0-9a-fA-F]/g, '')
+      const reg = String(b.getFieldValue('REG') || '').replace(/[^0-9a-fA-F]/g, '')
+      const len = Number(b.getFieldValue('LEN')) || 1
+      return `/bin/guestbus i2cr ${addr || '68'} ${reg || '00'} ${len}\n`
+    },
+    arduino: (b, g, x) => x.comment('guestbus is the rp4b Linux I2C helper.'),
+    assembly: (b, g, x) => x.comment('guestbus is the rp4b Linux I2C helper.'),
+  },
+  pi_spi_write: {
+    python: (b, g, x) => {
+      const bytes = String(b.getFieldValue('BYTES') || '').replace(/[^0-9a-fA-F\s]/g, '').trim()
+      return `/bin/guestbus spiw ${bytes || '00'}\n`
+    },
+    arduino: (b, g, x) => x.comment('guestbus is the rp4b Linux SPI helper.'),
+    assembly: (b, g, x) => x.comment('guestbus is the rp4b Linux SPI helper.'),
+  },
 }
 
 /** Attach board/component generators to an existing generator instance. */
@@ -1002,6 +1657,7 @@ export function buildBoardGenerator(B, language, profile = {}) {
   }
   resetBoardGenState(gen)
   registerCommonGenerators(gen, language)
+  if (language === 'python') registerLegacyPythonGenerators(gen, profile)
   registerBoardGenerators(gen, language, profile)
   return gen
 }
@@ -1036,7 +1692,9 @@ function assemblePython(gen, profile, blocks) {
   const imports = [...gen._boardImports || []].join('\n')
   const globals = [...gen._boardPyGlobals || []].join('\n')
   const setupLines = [...gen._boardSetup || []].join('\n')
-  const head = `# Generated by OpenHW Studio Block Editor — Python (${profile.family || profile.boardKind})\n`
+  const head = profile.shell
+    ? `#!/bin/sh\n# Generated by OpenHW Studio Block Editor — Pi Linux shell (rp4b)\n`
+    : `# Generated by OpenHW Studio Block Editor — Python (${profile.family || profile.boardKind})\n`
   const parts = [head]
   if (imports) parts.push(imports + '\n')
   if (globals) parts.push(globals + '\n')

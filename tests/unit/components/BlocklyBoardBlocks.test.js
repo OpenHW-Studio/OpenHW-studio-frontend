@@ -51,8 +51,9 @@ class MockGenerator {
   }
 }
 
-const block = (type, fields = {}, statements = {}, next = null) => ({
+const block = (type, fields = {}, statements = {}, next = null, values = {}) => ({
   type,
+  _values: values,
   _statements: statements,
   getFieldValue: (n) => fields[n],
   getInput: (n) => (n in statements ? {} : null),
@@ -245,5 +246,169 @@ describe('Arduino board/component generators', () => {
     expect(globals).toContain('static int _mcp3008_read(int ch)');
     expect(globals).toContain('SPI.beginTransaction');
     expect(globals).not.toContain('[0][0]');
+  });
+});
+
+describe('Legacy board blocks on Python-resolved boards', () => {
+  it('generates micro:bit radio / LEDs / gesture MicroPython (not Arduino)', () => {
+    const p = getBoardBlockProfile('openhw-microbit-v2');
+    const g = buildBoardGenerator({ Generator: MockGenerator }, 'python', p);
+    expect(g.forBlock['radio_set_group'](block('radio_set_group', { GROUP: 7 })))
+      .toContain('radio.config(group=7)');
+    expect(g.forBlock['radio_send_number'](block('radio_send_number', {}, {}, null, { NUM: '42' })))
+      .toContain('radio.send(str(42))');
+    expect(g.forBlock['show_leds'](block('show_leds', { L0: 'TRUE', L24: 'TRUE' })))
+      .toContain("display.show(Image('9");
+    expect(g.forBlock['gesture_is'](block('gesture_is', { GESTURE: 'SHAKE' }))[0])
+      .toBe("accelerometer.is_gesture('shake')");
+
+    const code = generateBoardCode(g, ws([
+      block('radio_set_group', { GROUP: 7 }),
+      block('show_leds', { L12: 'TRUE' }),
+      block('gesture_is', { GESTURE: 'TILT' }), // reporter: emits no standalone line
+    ]), p);
+    expect(code).toContain('from microbit import *');
+    expect(code).toContain('radio.config(group=7)');
+    expect(code).toContain('display.show(Image(');
+    expect(code).not.toContain('radio.setGroup');
+    expect(code).not.toContain('void setup()');
+  });
+
+  it('resolves env=micropython Pico/ESP32 to Python with the mpy category', () => {
+    for (const kind of ['rp2040', 'pico_w', 'rp2350', 'esp32', 'openhw-esp32-cam']) {
+      const p = getBoardBlockProfile(kind, { env: 'micropython' });
+      expect(p.language, kind).toBe('python');
+      expect(boardCategoriesFor(p).map(c => c.id), kind).toContain('mpy');
+    }
+    // The editor's live global is the other env source (fallback).
+    window.BLOCKLY_BOARD_ENV = 'micropython';
+    try {
+      expect(getBoardBlockProfile('rp2040').language).toBe('python');
+    } finally {
+      delete window.BLOCKLY_BOARD_ENV;
+    }
+    // Without env the same board stays Arduino (regression guard).
+    expect(getBoardBlockProfile('rp2040').language).toBe('arduino');
+  });
+
+  it('emits machine.Pin code for Pico/ESP32 MicroPython blocks', () => {
+    const p = getBoardBlockProfile('rp2040', { env: 'micropython' });
+    const g = buildBoardGenerator({ Generator: MockGenerator }, 'python', p);
+    const code = generateBoardCode(g, ws([
+      block('mp_pin_out', { PIN: '25', STATE: '1' }),
+      block('mp_pin_in', { PIN: '2' }),
+      block('mp_pin_toggle', { PIN: '25' }),
+      block('mp_print', { TEXT: 'MPY_BLOCK_OK' }),
+    ]), p);
+    expect(code).toContain('from machine import Pin');
+    expect(code).toContain('_mp_pin_25 = Pin(25, Pin.OUT)');
+    expect(code).toContain('_mp_pin_25.value(1)');
+    expect(code).toContain('_mp_pin_2_in = Pin(2, Pin.IN)');
+    // A reporter alone emits no top-level line; check its code pair directly.
+    expect(g.forBlock['mp_pin_in'](block('mp_pin_in', { PIN: '2' }))[0]).toBe('_mp_pin_2_in.value()');
+    expect(code).toContain('_mp_pin_25.value(not _mp_pin_25.value())');
+    expect(code).toContain("print('MPY_BLOCK_OK')");
+    expect(code).not.toContain('digitalWrite');
+  });
+
+  it('generates ESP32/Pico MicroPython APIs for legacy board blocks', () => {
+    const p = getBoardBlockProfile('rp2040', { env: 'micropython' });
+    const g = buildBoardGenerator({ Generator: MockGenerator }, 'python', p);
+    expect(g.forBlock['pico_led_builtin'](block('pico_led_builtin', { STATE: 'HIGH' })))
+      .toContain('_blockly_pico_led.value(1)');
+    expect(g.forBlock['pico_analog_read'](block('pico_analog_read', { PIN: '26' }))[0])
+      .toBe('ADC(26).read_u16()');
+    expect(g.forBlock['machine_unused']).toBeUndefined(); // no stray registrations
+    const ep = getBoardBlockProfile('esp32', { env: 'micropython' });
+    const eg = buildBoardGenerator({ Generator: MockGenerator }, 'python', ep);
+    expect(eg.forBlock['esp32_restart'](block('esp32_restart'))).toContain('machine.reset()');
+    expect(eg.forBlock['esp32_wifi_connect'](block('esp32_wifi_connect', {
+      SSID: 'MyNet', PASS: 'secret',
+    }))).toContain("_blockly_wlan.connect('MyNet', 'secret')");
+    // micro:bit blocks must not leak onto an MP Pico.
+    expect(g.forBlock['radio_set_group'](block('radio_set_group', { GROUP: 1 })))
+      .toContain('# radio_set_group is a micro:bit block');
+  });
+
+  it('generates rp4b Linux shell source (sysfs + guestbus + UART)', () => {
+    const p = getBoardBlockProfile('rp4b');
+    expect(p.shell).toBe(true);
+    expect(boardCategoriesFor(p).map(c => c.id)).toContain('pi_shell');
+    const g = buildBoardGenerator({ Generator: MockGenerator }, 'python', p);
+    const code = generateBoardCode(g, ws([
+      block('pi_shell_print', { TEXT: 'BLOCKLY_SHELL_OK' }),
+      block('pi_gpio_write', { PIN: '21', STATE: '0' }),
+      block('pi_i2c_write', { ADDR: '3c', BYTES: '00 ae af' }),
+      block('pi_i2c_read', { ADDR: '68', REG: '00', LEN: '2' }),
+      block('pi_spi_write', { BYTES: '81' }),
+      block('pi_shell_cmd', { CMD: 'echo RAW_SHELL_OK > /dev/ttyAMA0' }),
+    ]), p);
+    expect(code).toContain('#!/bin/sh');
+    expect(code).toContain('# Generated by OpenHW Studio Block Editor — Pi Linux shell (rp4b)');
+    expect(code).toContain('echo BLOCKLY_SHELL_OK > /dev/ttyAMA0');
+    expect(code).toContain('echo 533 > /sys/class/gpio/export 2>/dev/null');
+    expect(code).toContain('echo out > /sys/class/gpio/gpio533/direction');
+    expect(code).toContain('echo 0 > /sys/class/gpio/gpio533/value');
+    expect(code).toContain('/bin/guestbus i2cw 3c 00 ae af');
+    expect(code).toContain('/bin/guestbus i2cr 68 00 2');
+    expect(code).toContain('/bin/guestbus spiw 81');
+    expect(code).toContain('echo RAW_SHELL_OK > /dev/ttyAMA0');
+  });
+});
+
+describe('Assembly control-flow translation', () => {
+  const gen8086 = () => buildBoardGenerator({ Generator: MockGenerator }, 'assembly',
+    getBoardBlockProfile('retro_8086'));
+
+  it('emits real compare/branch for if instead of a comment-only body', () => {
+    const g = gen8086();
+    const code = g.forBlock['if_then'](block('if_then', {}, { DO: '    BODY\n' },
+      null, { COND: '1 EQ 1' }));
+    expect(code).toContain('MOV AX, 1');
+    expect(code).toContain('CMP AX, 1');
+    expect(code).toContain('JNE ');
+    expect(code).toContain('BODY');
+    expect(code).toContain('ENDIF_');
+    expect(code).not.toContain('not translatable');
+  });
+
+  it('emits real counted loops for repeat and loop-with', () => {
+    const g = gen8086();
+    const repeat = g.forBlock['repeat_times'](block('repeat_times', {}, { DO: '    BODY\n' },
+      null, { TIMES: '3' }));
+    expect(repeat).toContain('MOV CX, 3');
+    expect(repeat).toContain('DEC CX');
+    expect(repeat).toContain('JNZ LOOP_');
+    const forLoop = g.forBlock['loop_with_for'](block('loop_with_for',
+      { BY: '1' }, { DO: '    BODY\n' }, null, { FROM: '2', TO: '4' }));
+    expect(forLoop).toContain('MOV CX, 3');
+  });
+
+  it('keeps a precise RV32 semihosting skip (no GPIO print model)', () => {
+    const g = buildBoardGenerator({ Generator: MockGenerator }, 'assembly',
+      getBoardBlockProfile('retro_rv32'));
+    const code = g.forBlock['retro_print'](block('retro_print', { TEXT: 'HI' }));
+    expect(code).toContain('ECALL write semihosting (a7=64)');
+    expect(code).toContain('no GPIO UART model');
+  });
+
+  it('assembles the generated 8086 control-flow listing with the real engine', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { Emulator, initSync } = await import('8086emu/multi_cpu_emu.js');
+    initSync({ module: readFileSync('node_modules/8086emu/multi_cpu_emu_bg.wasm') });
+    const p = getBoardBlockProfile('retro_8086');
+    const g = buildBoardGenerator({ Generator: MockGenerator }, 'assembly', p);
+    const listing = generateBoardCode(g, ws([
+      block('if_then', {}, {
+        DO: '    MOV AH, 02h\n    MOV DL, 65\n    INT 21h\n',
+      }, null, { COND: '1 EQ 1' }),
+    ]), p);
+    const emu = new Emulator('8086');
+    const bytes = emu.assemble(listing); // throws on any invalid instruction
+    expect(bytes.length).toBeGreaterThan(0);
+    emu.load(bytes, 0x100);
+    for (let i = 0; i < 600; i++) emu.step();
+    expect(emu.out()).toContain('A');
+    emu.free();
   });
 });
