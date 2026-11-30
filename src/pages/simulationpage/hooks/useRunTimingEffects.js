@@ -65,14 +65,29 @@ export function useRunTimingEffects({
             if (!entry || now - Number(entry.at || 0) > 3000) continue;
             const ema = Number(entry.ema);
             if (!Number.isFinite(ema) || ema < 0) continue;
-            rows.push({ id: String(bid), pct: Math.max(0, Math.min(999, Math.round((ema / speed) * 100))) });
+            const id = String(bid);
+            const pct = Math.max(0, Math.min(999, Math.round((ema / speed) * 100)));
+            // Guest/wall totals + MIPS when the runner publishes them
+            // (sbc-emu does; board-level models don't have an instruction
+            // counter, so they simply omit MIPS).
+            const guestMs = Number(entry.winGuestMs);
+            const wallMs = Number(entry.winWallMs);
+            const detail = [];
+            if (Number.isFinite(guestMs) && Number.isFinite(wallMs) && now > wallMs) {
+              detail.push(`guest ${Math.round(guestMs)}ms / wall ${Math.round(now - wallMs)}ms`);
+            }
+            const mips = Number(entry.mips);
+            if (Number.isFinite(mips) && mips > 0) detail.push(`${mips.toFixed(1)} MIPS`);
+            rows.push({ id, pct, detail: `${id}: ${pct}%${detail.length ? ` · ${detail.join(' · ')}` : ''}` });
           }
           rows.sort((a, b) => (a.id < b.id ? -1 : 1));
           setMeasuredSpeed(
             rows.length > 0
               ? {
-                  label: rows.slice(0, 6).map((r) => r.pct).join(', '),
-                  title: rows.map((r) => `${r.id}: ${r.pct}%`).join('\n') + `\ntarget ${Math.round(speed * 100)}%`,
+                  // Board ids stay visible: a comma-joined list of bare
+                  // numbers couldn't say WHICH board was slow.
+                  label: rows.slice(0, 6).map((r) => `${r.id}: ${r.pct}%`).join(', '),
+                  title: rows.map((r) => r.detail).join('\n') + `\ntarget ${Math.round(speed * 100)}%`,
                 }
               : null,
           );

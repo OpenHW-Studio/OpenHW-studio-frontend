@@ -188,6 +188,30 @@ export class PicoRunner extends ArmRunnerBase {
     private netIp = '';
     private netUp = false;
     private netLastPublished = '';
+    // BLE HCI uplink (opt-in board attr `ble: 'hci'`): the owner engine's
+    // `picoemu_bt_hci_{enable,pop_tx,push_rx}` exports mirror the native
+    // `-bt-hci` socket path into the browser. H4 packets ([type]+payload)
+    // travel guest → engine ring → this WS → unified gateway `/api/ble-gateway`
+    // → external controller (Bumble on :9544), and back. Host telemetry
+    // (bleUp/bleTx/bleRx/bleCmds) is the proof, not just guest serial.
+    // Per-board CYW43 MAC (board attr `macAddress`, e.g. "DE:AD:BE:EF:00:01").
+    // Shared rooms need distinct MACs: the engine filters a BLE ADV whose
+    // source equals the receiver's own MAC.
+    private boardMac = '';
+    // Guest-defined GATT table (board attr `gattDb`): [{handle, uuid, props,
+    // value}] with hex or numeric handle/uuid and a hex byte string value.
+    // Registered with the engine's host bridge before boot so an external
+    // central reads the GUEST table, not the engine's static DB.
+    private gattDb: Array<{ handle: number; uuid: number; props: number; value: Uint8Array }> = [];
+    private netBle = false;
+    private bleWs: WebSocket | null = null;
+    private bleQueue: Uint8Array[] = [];
+    private bleClosed = false;
+    private bleUp = false;
+    private bleTx = 0;
+    private bleRx = 0;
+    private bleCmds = 0;
+    private bleLastPublished = '';
     private compAttrById: Map<string, any> = new Map();
     // Runner-side watchdog countdown (RP2040/RP2350 WDT recipe check):
     // pico-emu models the watchdog registers + TRIGGER reboot but runs no
@@ -279,6 +303,36 @@ export class PicoRunner extends ArmRunnerBase {
                 const battrs: any = this.compAttrById.get(this.boardId) || {};
                 const raw = String(battrs?.usbCdc ?? '').toLowerCase();
                 this.usbCdcMode = raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
+                // BLE HCI is opt-in (board attr `ble: 'hci'`): the gateway BLE
+                // route needs an external controller, so existing WiFi cells
+                // stay byte-for-byte unchanged when the attr is absent.
+                const bleRaw = String(battrs?.ble ?? (options as any)?.bleHci ?? '').toLowerCase();
+                this.netBle = bleRaw === 'hci' || bleRaw === '1' || bleRaw === 'true' || bleRaw === 'on';
+                this.boardMac = String(battrs?.macAddress ?? '').trim();
+                // Guest GATT table registration. Bare-metal guests cannot
+                // call JS exports, so the board definition supplies the same
+                // (handle/uuid/props/value) rows the guest would emit via
+                // vendor HCI 0xFCD2; the runner registers them on its behalf.
+                const rows = Array.isArray(battrs?.gattDb) ? battrs.gattDb : [];
+                const num = (v: any): number => {
+                    if (typeof v === 'number' && Number.isFinite(v)) return v >>> 0;
+                    const s = String(v ?? '').trim();
+                    return /^0x/i.test(s) ? Number.parseInt(s, 16) >>> 0 : Number.parseInt(s, 10) >>> 0;
+                };
+                const bytesOf = (v: any): Uint8Array => {
+                    const s = String(v ?? '').replace(/[\s:]/g, '');
+                    const out: number[] = [];
+                    for (let i = 0; i + 1 < s.length; i += 2) {
+                        const b = Number.parseInt(s.slice(i, i + 2), 16);
+                        out.push(Number.isFinite(b) ? b : 0);
+                    }
+                    return new Uint8Array(out);
+                };
+                this.gattDb = rows.map((r: any) => ({
+                    handle: num(r?.handle), uuid: num(r?.uuid),
+                    props: num(r?.props) & 0xFF, value: bytesOf(r?.value),
+                })).filter((r: any) => Number.isFinite(r.handle) && r.handle > 0
+                    && Number.isFinite(r.uuid) && r.uuid > 0);
             } catch { /* attr detection never breaks construction */ }
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2CStart === 'function') { this.wantI2CBridge = true; break; }
@@ -931,6 +985,141 @@ export class PicoRunner extends ArmRunnerBase {
         } catch { /* pump never breaks the tick */ }
     }
 
+    /** Per-board CYW43 MAC for shared rooms (native `-mac` parity). */
+    private applyBoardMac(): void {
+        const m = this.mod as any;
+        if (!m || typeof m._picoemu_set_mac !== 'function' || !this.boardMac) return;
+        const parts = this.boardMac.split(/[:-]/).map((s: string) => s.trim());
+        if (parts.length !== 6) return;
+        const bytes = parts.map((s: string) => Number.parseInt(s, 16));
+        if (bytes.some((b: number) => !Number.isFinite(b) || b < 0 || b > 255)) return;
+        try {
+            const p = m._malloc(6);
+            m.HEAPU8.set(bytes, p);
+            try { m._picoemu_set_mac(p, 6); } catch { /* older engines */ }
+            m._free(p);
+        } catch { /* MAC never breaks boot */ }
+    }
+
+    /** Register the guest's GATT table with the host bridge (post-init,
+     * pre-boot). Each row mirrors the engine's guest-DB ABI; guest rows
+     * survive the static reset on LE Connect, so the external Bumble
+     * central sees these handles/values, not the hardcoded DB. */
+    private applyGattDb(): void {
+        const m = this.mod as any;
+        if (!m || typeof m._picoemu_gatt_register_attr !== 'function'
+            || this.gattDb.length === 0) return;
+        for (const r of this.gattDb) {
+            let p = 0;
+            try {
+                if (r.value.length > 0) {
+                    p = m._malloc(r.value.length);
+                    m.HEAPU8.set(r.value, p);
+                }
+                m._picoemu_gatt_register_attr(r.handle, r.uuid, r.props, p, r.value.length);
+            } catch { /* guest DB never breaks boot */ }
+            finally { if (p) { try { m._free(p); } catch { /* ignore */ } } }
+        }
+    }
+
+    /** BLE HCI gateway URL: same unified gateway, different WS route. The
+     * gateway proxies raw H4 bytes to a host controller (Bumble on :9544). */
+    private bleGatewayUrl(): string {
+        const raw = this.netGatewayUrl || GATEWAY_DEFAULT_URL;
+        return raw.replace(/\/api\/network-gateway(?:\?.*)?$/, '/api/ble-gateway');
+    }
+
+    /** Start the opt-in BLE HCI uplink (boot, post-init). Owner parity:
+     * `web/cli.js --ble-hci` calls `_picoemu_bt_hci_enable(1)` and pumps the
+     * H4 ring in both directions; here the WS replaces the native socket. */
+    private startBleHci(): void {
+        const mod: any = this.mod;
+        if (!this.netBle || !mod || this.bleWs) return;
+        if (typeof mod._picoemu_bt_hci_enable !== 'function'
+            || typeof mod._picoemu_bt_hci_pop_tx !== 'function'
+            || typeof mod._picoemu_bt_hci_push_rx !== 'function') return;
+        try { mod._picoemu_bt_hci_enable(1); } catch { return; }
+        this.bleClosed = false;
+        let ws: WebSocket;
+        try { ws = new WebSocket(this.bleGatewayUrl()); }
+        catch { this.publishBleStatus(); return; }
+        this.bleWs = ws;
+        try { ws.binaryType = 'arraybuffer'; } catch { /* ignore */ }
+        ws.onopen = () => {
+            this.bleUp = true;
+            try {
+                while (this.bleQueue.length > 0 && ws.readyState === 1) {
+                    const f = this.bleQueue.shift();
+                    if (f) ws.send(f as any);
+                }
+            } catch { /* flush never breaks the link */ }
+            this.publishBleStatus();
+        };
+        ws.onmessage = (ev: MessageEvent) => {
+            try {
+                const data = (ev as any).data;
+                if (!(data instanceof ArrayBuffer)) return;
+                const h4 = new Uint8Array(data);
+                if (h4.length === 0 || h4.length > 1088) return;
+                const p = mod._malloc(h4.length);
+                mod.HEAPU8.set(h4, p);
+                try { mod._picoemu_bt_hci_push_rx(p, h4.length); this.bleRx += h4.length; }
+                catch { /* ingress never breaks the sim */ }
+                try { mod._free(p); } catch { /* ignore */ }
+                this.publishBleStatus();
+            } catch { /* ingress never breaks the sim */ }
+        };
+        const down = () => { this.bleUp = false; this.publishBleStatus(); };
+        ws.onerror = down;
+        ws.onclose = () => { if (this.bleWs === ws) this.bleWs = null; down(); };
+        this.publishBleStatus();
+    }
+
+    /** ≤16 H4 packets per tick from the engine's BT JS ring to the gateway.
+     * HCI opcodes are counted host-side (H4 type 0x01 = command). */
+    private pumpBleHci(): void {
+        const ws = this.bleWs;
+        const mod: any = this.mod;
+        if (!ws || !mod || ws.readyState !== 1) return;
+        try {
+            for (let i = 0; i < 16; i++) {
+                const p = mod._malloc(1088);
+                let got = -1;
+                try { got = mod._picoemu_bt_hci_pop_tx(p, 1088); }
+                catch { try { mod._free(p); } catch { /* ignore */ } break; }
+                if (got <= 0) { try { mod._free(p); } catch { /* ignore */ } break; }
+                const h4 = mod.HEAPU8.slice(p, p + got);
+                try { mod._free(p); } catch { /* ignore */ }
+                if (h4[0] === 0x01) this.bleCmds++;
+                this.bleTx += h4.length;
+                try { ws.send(h4 as any); }
+                catch { this.bleQueue.push(h4); break; }
+            }
+            this.publishBleStatus();
+        } catch { /* pump never breaks the tick */ }
+    }
+
+    /** Host-visible HCI proof: board telemetry, not guest serial alone. */
+    private publishBleStatus(): void {
+        try {
+            const key = `${this.bleUp ? 1 : 0}|${this.bleTx}|${this.bleRx}|${this.bleCmds}`;
+            if (key === this.bleLastPublished) return;
+            this.bleLastPublished = key;
+            const inst = this.instances.get(this.boardId);
+            try {
+                (inst as any)?.setState?.({
+                    bleUp: this.bleUp, bleTx: this.bleTx, bleRx: this.bleRx, bleCmds: this.bleCmds,
+                });
+            } catch { /* telemetry never breaks the sim */ }
+        } catch { /* telemetry never breaks the sim */ }
+    }
+
+    private stopBleHci(): void {
+        try { this.bleClosed = true; this.bleWs?.close(); } catch { /* ignore */ }
+        this.bleWs = null;
+        try { (this.mod as any)?._picoemu_bt_hci_enable?.(0); } catch { /* ignore */ }
+    }
+
     /** Publish link status to the board instance (change-triggered, so the
      * live-OOP snapshot carries human-senses telemetry, not just serial). */
     private publishNetStatus(): void {
@@ -1059,6 +1248,8 @@ export class PicoRunner extends ArmRunnerBase {
                     self.arch = self.resolveArch(payloadToU8(firmware));
                     self.mod._picoemu_init(self.arch);
                 }
+                self.applyBoardMac();
+                self.applyGattDb();
                 // Guest clock: arch default (200 M0 / 150 M33), opt-in
                 // tickMHz attr — the engine honors it for guest timing
                 // (timers/SysTick/PWM divide by cycles_per_us).
@@ -1083,6 +1274,9 @@ export class PicoRunner extends ArmRunnerBase {
                 // enables + gateway WS uplink before the guest boots so
                 // the first DHCP frame is never lost.
                 try { self.startNetLink(); } catch { /* net never breaks boot */ }
+                // BLE HCI uplink (opt-in): gateway WS route, host controller
+                // round trip. No-op unless the board attrs ask for `ble: hci`.
+                try { self.startBleHci(); } catch { /* ble never breaks boot */ }
                 const u8 = payloadToU8(firmware);
                 if (self.fixedFirmwareUrl) {
                     // Fixed-firmware cells (RV32 proof images, etc.): the
@@ -1095,6 +1289,8 @@ export class PicoRunner extends ArmRunnerBase {
                             const buf = new Uint8Array(await res.arrayBuffer());
                             self.arch = self.resolveArch(buf);
                             self.mod._picoemu_init(self.arch);
+                            self.applyBoardMac();
+                            self.applyGattDb();
                             self.applyPicoClock();
                             self.loadImage(buf);
                         } else {
@@ -1208,6 +1404,7 @@ export class PicoRunner extends ArmRunnerBase {
                 }
                 try { self.pollGpio(); } catch { /* LED mirror never breaks tick */ }
                 try { self.pumpNetLink(); } catch { /* pump never breaks tick */ }
+                try { self.pumpBleHci(); } catch { /* ble pump never breaks tick */ }
                 try { self.drainI2CMirror(); } catch { /* drain never breaks tick */ }
                 try { self.drainSPIMirror(); } catch { /* drain never breaks tick */ }
                 self.slowPollTick = (self.slowPollTick + 1) & 0xffff;
@@ -1382,7 +1579,11 @@ export class PicoRunner extends ArmRunnerBase {
             readAnalog(_ref: string): number {
                 return NaN;
             },
-            close(): void { try { self.stopNetLink(); } catch { /* ignore */ } self.mod = null; },
+            close(): void {
+                try { self.stopBleHci(); } catch { /* ignore */ }
+                try { self.stopNetLink(); } catch { /* ignore */ }
+                self.mod = null;
+            },
             resetEngine(): void {
                 try { self.mod?._picoemu_reset?.(); } catch { /* ignore */ }
             },

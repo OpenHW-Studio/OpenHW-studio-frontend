@@ -1,4 +1,5 @@
 import { BoardRunner, AVRRunnerOptions } from './registries/component-registry.ts';
+import { resolveBoardEngineRequest } from './boards-registry.ts';
 
 // Merge user-selected attrs (chip, arch, board, …) into runner options.
 // Attrs arrive as plain strings OR {value}/{default} wrapper objects (the
@@ -58,14 +59,31 @@ export async function createRunnerForBoard(
         || (componentsDef || []).find((c: any) => String(c?.type || '').toLowerCase() === t)
         || (componentsDef || [])[0];
     const merged = deriveOpts(comp, options);
-    // Raspberry Pi 3 B+ / 4 B / 5: CPython in Pyodide over the deterministic
-    // JS peripheral models. Must precede the generic pico branch (both use
-    // short 'pi' tokens, though the exact families do not overlap).
-    if (t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
+    // Raspberry Pi 4 B on sbc-emu (rp4b): a real Linux guest, not the Pyodide
+    // peripheral model. Checked first so the rp4a/pi4 branch below never
+    // catches it; no Pi 3 / Pi 5 sbc-emu boards exist.
+    if (t.includes('openhw-rp4b') || t.includes('raspberry-pi-4-linux') || t === 'rp4b') {
+        const { SbcEmuRunner } = await import('./runners/sbcemu-runner.ts');
+        return new SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+    }
+    // Raspberry Pi 3 B+ / 4 B (rp4a, openhw-pi4 alias) / 5: CPython in Pyodide
+    // over the deterministic JS peripheral models. Must precede the generic
+    // pico branch (both use short 'pi' tokens, though the exact families do
+    // not overlap).
+    if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
+        // attrs.engine is a user-visible selector on these boards. Both
+        // values are RUNNABLE now: pyodide is the unchanged peripheral model
+        // (default), unkernel boots a real Debian aarch64 guest in WASM.
+        // rp4b above keeps its fixed sbc-emu identity; never route here.
+        const engine = resolveBoardEngineRequest(comp);
+        if (engine.engine === 'unkernel' && engine.wired) {
+            const { UnkernelRunner } = await import('./runners/unkernel-runner.ts');
+            return new UnkernelRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+        }
         const { RpiPyodideRunner } = await import('./runners/rpi-pyodide-runner.ts');
-        return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+        return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
     }
     // Pico (RP2040) + Pico 2 (RP2350) over pico-emu. Matches openhw-pico,
     // openhw-pico-2/-w/2-w/-eth/-2-eth + wokwi aliases. boardType flows into
@@ -73,6 +91,15 @@ export async function createRunnerForBoard(
     if (t.includes('pico') || t.includes('rp2040') || t.includes('rp2350') || t.includes('2350')) {
         const { PicoRunner } = await import('./runners/pico-runner.ts');
         return new PicoRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+    }
+    // ESP32-S3 / C3 / C6 over the same esp32sim host-bridge runner as the
+    // classic A/B board. Must precede the generic esp32-emu branch below:
+    // all three type tokens contain 'esp32'. The board type flows into the
+    // runner options so it picks the chip boot arg, ROM, clock and pin map;
+    // an explicit board `chip` attr (if present) wins via deriveOpts().
+    if (t.includes('esp32s3') || t.includes('esp32c3') || t.includes('esp32c6')) {
+        const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
+        return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
     // Classic ESP32 over esp32sim (A/B board). Must precede the generic
     // esp32-emu branch below: 'openhw-esp32sc' also contains 'esp32'.

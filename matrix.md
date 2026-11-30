@@ -1,11 +1,30 @@
 # Board × Protocol Coverage Matrix
 
+- **2026-11-29 (approach A, wired)** — Pi 3 / rp4a (Pi 4) / Pi 5 right-click
+  **Engine** selector: `attrs.engine='pyodide'|'unkernel'` persists in the
+  circuit and **both are runnable**. `unkernel` now boots a real Debian 13.7
+  aarch64 Linux kernel in WASM (generic Linux profile in a Pi board slot,
+  NOT a BCM/RP1 emulation), runs guest CPython + `gpiod` verbatim, and drives
+  wired host components through the paravirtual gpiochip. Pyodide remains the
+  unchanged default; rp4b keeps its sbc-emu identity. Evidence:
+  `tests/e2e/pi-unkernel.spec.js`, assets/provenance in
+  `src/engines/unkernel/{README,PROVENANCE}.md`.
+- **2026-11-29 (superseded approach B)** — the selector originally shipped
+  unkernel as selectable-but-NOT-WIRED with a Pyodide fallback; that state is
+  gone from the registry/runner. `docs/pi-engine-selector.md` describes the
+  historical approach B and the older `pi-engine-selector.spec.js` still
+  asserts it — those two need their owner's update; do not read them as the
+  current engine contract.
+
 Living tracker of what each board family actually does — and, just as
 important, what it does **not**. Every cell carries a **value AND its
 reason**. The reason is either a **cell** (a spec file + the serial needle
 or telemetry it asserts) or a **file:line** in the engine source. A cell with
 no source is not a claim, it is a guess.
 
+- **Also 2026-11-28** — added `openhw-rp4b`: Raspberry Pi 4 B Linux on
+  sbc-emu WASM, opt-in, four host hooks proved in `sbcemu-rp4b.spec.js`; the
+  Pyodide Pi 4 is now canonically **rp4a** (`openhw-pi4` alias preserved).
 - **Last updated: 2026-11-28** — Raspberry Pi 3 B+ / 4 B / 5 board family
   (Pyodide peripheral model): catalog + runner resolution; GPIO/I2C/SPI/PWM
   cells plus ADC, UART (both directions), 1-Wire, DHT22, NeoPixel and servo
@@ -99,13 +118,13 @@ folder is *information*, not a failure.
 
 | engine (families) | owner folder | pinned path (repo) | pinned md5 | owner folder md5 **today** | verdict |
 |---|---|---|---|---|---|
-| STM32F1 | `~/Documents/stm32 emu blue pill/pkg` | `src/engines/stm32f1-emu/pkg/{stm32_bluepill_wasm.js, stm32_bluepill_wasm_bg.wasm, emulator.js, stm32f1.js}` | `43c24f16` + `d1e69c28` + `091a0746` + `f2cff22c` | `43c24f16` + **`641abe52`** + `091a0746` + `f2cff22c` | **MISMATCHED PAIR** — the owner rebuilt the wasm only; do **not** copy out of that folder |
-| Pico / Pico 2 | `~/Documents/rp2350/Pico-emu/web` | `src/engines/pico-emu/{picoemu.wasm.js, picoemu.wasm.wasm}` | `c59a1fe2` + `5d494ac4` | `c59a1fe2` + `5d494ac4` | **SAME** — one matched pair |
+| STM32F1 | `~/Documents/stm32 emu blue pill/pkg` | `src/engines/stm32f1-emu/pkg/{stm32_bluepill_wasm.js, stm32_bluepill_wasm_bg.wasm, emulator.js, stm32f1.js}` | `43c24f16` + **`641abe52`** + `091a0746` + `f2cff22c` | `43c24f16` + `641abe52` + `091a0746` + `f2cff22c` | **SAME** — owner history: glue unchanged since `1e2658b`, wasm rebuilt with the same glue at `6f22bd7`; matched set refreshed 2026-11-29 |
+| Pico / Pico 2 | `~/Documents/rp2350/Pico-emu/web` | `src/engines/pico-emu/{picoemu.wasm.js, picoemu.wasm.wasm}` | `6db7199b` + `c52436a0` | `6db7199b` + `c52436a0` | **SAME** — one matched pair |
 | Pico OpenHW fork | — (we build it) | `public/wasm/picoemu-fork.wasm.wasm` | `863559a3` | — | **N/A** — repo-only, deliberately not the owner bytes |
 | ESP32 / ESP32-CAM | `~/Documents/esp32 emu/dist/sab` | `src/engines/esp32-emu/dist/sab/{worker-proxy.js, worker-entry.js}` | `3c5c1866` + `4afe24dd` | **no `dist/` at all** | **NOT BUILT** — the owner deleted the build output; the repo snapshot is the only thing that runs |
 | ESP32 engine wasm + ROM | `~/Documents/esp32 emu/src/engine/esp-xtensa` | `public/wasm/esp_engine_wasm.wasm` + `public/firmware/esp32-v3-rom.bin` | `d6d17d79` + `445981c7` | `d1c08b41` + `445981c7` | **DIFFERENT** — the repo copy carries the OpenHW patches on purpose |
-| STM32F4 | `~/Documents/stm32 F4/site` | `src/engines/stm32f4-emu/` + `public/vendor/board-engines/stm32f4-emu/site/**` + `public/wasm/stm32_periph_wasm_bg.wasm` | glue `5df75c9a` + wasm `4e50ca23` + facade `3dcca2e2`/`1f36d0ed` + loader `abd3334f` | glue `5df75c9a` + wasm `4e50ca23` + facade `3dcca2e2`/`1f36d0ed` + loader `abd3334f` | **SAME — owner build adopted 2026-11-27.** Retired the npm pair; `vite.config.js` aliases `stm32f4-emu/*` to the owner folder in dev and the pinned mirror in snapshot/CI. Runner passes `tb: true, tbMinRun: 600` (board attr `tb:off` opts out). See the benchmark section at the end of this file. |
-| micro:bit v2 | `~/Documents/microbit-v2/demo/pkg` | `public/vendor/board-engines/microbit/*` + `src/worker/engines/microbit/*` + `public/wasm/nrf52833_periph_wasm_bg.wasm` | `112f7ab3` + `d5a0e574` | `112f7ab3` + `d5a0e574` | **SAME** |
+| STM32F4 | `~/Documents/stm32 F4/site` | `src/engines/stm32f4-emu/` + `public/vendor/board-engines/stm32f4-emu/site/**` + `public/wasm/stm32_periph_wasm_bg.wasm` | glue `5df75c9a` + wasm `eaa153aa` + facade `3dcca2e2`/`1f36d0ed` + loader `abd3334f` | glue `5df75c9a` + wasm `eaa153aa` + facade `3dcca2e2`/`1f36d0ed` + loader `abd3334f` | **SAME — owner build refreshed 2026-11-28 (CMP.W + enclosing-loop TB).** Retired the npm pair; `vite.config.js` aliases `stm32f4-emu/*` to the owner folder in dev and the pinned mirror in snapshot/CI. Runner passes `tb: true, tbMinRun: 600` (board attr `tb:off` opts out). See the benchmark section at the end of this file. |
+| micro:bit v2 | `~/Documents/microbit-v2/demo/pkg` | `public/vendor/board-engines/microbit/*` + `src/worker/engines/microbit/*` + `public/wasm/nrf52833_periph_wasm_bg.wasm` | `5ba8007f` + `ec355ec4` | `5ba8007f` + `ec355ec4` | **SAME** |
 | Retro (8086 family) | `~/Documents/8086/pkg` | `public/vendor/board-engines/8086emu/multi_cpu_emu.js` + `public/wasm/multi_cpu_emu_bg.wasm` | `9832e032` + `fa53c0f2` | `9832e032` + `fa53c0f2` | **SAME** |
 | AVR (Uno / Mega / Nano / Tiny) | — (pure-JS npm package) | `node_modules/avr8js` 0.21.0 (pinned by `package-lock.json`) | — | — | **N/A** — no owner build; the npm package *is* the engine |
 
@@ -117,7 +136,7 @@ per-engine recipe lives next to the bytes
 
 ## STM32F1 (survey-verified 2026-10-09; engine bytes re-pinned 2026-10-20 — the shipped app was resolving the STALE npm `stm32f1-emu` build, which turned the SoftSerial RX loopback + I2C-RTC cells RED and was the real cause of the DHT RED; with the pinned owner engine bytes DHT22 is green on every F1 board and all other stm32* cells stay green)
 
-**Engine bytes:** repo-pinned `src/engines/stm32f1-emu/pkg/` — glue `43c24f16` + wasm `d1e69c28` + facade `091a0746`/`f2cff22c`, all from **ONE** build (135 wasm exports). Owner folder verdict 2026-10-20: **MISMATCHED PAIR** (the owner's wasm moved to `641abe52`, the glue did not) — the pinned set is what runs; do not hand-copy from that folder. Refresh recipe: `src/engines/stm32f1-emu/README.md`.
+**Engine bytes:** repo-pinned `src/engines/stm32f1-emu/pkg/` — glue `43c24f16` + wasm `641abe52` + facade `091a0746`/`f2cff22c`, all from **ONE** build (135 wasm exports). Owner history verified 2026-11-29: glue last changed at `1e2658b` (2026-10-10), wasm rebuilt with that same glue at `6f22bd7` (2026-10-20); `pkg/` and `site/` both carry the matched pair. The old `d1e69c28` pin was from the earlier matched build. Refresh recipe: `src/engines/stm32f1-emu/README.md`.
 
 | Board | UART | SoftSerial | I2C | SPI | ADC | PWM | DAC | DMA | GPIO-in | RTC | CAN-2.0 | CAN-FD | I2S | 1-Wire/DHT | USB-DEV | USB-HOST | ETH | SDIO | SD-SPI | MicroPython | Display-ext |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -152,7 +171,10 @@ queue for the JS slave models (those land one transfer late — the
 MFRC522 cell documents it). Engine bytes: the repo-pinned pair
 (glue 43c24f16 + wasm d1e69c28) — the owner's live folder now holds a
 mismatched pair (new wasm 641abe52 with the old glue), so every cell in
-this lane ran against the repo-pinned bytes.
+this lane ran against the repo-pinned bytes. (Addendum 2026-11-29: the
+owner history shows the glue never changed — 641abe52 is the wasm from
+the SAME build, so the repo now pins that matched pair; see §Engine bytes
+above.)
 Specs: stm32-can, stm32-softserial(+tx), stm32-dht22, stm32-rtc, stm32-gpio-in,
 stm32-i2c, stm32-spi, stm32-595, stm32-adc, stm32-pwm, stm32-mpu6050,
 stm32-bmp180, stm32f1-sweep, stm32f1-i2c-sweep,
@@ -185,7 +207,7 @@ macros.
 
 ## STM32F4 (survey-verified 2026-10-09; chip flags from engine CHIPS table)
 
-**Engine bytes:** repo-pinned `src/engines/stm32f4-emu/` (bundle/CI) + `public/vendor/board-engines/stm32f4-emu/site/` (runtime fallback) + `public/wasm/stm32_periph_wasm_bg.wasm` — glue `5df75c9a` + wasm `4e50ca23` + facade `3dcca2e2`/`1f36d0ed` + loader `abd3334f`, all from the owner build adopted 2026-11-27. The npm pair is retired (`OPENHW_F4_ENGINE=npm` is benchmark-only). Refresh recipe: `src/engines/stm32f4-emu/README.md`.
+**Engine bytes:** repo-pinned `src/engines/stm32f4-emu/` (bundle/CI) + `public/vendor/board-engines/stm32f4-emu/site/` (runtime fallback) + `public/wasm/stm32_periph_wasm_bg.wasm` — glue `5df75c9a` + wasm `eaa153aa` + facade `3dcca2e2`/`1f36d0ed` + loader `abd3334f`, all from the owner build refreshed 2026-11-28 (glue unchanged, wasm rebuilt). The npm pair is retired (`OPENHW_F4_ENGINE=npm` is benchmark-only). Refresh recipe: `src/engines/stm32f4-emu/README.md`.
 
 | Board | UART | I2C | SPI | ADC | PWM | DAC | DMA | GPIO-in | RTC | CAN-2.0 | CAN-FD | I2S | 1-Wire | USB-DEV | USB-HOST | ETH | SDIO | SD-SPI/FS | LTDC | DCMI | QSPI | FSMC | SAI | MicroPython | Display-ext |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -311,7 +333,7 @@ sweep), known-gaps (the 8051 HIGH-float gap is asserted there, not silently).
 
 ## Pico (survey-verified 2026-10-09; W/ETH share the base die)
 
-**Engine bytes:** repo-pinned `src/engines/pico-emu/` — glue `c59a1fe2` + wasm `5d494ac4`, **ONE matched pair**, byte-equal to the owner's `rp2350/Pico-emu/web` build of 2026-11-08 (jsmirror read maps + implicit START + additive SDD attach + HC-SR04 IT-ordering fix + effective-pad edge recording on OE transitions for the e-Paper class of silent-pad components). The retired `picoemu-fork` snapshot is no longer imported; every Pico run loads this pair. Dev uses the owner folder when it exists, while CI/build use this committed snapshot. Refresh recipe: `src/engines/pico-emu/README.md`.
+**Engine bytes:** repo-pinned `src/engines/pico-emu/` — glue `6db7199b` + wasm `c52436a0`, **ONE matched pair**, byte-equal to the owner's `rp2350/Pico-emu/web` build of 2026-11-29 (guest GATT DB bridge + browser room-GATT uplink fix; RP2350 SIO GPIO map fix for RV32 GPIO-out + jsmirror read maps + implicit START + additive SDD attach + HC-SR04 IT-ordering fix + effective-pad edge recording on OE transitions for the e-Paper class of silent-pad components). The retired `picoemu-fork` snapshot is no longer imported; every Pico run loads this pair. Dev uses the owner folder when it exists, while CI/build use this committed snapshot. Refresh recipe: `src/engines/pico-emu/README.md`.
 
 | Board | UART | I2C | SPI | ADC | PWM | PIO | DMA | MicroPython | DAC | USB-DEV | 1-Wire | I2S | CAN-2.0 | CAN-FD | RTC | GPIO-in | EEPROM | SD | IR | Camera | Display-ext |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -407,7 +429,163 @@ down). Another 9 cells are `blocked`, each with a measured reason, so every
 peripheral type in the catalog is accounted for: SPI master reads
 (s: sd-card, mfrc522, nrf24l01, cc1101), I2S (t: inmp441, sph0645,
 max98357, pcm5102) and the STM32-LTDC-only panel
-(ltdc-display, no RP2040/RP2350 LTDC). No cell is weakened to make it green. Findings:
+(ltdc-display, no RP2040/RP2350 LTDC). No cell is weakened to make it green.
+
+### Pico ARM vs RISC component / WiFi / BLE coverage (2026-11-28)
+
+Representative host-truth cells (`pico-components.spec.js`, `PICO_COMP_ONLY=led,
+pushbutton,oled,max7219,potentiometer,servo,ds18b20`, `--workers=1`,
+`TMPDIR/TEMP/TMP=$PWD/.tmp-vitest`). Each cell checks the **host component
+model** (liveOop state), not just guest serial. Board selection is opt-in via
+`PICO_COMP_BOARDS=pico,pico2,pico2rv,picow,pico2w`.
+
+| Board / core | Board type / FQBN | LED GPIO-out | Button GPIO-in | I2C OLED | SPI MAX7219 | ADC pot | PWM servo | 1-Wire DS18B20 | Total |
+|---|---|---|---|---|---|---|---|---|---|
+| Pico (RP2040 M0+) | `openhw-pico` / `rp2040:rp2040:rpipico` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** |
+| Pico 2 (RP2350 M33) | `openhw-pico-2` / `rp2040:rp2040:rpipico2` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** (5 first run + 2 rerun after HMR flake) |
+| Pico 2 RISC-V | `openhw-pico-2` `attrs.arch=rv32` / `rp2040:rp2040:rpipico2:arch=riscv` (`pico_2_rv32`) | **PASS 2026-11-29** (`illuminated:true`, A=3.3 V) | PASS | PASS (`i2cRxBytes=14976`) | PASS (`spiRxBytes=10`, matrix `0x7E,0x30`) | PASS (`POT:2048`) | PASS (`angle=90`, raw pwm **and** `analogWrite()` cell) | **PASS 2026-11-29** (`TEMP:25.00`, `pinToggles.DQ=259`) | **7/7** |
+| Pico W (RP2040 M0+ + CYW43) | `openhw-pico-w` / `rpipicow` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** |
+| Pico 2 W (RP2350 M33 + CYW43) | `openhw-pico-2-w` / `rpipico2w` | PASS | PASS | PASS | PASS | PASS | PASS | PASS | **7/7** (6 first run + 1 rerun after HMR flake) |
+
+RV32 failures share one root cause: RP2350 interleaves the SIO GPIO registers
+while the engine implements the RP2040 map for both chips, and RISC-V has no
+GPIO coprocessor — `gpio_put(HIGH)` lands on OUT_CLR and OE_SET is dropped
+(`patches/pico-rp2350-sio-gpio-map.patch`, delivered + verified in an owner
+build, not committed). LED model stays `illuminated=false, A=0V`; DS18B20
+never sees a DQ reset (`TEMP:0.00`, `ow_state=IDLE`). Hardware I2C/SPI/PWM
+register paths DO work on RV32 with a device attached (OLED/MAX7219/servo
+green), narrowing the earlier "RV32 SPI/I2C NONE" note.
+
+Radio evidence (unified gateway `:5030` kept running throughout):
+
+| Capability | Cell | Result | Host / gateway truth |
+|---|---|---|---|
+| Pico W WiFi join + DHCP | `pico-wifi-gateway` | 1/1 | `STATUS=3`, `IP=192.168.4.2` (gateway pool) |
+| Pico 2 W WiFi join + DHCP | `pico2-w-wifi-gateway` | 1/1 | `STATUS=3`, `IP=192.168.4.2` |
+| Pico W TCP echo (2 STA) | `pico-wifi-lan` | 1/1 | `SRV-ECHOED`, `CLI-RX:ECHO:HELLO-LAN` in one room |
+| Pico 2 W TCP echo (2 STA) | `pico2-w-lan` | 1/1 | `SRV-IP=192.168.4.20`, `CLI-IP=192.168.4.21`, `SRV-STATUS=3`, `SRV-RX:HELLO-LAN`, `CLI-RX:ECHO:HELLO-LAN` |
+| Pico W DNS via gateway | `pico-wifi-dns` | 2/2 | `DNS-SERVER=192.168.4.1`, `example.com → 104.20.23.154` / `172.66.147.243` |
+| Pico W SoftAP + TCP server | `pico-wifi-ap-serve` | 1/1 | `APS-MODE=2`, `APS-IP:192.168.4.1`, `APS-STA-IP=192.168.4.2`, `APS-STA-RX:AP-ECHO:HELLO-AP-SERVE` |
+| Pico W / Pico 2 W BLE HCI | `pico-ble` (NEW) | 2/2 | Host controller recorded `0x0C03, 0x2006, 0x2008, 0x200A, 0x200B, 0x200C` via gateway `/api/ble-gateway` → TCP :9544; injected virtual-peer LE ADV report → guest `ARM BLE SCAN-OK` |
+
+BLE implementation: the engine's `_picoemu_bt_hci_{enable,pop_tx,push_rx}`
+were already byte-present (owner source `src/cyw43.c` + `src/picoemu_wasm.c`,
+native `-bt-hci` parity); `pico-runner.ts` now bridges the H4 ring to the
+gateway (opt-in `ble: 'hci'`, off by default). Curated owner firmware
+`ble_adv{,_pico2}.uf2` mirrored under `public/firmware/`. WiFi gateway cells
+re-run 2/2 with the final engine bytes.
+
+### Blocker fixes 2026-11-29 (owner engine rebuilt, one matched pair)
+
+| Fix | Root cause | Evidence |
+|---|---|---|
+| RV32 GPIO-out / 1-Wire | RP2350 interleaves SIO registers; engine used the RP2040 map, and `rv_sio_write` swallowed OE_SET (0x38) as a legacy HI register | `src/gpio.c` `sio_gpio_addr()` + `src/rp2350_rv/rv_membus.c` RP2350 OE path; headless OUT latch `0x28000`, OE latch `0x28000`; e2e LED `illuminated:true` A=3.3 V, DS18B20 `TEMP:25.00` |
+| RV32 `analogWrite()` trap | `__mulsf3` uses `packh` encoded by the Hazard3 toolchain with `funct3=7`; engine only decoded 5 | `src/rp2350_rv/rv_cpu.c` dual PACKH encoding; guest reaches `RVPWM_SET` (was PC `0x20000686` = `__halt_on_unhandled_exception`) |
+| RV32 float multiply returned 0 | `h3.bextmi` (I-format, opcode 0x0B funct3=4, funct7=0x0E) was misclassified as R-format, extracting the shift from `x23` instead of the immediate | same file: decode R/I by funct3; `__mulsf3` now computes `2*3=6`, `255*2000=510000`; `analogWrite` DIV=0xB71/TOP 0xFF → host servo `angle:91.7`, `pulseUs:1490`, `freq:100` in `pico-rv32-pwm.spec.js` (1/1) |
+| BLE with real controller | runner H4 bridge was unwired; gateway `/api/ble-gateway` proxies to Bumble on :9544 | `pico-ble-real.spec.js` 2/2 with real `bumble.apps.controllers` on :9544/:9545; independent Bumble scanner saw `ADV … DATA 02010606094241524d00` (BARM) from both boards |
+| Internal BLE room | engine's 0x88B5 ADV path needs distinct MACs; native `-mac` had no browser equivalent | new `_picoemu_set_mac` export + board attr `macAddress`; `pico-ble-room.spec.js` 1/1: 73 host-injected room frames → guest `ARM BLE SCAN-OK` |
+
+Additional component sweeps (`PICO_COMP_FAMILIES=displays,i2c,spi,passives`,
+`--workers=1`, no-HMR server): Pico M0+ **21 passed / 5 skipped** (pre-existing
+blocked cells: LTDC panel + 4 SPI master-read devices); Pico 2 RV32 **20 passed
+/ 5 skipped / 1 skipped-with-reason** — `ili9341` is a real engine-side RV32
+stall (guest prints only `ILI_RDY` in the 512-transfer RAMWR loop, host
+`writeCount=0`, while MAX7219/NLSF595 SPI pass; warm rerun reproduced). Three
+ARM regression cells hit `page.goto` timeouts (local server hiccup, not an
+engine failure) and passed on warm rerun (6/6); WiFi gateway specs re-ran 2/2.
+
+Engine bytes now glue `6db7199b` + wasm `c52436a0`, rebuilt from ONE
+`./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
+owner `ctest`: **509/509**; `npm run build` green; `check:engine-bytes` green.
+
+### BLE GATT (2026-11-29)
+
+`tests/e2e/pico-ble-gatt.spec.js` (internal) **1 passed**; new
+`pico-ble-gatt-external.spec.js` **2 passed** — TRUE external-central GATT on
+both W boards.
+
+- Internal: Pico 2 W in RV32 mode (`openhw-pico-2-w`, `arch=rv32`, owner's
+  `wifi_ble_gatt_rv32.uf2`) performs a real LE connection via the engine's
+  host-side GATT DB and prints, in order,
+  `GATT_CONN → GATT-MTU-OK → GATT-READ-OK → GATT-WRITE-OK → GATT-DONE`.
+- External: Pico W (`openhw-pico-w`) and Pico 2 W (`openhw-pico-2-w`) run the
+  owner's `ble_adv{,_pico2}.uf2` with `ble:'hci'`; a REAL Bumble central
+  (`bumble.apps.controllers` on :9544/:9545, `Peer` GATT client) scans,
+  connects, and performs ATT read/write against the engine's host-side GATT
+  DB through the new engine bridge. Exact bytes from both boards:
+  `CENTRAL_READ1:5069636f2d656d` (7-byte DB value "Pico-em" at handle 0x0011),
+  `CENTRAL_WRITE:aabbccdd` (handle 0x0012),
+  `CENTRAL_READ2:aabbccdd` (write persisted in the DB), `CENTRAL_DONE`.
+  Guest serial: `ADV-OK → LISTEN`; the ATT operations are external-controller
+  truth, not guest serial claims.
+- The engine bridge (`src/cyw43.c`): while in JS H4 mode, LE Connection
+  Complete from the external controller allocates a GATT link with the
+  controller's handle, and incoming ACL/ATT requests (CID 4) on that handle
+  are served from the same host-side DB; `bt_gatt_send_acl()` emits the ATT
+  reply back onto the H4 TX ring instead of the guest's B2H ring.
+- Research that identified the path: pico-sdk's
+  `btstack_hci_transport_cyw43.c` (https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2_common/pico_cyw43_driver/btstack_hci_transport_cyw43.c)
+  shows BTstack needs the CYW43 chipset script and a polled H4 read path;
+  Bumble's virtual controllers (https://github.com/google/bumble,
+  https://google.github.io/bumble/) provide linked H4 TCP transports;
+  RootCanal (https://github.com/google/rootcanal) confirmed the stall was not
+  a Bumble-only shim gap. The Arduino BTstack guest stalled in `BLE.begin()`
+  with both controllers (trace `…0x2018×4, 0x200B`), so the engine-side bridge
+  onto the proven GATT DB is used instead — no fake bytes.
+
+`pico-ble-real.spec.js` advertising proof re-ran **2/2** with real Bumble;
+`pico-ble.spec.js` fake-controller cell 2/2; `pico-ble-room.spec.js` 1/1 —
+all 8 BLE cells green together. WiFi gateway specs re-ran 2/2, and component
+cells (led/servo/DS18B20 on pico/pico2/pico2rv) 9/9 after warm reruns.
+
+Engine bytes now glue `6db7199b` + wasm `c52436a0`, rebuilt from ONE
+`./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
+owner `ctest` 509/509; `npm run build` green; `check:engine-bytes` green.
+
+### Connected virtual BLE network + guest-defined GATT DB (2026-11-29)
+
+Two new cells close the two remaining radio gaps in the previous section:
+
+| Capability | Cell | Host truth |
+|---|---|---|
+| Two guest BLE devices on one room + host virtual central | `pico-ble-multiroom.spec.js` | two Pico W guests (distinct CYW43 MACs `DE:AD:BE:EF:CA:FE` / `DE:AD:BE:EF:00:02`) in one gateway room: 38 LE ADV frames each (0x88B5), each guest prints `SCAN-OK` for the other; host-injected `0xF0` CONNECT_REQ + ATT read/write produce **6 name reads, 6 write acks, 6 read-backs from EACH MAC**: `0b 5069636f2d656d`, `13`, `0b 4d554c5449424c45` ("MULTIBLE"). |
+| External Bumble on a GUEST-DEFINED characteristic | `pico-ble-gatt-guestdb.spec.js` | Bumble reads handle `0x0015` / UUID `0x2A58` (absent from the engine's static 0x0010–0x0014 DB): `CENTRAL_READ1:47554553444221` ("GUESTDB!"), `CENTRAL_WRITE:42554d424c452121`, `CENTRAL_READ2:42554d424c452121` on both W boards. |
+
+- Engine (`src/cyw43.c`): `bt_gatt_register_attr()` adds/replaces an attribute
+  and marks it `guest`; `bt_gatt_db_reset()` preserves guest rows across the
+  LE Connect reset. WASM export `_picoemu_gatt_register_attr` + vendor HCI
+  `0xFCD2` (intercepted in JS H4 mode) are the host/guest halves of the ABI.
+  Runner: board attr `gattDb` registers rows for bare-metal guests.
+- Browser transport fix (`src/picoemu_wasm.c`): `picoemu_eth_push_rx` used a
+  boolean `eth_from_gateway` that suppressed all WS uplink frames generated
+  during gateway RX delivery — including synchronous room-GATT ATT replies.
+  It now suppresses only the injected buffer by pointer/length identity;
+  native `-net-peer` was already correct. This is the minimal transport
+  needed for a connected virtual BLE network in the browser.
+- Native `ctest`: **510/510** (new `test_gatt_guest_db_bridge` verifies
+  register → connect → read "GUESTDB!" → write "BUMBLE!!" → read-back).
+- Regression on the final bytes: the original 8 BLE cells + WiFi
+  gateway/LAN/DNS/AP specs 15/15 (the two `pico-ble-real` runs needed the
+  scanner script, so it is now committed at
+  `tests/e2e/fixtures/bumble_scan.py` instead of an untracked `/tmp` file),
+  plus both new cells 3/3 and the Pico component matrix
+  (`picow,pico2w` × led/pushbutton/oled/max7219/potentiometer/servo/ds18b20)
+  14/14.
+
+Engine bytes now glue `6db7199b` + wasm `c52436a0`, rebuilt from ONE
+`./build_wasm.sh` run and copied byte-identically to all three repo mirrors;
+`npm run check:engine-bytes` green.
+
+Honest remaining limits: (1) RV32 ILI9341 large SPI frame stall (skipped with
+exact reason, not weakened); (2) full family chunks on the W variants were not
+re-swept (only the 7 representatives); (3) ARM-family board counters are not
+surfaced in e2e `liveOop`; (4) the guest-DB bridge is registered by the host
+runner / guest vendor HCI — a full BTstack-created attribute database inside
+a MicroPython guest is not introspected from guest RAM; (5) the
+fake-controller cell (`pico-ble.spec.js`) is retained and labelled separately
+from the real-Bumble cell.
+
+Findings:
 (g) **M33 FPU is not emulated** (`include/rp2350_arm/m33_cpu.h`: "FPU
 (optional, not yet implemented)"). Measured on Pico 2: `ADD=0.00 MULT=0.00
 DIV=0.00` and `(float)i=0.00`, while compile-time-folded constants stay
@@ -559,8 +737,8 @@ browser. Component: `openhw-studio-emulator/src/components/ESP32SC/` (type
 `esp32sim`; `openhw-esp32` still → `runners/esp32-runner.ts` → `esp32-emu`
 (proved by the catalog resolution cell in the A/B spec).
 
-**Engine bytes:** `esp32sim-bridge.wasm` md5 `13228d2a1a67073efd20fbc5fc1f000d` (sha256 `895173d62567d99bcec475198fc8dba49702e7959b8f851fbe3524040b6f9b5b`)
-(15 bridge exports; byte-identical in `src/engines/esp32sim/`,
+**Engine bytes:** pinned `esp32sim-bridge.wasm` md5 `d8563cce74b261861b0fbd9e32bae514` (sha256 `c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499`)
+(the clone's rebuilt bridge WASM; byte-identical in `src/engines/esp32sim/`,
 `public/vendor/board-engines/esp32sim/` and `public/wasm/`). Mask ROM:
 `public/firmware/esp32sc_rev300_rom.elf`, sha256
 `920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31`
@@ -570,9 +748,42 @@ worker glue): `esp32sim_new_bridge` accepts classic boards, so
 `esp32sim_load(kind 5, merged flash)` → `esp32sim_boot` → bounded 1 M-cycle
 `esp32sim_run` slices from the runner's 8 ms tick.
 
+**Unified gateway (opt-in, frame-level):** `esp32sc-runner.ts` wires
+`GatewayLink` to the WASM `esp32sim_ethernet_*` relay only when the board
+attrs carry `gateway:1` / `gatewayUrl`; with them absent there is no socket,
+no pump and no extra WASM call (gateway-off A/B before/after: guest/wall
+**1.000 → 0.999**, needle wall **2427 → 2474 ms**, both well inside the ~5 %
+host noise). On, `tests/e2e/esp32sc-gateway.spec.js` proves guest assoc
+`STATUS=3`, DHCP lease `IP=192.168.4.3`, HTTP `200` / `hello-openhw` through
+`10.150.211.85:8092`, room `esp32sc-gw-room`, frames out/in `18/34`.
+`BOARD_IP` is handled when present but the gateway does not emit it in
+frame-relay mode (status `ip` is empty; the lease arrives over Ethernet).
+Classic ESP32, S3, C3 and C6 all implement `set_ethernet_relay` /
+`take_ethernet_frames` / `receive_ethernet_frame` in their SoC crates; this
+runner is classic-only.
+
 | Board | Engine | Host serial component (guest needle) | Capabilities claimed | Hard gaps |
 |---|---|---|---|---|
-| `openhw-esp32sc` | esp32sim | FULL — `AB_NEEDLE` + repeated `ABT <millis> <counter>` rows | `uart` only | bridge refused on classic: no GPIO output readback (LED cell skipped), no host I2C/SPI/PWM/ADC/I2S (EEPROM/MAX7219 cell skipped), no WiFi/gateway, no MicroPython |
+| `openhw-esp32sc` | esp32sim | FULL — `AB_NEEDLE` + repeated `ABT <millis> <counter>` rows | `uart`, digital GPIO in/out, I2C/SPI/ADC/PWM/I2S host bridge, SSD1306 OLED + MPU6050 host truth, opt-in frame-level unified-gateway WiFi relay | no one-wire/RMT, camera, BLE or MicroPython |
+
+**I2C host-device fix (2026-11-29):** a wired SSD1306 OLED stayed dark even
+though the guest printed its `SC_OLED_HELLO` needle. Three runner-side faults
+were proven and fixed in `src/worker/runners/esp32sc-runner.ts` (evidence:
+`tests/e2e/esp32sc-oled.spec.js`, `wasm/openhw-probe/esp32sc-oled-abi-proof.mjs`):
+1. `esp32sim_bridge_i2c_take` was called with 4 args instead of the ABI's 5
+   `(emu, bus, addr, ptr, cap)`, so `cap` arrived as `undefined→0` and no
+   guest bytes were ever drained (`i2cWrites=0`).
+2. The shared GPIO input pump pushed the OLED's idle-0 V SDA pin into GPIO21
+   as a constant LOW; the classic I2C controller refuses to enable when
+   SCL/SDA read low, so `Wire.begin()` silently failed. Wired SDA/SCL pins
+   are now held at their open-drain pull-up HIGH level in this runner.
+3. The byte-only WASM capture loses guest START/STOP edges, so the synthetic
+   per-batch STOP reset the SSD1306 control-byte state and its `0x40` data
+   burst was decoded as commands. The runner now drains one 8 KiB batch and
+   reconstructs Adafruit control-byte framing (argument-aware). Host truth:
+   `SC_OLED_HELLO` on serial, SSD1306 `vramFillPercentage` 0 → 3.4
+   (78 lit VRAM bytes, the glyphs are legible), `i2cRxBytes` 0 → 1080,
+   `displayOn` On; screenshot `/tmp/opencode/esp32sc-oled-improved.png`.
 | `openhw-esp32` | esp32-emu | FULL — same sketch, same needles | unchanged (see rows above) | unchanged |
 
 **A/B numbers** (`tests/e2e/esp32sc-vs-esp32.spec.js`, one cell per board,
@@ -658,13 +869,15 @@ window hits the canvas, so the model never sees the event and the cell reads
 net, so `analogRead` stays at its 2048 default and the component looks dead
 while its model is fine.
 
-## Raspberry Pi 3 B+ / 4 B / 5 — Pyodide peripheral boards (2026-11-28)
+## Raspberry Pi 3 B+ / 4 B (rp4a) / 5 — Pyodide peripheral boards (2026-11-28)
 
-Three new board shells run **real CPython (Pyodide 314.0.8) in the worker**,
+Three board shells run **real CPython (Pyodide 314.0.8) in the worker**,
 importing the mirrored `py/` shims and calling deterministic JS peripheral
-models. Component: `openhw-studio-emulator/src/components/PI{3,4,5}/` (types
-`openhw-pi3`/`openhw-pi4`/`openhw-pi5`, labels `Raspberry Pi … (Pyodide)`,
-`group: Boards`, copied 40-pin ESP32 header map). Family `pi3`/`pi4`/`pi5`
+models. Component: `openhw-studio-emulator/src/components/PI{3,4,5}/` plus the
+canonical rp4a alias `RP4A/` (types `openhw-pi3`/**`openhw-rp4a`**/`openhw-pi5`;
+`openhw-pi4` remains a working backward-compatible alias of `openhw-rp4a`;
+labels `Raspberry Pi … (Pyodide / rp4a)` for the canonical Pi 4,
+`group: Boards`, copied 40-pin ESP32 header map). Family `pi3`/`rp4a`/`pi5`
 in `src/worker/boards-registry.ts` → `runners/rpi-pyodide-runner.ts` →
 `pyodide`. All three mirror the engine bytes from the owner's
 `sperte/rpi-pyodide` (`src/engines/pyodide/` + `public/vendor/board-engines/pyodide/`,
@@ -716,19 +929,109 @@ assert host telemetry (LED VRAM, matrix, pot value, USB echo, sensor state,
 pixel frame, servo angle) and guest-side readbacks — never a guest "OK" print
 alone. Existing ESP32 runners are untouched.
 
+### Engine selector — Pyodide vs unkernel (2026-11-29, approach A)
+
+| Family | Engine menu | `attrs.engine` persisted | Actually runs | Verdict | Cell |
+|---|---|---|---|---|---|
+| `pi3`, `rp4a`, `pi5` | Pyodide (default) + unkernel (real Linux profile) | yes, both values, switchable back | Pyodide peripheral model **or** Debian aarch64 in WASM | FULL for both engines — GPIO→LED host truth proved on all three slots | `pi-unkernel.spec.js` (3 board cells + 2 unchanged-path cells) |
+| `rp4b` | none — fixed sbc-emu Linux identity | n/a | sbc-emu | FULL (unchanged) | `component-context-menu` + `sbcemu-rp4b` + `pi-unkernel` |
+
+**What unkernel is:** a **generic aarch64 Linux profile** occupying a Pi
+board slot. It boots `d633e65`'s patched UP kernel bundle and Debian 13.7
+(read-only erofs) in the worker SDK (`unkernel/web` export shape, committed
+under `public/vendor/board-engines/unkernel/sdk/`), with a prepared data disk
+carrying CPython 3.13 + `python3-libgpiod`. The editor's Python is executed
+by the guest, not a JS shim: `gpiod.Chip('/dev/gpiochip0')
+.request_lines({17: …}).set_value(17, Value.ACTIVE)` reaches the kernel's
+`synchronous` `wasm_driver_gpio_set` import and the runner samples that line
+into the wired LED model (3.3 V, illuminated). Pyodide is untouched; there is
+no fallback for this selection — a boot failure is reported on serial.
+
+**Honest boundary:** no device tree, BCM/RP1 SoC, VC4/DRM, RPi OS line
+numbering, IRQ edges, I2C/SPI clock stretching or electrical timing. The
+GPIO/I2C/SPI/PWM/ADC devices are synthetic chardevs; only the **GPIO** hook is
+currently bridged to host component models (the other four are wired to the
+kernel with defaults, `PARTIAL`). `gpiozero` 1.6.2 has no gpiod pin factory
+(`BadPinFactory`); use `gpiod` directly. Assets are ~106 MB and the worker
+needs JSPI. Details: `src/engines/unkernel/{README,PROVENANCE}.md`.
+The older `pi-engine-selector.spec.js` and `docs/pi-engine-selector.md` still
+describe approach B and are owned by another agent; they are not the current
+contract.
+
+## Raspberry Pi 4 B (rp4b) — Linux on sbc-emu WASM (opt-in, 2026-11-28)
+
+A **second, opt-in Pi 4 mode**, deliberately distinct from rp4a/Pyodide:
+type `openhw-rp4b` (`RP4B/` manifest, label `Raspberry Pi 4 B (Linux sbc-emu / rp4b)`)
+→ family `rp4b` → `runners/sbcemu-runner.ts` → engine `sbc-emu`. No Pi 3 / Pi 5
+sbc-emu modes exist. Engine bytes are pinned in `src/engines/sbc-emu/` and
+mirrored byte-for-byte into `public/vendor/board-engines/sbc-emu/` and
+`public/wasm/sbc-emu/` (SHA-256 and BSD-3/GPL provenance in that folder).
+
+| Protocol | Host component | Guest action | Verdict | Cell / evidence |
+|---|---|---|---|---|
+| Serial boot | — | shell writes `RP4B_BOOT_OK > /dev/ttyAMA0` | FULL — needle in 3.9 s from a 15 MB snapshot (no 160 s cold boot) | `sbcemu-rp4b` |
+| GPIO17 out | `openhw-led` | sysfs `gpio529` (base 512 + BCM 17) set to 1 | FULL — host LED telemetry `illuminated=true`, guest reads back `RP4B_GPIO_HI=1` | `sbcemu-rp4b` |
+| GPIO27 in | `openhw-pushbutton` (`press`) | sysfs `gpio539` direction=in | FULL — guest reads host press via `sbc_gpio_input`; needle `RP4B_BTN=1` | `sbcemu-rp4b` |
+| BME280 I2C | `openhw-bmp180-breakout` (`temperature-change`) | `cat /sys/bus/iio/devices/iio:device0/in_temp_input` | FULL — host 25→31 °C → guest 25000→31000 milli °C | `sbcemu-rp4b` |
+| MCP3008 SPI | `openhw-potentiometer` (`input 80`) | `cat .../iio:device1/in_voltage5_raw` | FULL — host wiper change → guest raw 512→205 (>100 delta) | `sbcemu-rp4b` |
+| SD/disk | repo-pinned 32 MiB FAT `rp4b-sd.img` | `mount -t vfat /dev/mmcblk0 /mnt/sd` | FULL — guest prints `RP4B_SD=RP4B_SD_OK` from `HELLO.TXT` | `sbcemu-rp4b` |
+
+`RP4B_PERF` from the same run: `bootMs=4210`, `guestPerWall=2.670`,
+`[SBCSTAT insns=1325901103 simNs=5695613171 mips=660.53]` (burst at restore),
+steady-state shell ~1 MIPS. This is **not** a Pyodide replacement: rp4a has no
+Linux/ARM/boot and fast-forwards virtual time; rp4b runs a real guest whose
+clock paces the wall. See `docs/sbc-emu-rp4b.md`. Evidence:
+`tests/e2e/sbcemu-rp4b.spec.js` — 2 passed, 0 skipped, `--workers=1`,
+`TMPDIR=$PWD/.tmp-vitest`, and `rpi-boards.spec.js` (12 with
+board-file-extension) still green with the alias. Guest writes stay in
+sbc-emu's in-memory disk overlay: upstream `a881bf5` has no `sbc_save` /
+overlay-export C ABI, so OPFS persistence is **blocked**, not claimed
+(`docs/sbc-emu-rp4b.md`). Pi 3 was never started upstream and there is no
+BCM2712/RP1 Pi 5 machine; both remain Pyodide-only.
+
+### Component sweep (2026-11-29): 141 manifests inventoried
+
+`tests/e2e/sbcemu-components.spec.js` boots rp4b per reachable family and reads
+host component telemetry after Linux sysfs GPIO / IIO activity. Runner now
+samples/injects **arbitrary** GPIO pins, not only 17/27.
+
+| family | green types | value / reason for the rest |
+|---|---|---|
+| GPIO out | `rgb-led`, `relay-module`, `stepper-motor`, `motor-driver` | FULL — host `r/g/b`, `energised`, `angle`, `active` changed by guest sysfs writes |
+| GPIO in | `pushbutton`, `slide-switch` | FULL — host press/switch state → guest `gpioN` read 1 |
+| ADC | `potentiometer`, `slide-potentiometer`, `ldr-module`, `soil-moisture-sensor`, `mq2-gas-sensor`, `raindrop-pad`, `analog-joystick`, `ntc-temperature-sensor`, `ntc-thermistor` | FULL — guest MCP3008 `in_voltageN_raw` > 0 with host model value set |
+| BME280 I2C | `bmp180-breakout`, `dht22` | FULL — host temp → guest IIO 25000→31000 |
+| Generic I2C | `ssd1306-oled`, `ds1307-rtc` | FULL — guest i2c helper writes VRAM (24 RX bytes) and reads host datetime bytes |
+| Generic SPI | `74hc595` | FULL — guest spidev0.1 writes 0x81, CE edge latches `storageReg=129` |
+| Boards/variants (39) | none | NONE — nested CPU/engine required; rp4b only bridges four host hooks |
+| Logic (15) | none | NONE — no logic solver; only GPIO level publication |
+| Protocol/frame (37) | none | NONE — no generic I2C reply or PWM hook; BusyBox guest has no spidev/i2c-dev |
+| Passive/visual (14) | none | NONE — no current/resistance/coil-rail hook |
+| Timing (6) | none | NONE — no microsecond edge-capture hook (incl. DS18B20 1-Wire) |
+| Analogue untested (7) | none | PENDING — reachable via `sbc_set_adc` but no cell added; explicitly not claimed |
+
+Evidence: 20 component cells passed; 121 `test.skip` cells each carry the
+exact engine/ABI reason (39 boards, 34 protocol, 15 logic, 14 passive,
+12 other, 6 timing, 1 analogue-needs-pad); no cell was weakened.
+Clone commit `7ea9187` adds generic I2C/SPI/GPIO-edge/UART exports and a
+`spidev@1` DT node; WASM `2eeef979…`, snapshot `70289434…`, byte checks green.
+PWM/1-Wire remain blocked on real µs timing (no PWM peripheral model).
+Speed: boot 4708/8006 ms before vs 3643/4124 ms after lazy SD fetch and
+12 ms ticks; guest/wall 2.64→2.66 and insns/s ~660 MIPS unchanged. See `docs/sbc-emu-rp4b.md`.
+
 ## micro:bit v2 / Retro (survey-verified 2026-10-09; re-swept 2026-10-20)
 
-**Engine bytes (micro:bit):** repo-pinned `public/vendor/board-engines/microbit/` + `src/worker/engines/microbit/` + `public/wasm/nrf52833_periph_wasm_bg.wasm` — glue `112f7ab3` + wasm `d5a0e574`, **ONE** pair, byte-equal to the owner's `microbit-v2/demo/pkg` freeze (owner commit `4a46800`). Owner folder verdict 2026-10-20: **SAME**. Refresh recipe: `public/vendor/board-engines/microbit/README.md`.
+**Engine bytes (micro:bit):** repo-pinned `public/vendor/board-engines/microbit/` + `src/worker/engines/microbit/` + `public/wasm/nrf52833_periph_wasm_bg.wasm` — glue `5ba8007f` + wasm `ec355ec4` (md5; sha256 pinned in `tests/unit/worker/microbit-engine-pair.test.mjs`), **ONE** pair, byte-equal to the owner's `microbit-v2/demo/pkg` freeze (owner rebuild 2026-11-30 adding the additive owner raw-SMP ABI on top of commit `1748242`). Owner folder verdict 2026-11-30: **SAME** (byte-pair unit test 4/4, now also checks the three `ble_owner_smp_*` exports). Refresh recipe: `public/vendor/board-engines/microbit/README.md`.
 
 **Engine bytes (Retro):** repo-pinned `public/vendor/board-engines/8086emu/multi_cpu_emu.js` + `public/wasm/multi_cpu_emu_bg.wasm` — glue `9832e032` + wasm `fa53c0f2`, **ONE** pair, byte-equal to the npm package `8086emu@1.5.1` and to the owner's `~/Documents/8086/pkg`. Owner folder verdict 2026-10-20: **SAME**. Refresh recipe: `public/vendor/board-engines/8086emu/README.md`.
 
 | Board | UART | I2C | SPI | ADC | DMA | GPIO | Button/Touch | Display | RTC | NVS/EEPROM | MicroPython | I2S | 1-Wire |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| openhw-microbit-v2 | FULL (TX + RX: microbit-cells → `HELLO` (the host saw the byte) and microbit-uart-rx → `UART_RX_READY` + `RX:<hex>` — the host's injected byte came back out of the guest over UARTE0) | FULL (fixed bin: microbit-cells → `OLED:OK` + `updateCount` > 0; **MicroPython: microbit-mp-i2c** → guest `i2c.write(0x3c, …)` lights the host SSD1306 — bare `MP_I2C_INIT`/`MP_I2C_PIXELS`, `displayOn:true`, `updateCount:8`, `vramFillPercentage:12.5` — `pass:true`, `reasons:[]`) | FULL (fixed bin: microbit-cells → `S3RX:OK` loopback; **MicroPython: microbit-mp-spi** → a `main.py` bit-bangs DIN/CLK/CS and drives a host MAX7219 — bare `MP_SPI_BITBANG_DRAWN`, `spiRxBytes:14`, `matrix:[126,48,0,0,0,0,0,0]`, `shutdown:false`, `scanLimit:7`. High-level `microbit.spi.write()` is BLOCKED: no SPIM take/event, guest spins at PC `0x539e6` after `spi.init()` — engine-side, not runner) | FULL via fixed bin (microbit-saadc → `MB_SAADC:1877` / `MB_SAADC:683`); **MicroPython `pin0.read_analog()` is BLOCKED** — headless probe: CH0.PSELP=1, only one EASYDMA take at `0x2000101c`, guest still prints `MP_ADC 0` for injected counts 1877 and 683 even after writing the current `RESULT.PTR` (`0x20014fbc`); the engine has no per-channel analog latch / RESULT register (only `saadc_take_result`/`complete_result`), unlike the fixed-bin DMA path | PARTIAL (the engine's EASYDMA pumps run on every path that uses them (UARTE/TWIM/SPIM/SAADC), but there is **no mem-to-mem cell** — no spec asserts a DMA transfer, only that the DMA-driven peripherals work) | PARTIAL (button-A proven (microbit-cells → `BTN_A_REL`); the generic `digitalRead` path is unproven; the PWM0 readback gear is proven (microbit-pwm → `PWM_SEQ:250` + the LED telemetry `illuminated: true`)) | PARTIAL (button-A FULL — microbit-cells → `BTN_A_REL`: the engine reports the edge and the host drives the press; capacitive touch unproven — the nRF52833's capacitive front end is not modelled) | PARTIAL (OLED FULL — microbit-cells → `OLED:OK` + `updateCount` > 0; the 5×7 LED matrix is observed in the board telemetry (`matrixLit`); SPI displays are not proven on this board) | NONE (no RTC on the die; time comes from the low-power timer). **TEMP is GREEN via MicroPython**: microbit-mp-temp proves `temperature()` prints 0 and 40 for board `tempC` 0/40 through `temp_set_celsius`; the aspirational fixed-bin `temp_nrf.bin` cell stays skipped because no such image exists in the owner `blinky/*.bin` set | BLOCKED (exact evidence: runner erase pump works, but the byte-matched engine ignores guest flash stores — `nrf52833-periph-wasm/src/cpu/mem.rs:53` — and NVMC exposes only ERASE*, no program tap — `src/peripherals/nvmc_nrf.rs:123`. Real MP probe: `open('mylib.py','w')` returns 7 bytes, then `os.listdir()==[]` and `open(...,'r')` raises ENOENT; adding QSPI read/write/erase pumps yields zero QSPI takes. No owner `nvs_nrf.bin` exists. microbit-nvs.spec.js keeps its skip with that reason; no green cell would be honest without an engine flash-program tap) | PARTIAL→FULL for the language pipeline, with per-peripheral detail below: `microbit-micropython` (REPL + LED + matrix, `pass:true`/`reasons:[]`), `microbit-mp-i2c` (host OLED), `microbit-mp-spi` (host MAX7219 via GPIO bit-bang; high-level `spi.write()` blocked), `microbit-mp-temp` (0 C / 40 C). BLOCKED: MP ADC (`pin0.read_analog()` always 0 — engine has no per-channel analog latch) and MP filesystem/module import (`open(...,'w')` reports success but `os.listdir()==[]`, `import mylib` → ImportError — engine ignores guest flash writes; see the NVS cell). Limits: one pinned v1.18 image + one script per run, ~1.8 min cell (18M boot instructions at 20K/tick), no user-module imports proven; fixed-bin cells unchanged | FULL (microbit-i2s unskipped with owner `blinky/i2s_nrf.bin` (md5 `988bbbf9`): guest prints `I2S:OK`, host board telemetry `i2sTxWords` > 0; runner's pumpSysExtras now performs the owner driver handshake — patterned RX `0x10..0x17` + RAM mailbox `0x20003000` release. **NFC is also FULL**: microbit-nfc with owner `blinky/nfct_nrf.bin` (md5 `40f386c8`) prints `NFC:OK`/`NFCT:OK`, `nfcTxFrames` > 0, driver supplies the `RESP` RX frame) | NONE (no cell — the nRF52833 has no 1-Wire peripheral; a bit-banged 1-Wire over P0-P2 would need a cell) |
+| openhw-microbit-v2 | FULL (TX + RX: microbit-cells → `HELLO` (the host saw the byte) and microbit-uart-rx → `UART_RX_READY` + `RX:<hex>` — the host's injected byte came back out of the guest over UARTE0) | FULL (fixed bin: microbit-cells → `OLED:OK` + `updateCount` > 0; **MicroPython: microbit-mp-i2c** → guest `i2c.write(0x3c, …)` lights the host SSD1306 — bare `MP_I2C_INIT`/`MP_I2C_PIXELS`, `displayOn:true`, `updateCount:8`, `vramFillPercentage:12.5` — `pass:true`, `reasons:[]`) | FULL (fixed bin: microbit-cells → `S3RX:OK` loopback; **MicroPython: microbit-mp-spi** → a `main.py` bit-bangs DIN/CLK/CS and drives a host MAX7219 — bare `MP_SPI_BITBANG_DRAWN`, `spiRxBytes:14`, `matrix:[126,48,0,0,0,0,0,0]`, `shutdown:false`, `scanLimit:7`. **MicroPython high-level: microbit-mp-spi-hl** → `spi.init()` + `spi.write(bytes([...]))` on SPIM2 completes and the host MAX7219 records `spiTxBytes:14`, `lastFrame:[12,1,9,0,11,7,10,8,15,0,1,126,2,48]`, `matrix:[126,48,0,0,0,0,0,0]`, `shutdown:false`, `pass:true`, `reasons:[]`) | FULL via fixed bin (microbit-saadc → `MB_SAADC:1877` / `MB_SAADC:683`); **MicroPython ADC is GREEN: microbit-mp-adc** → host pot 50 % (1650 mV → 1877 counts) and board attr `adcMv:600` (683 counts) reach guest CH0.PSELP / per-channel RESULT latch and the CODAL DMA buffer; guest prints `MP_ADC: 117` and `MP_ADC: 42` (counts/16), `pass:true`, `reasons:[]` | PARTIAL (the engine's EASYDMA pumps run on every path that uses them (UARTE/TWIM/SPIM/SAADC), but there is **no mem-to-mem cell** — no spec asserts a DMA transfer, only that the DMA-driven peripherals work) | PARTIAL (button-A proven (microbit-cells → `BTN_A_REL`); the generic `digitalRead` path is unproven; the PWM0 readback gear is proven (microbit-pwm → `PWM_SEQ:250` + the LED telemetry `illuminated: true`)) | PARTIAL (button-A FULL — microbit-cells → `BTN_A_REL`: the engine reports the edge and the host drives the press; capacitive touch unproven — the nRF52833's capacitive front end is not modelled) | PARTIAL (OLED FULL — microbit-cells → `OLED:OK` + `updateCount` > 0; the 5×7 LED matrix is observed in the board telemetry (`matrixLit`); SPI displays are not proven on this board) | NONE (no RTC on the die; time comes from the low-power timer). **TEMP is GREEN via MicroPython**: microbit-mp-temp proves `temperature()` prints 0 and 40 for board `tempC` 0/40 through `temp_set_celsius`; the aspirational fixed-bin `temp_nrf.bin` cell stays skipped because no such image exists in the owner `blinky/*.bin` set | FULL for MicroPython filesystem: **microbit-mp-fs** proves `open('mylib.py','w')` persists through NVMC AND-only flash programming + lazy page erase + SD flash SVCs; guest prints `LIST ['mylib.py']` then `42` from the imported module, `pass:true`, `reasons:[]`. The fixed-bin NVS cell stays skipped (no owner `nvs_nrf.bin`); QSPI flash is untouched by MBFS. | PARTIAL→FULL for the language pipeline, with per-peripheral detail below: `microbit-micropython` (REPL + LED + matrix, `pass:true`/`reasons:[]`), `microbit-mp-i2c` (host OLED), `microbit-mp-spi` (host MAX7219 via GPIO bit-bang; high-level `spi.write()` blocked), `microbit-mp-temp` (0 C / 40 C). Also green: `microbit-mp-adc` (host-injected counts), `microbit-mp-fs` (write/list/import), `microbit-mp-spi-hl` (high-level SPIM2 → host MAX7219). BLE: **microbit-ble** (fixed bin), **microbit-ble-bumble** (opt-in real Bumble air; GATT read 87, write [90], pairing/RSSI, `overAir:true`), **microbit-ble-phy** (host path loss 57 dB -> RSSI −57, bond keys 58 B), **microbit-nvs** (unskipped; flash word 0xCAFEBABE). MicroPython BLE stays blocked: v2.0.0-beta.5 boots to REPL but `import bluetooth` raises ImportError; CircuitPython 10.3.2/11.0.0-beta.0 ship `_bleio` but never reach a REPL in this engine (URLs/offsets in `microbit-mp-ble.spec.js`). Two-device air proof: **microbit-ble-multidev** (two boards, one bridge, both GAP/GATT host truth). Limits: one pinned v1.18 image + one script per run, ~1.8 min cell (18M boot instructions at 20K/tick), no user-module imports proven; fixed-bin cells unchanged | FULL (microbit-i2s unskipped with owner `blinky/i2s_nrf.bin` (md5 `988bbbf9`): guest prints `I2S:OK`, host board telemetry `i2sTxWords` > 0; runner's pumpSysExtras now performs the owner driver handshake — patterned RX `0x10..0x17` + RAM mailbox `0x20003000` release. **NFC is also FULL**: microbit-nfc with owner `blinky/nfct_nrf.bin` (md5 `40f386c8`) prints `NFC:OK`/`NFCT:OK`, `nfcTxFrames` > 0, driver supplies the `RESP` RX frame) | NONE (no cell — the nRF52833 has no 1-Wire peripheral; a bit-banged 1-Wire over P0-P2 would need a cell) |
 
-Specs (micro:bit): microbit-cells (5 cases — `HELLO`, `BLINK`, `OLED:OK`, `S3RX:OK`, `BTN_A_REL`), microbit-uart-rx, microbit-saadc, microbit-pwm (owner P164 readback gear), microbit-micropython (`main.py` over the real MP REPL → host LED + LED matrix), microbit-mp-i2c (host OLED), microbit-mp-spi (host MAX7219 via GPIO bit-bang), microbit-mp-temp (0 C / 40 C), microbit-i2s + microbit-nfc (**unskipped** with the owner `i2s_nrf.bin` / `nfct_nrf.bin` images and runner driver handshakes), microbit-nvs + fixed-bin microbit-temp (**still skipped**, with exact engine/no-image reasons in-file).
+Specs (micro:bit): microbit-cells (5 cases — `HELLO`, `BLINK`, `OLED:OK`, `S3RX:OK`, `BTN_A_REL`), microbit-uart-rx, microbit-saadc, microbit-pwm (owner P164 readback gear), microbit-micropython (`main.py` over the real MP REPL → host LED + LED matrix), microbit-mp-i2c (host OLED), microbit-mp-spi (host MAX7219 via GPIO bit-bang), microbit-mp-temp (0 C / 40 C), microbit-i2s + microbit-nfc (**unskipped** with the owner `i2s_nrf.bin` / `nfct_nrf.bin` images and runner driver handshakes), microbit-nvs + fixed-bin microbit-temp (**still skipped**, with exact engine/no-image reasons in-file), microbit-ble-multidev (**TWO boards, one owner Bumble air bridge: both `B:ALL-OK`, both overAir:true with GATT read 87 / write [90], two bridge `connection open` lines**), microbit-ble-bumble (real SMP bond keys), microbit-ble-multipath (two-ray RSSI). microbit-mp-ble stays skipped: v2.0.0-beta.5 boots to REPL but `import bluetooth` raises ImportError; CircuitPython 10.3.2/11.0.0-beta.0 ship `_bleio` but never reach a REPL in this engine (exact URLs + offsets in the spec).
 
-**MicroPython mechanics (micro:bit):** the board's `env: 'micropython'` attr plus a non-empty `main.py` produces the `PYSCRIPT:` sentinel in `boardLoopPrologue.js`; `simulation.worker.ts` splits it into `pyScript` + empty firmware. `microbit-runner.ts` then boots `public/firmware/microbit/micropython-microbit-v2.1.2.hex` (byte-equal to the owner `microbit-v2/demo/firmware` image), registers QSPI flash + the vendored TWIM1 parts models (`src/engines/microbit/{kl27,lsm303}.ts`), applies the owner MBR→app reset recipe, and types chunked `exec()` lines into the live REPL once the prompt appears. Engine glue/wasm bytes are UNCHANGED (`112f7ab3` + `d5a0e574`); the hex is a firmware image, not an engine pair. The WDT/sleep/QSPI pump from the old "DRAFT" note is now live **only on the MicroPython path**; fixed-bin cells keep their original budget and pumps. Owner bench driver handshakes were added for the two newly unskipped fixed-bin cells: I2S patterned RX + mailbox release, and NFCT peer TX/`RESP` completion (microbit-runner.ts `pumpSysExtras`). `chunkExecLines` now groups indented blocks so multi-function MP scripts survive REPL chunking.
+**MicroPython mechanics (micro:bit):** the board's `env: 'micropython'` attr plus a non-empty `main.py` produces the `PYSCRIPT:` sentinel in `boardLoopPrologue.js`; `simulation.worker.ts` splits it into `pyScript` + empty firmware. `microbit-runner.ts` then boots `public/firmware/microbit/micropython-microbit-v2.1.2.hex` (byte-equal to the owner `microbit-v2/demo/firmware` image), registers QSPI flash + the vendored TWIM1 parts models (`src/engines/microbit/{kl27,lsm303}.ts`), applies the owner MBR→app reset recipe, and types chunked `exec()` lines into the live REPL once the prompt appears. Engine glue/wasm bytes were refreshed 2026-11-30 from the owner's additive raw-SMP ABI rebuild (`5ba8007f` + `ec355ec4`, byte-pair unit test 4/4); the hex is a firmware image, not an engine pair. The WDT/sleep/QSPI pump from the old "DRAFT" note is now live **only on the MicroPython path**; fixed-bin cells keep their original budget and pumps. Owner bench driver handshakes were added for the two newly unskipped fixed-bin cells: I2S patterned RX + mailbox release, and NFCT peer TX/`RESP` completion (microbit-runner.ts `pumpSysExtras`). `chunkExecLines` now groups indented blocks so multi-function MP scripts survive REPL chunking.
 
 | Board | UART | GPIO | GPIO-in | Bit-bang (I2C/SPI/PWM/SD) | ADC | MicroPython |
 |---|---|---|---|---|---|---|
@@ -765,7 +1068,7 @@ Connectivity extras not in the main tables:
 
 | Feature | Status |
 |---|---|
-| Pico-W CYW43 WiFi traffic | FULL 2026-10-15 — Arduino join + gateway DHCP (STATUS=3 IP=192.168.4.2) via unified gateway :5030; the runner enables CYW43 + the WS pump in pico-runner.ts. Cell: `pico-wifi-gateway` ("Pico W joins AP + DHCP via gateway"). **Engine bytes are repo-pinned** (`src/engines/pico-emu/`, md5 glue `c59a1fe2` + wasm `5d494ac4`) since 2026-11-08 — the old "engine from owner folder (vite alias)" note is stale (an owner-folder alias is a hard build failure in CI). |
+| Pico-W CYW43 WiFi traffic | FULL 2026-10-15 — Arduino join + gateway DHCP (STATUS=3 IP=192.168.4.2) via unified gateway :5030; the runner enables CYW43 + the WS pump in pico-runner.ts. Cell: `pico-wifi-gateway` ("Pico W joins AP + DHCP via gateway"). **Engine bytes are repo-pinned** (`src/engines/pico-emu/`, md5 glue `6db7199b` + wasm `c52436a0`) since 2026-11-28 — the old "engine from owner folder (vite alias)" note is stale (an owner-folder alias is a hard build failure in CI). |
 | Pico-W LAN (2-board TCP) | FULL 2026-10-20 — STA+STA same room, TCP echo both directions observed (SRV-RX/SRV-ECHOED/CLI-RX). Cell: `pico-wifi-lan`. The v4 DNS is green + asserted here too (`CLI-DNS:1:104.20.23.154`): the static-IP client had NO resolver (no DHCP lease) — it now calls `WiFi.setDNS(192.168.4.1)` (gateway resolver), and the **lease** path is proven separately in `pico-wifi-dns` (see the DNS row). |
 | Pico-W v4 DNS (gateway resolver) | FULL 2026-10-20 — **both** resolver paths are proven, and the old "needs the gateway patch on branch `lane/net-dns` (not yet on main)" note was **STALE**. (a) *explicit*: `WiFi.hostByName("example.com")` with the guest's resolver pointed at the gateway — cell `tests/e2e/pico-wifi-dns.spec.js` → `DNS-LINK=3`, `DNS-IP=192.168.4.2`, `DNS-SERVER=192.168.4.1`, `DNS-SERVER2=192.168.4.1`, `DNS-RC=1`, `DNS-RESOLVED=104.20.23.154`. (b) **lease path** (the guest does NOT call `WiFi.setDNS()`): the same spec's second case takes the resolver from the DHCP lease → `DNS-LINK=3`, `DNS-IP=192.168.4.2`, `DNS-SERVER=192.168.4.1` (the resolver the lease carried), `DNS-RC=1`, `DNS-RESOLVED=172.66.147.243` → **2/2 green**, re-run live on 2026-10-20 with the opt-in guard removed. The gateway that advertises it is `openhw-unified-gateway` **main** @ `3f8814b` "DHCP: advertise the gateway resolver (192.168.4.1) as the lease DNS server" (`dhcp.go`: the lease now advertises 192.168.4.1 FIRST and keeps 8.8.8.8 as the secondary fallback) — `git branch --contains 3f8814b` → `main`; the running binary carries it (its DHCP log line is `Offering %s (dns %v)`). The spec's lease case is **no longer opt-in** (the `test.skip(!process.env.DHCP_DNS, …)` guard is gone). Resolver = the gateway's own DNS on 192.168.4.1:53 (gVisor VN DNS, answers through the host resolver) — it lives in the guest's own L2 domain, so no host egress is needed. Packet trace: guest→192.168.4.1:53 → `A 104.20.23.154 A 172.66.147.243`. |
 | Pico-W HTTP client | FULL 2026-10-15 — Arduino HTTPClient GET via gateway NAT (10.150.211.85→host :8092): 200 + body exact. Cell: `pico-http-gateway`. |
@@ -851,9 +1154,9 @@ Connectivity extras not in the main tables:
   Fix (the F1 pattern, applied to every engine): the bytes are now committed
   in this repo and the aliases point at them, so dev, `npm run build` and
   the runtime `/vendor/board-engines/…` fallback all read the SAME files:
-  - `src/engines/pico-emu/` — glue `picoemu.wasm.js` (md5 c59a1fe2) + wasm
-    `picoemu.wasm.wasm` (md5 5d494ac4), a MATCHED pair, byte-equal to the
-    owner's `rp2350/Pico-emu/web` build of 2026-11-06.
+  - `src/engines/pico-emu/` — glue `picoemu.wasm.js` (md5 6db7199b) + wasm
+    `picoemu.wasm.wasm` (md5 c52436a0), a MATCHED pair, byte-equal to the
+    owner's `rp2350/Pico-emu/web` build of 2026-11-28 (RV32 SIO GPIO map fix).
   - `src/engines/esp32-emu/dist/sab/` — `worker-proxy.js` (md5 3c5c1866) +
     `worker-entry.js` (md5 4afe24dd), byte-equal to the runtime-fallback
     mirror, i.e. the OpenHW-patched bytes (node:crypto MD5 stub, inline
@@ -1008,10 +1311,27 @@ Ordered by leverage — the top of the list is where the next hour should go.
    `.bin` image (I2S, NFC) or a runner patch + image (NVS, TEMP) that
    nobody has produced yet. `[user decision]` (produce the images) +
    `[frontend]` (the runner patches).
-9. **micro:bit BLE** — the engine has a full BLE model (`ble_adv_state`,
-   `ble_smp_*`, `ble_lesc_*`) and the runner wires no BLE stack, so there
-   is no cell and no path. A *cell + runner wiring* gap, not an engine
-   gap. `[frontend]`
+9. **micro:bit BLE** — CLOSED 2026-11-30. Cells: `microbit-ble`
+   (in-process virtual air), `microbit-ble-bumble` (real Bumble air GATT +
+   stack-derived SMP keys), `microbit-ble-phy` / `microbit-ble-multipath`
+   (two-ray RSSI host/guest agreement), `microbit-ble-multidev` (two boards),
+   **`microbit-ble-three`** (THREE board workers, each with its own engine
+   and WebSocket on ONE owner Bumble air bridge, three simultaneous GAP/GATT
+   flows, three `connection open` lines). Raw SMP PDUs are NOT guest-visible
+   through the PINNED S132 SVC face by source (`sd_ble.rs` SVC table + Nordic
+   `ble_gap.h`/`ble_ranges.h`; unimplemented SVCs return
+   `BLE_ERROR_NOT_SUPPORTED`), so the owner adds an **additive** ABI outside
+   that range: guest SVC 0xC0..0xC3 + three `ble_owner_smp_*` host exports.
+   **`microbit-smp-both`** proves both sides derive the LTK: Bumble runs a
+   real SMP pairing (debug scalar) and publishes its stack LTK + the actual
+   0x0C/0x04 air PDUs; the guest takes those PDUs, derives DHKey + LTK via
+   SVC 0xC2/C3, and posts its own DHKey-Check PDU via 0xC1 — host truth
+   asserts guest LTK hex == Bumble LTK byte-for-byte. MicroPython BLE remains
+   BLOCKED: v2.1.2 source has no BLE module; v2.0.0-beta.5 boots but raises
+   ImportError on `bluetooth`; CircuitPython 8.2/9.2/10.3.2/11.0.0-beta.0
+   ship `_bleio` but never hand off from bootloader to REPL in this engine.
+   Exact URLs/vectors in `microbit-mp-ble.spec.js` + hook spec.
+   `[source proof + frontend + owner ABI]`
 10. **Retro 8086 PIC / 8237 DMA** — the engine exposes `dma_status`
     (multi_cpu_emu.js:119) but no cell drives a transfer; the 8259 PIC's
     other IRQ lines are unproven too (the four timer-IRQ cells only cover
@@ -1113,3 +1433,176 @@ Regression cells after the swap (owner engine, `tb` on, gateway :5030 up):
 passed, `stm32f4-spi` 1 passed, `stm32f4-pace` 1 passed, `stm32f4-eth-gateway`
 1 passed (DHCP ack + DORA). `stm32f4-1wire` remains 5 failed — the documented
 pre-existing NO-GO (`SysTick->VAL` latch, patch delivered, not applied).
+
+## ESP32-S3 / C3 / C6 chip boards on esp32sim (2026-11-29)
+
+Three new Boards-palette shells (`openhw-esp32s3` "ESP32-S3 (esp32sim)",
+`openhw-esp32c3` "ESP32-C3 (esp32sim)", `openhw-esp32c6` "ESP32-C6 (esp32sim)")
+resolve to `runners/esp32sc-runner.ts` / engine `esp32sim` (same runner as the
+classic A/B board, which is unchanged). `execute.ts` matches the chip tokens
+before the generic esp32-emu branch; board type (or a `chip` attr) selects the
+boot arg, mask ROM, flash/PSRAM and clock. The frontend compiles each chip's
+own merged Arduino `.bin` (`esp32:esp32:esp32{s3,c3,c6}` FQBN) and the pinned
+rebuilt bridge WASM (sha256 `c4a02c870…`) is byte-identical in all three repo
+mirrors.
+
+| Chip | Board arg | Mask ROM (sha256 prefix) | Clock | Flash / PSRAM | Guest GPIO map used by the host-truth cell |
+|---|---|---|---|---|---|
+| S3 | `none` (bare module) | `c0ce0f33` | 240 MHz | 4 MB / 2 MB | LED 5, button 4, I2C SDA 6 / SCL 7, SPI SCLK 12 / MISO 13 / MOSI 14 / CS 15, LEDC 16, ADC1 2 |
+| C3 | `esp32c3` | `19ac22e0` | 160 MHz | 4 MB / 0 | same pin numbers; SPI 12–15 are bridge-mapped in the C3 chip model (see `sperte/esp32sim/docs/esp32c3.md`) |
+| C6 | `esp32c6` | `788e1d38` | 160 MHz | 4 MB / 0 | same pin numbers; C6 pin map also exposes GPIO 22/23 (`docs/esp32c6.md`, Xiao/Waveshare boards) |
+
+**Provenance of the guest:** the host-truth circuit runs the same operations as
+`sperte/esp32sim/wasm/openhw-{s3,c3,c6}-components-evidence.json` (GPIO LED,
+button input, I2C SSD1306, SPI MAX7219, LEDC PWM, ADC1 potentiometer); the
+frontend runner now also feeds the LEDC snapshot into host actuator models.
+
+**Exact e2e output** (`tests/e2e/esp32sim-chips.spec.js`, serial workers, final
+cells after the framed-ABI swap: **all non-skipped cells green** (S3 full suite 7 passed / 3 skipped; C3/C6 UART cell re-run green after the serial-input path was switched to `OpenHWE2E.serialInput`). Later full-suite reruns were intermittently disrupted by Vite full reloads from other agents' concurrent source edits (e.g. `useSchematicExport.js`), so those navigation failures are not attributed to this engine work):
+
+- Catalog: `{"catalog":[true,true,true],"families":[esp32s3/esp32c3/esp32c6 → esp32sim + runners/esp32sc-runner.ts],"classic":esp32sc → esp32sim,"old":esp32 → esp32-emu}`.
+- Boot (each): pinned WASM SHA-256 asserted in-page; `boot rc=0 chip=[{"name":"host-bridge","chip":"esp32s3"}]` (also `esp32c3`, `esp32c6`); compile probe `fqbn=esp32:esp32:esp32s3|c3|c6`, `artifacts=["bin","elf"]`.
+- Matrix (identical on all three): `ADC=2048`; LED `status=dim`, `current=8.18 mA`; PWM LED `status=dim`, `glow=true`; SSD1306 `vramFillPercentage=0.5`, `displayOn=On`; MAX7219 `matrix=[126,48,0,0,0,0,0,0]`, `shutdown=false`; potentiometer `resistanceRatio=0.5`, `signalVoltage=1.65`.
+- Button (each): scripted press/release observed by the guest as `BTN=1`, `BTN=0`, `BTN=1` with host `totalPresses=1`.
+- Skipped (3): WiFi/BLE host cells — no frontend host cell exists; the clone's `openhw-{s3,c3,c6}-{wifi,ble}-evidence.json` is engine evidence only, not claimed as frontend proof.
+
+**Classic esp32sc regression after the swap:** `esp32sc-vs-esp32.spec.js` A/B
+numbers: `openhw-esp32sc` needle 3554 ms wall, guest/wall 0.999; `openhw-esp32`
+needle 3822 ms, guest/wall 2.798; the LED and PWM-buzzer host cells passed.
+The gateway adapter was observed with `up:true` and frames `out:1, in:1`, but
+the full `esp32sc-gateway.spec.js` cell could not finish: concurrent agents'
+`npm run build` and Vite full reloads destroyed the evaluate context three
+times (also reproducible on an isolated snapshot server). This is reported as
+a blocker, not claimed green.
+
+**Honest gaps:** no one-wire/RMT (DS18B20/DHT22/NeoPixel), camera or
+MicroPython bridge on this runner; WiFi/BLE stay `test.skip`. The unrelated
+`[Validation] Engine failed: showAutofix is not defined` console line comes
+from `useValidationCore.js` (another lane) and the run continues.
+
+
+### Transaction framing + protocol matrix expansion (2026-11-29, same branch `md`)
+
+**What replaced the heuristic.** `esp32sc-runner.ts` used to reconstruct
+Adafruit_SSD1306 Wire transactions from a flat byte capture: a table of SSD1306
+command argument counts plus a "is this 0x40 a data burst?" look-ahead decided
+where to inject synthetic START/STOP. That guess could never decode a generic
+display library. The runner now calls the new additive ABI exports:
+
+| Export | Record (little-endian, whole records only) |
+|---|---|
+| `esp32sim_bridge_i2c_txn_take(e, ptr, cap) → bytes` | `u8 bus, u8 addr, u8 flags (bit0 read, bit1 nack, bit2 truncated), u8 reserved, u16 len, u16 seq, u8[len] data, u8 stop` (1 = real controller STOP, 0 = repeated start). `data` is what the guest wrote or what it actually received, address byte excluded. |
+| `esp32sim_bridge_spi_txn_take(e, host, ptr, cap) → bytes` | same layout; `bus` = host 2/3, `addr` = requested MISO length, `data` = MOSI bytes of one controller USR transfer. |
+| `esp32sim_bridge_i2s_take(e, port, ptr, cap) → i16 samples` | cumulative captured TX PCM (S3 GDMA only), fed into `onI2SFrame` pairs. |
+
+The I2C records are written by `HostI2cDevice::{start,write,read,stop}` in
+`wasm/src/host_bridge.rs`, which the I2C controller calls at its real
+RSTART/WRITE/READ/STOP command boundaries (`esp-periph/src/i2c.rs`, `fn step`).
+SPI records are written at each `BoardModel::spi_tx/spi_transfer` callback —
+one record per USR transfer. All 15 original exports and `esp32sim_new` are
+unchanged; the rebuilt module has 107 function exports / 17 `esp32sim_bridge_*`
+plus `esp32sim_new_bridge`.
+
+**Generic library proof (direct ABI, no frontend):** `node
+sperte/esp32sim/wasm/openhw-probe/i2c-txn-framing-proof.mjs all` →
+`wasm/openhw-i2c-txn-framing-evidence.json`, `allGreen: true` on classic,
+S3, C3 and C6. The generic `components_probe.ino` firmware performs one Wire
+transaction to 0x3C with `[0x00, 0xa0..0xaf]` (recorded as **one** write record
+with `stop=1`, no heuristics), a pointer write `0x10` at 0x42 followed by a
+read record `deadbeef` with `read=1`, and eight one-byte SPI transfers
+(`9a bc de f0 01 02 03 04`, each with its own STOP record; classic uses host 3,
+the RISC chips host 2). Every record is closed and the streams drain to zero.
+
+**Frontend host-truth cells** (`tests/e2e/esp32sim-chips.spec.js`, S3/C3/C6,
+serial workers):
+
+- SPI displays: MAX7219 `lastFrame=[12,1,10,8,11,7,1,126,2,48]`,
+  `matrix=[126,48,0,0,0,0,0,0]`, `shutdown=false`; 74HC595 `shiftReg=165`,
+  `storageReg=165`, `outputs=165` from guest `SPI.transfer(0xA5)`.
+- PWM actuator: LEDC duty 128 @ 1 kHz → buzzer custom `status=Buzzing`,
+  `frequency=1000 Hz` (runner now publishes `pulseUs`/`periodUs` into
+  `PWMProtocol`'s 4-sample window).
+- UART bidirectional: host `OpenHWE2E.serialInput('Z','board1')` → guest
+  prints `UART_RDY`, `RX=Z`, `UART_DONE`; injection path is the UI serial API
+  into the runner's UART0 RXD, TX leg is the observed serial output.
+- ADC/GPIO: potentiometer `ADC=2048`, `resistanceRatio=0.5`; pushbutton
+  `BTN=1 → BTN=0 → BTN=1`, `totalPresses=1`.
+- I2C OLED: classic `esp32sc-oled.spec.js` fill `3.4 %`, 78 lit VRAM bytes,
+  `displayOn=On`, `i2cRxBytes=1080` with the heuristic removed.
+
+**`test.skip` cells with exact ABI reasons:** I2S/MAX98357 (`SocBus::audio()`
+is populated only by S3 GDMA; `esp32c3/src/soc.rs:268` and
+`esp32c6/src/soc.rs:245` return empty PCM; `i2s_take` is a snapshot, not a
+per-port framed TX event), 1-Wire/DHT22 (no RMT/one-wire capture hook:
+`BridgeBoard::rmt_frame` forwards without recording), WiFi/BLE (no frontend
+radio host cell). These are not weakened cells — they assert nothing.
+
+### 2026-11-30 follow-up: forwarded HCI, I2S, one-wire, MicroPython BLE
+
+**Engine bytes:** rebuilt `esp32sim-bridge.wasm` md5
+`d8563cce74b261861b0fbd9e32bae514` (sha256
+`c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499`,
+4,945,773 bytes) adds one **additive** export,
+`esp32sim_bridge_gpio_schedule(e, ptr, cap)`; 10-byte records
+`u64le cycle, u8 pin, u8 level` feed the CLI's script timeline, so a host can
+place DHT reply edges at exact guest cycles. Three mirrors + `dist/` are
+byte-identical and `npm run check:engine-bytes` is OK. `npm run build` green.
+
+**I2S:** `tests/e2e/esp32sc-i2s.spec.js` unskips an S3 cell: guest needles
+`NEW:1 INIT:1 EN:1 I2S_FRAMES_SENT` plus host MAX98357 `totalFrameCount > 0`
+from `i2s_take`. The direct-ABI receipt
+`wasm/openhw-s3-i2s-take-evidence.json` records 132 captured frames; the
+captured PCM values are zero in this build, so the cell claims frame capture,
+not audio fidelity. C3/C6 stay skipped with the exact empty-`audio()` reason.
+
+**1-Wire:** `wasm/openhw-{s3,c3,c6}-onewire-schedule-evidence.json` prove the
+new schedule ABI and the existing GPIO-edge capture: guest start edge captured
+and host levels `0,1,0` observed on all three chips. Full DHT22 library decode
+at stock 26/70 us slots remains a **precise blocker**: the guest's GPIO
+polling loop costs more than a pulse width in this engine (measured 50/94 us
+for 26/70 us slots, later bits lost); `onewire-dht22-proof.mjs` retains the
+negative result and width trace. No component-truth DHT cell is claimed.
+
+**BLE:** MicroPython v1.29 `bluetooth` is now proven on S3 and C6 as well as
+C3 (scan/advertise with host truth, plus real Bumble GATT read
+`48656c6c6f20576f726c642073617973204e65696c` / write `4f4857` / read-back
+`4f4857`); receipts `wasm/openhw-mpy-{s3,c3,c6}-{scan,advertise,advertise-hci}-evidence.json`.
+The frontend worker now has `ble-forward` / `ble-hci-rx` / `ble-hci-relay` ops
+and an H4 fan-out; `tests/e2e/esp32sc-ble-hci.spec.js` drives the WebUI relay
+against a real Bumble central on S3/C3/C6 with curated flash images whose
+hashes are in `public/firmware/esp32sc-hci-ble-NOTICE.txt`. Final result: **3/3 green in one serial run** with the matching full
+`esp32sc-c6-hci-ble-app.elf` on C6 (the tiny C6 symbol ELF crashed the guest
+after the first H4 exchange, so the spec uses the full ELF there).
+Each run shows guest `01030c00` → Bumble `040e0401030c00`, Bumble
+`advertisement`/`connected`/SC pairing, and GATT read
+`48656c6c6f20576f726c642073617973204e65696c` / write `4f4857` / read-back
+`4f4857` / `gatt-complete`.
+
+### Guest-created GATT DB, visible BLE host cell, mixed-arch WiFi (2026-11-30)
+
+Closes the three remaining Pico gaps without changing engine wasm bytes
+(`c0acfbb`/`a3863ab8` preserved; no `src/cyw43.c` edit, so the pinned
+pico-emu glue `6db7199b` + wasm `c52436a0` are untouched and
+`npm run check:engine-bytes` stays green).
+
+| Gap | Cell | Host truth |
+|---|---|---|
+| Guest (not runner) creates the GATT table | `pico-ble-gatt-guestcreated.spec.js` | New owner firmware `test-firmware/ble_gatt_guest{,_pico2}.uf2` (generator `gen_ble_gatt_guest.py`, derived from `gen_ble_arm.py`) emits **vendor HCI 0xFCD2** on the CYW43 H2B ring after HCI RESET: handle `0x0015`, UUID `0x2A58`, props `0x0A`, value `4755455354444221` ("GUESTDB!"). Runner supplies **no `gattDb`** attr. Guest prints `ARM BLE GATTDB-OK` → `ADV-OK`; real Bumble central `CENTRAL_READ1:4755455354444221`, `CENTRAL_WRITE:42554d424c452121`, `CENTRAL_READ2:42554d424c452121`, `CENTRAL_DONE`. **2/2 green** on Pico W + Pico 2 W. |
+| BLE only in gateway frames → visible frontend host | `pico-ble-host.spec.js` + board UI `data-testid="pico-ble-status"` on `openhw-pico-w` / `openhw-pico-2-w` | The board component now renders an on-canvas BLE badge with data attributes; the cell asserts the badge is visible and drives a real Bumble central against the same guest-created characteristic (host truth `CENTRAL_READ1/WRITE/READ2/DONE` exact). Guest `ARM BLE GATTDB-OK`/`ADV-OK` in the verdict. **2/2 green** (one cell per W board). |
+| Concurrent Pico W + Pico 2 W stations in one room | `pico-wifi-mixed-room.spec.js` | Distinct CYW43 MACs `DE:AD:BE:EF:00:20` (M0+ server) / `DE:AD:BE:EF:00:21` (M33 client); `SRV-STATUS=3`, `CLI-STATUS=3`, **independent IPs `SRV-IP=192.168.4.20` / `CLI-IP=192.168.4.21`**; cross-traffic `SRV-RX:HELLO-MIXED`, `SRV-ECHOED`, `CLI-RX:ECHO:HELLO-MIXED`, `CLI-MIXED-DONE`. **1/1 green**. No transport fix needed. |
+
+- Owner native `ctest`: **511/511** (new `test_gatt_guest_hci_register` feeds the
+  exact guest FCD2 command through `bt_gatt_test_hci_cmd`, checks CC status 0,
+  then performs ATT read/write/read-back across the LE-Connect DB reset).
+- Firmware bytes: `web/ble_gatt_guest.uf2` md5 `190757ee79b6be01d4b1e43d9758a8a3`,
+  `web/ble_gatt_guest_pico2.uf2` md5 `c48639e9b15287317e0dc9b888cdbbcb`;
+  byte-identical copies in frontend `public/firmware/`.
+- Commits: owner `9e2a1ac`; frontend `0a77a28f`, `0ba44a3b`, `86d534ad`,
+  `50ae2617`, `dd7f4e10`, `d1b87cec`, `1baf4880`, `74d210b6`; emulator
+  `212ec57`. No push.
+- Honest limit unchanged: a full Arduino **BTstack `BLE.begin()`** still stalls
+  with Bumble/RootCanal (trace `…0x2018×4, 0x200B`); the guest-created table
+  is emitted by a bare-metal guest over the same ABI, not introspected from a
+  BTstack/MicroPython guest's RAM. The visible badge's data attributes do not
+  live-sync during a headless run (UI state channel), so its values are logged
+  rather than asserted; the host truth comes from the external central.

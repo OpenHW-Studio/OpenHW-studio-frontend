@@ -70,13 +70,38 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Board-level Python simulation, not instruction-level emulation.'
   },
 
+  // DEPRECATED palette entry. `openhw-pi4` is kept as a runtime alias so
+  // saved circuits and e2e fixtures using the old type still boot, but it is
+  // hidden from the Boards palette / Quick Add: `openhw-rp4a` is the single
+  // visible Pyodide Pi 4 tile. (componentVisibilityConfig hide pattern.)
   'openhw-pi4': {
+    hide: true,
     status: 'beta',
     summary: 'Raspberry Pi 4 B on the Pyodide board-level simulator (BCM2711, 1.5 GHz, 540 MHz PWM, 1.8k pulls)',
     working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
     inProgress: [],
     limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
-    notes: 'Board-level Python simulation, not instruction-level emulation.'
+    notes: 'Backward-compatible runtime alias for openhw-rp4a; hidden from the palette (use the rp4a tile).'
+  },
+
+  'openhw-rp4a': {
+    status: 'beta',
+    summary: 'Raspberry Pi 4 B (rp4a) — the Pyodide peripheral model, formerly openhw-pi4 (alias kept)',
+    tooltip: 'Raspberry Pi 4 B — Pyodide / CPython peripheral model (rp4a).\nPython scripts + deterministic GPIO/I2C/SPI/PWM models, virtual time.\nNo Linux, no ARM CPU, no guest boot. Legacy openhw-pi4 is a hidden runtime alias.',
+    working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
+    inProgress: [],
+    limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
+    notes: 'Canonical name for the Pyodide Pi 4; openhw-pi4 is a backward-compatible alias.'
+  },
+
+  'openhw-rp4b': {
+    status: 'experimental',
+    summary: 'Raspberry Pi 4 B (rp4b) — real Linux on sbc-emu WASM, booted from a 15 MB snapshot',
+    tooltip: 'Raspberry Pi 4 B — real Linux guest on sbc-emu WASM (rp4b).\nBoots AArch64 Linux from a snapshot; UART shell + GPIO/IIO host hooks.\nDistinct engine from rp4a/Pyodide — this is the Linux Pi 4 tile.',
+    working: ['Linux guest boot + UART console', 'GPIO17 LED', 'GPIO27 button', 'BME280 IIO', 'MCP3008 IIO'],
+    inProgress: ['Other board peripherals', 'Persistent guest filesystem'],
+    limitations: ['Snapshot-only (no SD image)', 'Four host hooks only', 'No Pi 3 / Pi 5 sbc-emu modes'],
+    notes: 'Opt-in second Pi 4 mode; distinct engine from rp4a/Pyodide.'
   },
 
   'openhw-pi5': {
@@ -99,6 +124,33 @@ export const COMPONENT_STATUS_CONFIG = {
       'WiFi / BLE not bridged by this runner'
     ],
     notes: 'Runs the same Arduino merged .bin as openhw-esp32 on a different engine for A/B comparison.'
+  },
+
+  'openhw-esp32s3': {
+    status: 'beta',
+    summary: 'ESP32-S3 (Xtensa LX7 @ 240 MHz) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the S3 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'none' (bare S3 module), S3 GPIO pin map; same runner as classic esp32sc."
+  },
+
+  'openhw-esp32c3': {
+    status: 'beta',
+    summary: 'ESP32-C3 (RISC-V @ 160 MHz) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the C3 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'esp32c3'; C3 GPIO pin map with bridge-mapped SPI pins 12–15."
+  },
+
+  'openhw-esp32c6': {
+    status: 'beta',
+    summary: 'ESP32-C6 (RISC-V @ 160 MHz, Wi-Fi 6 / 802.15.4) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the C6 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE/802.15.4 are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'esp32c6'; C6 GPIO pin map."
   },
 
   'openhw-esp32': {
@@ -223,6 +275,28 @@ export const COMPONENT_STATUS_CONFIG = {
 export function getComponentStatus(type) {
   if (!type) return {};
   return COMPONENT_STATUS_CONFIG[type] || {};
+}
+
+/**
+ * Palette/Quick-Add tooltip for a component. Most tiles keep their manifest
+ * label; board types with a `tooltip` override get an explicit engine note
+ * (e.g. rp4a = Pyodide/Python, rp4b = real Linux on sbc-emu) so two boards
+ * with the same silhouette can never be confused in the UI.
+ * @param {string} type
+ * @param {object} [item] - catalog item (label/description)
+ * @returns {string|undefined}
+ */
+export function getComponentTooltip(type, item = {}) {
+  const config = type ? (COMPONENT_STATUS_CONFIG[type] || {}) : {};
+  const warning = getComponentWarning(type);
+  // The emulator manifests ship the authoritative tooltip for the two Pi 4
+  // variants; the local config is the fallback for custom/user comps.
+  const tooltip = item.tooltip || config.tooltip;
+  if (tooltip) {
+    return warning ? `${tooltip}\n⚠️ ${warning}` : tooltip;
+  }
+  const label = item.label || item.name || type || '';
+  return warning ? `${label}\n⚠️ ${warning}` : label || undefined;
 }
 
 /**

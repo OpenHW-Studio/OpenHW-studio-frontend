@@ -370,7 +370,24 @@ export class RpiPyodideRunner extends ArmRunnerBase {
     onStateUpdate: (state: any) => void,
     options: AVRRunnerOptions & { pyScript?: string; boardType?: string } = {},
   ) {
-    super(hexData, componentsDef, wiresDef, onStateUpdate, options);
+    // Telemetry-only wrapper: base step time keeps driving its pace governor;
+    // the host pace pill gets the guest's OWN virtual clock (bridge.clock_ms)
+    // so rp4a/pi3/pi5 report a real sim-ms per wall-ms number. No pacing code
+    // in the runner or base is changed.
+    const self: { runner?: RpiPyodideRunner } = {};
+    super(hexData, componentsDef, wiresDef, (state: any) => {
+      if (state && state.type === 'state' && self.runner) {
+        try {
+          const guestMs = Number(bridge.clock_ms());
+          if (Number.isFinite(guestMs) && guestMs >= 0) {
+            state.simTimeMs = guestMs;
+            state.perf = { ...(state.perf || {}), guestMs };
+          }
+        } catch { /* telemetry never breaks the state channel */ }
+      }
+      onStateUpdate(state);
+    }, options);
+    self.runner = this;
     this.pyScript = String(options.pyScript || '');
     this.boardType = String(options.boardType || '');
     void this.boot(this.boardType);

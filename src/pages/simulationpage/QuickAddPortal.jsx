@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
-import { isComponentHidden, getComponentWarning } from './utils/componentVisibilityConfig';
+import { isComponentHidden, getComponentWarning, getComponentTooltip } from './utils/componentVisibilityConfig';
 
 /**
  * QuickAddPortal — the double-click-on-canvas component search popup.
@@ -191,7 +191,7 @@ const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddCompon
             data-quickadd="true"
             onMouseEnter={() => setSelIdx(i)}
             onMouseDown={e => { e.preventDefault(); addItem(item); }}
-            title={warning ? `⚠️ ${warning}` : undefined}
+            title={getComponentTooltip(item.type, item)}
             style={{
               background: i === clampedIdx ? (locked ? 'rgba(239,68,68,0.15)' : (warning ? '#f59e0b22' : 'var(--accent)')) : 'transparent',
               color:      i === clampedIdx ? (locked ? '#ef4444' : (warning ? '#f59e0b' : '#fff')) : (locked ? 'var(--text3)' : (warning ? '#f59e0b' : 'var(--text)')),

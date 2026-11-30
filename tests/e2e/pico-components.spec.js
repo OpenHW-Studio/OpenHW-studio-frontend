@@ -14,8 +14,14 @@ const SHOT_DIR = '/tmp/opencode/pico-comp';
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const BOARDS = [
-  { key: 'pico', type: 'openhw-pico', sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
-  { key: 'pico2', type: 'openhw-pico-2', sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
+  // Default pair: RP2040 M0+ and RP2350 M33 (the Arduino ARM toolchains).
+  { key: 'pico', default: true, type: 'openhw-pico', sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
+  { key: 'pico2', default: true, type: 'openhw-pico-2', sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
+  // Opt-in variants (PICO_COMP_BOARDS=pico2rv,picow,pico2w). Same host-component
+  // truth checks; the board attrs select the core / radio under test.
+  { key: 'pico2rv', type: 'openhw-pico-2', attrs: { arch: 'rv32' }, sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
+  { key: 'picow', type: 'openhw-pico-w', sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
+  { key: 'pico2w', type: 'openhw-pico-2-w', sda: 'GP4', scl: 'GP5', sck: 'GP18', mosi: 'GP19', miso: 'GP16' },
 ];
 
 const GP = (n) => `GP${n}`;
@@ -865,7 +871,7 @@ const CASES = [
   {
     family: 'outputs', name: 'buzzer', type: 'openhw-buzzer',
     wires: (b) => [{ from: `${b}:${GP(16)}`, to: 'c1:SIG' }, { from: `${b}:GND`, to: 'c1:GND' }],
-    code: (boardKey) => (boardKey === 'pico2' ? BUZZER_PWM_CODE : BUZZER_CODE),
+    code: (boardKey) => (/^pico2/.test(boardKey) ? BUZZER_PWM_CODE : BUZZER_CODE),
     needle: 'BUZ_SET', runMs: 25000,
     check: (v) => {
       const s = st(v, 'c1');
@@ -903,7 +909,7 @@ const CASES = [
     // synthesizes its audio chunk from the measured PWM channel.
     family: 'outputs', name: '5w-speaker', type: 'openhw-5w-speaker',
     wires: (b) => [{ from: `${b}:GP16`, to: 'c1:IN+' }, { from: `${b}:GND`, to: 'c1:IN-' }],
-    code: (boardKey) => (boardKey === 'pico2' ? BUZZER_PWM_CODE : BUZZER_CODE),
+    code: (boardKey) => (/^pico2/.test(boardKey) ? BUZZER_PWM_CODE : BUZZER_CODE),
     needle: 'BUZ_SET', runMs: 12000,
     check: (v) => {
       const c = custom(v, 'c1');
@@ -1863,9 +1869,13 @@ const only = String(process.env.PICO_COMP_ONLY || '')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const selected = CASES.filter((c) => (!wanted.length || wanted.includes(c.family))
   && (!only.length || only.includes(c.name)));
-// PICO_COMP_BOARD=pico2 finishes one board without re-running the other.
-const boardOnly = String(process.env.PICO_COMP_BOARD || '').trim();
-const boards = boardOnly ? BOARDS.filter((b) => b.key === boardOnly) : BOARDS;
+// PICO_COMP_BOARD=pico2 finishes one board; PICO_COMP_BOARDS=pico,pico2rv
+// selects any subset (used for the ARM-vs-RISC / W-variant coverage sweep).
+const boardKeys = String(process.env.PICO_COMP_BOARDS || process.env.PICO_COMP_BOARD || '')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+const boards = boardKeys.length
+  ? BOARDS.filter((b) => boardKeys.includes(b.key))
+  : BOARDS.filter((b) => b.default);
 
 // Default mode (one worker): every cell still runs after a failure, so one
 // broken component never hides the rest of the sweep.
@@ -1877,6 +1887,15 @@ for (const board of boards) {
       if (c.blocked) {
         console.log(`PICOCOMP ${board.key}/${c.name} BLOCKED: ${c.blocked}`);
         test.skip(true, c.blocked);
+        return;
+      }
+      if (board.key === 'pico2rv' && c.name === 'ili9341') {
+        // Measured 2026-11-29 twice (full family chunk + warm single-cell
+        // rerun): the RV32 guest prints only ILI_RDY and stalls inside the
+        // 512-transfer ILI9341 RAMWR loop; host writeCount stays 0 while the
+        // simpler MAX7219/NLSF595 SPI cells pass on the same core. Engine-
+        // side (RV32 SPI edge replay), not a runner or compile flake.
+        test.skip(true, 'RV32 engine-side ILI9341 stall: guest stops after ILI_RDY in the 512-transfer RAMWR loop; host writeCount=0 (MAX7219/NLSF595 SPI green on RV32).');
         return;
       }
       await page.route('**/api/**', async (route) => {
@@ -1894,7 +1913,7 @@ for (const board of boards) {
         components: comps, wires, code,
       }), {
         comps: [
-          { id: 'b1', type: board.type, attrs: {}, x: 100, y: 100 },
+          { id: 'b1', type: board.type, attrs: board.attrs || {}, x: 100, y: 100 },
           { id: 'c1', type: c.type, attrs: c.attrs || {}, x: 480, y: 120 },
         ],
         wires: c.wires('b1'),

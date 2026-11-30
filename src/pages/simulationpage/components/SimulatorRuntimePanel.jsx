@@ -56,6 +56,7 @@ function SimulatorRuntimePanelBase({
           </svg>
         </div>
         <span
+          data-speed-pill
           style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono, "JetBrains Mono", monospace)', fontSize: '11px', fontWeight: 700, minWidth: '35px', position: 'relative', cursor: 'default' }}
           onMouseEnter={(e) => {
             try {
@@ -70,7 +71,7 @@ function SimulatorRuntimePanelBase({
             } catch { /* ignore */ }
           }}
         >
-          {measuredSpeed === null ? `${simulationSpeedPercent}%` : `${measuredSpeed.label}%`}
+          {measuredSpeed === null ? `${simulationSpeedPercent}%` : measuredSpeed.label}
           {measuredSpeed !== null && (
             <span
               data-pace-tip

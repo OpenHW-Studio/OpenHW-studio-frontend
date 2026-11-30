@@ -1,18 +1,13 @@
 import { test, expect } from '@playwright/test';
 
-// micro:bit v2 NVS cell — STILL SKIPPED, now with exact blocker evidence.
-// The runner erases pages (nvmc_take_erase → mem_write 0xFF → complete),
-// but the byte-matched engine's `src/cpu/mem.rs:53` treats guest stores to
-// flash as ignored ("real flash needs erase/program, serviced by the JS
-// flash driver") and the NVMC model (`src/peripherals/nvmc_nrf.rs:123`)
-// exposes only ERASE*, no program tap. Headless probe with the real MP
-// image: `open('mylib.py','w')` reports 7 bytes written, then
-// `os.listdir() == []` and `open('mylib.py','r')` raises ENOENT; adding
-// QSPI read/write/erase pumps produces zero QSPI takes. No owner
-// `nvs_nrf.bin` exists (blinky/*.bin list has none). Keeping the skip
-// visible is honest; a green cell would require an engine flash-program
-// tap, not a runner change.
-test.describe.skip('micro:bit v2 NVS (blocked: runner patch + firmware)', () => {
+// micro:bit v2 NVS cell — GREEN: owner-built nvs_nrf.bin programs flash
+// through NVMC (AND-only) and reads back the persisted word.
+// Owner firmware `blinky/nvs_nrf.c` (compiled with the documented xpack
+// GCC flags to `blinky/nvs_nrf.bin`, md5 43ec3cf2f0cc32d57f9045dc83e33063)
+// erases page 0x70000 with NVMC.EEN, programs 0xCAFEBABE with NVMC.WEN,
+// then reads it back. The runner publishes the same flash word from the
+// engine as host truth, so the cell proves persistence outside the guest.
+test.describe('micro:bit v2 NVS (NVMC flash persistence)', () => {
   test.setTimeout(240000);
   test.beforeEach(async ({ page }) => {
     await page.route('**/api/**', async (route) => {
@@ -44,6 +39,11 @@ test.describe.skip('micro:bit v2 NVS (blocked: runner patch + firmware)', () => 
     console.log('MB NVS serial:', (verdict.serial || '').slice(0, 200));
     expect(verdict.pass).toBe(true);
     expect(verdict.serial || '').toContain('MB_NVS:CAFEBABE');
+    const mb = (verdict.liveOop || {}).mb1 || {};
+    console.log('MB NVS liveOop:', JSON.stringify(mb).slice(0, 800));
+    const word = mb.nvsFlashWord || [];
+    console.log('MB NVS host flash word:', JSON.stringify(word));
+    expect(word).toEqual([0xbe, 0xba, 0xfe, 0xca]); // LE 0xCAFEBABE
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(2000);
   });

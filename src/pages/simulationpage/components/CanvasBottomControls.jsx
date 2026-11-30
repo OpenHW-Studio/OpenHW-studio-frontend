@@ -1,5 +1,5 @@
 import React from 'react';
-import { SimulationConsolePanel, TerminalIcon } from '../SimulationConsole';
+import { SimulationConsolePanel, TerminalIcon, piConsoleFamily } from '../SimulationConsole';
 
 function CanvasBottomControlsBase({
   validationToast,
@@ -11,6 +11,8 @@ function CanvasBottomControlsBase({
   protocolLogs,
   setProtocolLogs,
   components,
+  serialHistory = [],
+  sendSerialInput,
   componentTelemetryEnabled,
   setComponentTelemetryEnabled,
   telemetryMode,
@@ -22,6 +24,7 @@ function CanvasBottomControlsBase({
   onOpenTelemetryModal,
   onMouseDownConsoleResize,
   clearConsoleEntries,
+  clearSerialMonitor,
   downloadConsoleLog,
   showCanvasMenu,
   setShowCanvasMenu,
@@ -55,6 +58,12 @@ function CanvasBottomControlsBase({
   canvasZoom,
   handleZoomTextClick,
 }) {
+  // Pi boards get their own guest-terminal tab in the console panel; other
+  // boards keep the existing Serial monitor untouched.
+  const piConsoleBoards = React.useMemo(() => (components || [])
+    .map((c) => ({ id: String(c.id), family: piConsoleFamily(c.type) }))
+    .filter((b) => b.family), [components]);
+
   React.useEffect(() => {
     if (!setIsConsoleOpen) return;
     const handleOpen = () => setIsConsoleOpen(true);
@@ -141,7 +150,10 @@ function CanvasBottomControlsBase({
         onResizeStart={onMouseDownConsoleResize}
         onClose={() => setIsConsoleOpen(false)}
         onClear={(tab) => {
-          if (tab === 'telemetry') {
+          if (typeof tab === 'string' && tab.startsWith('board:')) {
+            // Pi terminal tab: clear guest serial output (own data source).
+            clearSerialMonitor?.();
+          } else if (tab === 'telemetry') {
             setProtocolLogs([]);
             clearConsoleEntries('telemetry');
           } else {
@@ -150,6 +162,9 @@ function CanvasBottomControlsBase({
         }}
         onDownload={(tab) => downloadConsoleLog(tab, protocolLogs, telemetryMode, 'json')}
         onDownloadLog={(tab) => downloadConsoleLog(tab, protocolLogs, telemetryMode, 'log')}
+        piConsoleBoards={piConsoleBoards}
+        serialHistory={serialHistory}
+        onSendSerialInput={sendSerialInput}
       />
     </>
   );

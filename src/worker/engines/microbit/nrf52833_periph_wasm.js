@@ -40,6 +40,15 @@ export class WasmCpu {
         return ret >>> 0;
     }
     /**
+     * Driver-side flash erase fill (bypasses guest AND-only programming).
+     * @param {number} addr
+     * @param {number} len
+     * @param {number} val
+     */
+    flash_fill(addr, len, val) {
+        wasm.wasmcpu_flash_fill(this.__wbg_ptr, addr, len, val);
+    }
+    /**
      * @returns {number}
      */
     get_basepri() {
@@ -405,6 +414,40 @@ export function ble_adv_state() {
 }
 
 /**
+ * @param {number} ch
+ * @returns {number}
+ */
+export function ble_air_frequency_mhz(ch) {
+    const ret = wasm.ble_air_frequency_mhz(ch);
+    return ret >>> 0;
+}
+
+/**
+ * @returns {Uint8Array}
+ */
+export function ble_air_model() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.ble_air_model(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export(r0, r1 * 1, 1);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * @returns {number}
+ */
+export function ble_air_path_loss_db() {
+    const ret = wasm.ble_air_path_loss_db();
+    return ret;
+}
+
+/**
  * @returns {number}
  */
 export function ble_batt_level() {
@@ -451,6 +494,10 @@ export function ble_bond_read_keys(peer) {
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }
+}
+
+export function ble_clear_air_path_loss_db() {
+    wasm.ble_clear_air_path_loss_db();
 }
 
 /**
@@ -675,6 +722,15 @@ export function ble_complete_rssi(conn, rssi) {
 }
 
 /**
+ * @param {number} conn
+ * @returns {number}
+ */
+export function ble_complete_rssi_with_path_loss(conn) {
+    const ret = wasm.ble_complete_rssi_with_path_loss(conn);
+    return ret;
+}
+
+/**
  * Complete a Service Changed indication: the peer confirmed the
  * 0x2A05 indication over air; posts SC_CONFIRM on the link.
  * @param {number} conn
@@ -840,6 +896,54 @@ export function ble_lesc_public_key(own_priv_be) {
         var v2 = getArrayU8FromWasm0(r0, r1).slice();
         wasm.__wbindgen_export(r0, r1 * 1, 1);
         return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Read the LTK the guest stack derived through the owner ABI (SVC 0xC2
+ * mode 3 + 0xC3), for the both-sides equality proof against the air peer.
+ * @returns {Uint8Array}
+ */
+export function ble_owner_smp_guest_ltk() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.ble_owner_smp_guest_ltk(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export(r0, r1 * 1, 1);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Inject one raw SMP PDU for the guest stack to take via SVC 0xC0.
+ * @param {Uint8Array} pdu
+ */
+export function ble_owner_smp_pdu_inject(pdu) {
+    const ptr0 = passArray8ToWasm0(pdu, wasm.__wbindgen_export2);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.ble_owner_smp_pdu_inject(ptr0, len0);
+}
+
+/**
+ * Drain every raw SMP PDU the guest posted via SVC 0xC1. Each is prefixed
+ * by a one-byte length; empty when the guest posted nothing.
+ * @returns {Uint8Array}
+ */
+export function ble_owner_smp_take_post() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.ble_owner_smp_take_post(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export(r0, r1 * 1, 1);
+        return v1;
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }
@@ -1097,6 +1201,29 @@ export function ble_post_user_mem_request(conn, mem_type) {
 export function ble_queue_len() {
     const ret = wasm.ble_queue_len();
     return ret >>> 0;
+}
+
+/**
+ * @param {number} ch
+ */
+export function ble_set_air_channel(ch) {
+    wasm.ble_set_air_channel(ch);
+}
+
+/**
+ * @param {number} m
+ */
+export function ble_set_air_distance_m(m) {
+    wasm.ble_set_air_distance_m(m);
+}
+
+/**
+ * Deterministic virtual-air path loss in dB. RSSI = programmed TX dBm
+ * minus this loss, clamped like the owner link-budget helper.
+ * @param {number} db
+ */
+export function ble_set_air_path_loss_db(db) {
+    wasm.ble_set_air_path_loss_db(db);
 }
 
 /**
@@ -2188,6 +2315,18 @@ export function saadc_check_limits(ch, value) {
  */
 export function saadc_complete_result(amount) {
     wasm.saadc_complete_result(amount);
+}
+
+/**
+ * Inject the host-owned analog source for SAADC channel `ch` in raw
+ * 12-bit counts (0..4095). CODAL's blocking AnalogIn (MicroPython
+ * `pin.read_analog()`) reads CH[n].RESULT directly, so the host must be
+ * able to set that latch; the fixed-bin EasyDMA result path is unchanged.
+ * @param {number} ch
+ * @param {number} count
+ */
+export function saadc_set_analog_count(ch, count) {
+    wasm.saadc_set_analog_count(ch, count);
 }
 
 /**

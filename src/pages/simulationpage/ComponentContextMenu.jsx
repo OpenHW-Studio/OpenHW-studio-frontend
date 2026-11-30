@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { Bug } from 'lucide-react';
-import { normalizeBoardKind } from './utils/hardwareUtils';
+import { normalizeBoardKind, isProgrammableBoardType } from './utils/hardwareUtils';
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 function resolveComponentAttrString(attrs, key, fallback = '') {
@@ -40,6 +40,7 @@ const actionPanelStyle = (theme) => ({
 export const ComponentContextMenu = ({
   x, y, comp, info, visible, onClose, theme,
   onRename, onPinMap, onRotate, onDelete, onDoc, onReportBug,
+  onDuplicate, onProperties,
   updateComponentAttr, onValueEdit,
   programmableBoards = [], boardColors = {}, onWireToBoard,
   onOpenCode, onAutoCode
@@ -48,11 +49,45 @@ export const ComponentContextMenu = ({
   const [showInfo, setShowInfo] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState(null);
   const [activeNestedSubmenu, setActiveNestedSubmenu] = useState(null);
+  // Clamped to the viewport after mount: a right-click near the bottom or
+  // right edge used to render the menu (and its submenus) off-screen.
+  const [pos, setPos] = useState({ left: x, top: y });
+  const [flipLeft, setFlipLeft] = useState(false);
 
   const submenus = useMemo(() => {
     if (!comp) return [];
     const kind = normalizeBoardKind(comp.type);
     let menus = [];
+
+    // Pi 3 B+ / Pi 4 B (rp4a + openhw-pi4 alias) / Pi 5 engine selector.
+    // rp4b is a DIFFERENT board identity (sbc-emu Linux) and deliberately
+    // gets no selector — see boards-registry.ts. 'unkernel' is an honest
+    // EXPERIMENTAL attr: this frontend has no browser-ready unkernel SDK
+    // bundle or GpioHost bridge, so execute.ts keeps running the Pyodide
+    // peripheral model and both the menu and the canvas say so. Selecting
+    // it is still persisted so the user can compare and switch back.
+    if (kind === 'pi3' || kind === 'pi4' || kind === 'pi5') {
+      const currentEngine = resolveComponentAttrString(comp?.attrs, 'engine', 'pyodide');
+      menus.push({
+        label: 'Engine',
+        icon: <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9 9h6v6H9z" /><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3" /></svg>,
+        options: [
+          {
+            label: 'Pyodide',
+            note: 'default · peripheral model',
+            active: currentEngine !== 'unkernel',
+            onClick: () => updateComponentAttr?.(comp.id, 'engine', 'pyodide'),
+          },
+          {
+            label: 'unkernel',
+            note: 'experimental · not wired — no browser SDK bundle / host bridge here; Pyodide still runs',
+            badge: 'NOT WIRED',
+            active: currentEngine === 'unkernel',
+            onClick: () => updateComponentAttr?.(comp.id, 'engine', 'unkernel'),
+          },
+        ],
+      });
+    }
 
     if (kind === 'rp2040') {
       const currentEnv = resolveComponentAttrString(comp?.attrs, 'env', 'native');
@@ -512,7 +547,7 @@ export const ComponentContextMenu = ({
     }
 
     return menus;
-  }, [comp, updateComponentAttr, onValueEdit, onClose]);
+  }, [comp, updateComponentAttr, onValueEdit, onClose, theme]);
 
   // Reset state when menu becomes invisible
   useEffect(() => {
@@ -535,11 +570,25 @@ export const ComponentContextMenu = ({
     return () => document.removeEventListener('mousedown', handleGlobalClick);
   }, [visible, onClose]);
 
-  const flipLeft = x + 300 > window.innerWidth;
+  useLayoutEffect(() => {
+    if (!visible || !comp) return;
+    const el = menuRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pad = 8;
+    const vw = window.innerWidth || rect.right;
+    const vh = window.innerHeight || rect.bottom;
+    const left = Math.max(pad, Math.min(x, vw - rect.width - pad));
+    const top = Math.max(pad, Math.min(y, vh - rect.height - pad));
+    // Submenus open to the right; flip them when the clamped menu has no
+    // room for a 140-200px flyout on that side.
+    setFlipLeft(left + rect.width + 200 > vw);
+    setPos((p) => (p.left === left && p.top === top ? p : { left, top }));
+  }, [visible, comp?.id, x, y, activeSubmenu, activeNestedSubmenu, showInfo, theme, submenus]);
 
   if (!visible || !comp) return null;
 
-  const isBoard = /(arduino|rp2040|pico)/i.test(comp.type);
+  const isBoard = isProgrammableBoardType(comp.type);
   const accentColor = boardColors[comp.id] || 'var(--accent)';
   const shadow = theme === 'light' ? '0 8px 32px rgba(0, 0, 0, 0.08)' : '0 10px 40px rgba(0,0,0,0.5)';
 
@@ -548,9 +597,8 @@ export const ComponentContextMenu = ({
       ref={menuRef}
       style={{
         position: 'fixed',
-        left: flipLeft ? 'auto' : x,
-        right: flipLeft ? (window.innerWidth - x) : 'auto',
-        top: y,
+        left: pos.left,
+        top: pos.top,
         zIndex: 10001,
         pointerEvents: 'auto',
       }}
@@ -605,6 +653,20 @@ export const ComponentContextMenu = ({
           <span style={{ marginLeft: 'auto', fontSize: '8.5px', opacity: 0.4, fontWeight: 700 }}>ID</span>
         </button>
 
+        {onProperties && (
+          <button className="canvas-menu-item context-menu-item" style={{ fontSize: '11.5px', padding: '4px 8px', gap: '6px' }} onClick={(e) => { e.stopPropagation(); onProperties(comp); onClose(); }}>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+            <span>Properties</span>
+          </button>
+        )}
+
+        {onDuplicate && (
+          <button className="canvas-menu-item context-menu-item" style={{ fontSize: '11.5px', padding: '4px 8px', gap: '6px' }} onClick={(e) => { e.stopPropagation(); onDuplicate(comp); onClose(); }}>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+            <span>Duplicate</span>
+          </button>
+        )}
+
         {submenus.map((sub, idx) => (
           <div key={`sub-${idx}`}>
             {sub.options ? (
@@ -651,8 +713,17 @@ export const ComponentContextMenu = ({
                             '--item-hover-bg': opt.hoverBg ? `${opt.hoverBg}26` : 'var(--bg3)',
                           }}
                           onClick={(e) => { if (opt.disabled) return; e.stopPropagation(); if (opt.onClick) { opt.onClick(); onClose(); } }}
+                          title={opt.note || undefined}
                         >
-                          {opt.label}
+                          <span style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                              {opt.label}
+                              {opt.badge && (
+                                <span style={{ fontSize: '7.5px', fontWeight: 800, letterSpacing: '0.06em', color: 'var(--amber, #f59e0b)', border: '1px solid var(--amber, #f59e0b)', borderRadius: 3, padding: '0 3px' }}>{opt.badge}</span>
+                              )}
+                            </span>
+                            {opt.note && <span style={{ fontSize: '8.5px', fontWeight: 500, color: 'var(--text3)', whiteSpace: 'normal', maxWidth: 190, lineHeight: 1.2 }}>{opt.note}</span>}
+                          </span>
                           {opt.active && !opt.submenu && (
                             <svg style={{ marginLeft: 'auto' }} width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                           )}
@@ -713,7 +784,7 @@ export const ComponentContextMenu = ({
           <span>Pin Map</span>
         </button>
 
-        {/(arduino|rp2040|pico)/i.test(comp.type) ? (
+        {isProgrammableBoardType(comp.type) ? (
           <button className="canvas-menu-item context-menu-item" style={{ fontSize: '11.5px', padding: '4px 8px', gap: '6px' }} onClick={(e) => { e.stopPropagation(); onOpenCode?.(comp); onClose(); }}>
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>
             <span>Code</span>
@@ -725,7 +796,7 @@ export const ComponentContextMenu = ({
           </button>
         )}
 
-        {programmableBoards.length > 0 && !/(arduino|rp2040|pico)/i.test(comp.type) && (
+        {programmableBoards.length > 0 && !isProgrammableBoardType(comp.type) && (
           <div
             className="canvas-menu-item context-menu-item"
             style={{ fontSize: '11.5px', padding: '4px 8px', gap: '6px', position: 'relative' }}

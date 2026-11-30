@@ -168,7 +168,16 @@ export const CanvasComponent = React.memo(({ comp, isSelected, hasError, onMouse
     if (typeof reg.BOUNDS === 'function') return reg.BOUNDS(getComponentStateAttrs(comp));
     return reg.BOUNDS || { x: 0, y: 0, w: comp.w, h: comp.h };
   };
-  const b = getBounds();
+  // Component shells may ship a partial BOUNDS object (missing x/y or a
+  // function fed undefined attrs). React logs `NaN is an invalid value for
+  // top` and the hit area disappears — normalise before any style use.
+  const rawBounds = getBounds() || {};
+  const b = {
+    x: Number.isFinite(rawBounds.x) ? rawBounds.x : 0,
+    y: Number.isFinite(rawBounds.y) ? rawBounds.y : 0,
+    w: Number.isFinite(rawBounds.w) ? rawBounds.w : (Number.isFinite(comp.w) ? comp.w : 0),
+    h: Number.isFinite(rawBounds.h) ? rawBounds.h : (Number.isFinite(comp.h) ? comp.h : 0),
+  };
 
   const attrs = getComponentStateAttrs(comp, liveState);
   const isOverloaded = attrs.glow === true || attrs.isOverloaded === true;

@@ -76,7 +76,7 @@ export async function compileGenericBoard(args, ctx) {
               const isStmKind = String(kind || '').startsWith('stm32') || kind === 'stm32f1' || kind === 'stm32f4';
               const artifacts =
                 isPicoKind ? ['uf2', 'elf'] :
-                kind === 'esp32' ? ['bin', 'elf'] :
+                String(kind || '').startsWith('esp32') ? ['bin', 'elf'] :
                 isStmKind ? ['bin', 'elf'] :
                 ['hex', 'elf'];
               // Pico Serial compat: arduino-pico `Serial` is USB CDC, which

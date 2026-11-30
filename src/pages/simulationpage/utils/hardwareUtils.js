@@ -6,7 +6,9 @@ export function normalizeBoardKind(source) {
   // Raspberry Pi peripheral boards (CPython/Pyodide) before other 'pi'
   // tokens; 'openhw-pi3/4/5' and 'raspberry-pi-N' only.
   if (s.includes('openhw-pi3') || s.includes('raspberry-pi-3') || s === 'pi3') return 'pi3';
-  if (s.includes('openhw-pi4') || s.includes('raspberry-pi-4') || s === 'pi4') return 'pi4';
+  // rp4b (sbc-emu Linux) is a different engine from rp4a/pi4 (Pyodide).
+  if (s.includes('openhw-rp4b') || s.includes('raspberry-pi-4-linux') || s === 'rp4b') return 'rp4b';
+  if (s.includes('openhw-rp4a') || s.includes('openhw-pi4') || s.includes('raspberry-pi-4') || s === 'pi4') return 'pi4';
   if (s.includes('openhw-pi5') || s.includes('raspberry-pi-5') || s === 'pi5') return 'pi5';
   if (s.includes('nano')) return 'arduino_nano';
   if (s.includes('mega') || s.includes('2560')) return 'arduino_mega';
@@ -37,6 +39,11 @@ export function normalizeBoardKind(source) {
   if (s.includes('f103cb') || s.includes('103cb')) return 'stm32f103cb';
   if (s.includes('f103rc') || s.includes('103rc')) return 'stm32f103rc';
   if (s.includes('stm32f1') || s.includes('bluepill') || s.includes('blue-pill') || s.includes('103') || s.includes('stm32')) return 'stm32f1';
+  // esp32sim chip boards before the generic esp32/esp32-emu fallback: their
+  // FQBNs and merged-bin boot args differ from the classic DevKit.
+  if (s.includes('esp32s3')) return 'esp32s3';
+  if (s.includes('esp32c3')) return 'esp32c3';
+  if (s.includes('esp32c6')) return 'esp32c6';
   if (s.includes('esp32')) return 'esp32';
   // Pico 2 / RP2350 before Pico 1: 'pico-2' contains 'pico'.
   if (s.includes('pico-2') || s.includes('pico2') || s.includes('rp2350') || s.includes('2350')) return 'rp2350';
@@ -165,7 +172,7 @@ export function resolveComponentAttrString(attrs, key, fallback = '') {
 
 export function isProgrammableBoardType(type) {
   const s = String(type || '').toLowerCase();
-  return /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(s);
+  return /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function isBreadboardType(type) {

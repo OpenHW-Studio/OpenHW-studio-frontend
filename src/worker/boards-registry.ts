@@ -78,10 +78,31 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     firmware: ['arduino-sketch'],
     limits: NO_LIMITS,
   },
-  // Raspberry Pi 3 B+ / 4 B / 5 — real CPython in Pyodide driving the
+  // Raspberry Pi 4 B on sbc-emu — a SECOND, OPT-IN Pi 4 mode: a real AArch64
+  // Linux guest booted from a 15 MB snapshot in WebAssembly. Distinct from
+  // rp4a (the Pyodide peripheral model) below; both remain available.
+  // Only the four host hooks sbc-emu exports are bridged (GPIO17 out,
+  // GPIO27 in, BME280 I2C, MCP3008 SPI). No Pi 3 / Pi 5 here.
+  {
+    family: 'rp4b',
+    match: ['openhw-rp4b', 'raspberry-pi-4-linux', 'rp4b'],
+    railVoltage: 3.3,
+    engine: 'sbc-emu',
+    runner: 'runners/sbcemu-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'i2c-target'],
+    firmware: ['linux-shell'],
+    language: 'python',
+    limits: [
+      { code: 'snapshot-only', detail: 'Boots a 512 MB Pi 4 B machine snapshot with a BusyBox initramfs and IIO modules plus a pinned 32 MiB FAT SD image; no cold boot, no persisted guest filesystem (writes live in sbc-emu\'s in-memory overlay; the C ABI has no save/overlay export).' },
+      { code: 'four-hooks-only', detail: 'Only GPIO17 output, GPIO27 input, BME280 I2C and MCP3008 SPI are bridged to host component models. Other peripherals are not exposed to the circuit canvas.' },
+      { code: 'no-pi3-pi5', detail: 'sbc-emu Pi 3 / Pi 5 boards are not available in this integration; rp4a Pyodide remains the Pi 3/4/5 peripheral-model family.' },
+    ],
+  },
+  // Raspberry Pi 3 B+ / 4 B (rp4a) / 5 — real CPython in Pyodide driving the
   // deterministic JS peripheral models mirrored under src/engines/pyodide.
   // These are peripheral-programming models, NOT machine emulation: no Linux
   // kernel, no ARM CPU, no boot or device-driver execution (see limits).
+  // `openhw-pi4` stays a working backward-compatible alias of `openhw-rp4a`.
   // Matchers are exact family tokens; 'pi3' etc. cannot hit 'pico' boards.
   {
     family: 'pi3',
@@ -104,8 +125,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     ],
   },
   {
-    family: 'pi4',
-    match: ['openhw-pi4', 'raspberry-pi-4', 'rpi4'],
+    family: 'rp4a',
+    // rp4a is the canonical name; openhw-pi4 / rpi4 remain aliases so saved
+    // circuits and the existing rpi-boards/rpi-protocols specs keep resolving.
+    match: ['openhw-rp4a', 'openhw-pi4', 'raspberry-pi-4', 'rpi4'],
     railVoltage: 3.3,
     engine: 'pyodide',
     runner: 'runners/rpi-pyodide-runner.ts',
@@ -194,6 +217,54 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: NO_LIMITS,
+  },
+  {
+    family: 'esp32s3',
+    // Specific before the generic `esp32` row: these type tokens contain
+    // 'esp32'. The same esp32sim host-bridge runner boots board arg 'none'
+    // on the S3 with its own mask ROM and 160/240 MHz chip clock.
+    match: ['esp32s3'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+    ],
+  },
+  {
+    family: 'esp32c3',
+    match: ['esp32c3'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+    ],
+  },
+  {
+    family: 'esp32c6',
+    match: ['esp32c6'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+    ],
   },
   {
     family: 'esp32sc',
@@ -461,6 +532,74 @@ export function matchBoardFamily(boardType: string): BoardFamily {
     }
   }
   return UNKNOWN_BOARD_FAMILY;
+}
+
+/**
+ * Pi board families that expose the right-click Engine selector. rp4b is
+ * deliberately absent: it is a different board identity (sbc-emu Linux).
+ */
+export const PI_ENGINE_FAMILIES: string[] = ['pi3', 'rp4a', 'pi5'];
+
+/**
+ * The unkernel option is now genuinely wired: real Debian aarch64 in WASM,
+ * with a paravirtual gpiochip bridged to the host component models. It is a
+ * generic Linux profile occupying a Pi board slot, NOT an emulated BCM SoC.
+ */
+export const UNKERNEL_WIRED_REASON =
+  'unkernel runs a real Debian aarch64 guest (generic Linux profile in this Pi board slot) with paravirtual GPIO/I2C/SPI/PWM/ADC chardevs bridged to host components; no BCM/RP1 device tree or RPi OS numbering';
+
+/** Kept as an alias for callers that imported the old name. */
+export const UNKERNEL_NOT_WIRED_REASON = UNKERNEL_WIRED_REASON;
+
+export interface BoardEngineRequest {
+  /** Registry family (pi3 / rp4a / pi5 / rp4b / …). */
+  family: string;
+  /** Value stored in attrs.engine, or the family's fixed engine. */
+  requested: string;
+  /** Engine that will ACTUALLY run ('pyodide' or 'unkernel' on Pi slots). */
+  engine: string;
+  /** Whether the requested engine is a runnable path here. */
+  wired: boolean;
+  /** Precise reason, shown in the context menu and the canvas banner. */
+  reason: string;
+}
+
+/**
+ * Resolve a board component's engine selection. Only pi3/rp4a/pi5 have a
+ * selector; every other family (including rp4b on sbc-emu) keeps its fixed
+ * registry engine. An unkernel request now resolves to the unkernel runner
+ * (real Linux guest); Pyodide remains the unchanged default.
+ */
+export function resolveBoardEngineRequest(boardComp: any): BoardEngineRequest {
+  const fam = matchBoardFamily(String(boardComp?.type || ''));
+  if (!PI_ENGINE_FAMILIES.includes(fam.family)) {
+    return {
+      family: fam.family,
+      requested: fam.engine,
+      engine: fam.engine,
+      wired: true,
+      reason: 'fixed engine for this board family (no selector)',
+    };
+  }
+  const raw = boardComp?.attrs?.engine;
+  const value = typeof raw === 'string' ? raw : (raw?.value ?? raw?.default);
+  const requested = String(value || '').trim().toLowerCase() === 'unkernel' ? 'unkernel' : 'pyodide';
+  if (requested === 'unkernel') {
+    return {
+      family: fam.family,
+      requested,
+      engine: 'unkernel',
+      wired: true,
+      reason: UNKERNEL_WIRED_REASON,
+    };
+  }
+  return {
+    family: fam.family,
+    requested,
+    engine: 'pyodide',
+    wired: true,
+    reason: 'Pyodide peripheral model (default)',
+  };
 }
 
 /** Capability predicate used by the conformance matrix. */

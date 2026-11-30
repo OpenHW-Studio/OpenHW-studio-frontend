@@ -18,6 +18,7 @@ export const STARTING_COMPONENTS = [
   // ESP32 boards — always unlocked for ESP32 journey
   'esp32',           'wokwi-esp32-devkit-v1', 'openhw-esp32',
   'openhw-esp32sc',  // classic ESP32 on esp32sim (A/B board)
+  'openhw-esp32s3',  'openhw-esp32c3', 'openhw-esp32c6', // esp32sim chip boards
   'esp32-cam',       'wokwi-esp32-cam',        'openhw-esp32-cam',
   'esp32-devkit-v1', 'esp32-wroom-32',
 ];

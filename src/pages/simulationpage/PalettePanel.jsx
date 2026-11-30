@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, memo } from 'react';
-import { isComponentHidden, getComponentWarning } from './utils/componentVisibilityConfig';
+import { isComponentHidden, getComponentWarning, getComponentTooltip } from './utils/componentVisibilityConfig';
 import { PalettePreviewGuard } from './components/PalettePreviewGuard';
 
 const PalettePanel = memo(({
@@ -95,7 +95,7 @@ const PalettePanel = memo(({
               onDragStart={e => onPaletteDragStart(e, item)}
               onClick={() => { addComponentAtCenter(item); }}
               onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item }); }}
-              title={warning ? `${item.label}\n⚠️ ${warning}` : item.label}
+              title={getComponentTooltip(item.type, item)}
               style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: '6px 4px', borderRadius: 7, border: `1px solid ${gColor}44`, background: 'var(--bg)', cursor: 'pointer', userSelect: 'none', transition: 'border-color 0.15s, background-color 0.15s, transform 0.15s', minHeight: 38, boxSizing: 'border-box', position: 'relative' }}
               onMouseEnter={e => { e.currentTarget.style.borderColor = gColor; e.currentTarget.style.background = `${gColor}14`; }}
               onMouseLeave={e => { e.currentTarget.style.borderColor = `${gColor}44`; e.currentTarget.style.background = 'var(--bg)'; }}
@@ -192,7 +192,7 @@ const PalettePanel = memo(({
                       addComponentAtCenter(item);
                     }}
                     onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item: { ...item, group: group.group } }); }}
-                    title={warning ? `${item.label}\n⚠️ ${warning}` : item.label}
+                    title={getComponentTooltip(item.type, item)}
                     style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', padding: '0 4px 7px', borderRadius: 8, border: warning ? '1px solid #f59e0b88' : '1px solid var(--border)', background: 'var(--card)', cursor: locked ? 'not-allowed' : 'pointer', userSelect: 'none', transition: 'border-color 0.15s, background-color 0.15s, transform 0.15s, opacity 0.15s', height: 104, boxSizing: 'border-box', minWidth: 0, overflow: 'hidden', position: 'relative', opacity: locked ? 0.4 : 1, filter: locked ? 'grayscale(1)' : 'none' }}
                     onMouseEnter={e => { if (!locked) { e.currentTarget.style.borderColor = warning ? '#f59e0b' : groupColor; e.currentTarget.style.background = `${groupColor}14`; } }}
                     onMouseLeave={e => { if (!locked) { e.currentTarget.style.borderColor = warning ? '#f59e0b88' : 'var(--border)'; e.currentTarget.style.background = 'var(--card)'; } }}

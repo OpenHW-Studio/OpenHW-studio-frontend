@@ -24,7 +24,7 @@ version label 3.3.0, branch `master`). Byte set (md5):
 | file | md5 | role |
 |---|---|---|
 | `pkg/stm32_bluepill_wasm.js` | `43c24f1611785283ee60c220e1a20b3a` | wasm-bindgen glue (imports the wasm) |
-| `pkg/stm32_bluepill_wasm_bg.wasm` | `d1e69c2892c10425ddcaad02236d45f2` | engine wasm (CPU + peripherals) |
+| `pkg/stm32_bluepill_wasm_bg.wasm` | `641abe52933b9cdab8b5ecdbaef08f79` | engine wasm (CPU + peripherals) |
 | `pkg/emulator.js` | `091a074694506948211ac1f80542fb18` | wasm bindings facade |
 | `pkg/stm32f1.js` | `f2cff22cba7e34e5fb6e5e574219c485` | board facade (STM32F1 class) |
 

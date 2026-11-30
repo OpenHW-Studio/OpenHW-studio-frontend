@@ -191,15 +191,22 @@ const MenuButton = ({
   </div>
 );
 
-const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
+const FloatingPanel = ({
+  title, show, onClose, children, width = 350,
+  maxHeight, top = "80px", right = "20px", bodyStyle,
+}) => {
   if (!show) return null;
+  const panelWidth = typeof width === "number" ? `${width}px` : width;
   return (
     <div
+      data-testid={title === "Schematic View" ? "schematic-panel" : undefined}
       style={{
         position: "fixed",
-        top: "80px",
-        right: "20px",
-        width: `${width}px`,
+        top,
+        right,
+        width: panelWidth,
+        maxWidth: "calc(100vw - 24px)",
+        ...(maxHeight ? { maxHeight } : {}),
         background: "var(--card)",
         backdropFilter: "blur(20px)",
         border: "1px solid var(--overlay-2)",
@@ -294,7 +301,13 @@ const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
       `}</style>
       <div
         className="custom-scrollbar"
-        style={{ padding: "20px", maxHeight: "70vh", overflowY: "auto" }}
+        style={{
+          padding: "20px",
+          maxHeight: "70vh",
+          overflowY: "auto",
+          minHeight: 0,
+          ...(bodyStyle || {}),
+        }}
       >
         {children}
       </div>
@@ -440,6 +453,7 @@ function TopToolboxInternal(props) {
   const [showAdvancedFlash, setShowAdvancedFlash] = useState(false);
   const [activeMenu, setActiveMenu] = useState(null);
   const [showSchematic, setShowSchematic] = useState(false);
+  const [schematicZoom, setSchematicZoom] = useState(0.7);
   const [showComponentList, setShowComponentList] = useState(false);
   const menuRef = useRef(null);
 
@@ -457,6 +471,10 @@ function TopToolboxInternal(props) {
       return "";
     }
   }, [schematicDataUrl]);
+  const schematicNetCount = React.useMemo(
+    () => (schematicMarkup.match(/class="net"/g) || []).length,
+    [schematicMarkup],
+  );
 
   // The guided tour opens menus through this event so its spotlight can land
   // on a visible Tool/Help menu entry. No pixel offsets or DOM spelunking.
@@ -1598,93 +1616,105 @@ function TopToolboxInternal(props) {
         title="Schematic View"
         show={showSchematic}
         onClose={() => setShowSchematic(false)}
-        width={620}
+        width="min(900px, calc(100vw - 24px))"
+        maxHeight="min(650px, calc(100vh - 24px))"
+        top="12px"
+        right="12px"
+        bodyStyle={{
+          padding: 0,
+          maxHeight: "none",
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
+        }}
       >
         <div
           data-testid="schematic-view"
           style={{
-            padding: "12px 14px 16px",
             display: "flex",
             flexDirection: "column",
-            gap: "10px",
+            minHeight: 0,
+            flex: 1,
           }}
         >
           <style>{`.schematic-preview svg{width:100%;height:auto;display:block}`}</style>
-          {schematicLoading ? (
-            <div style={{ padding: "32px", textAlign: "center", color: "var(--text3)" }}>
-              Generating Schematic...
-            </div>
-          ) : schematicMarkup ? (
-            <>
+          {/* Fixed toolbar: never scrolls with the drawing. */}
+          <div
+            data-testid="schematic-toolbar"
+            style={{
+              flex: "0 0 auto",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
+              padding: "8px 12px",
+              borderBottom: "1px solid var(--overlay-2)",
+              background: "var(--overlay-1)",
+            }}
+          >
+            <span style={{ fontSize: "11px", color: "var(--text3)", marginRight: "auto" }}>
+              Wiring view · {schematicNetCount} nets · not a SPICE netlist
+            </span>
+            <button
+              data-testid="schematic-zoom-out"
+              onClick={() => setSchematicZoom((z) => Math.max(0.25, Math.round((z - 0.1) * 100) / 100))}
+              title="Zoom out"
+              style={{ padding: "4px 9px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--overlay-2)", color: "var(--text)", cursor: "pointer" }}
+            >−</button>
+            <span data-testid="schematic-zoom-level" style={{ fontSize: "11px", minWidth: "38px", textAlign: "center", color: "var(--text2)" }}>
+              {Math.round(schematicZoom * 100)}%
+            </span>
+            <button
+              data-testid="schematic-zoom-in"
+              onClick={() => setSchematicZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100))}
+              title="Zoom in"
+              style={{ padding: "4px 9px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--overlay-2)", color: "var(--text)", cursor: "pointer" }}
+            >+</button>
+            <button
+              data-testid="schematic-zoom-reset"
+              onClick={() => setSchematicZoom(0.7)}
+              title="Fit width"
+              style={{ padding: "4px 9px", border: "1px solid var(--border)", borderRadius: "6px", background: "transparent", color: "var(--text2)", cursor: "pointer" }}
+            >Fit</button>
+            <span style={{ width: "1px", height: "18px", background: "var(--border)" }} />
+            <button
+              data-testid="schematic-download-png"
+              onClick={downloadSchematicPng}
+              style={{ padding: "5px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--bg3, rgba(0,0,0,0.15))", color: "var(--text)", fontWeight: 600, cursor: "pointer" }}
+            >PNG</button>
+            <button
+              data-testid="schematic-download-pdf"
+              onClick={downloadSchematicPdf}
+              style={{ padding: "5px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--accent)", color: "white", fontWeight: 600, cursor: "pointer" }}
+            >PDF</button>
+            <button
+              data-testid="schematic-regenerate"
+              onClick={() => generateSchematic()}
+              style={{ padding: "5px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "transparent", color: "var(--text2)", cursor: "pointer" }}
+            >Refresh</button>
+          </div>
+          {/* Scrollable drawing surface. */}
+          <div
+            data-testid="schematic-canvas"
+            style={{ flex: 1, minHeight: 0, overflow: "auto", background: "white" }}
+          >
+            {schematicLoading ? (
+              <div style={{ padding: "32px", textAlign: "center", color: "#666" }}>
+                Generating Schematic...
+              </div>
+            ) : schematicMarkup ? (
               <div
                 className="schematic-preview"
                 data-testid="schematic-svg"
-                style={{
-                  maxHeight: "58vh",
-                  overflow: "auto",
-                  border: "1px solid var(--border)",
-                  borderRadius: "8px",
-                  background: "white",
-                }}
+                style={{ width: `${Math.round(1122 * schematicZoom)}px`, margin: "0 auto" }}
                 dangerouslySetInnerHTML={{ __html: schematicMarkup }}
               />
-              <div style={{ fontSize: "11px", color: "var(--text3)" }}>
-                Wiring view from component manifests — not a SPICE netlist.
+            ) : (
+              <div style={{ padding: "32px", textAlign: "center", color: "#666" }}>
+                Failed to load schematic. Add components and try again.
               </div>
-              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                <button
-                  data-testid="schematic-download-png"
-                  onClick={downloadSchematicPng}
-                  style={{
-                    flex: 1,
-                    padding: "8px 12px",
-                    border: "1px solid var(--border)",
-                    borderRadius: "8px",
-                    background: "var(--bg3, rgba(0,0,0,0.15))",
-                    color: "var(--text)",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  Download PNG
-                </button>
-                <button
-                  data-testid="schematic-download-pdf"
-                  onClick={downloadSchematicPdf}
-                  style={{
-                    flex: 1,
-                    padding: "8px 12px",
-                    border: "1px solid var(--border)",
-                    borderRadius: "8px",
-                    background: "var(--accent)",
-                    color: "white",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                  }}
-                >
-                  Download PDF
-                </button>
-                <button
-                  data-testid="schematic-regenerate"
-                  onClick={() => generateSchematic()}
-                  style={{
-                    padding: "8px 12px",
-                    border: "1px solid var(--border)",
-                    borderRadius: "8px",
-                    background: "transparent",
-                    color: "var(--text)",
-                    cursor: "pointer",
-                  }}
-                >
-                  Refresh
-                </button>
-              </div>
-            </>
-          ) : (
-            <div style={{ padding: "32px", textAlign: "center", color: "var(--text3)" }}>
-              Failed to load schematic. Add components and try again.
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </FloatingPanel>
 

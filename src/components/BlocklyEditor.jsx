@@ -16,6 +16,24 @@ import Prism from 'prismjs/components/prism-core';
 import 'prismjs/components/prism-clike';
 import 'prismjs/components/prism-c';
 import 'prismjs/components/prism-cpp';
+import 'prismjs/components/prism-python';
+import 'prismjs/components/prism-asm6502';
+// Board/component-specific blocks + language-aware generators. The language
+// itself comes from the shared boardLanguageUtils mapping (see the module).
+import {
+  BOARD_SUB_CATEGORIES,
+  BOARD_CATEGORY_BLOCKS,
+  BOARD_BLOCK_DEFS,
+  BOARD_HAT_TYPES,
+  BOARD_VALUE_TYPES,
+  BOARD_STATEMENT_TYPES,
+  getBoardBlockProfile,
+  registerBoardGenerators,
+  buildBoardGenerator,
+  generateBoardCode,
+  resetBoardGenState,
+  boardCategoriesFor,
+} from './blocklyBoardSupport.js'
 // ─── CDN ─────────────────────────────────────────────────────────────────────
 const BLOCKLY_VER = '10.4.3'
 const CDN_SCRIPTS = [
@@ -115,6 +133,9 @@ const VALUE_TYPES = new Set([
   'pico_wifi_is_connected', 'pico_wifi_local_ip', 'pico_wifi_soft_ap_ip',
   'pico_wifi_rssi', 'pico_wifi_mac_address',
 ])
+// Board-specific hats/reporters share the same preview shape contract.
+BOARD_HAT_TYPES.forEach(t => HAT_TYPES.add(t))
+BOARD_VALUE_TYPES.forEach(t => VALUE_TYPES.add(t))
 const getShapeKind = (type) =>
   HAT_TYPES.has(type) ? 'hat' : VALUE_TYPES.has(type) ? 'value' : 'statement'
 
@@ -3305,6 +3326,13 @@ function buildGenerator(B) {
     return `WiFi.disconnect();\n`
   }
 
+  // Board- and component-specific blocks (Pi/micro:bit/retro are handled by
+  // their own language generators; on Arduino boards these emit core APIs).
+  registerBoardGenerators(gen, 'arduino', {
+    family: typeof window !== 'undefined'
+      ? (getBoardBlockProfile(window.BLOCKLY_BOARD_KIND).family) : '',
+  })
+
   return gen
 }
 
@@ -3338,6 +3366,8 @@ function generateSketch(gen, ws) {
 
   gen.usedPins = new Map()
   gen._usedServos = new Set()
+  // Board peripheral blocks accumulate their own includes/globals/setup lines.
+  resetBoardGenState(gen)
 
   const vars = (ws.getAllVariables() || []).filter(v => v.type === 'Number' || v.type === 'String' || v.type === 'Boolean');
   const varDecl = vars.length ? vars.map(v => {
@@ -3387,6 +3417,8 @@ function generateSketch(gen, ws) {
         'esp32_adc_attenuation', 'esp32_cpu_freq', 'esp32_ext0_wakeup', 'esp32_touch_wakeup',
         'esp32cam_init', 'esp32cam_sd_init',
         'pico_setup', 'pico_cpu_freq', 'pico_adc_resolution', 'pico_wifi_connect', 'pico_wifi_soft_ap',
+        // Board-specific hats added by blocklyBoardSupport.js.
+        'stm32_setup', 'esp32v_setup', 'picov_setup',
       ])
       
       if (SETUP_BLOCKS.has(b.type)) {
@@ -3395,6 +3427,11 @@ function generateSketch(gen, ws) {
         loop_ += code
       } else if (FUNCTION_BLOCK_TYPES.has(b.type)) {
         extras.push(code)
+      } else if (BOARD_STATEMENT_TYPES.has(b.type)
+        || (b.previousConnection && !b.outputConnection)) {
+        // Board/component AND core command blocks are valid standalone setup
+        // actions; click-to-add places them as top blocks before nesting.
+        setup += code
       } else {
         // Any block that is not a root container (setup/loop/function) is an orphaned block on the canvas.
         // We skip generating code for orphaned blocks so floating blocks do not execute!
@@ -3411,6 +3448,7 @@ function generateSketch(gen, ws) {
   gen.usedPins.forEach((mode, pin) => {
     setupCode += `  pinMode(${pin}, ${mode});\n`
   })
+  ;(gen._boardSetup || []).forEach(line => { setupCode += `  ${line}\n` })
   if (gen._usedServos && gen._usedServos.size > 0) {
     gen._usedServos.forEach(pin => {
       setupCode += `  myServo_${pin}.attach(${pin});\n`
@@ -3481,6 +3519,8 @@ function generateSketch(gen, ws) {
   if (gen._useSD || allCode.includes('SD_MMC.')) {
     includes += '#include "FS.h"\n#include "SD_MMC.h"\n'
   }
+  ;(gen._boardIncludes || []).forEach(line => { includes += `${line}\n` })
+  ;(gen._boardGlobals || []).forEach(line => { globals += `${line}\n` })
   
   if (includes || globals) {
     globals += '\n'
@@ -4129,7 +4169,7 @@ const SIDEBAR_WIDTH_MOBILE = 260;
 const BLOCKLY_HISTORY_LIMIT = 64
 const EMPTY_WORKSPACE_XML = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>'
 
-function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useBlocklyCode, onToggleUseBlocklyCode, boardKind, isMobile = false, isManualChangeDetected = false, readOnly = false }) {
+function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useBlocklyCode, onToggleUseBlocklyCode, boardKind, boardEnv, isMobile = false, isManualChangeDetected = false, readOnly = false }) {
   const [showSidebar, setShowSidebar] = useState(true);
   const sidebarWidth = isMobile ? SIDEBAR_WIDTH_MOBILE : SIDEBAR_WIDTH_DESKTOP;
   const wsContainerRef = useRef(null)
@@ -4139,6 +4179,11 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
   const previewBlockRef = useRef(null)
   const markerManagerRef = useRef(null)
   const genRef = useRef(null)
+  // Language/family follows the shared board→language mapping, never a
+  // hardcoded board list. Kept in a ref so the mount-once change listener and
+  // `syncGeneratedCode` always see the current board.
+  const boardProfileRef = useRef(getBoardBlockProfile(boardKind, { env: boardEnv }))
+  boardProfileRef.current = getBoardBlockProfile(boardKind, { env: boardEnv })
   const blockCountRef = useRef(0)
   const historyPastRef = useRef([])
   const historyFutureRef = useRef([])
@@ -4201,7 +4246,10 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
     const gen = genRef.current
     if (!B || !ws || !gen) return ''
     try {
-      const code = generateSketch(gen, ws)
+      const profile = boardProfileRef.current
+      const code = profile.language === 'arduino'
+        ? generateSketch(gen, ws)
+        : generateBoardCode(gen, ws, profile)
       setGeneratedCode(code)
       if (code && notifyParent && onChange) onChange(code)
       if (notifyParent && emitXml && onXmlChange) {
@@ -4393,11 +4441,15 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
         }, 10)
       }
     }
-    const defsToRegister = BLOCK_DEFS.filter((def) => !B.Blocks?.[def.type])
+    const defsToRegister = [...BLOCK_DEFS, ...BOARD_BLOCK_DEFS]
+      .filter((def) => !B.Blocks?.[def.type])
     if (defsToRegister.length > 0) {
       B.defineBlocksWithJsonArray(defsToRegister)
     }
-    genRef.current = buildGenerator(B)
+    const profile = boardProfileRef.current
+    genRef.current = profile.language === 'arduino'
+      ? buildGenerator(B)
+      : buildBoardGenerator(B, profile.language, profile)
 
     const ws = B.inject(wsContainerRef.current, {
       readOnly: false,
@@ -4415,7 +4467,37 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
     setLoadStatus('ready')
 
     if (B && typeof B.Events?.disableOrphans === 'function') {
-      ws.addChangeListener(B.Events.disableOrphans)
+      let reenablingBoardBlocks = false
+      // Only heal board blocks that were just added. Manual "Disable block"
+      // choices on older blocks must stay disabled.
+      const freshBoardBlocks = new WeakMap()
+      // Any statement block (board-specific OR core control/output) clicked
+      // from the sidebar is a valid standalone top action: its generator emits
+      // a source statement. Reporters and hats must stay orphans.
+      const standalone = (block) => Boolean(block?.previousConnection && !block?.outputConnection)
+      ws.addChangeListener(e => {
+        if (e.type === B.Events.BLOCK_CREATE) {
+          const created = ws.getBlockById(e.blockId)
+          if (created && (standalone(created) || BOARD_STATEMENT_TYPES.has(created.type))) {
+            freshBoardBlocks.set(created, Date.now())
+          }
+        }
+        B.Events.disableOrphans(e)
+        if (reenablingBoardBlocks) return
+        const boardOrphans = ws.getAllBlocks(false).filter(block =>
+          (standalone(block) || BOARD_STATEMENT_TYPES.has(block.type)) && !block.isEnabled()
+          && !block.getParent() && !block.getNextBlock()
+          && Date.now() - (freshBoardBlocks.get(block) || 0) < 10000)
+        if (boardOrphans.length === 0) return
+        reenablingBoardBlocks = true
+        B.Events.disable()
+        try {
+          boardOrphans.forEach(block => block.setEnabled(true))
+        } finally {
+          B.Events.enable()
+          reenablingBoardBlocks = false
+        }
+      })
     }
 
     if (xml) {
@@ -4473,7 +4555,21 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       if (!STRUCTURAL_EVENTS.has(e.type)) return
       syncGeneratedCode({ notifyParent: true, emitXml: true })
     })
-  }, [isDark, boardKind, xml, resetBlocklyHistory, captureWorkspaceXml, scheduleHistoryPush, syncGeneratedCode])
+  }, [isDark, boardKind, boardEnv, xml, resetBlocklyHistory, captureWorkspaceXml, scheduleHistoryPush, syncGeneratedCode])
+
+  // Switching boards changes the target language (Pi → Python, retro → ASM,
+  // MCU → Arduino C++), so rebuild the generator in place without throwing
+  // away the user's workspace XML.
+  useEffect(() => {
+    const B = window.Blockly
+    if (!B || !workspaceRef.current) return
+    const profile = getBoardBlockProfile(boardKind, { env: boardEnv })
+    boardProfileRef.current = profile
+    genRef.current = profile.language === 'arduino'
+      ? buildGenerator(B)
+      : buildBoardGenerator(B, profile.language, profile)
+    syncGeneratedCode({ notifyParent: false, emitXml: false })
+  }, [boardKind, boardEnv, syncGeneratedCode])
 
   useEffect(() => {
     if (workspaceRef.current && window.Blockly) {
@@ -4536,6 +4632,27 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
     return () => ro.disconnect()
   }, [loadStatus])
 
+  /** Find the nearest compatible connection after a real block is placed. */
+  const findSnapConnection = useCallback((block, maxRadius = 64) => {
+    const B = window.Blockly
+    if (!B || !block) return null
+    let bestDist = maxRadius
+    let bestPair = null
+    block.getConnections_(true).forEach(conn => {
+      if (conn.isConnected()) return
+      const candidate = conn.closest(maxRadius, new B.utils.Coordinate(0, 0))
+      if (!candidate) return
+      const dx = conn.x - candidate.x
+      const dy = conn.y - candidate.y
+      const dist = Math.sqrt(dx * dx + dy * dy)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestPair = { source: conn, target: candidate }
+      }
+    })
+    return bestPair
+  }, [])
+
   const placeBlock = useCallback((type, wsX, wsY) => {
     if (readOnlyRef.current) return
     const ws = workspaceRef.current
@@ -4549,9 +4666,16 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       wsX !== undefined ? wsX : 30 + fallback,
       wsY !== undefined ? wsY : 30 + fallback,
     ))
+    // Click-to-add must behave like drag-and-drop: snap into a nearby stack.
+    // Otherwise Events.disableOrphans disables every statement block added
+    // this way and the generator never sees board/component blocks.
+    const snap = findSnapConnection(block)
+    if (snap?.source && snap?.target) {
+      try { snap.source.connect(snap.target) } catch (_) { /* no-op */ }
+    }
     window.Blockly.svgResize(ws)
     syncGeneratedCode({ notifyParent: true, emitXml: true })
-  }, [syncGeneratedCode])
+  }, [syncGeneratedCode, findSnapConnection])
 
   const addBlock = useCallback((type) => placeBlock(type), [placeBlock])
 
@@ -4633,27 +4757,6 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
     } finally {
       B.Events.enable()
     }
-  }, [])
-
-  /** Find nearest compatible connection after the real block is placed. */
-  const findSnapConnection = useCallback((block, maxRadius = 48) => {
-    const B = window.Blockly
-    if (!B || !block) return null
-    let bestDist = maxRadius
-    let bestPair = null
-    block.getConnections_(true).forEach((conn) => {
-      if (conn.isConnected()) return
-      const candidate = conn.closest(maxRadius, new B.utils.Coordinate(0, 0))
-      if (!candidate) return
-      const dx = conn.x - candidate.x
-      const dy = conn.y - candidate.y
-      const dist = Math.sqrt(dx * dx + dy * dy)
-      if (dist < bestDist) {
-        bestDist = dist
-        bestPair = { source: conn, target: candidate }
-      }
-    })
-    return bestPair
   }, [])
 
   // ── Drag-and-drop into workspace ───────────────────────────────────────────
@@ -4893,8 +4996,24 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
 
   // ─── Theme tokens ─────────────────────────────────────────────────────────
   const tok = isDark ? DARK : LIGHT
-  const activeCatDef = CATEGORIES.find(c => c.id === activeCat)
+  const boardProfile = getBoardBlockProfile(boardKind, { env: boardEnv })
+  // Core categories that belong to another board family are hidden; the
+  // board-specific ones come from the shared profile above.
+  const visibleCategories = [
+    ...CATEGORIES.filter(c => {
+      if (c.id === 'esp32' || c.id === 'esp32cam') return boardProfile.family.includes('esp32')
+      if (c.id === 'pico') return /pico|rp2040|rp2350/.test(boardProfile.family)
+      return true
+    }),
+    ...boardCategoriesFor(boardProfile),
+  ]
+  const visibleSubCategories = { ...SUB_CATEGORIES, ...BOARD_SUB_CATEGORIES }
+  const activeCatDef = visibleCategories.find(c => c.id === activeCat)
+    || Object.values(visibleSubCategories).flat().find(c => c.id === activeCat)
   const catColor = activeCatDef?.color || '#888'
+  const codeLangKey = boardProfile.language === 'python'
+    ? 'python' : boardProfile.language === 'assembly' ? 'asm6502' : 'cpp'
+  const codeGrammar = Prism.languages[codeLangKey] || Prism.languages.cpp
 
   // ─── Render ────────────────────────────────────────────────────────────────
   if (loadStatus === 'error') {
@@ -5066,6 +5185,26 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
           </button>
         </div>
 
+        {/* Generated-code view. Previously `showCode` existed but had no UI
+            toggle, so the generated source was invisible inside the editor. */}
+        <button
+          type="button"
+          data-testid="blockly-code-toggle"
+          title={showCode ? 'Hide generated code' : 'Show generated code'}
+          aria-pressed={showCode}
+          onClick={() => setShowCode(v => !v)}
+          style={{
+            ...BTN,
+            marginLeft: 4,
+            fontSize: 10,
+            padding: '4px 10px',
+            color: showCode ? 'var(--accent)' : tok.textMuted,
+            borderColor: showCode ? 'var(--accent)' : tok.border,
+          }}
+        >
+          {'</>'} {boardProfile.label}
+        </button>
+
         {/* 
           Manual Change Detected warning - Hidden per user request
           {isManualChangeDetected && (
@@ -5147,7 +5286,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
                   style={{
                     display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px',
                     borderRadius: 12, background: 'transparent',
-                    color: CATEGORIES.find(c => c.id === parentCat)?.color || tok.text,
+                    color: visibleCategories.find(c => c.id === parentCat)?.color || tok.text,
                     border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 700,
                     fontFamily: 'inherit', textTransform: 'uppercase', letterSpacing: '0.05em',
                     width: '100%', justifyContent: 'flex-start'
@@ -5157,22 +5296,24 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
                     <path d="M15 18l-6-6 6-6" />
                   </svg>
-                  {CATEGORIES.find(c => c.id === parentCat)?.label}
+                  {visibleCategories.find(c => c.id === parentCat)?.label}
                 </button>
               </div>
             )}
             
-            {(parentCat ? SUB_CATEGORIES[parentCat] : CATEGORIES).map(cat => {
-              const isParentNode = !parentCat && SUB_CATEGORIES[cat.id]
+            {(parentCat ? visibleSubCategories[parentCat] : visibleCategories).map(cat => {
+              const isParentNode = !parentCat && visibleSubCategories[cat.id]
               const active = activeCat === cat.id && showBlocksPanel
-              const pillColor = parentCat ? CATEGORIES.find(c => c.id === parentCat)?.color : cat.color
+              const pillColor = parentCat
+                ? (visibleCategories.find(c => c.id === parentCat)?.color || cat.color)
+                : cat.color
               return (
                 <button
                   key={cat.id}
                   onClick={() => {
                     if (isParentNode) {
                       setParentCat(cat.id)
-                      setActiveCat(SUB_CATEGORIES[cat.id][0].id)
+                      setActiveCat(visibleSubCategories[cat.id][0].id)
                       setShowBlocksPanel(true)
                     } else {
                       setActiveCat(cat.id)
@@ -5227,7 +5368,8 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
           }}>
 
             {/* Standard categories */}
-            {activeCat !== 'variables' && activeCat !== 'list' && (CATEGORY_BLOCKS[activeCat] || []).map(item => {
+            {activeCat !== 'variables' && activeCat !== 'list'
+              && (BOARD_CATEGORY_BLOCKS[activeCat] || CATEGORY_BLOCKS[activeCat] || []).map(item => {
               return (
                 <div
                   key={item.type}
@@ -5475,14 +5617,16 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
           {showCode && (
             <div style={{ flex: '0 0 55%', display: 'flex', flexDirection: 'column', borderLeft: `1px solid ${tok.border}`, background: tok.bg, overflow: 'hidden' }}>
               <div style={{ padding: '6px 12px', fontSize: 10, fontWeight: 700, color: tok.textMuted, textTransform: 'uppercase', letterSpacing: '.08em', borderBottom: `1px solid ${tok.border}`, flexShrink: 0 }}>
-                Generated Arduino C++
+                Generated {boardProfile.label}
               </div>
               <pre
-                className="language-cpp"
+                data-testid="blockly-generated-code"
+                data-language={boardProfile.language}
+                className={`language-${codeLangKey}`}
                 style={{ margin: 0, padding: 12, fontFamily: "'JetBrains Mono',monospace", fontSize: 11, lineHeight: 1.7, color: tok.text, overflowY: 'auto', overflowX: 'auto', flex: 1, whiteSpace: 'pre', background: 'transparent' }}
                 dangerouslySetInnerHTML={{
                   __html: generatedCode
-                    ? Prism.highlight(generatedCode, Prism.languages.cpp, 'cpp')
+                    ? Prism.highlight(generatedCode, codeGrammar, codeLangKey)
                     : '<span style="opacity: 0.5">// Add blocks to the canvas...</span>'
                 }}
               />

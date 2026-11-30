@@ -13,17 +13,16 @@ const frontendRoot = path.resolve(here, '../../..');
 // with a confusing "missing export" instead of a clear error.
 //
 // Canonical bytes = the owner's committed demo/pkg of the nrf52833-periph-wasm
-// 0.2.0 freeze (owner commit 4a46800 "P164 OpenHW runner gear: PWM
-// readback + injection recipes + fixtures + frozen bundle"). The crate
-// source and demo/pkg were last touched by that same commit and the tree
-// is clean, so the committed pkg IS the current source — no rebuild needed.
+// Refreshed 2026-11-30 from ONE owner build adding the additive owner raw-SMP
+// ABI (guest SVC 0xC0..0xC3 + the three ble_owner_smp_* host exports).
+// Glue + wasm MUST stay from the same build — a mixed pair misbinds exports.
 //
 // md5 of the same bytes (the owner's numbers):
-//   glue 112f7ab323f20ba324f47cd4774e2308
-//   wasm d5a0e574319784def884edddb4fdcffd
+//   glue 5ba8007f45f9d337af71b947514b3d2b
+//   wasm ec355ec4cd33c023fbb416d572092d79
 const OWNER_PKG_SHA256 = {
-  glue: '81507dc508e0f6331ca6ddf5c5091a8be6bdc419a47c9baf316fc22e0b2399e7',
-  wasm: 'b448542935b962475146a3bd348d58c0dfecdc88f9ad4b3df58e34a4053e8557',
+  glue: '9a50c29f713def7764d5d8a230e5b6904b488f6a2ac2244ef76fd31072275026',
+  wasm: '966294e54ec964ad9fcd15557a3f51546aa28a696be6a71e715eb93306d4f161',
 };
 
 const GLUE_COPIES = [
@@ -99,6 +98,7 @@ describe('micro:bit engine pair integrity (nrf52833-periph-wasm)', () => {
       'gpio_read_output', 'gpio_set_input', 'gpio_read_dir', 'matrix_state',
       'periph_read', 'periph_write',
       'pwm_get_duty', 'pwm_get_freq_hz', 'pwm_observe_seq_word',
+      'ble_owner_smp_pdu_inject', 'ble_owner_smp_take_post', 'ble_owner_smp_guest_ltk',
     ];
     for (const name of required) {
       assert.ok(exported.has(name), `glue is missing export ${name} (mismatched pair?)`);

@@ -158,6 +158,7 @@ import { CanvasSceneLayer } from "./components/CanvasSceneLayer";
 import { DisplayRenderProvider, ensureDisplayRenderContext } from "./context/DisplayRenderContext";
 import { CreateComponentModal } from "./components/CreateComponentModal";
 import { ComponentInspectorPanel } from "./components/ComponentInspectorPanel";
+import { resolveBoardEngineRequest } from "../../worker/boards-registry.ts";
 import { GamificationGuidePanel } from "./components/GamificationGuidePanel";
 import { SimulatorDialogsGroup } from "./components/SimulatorDialogsGroup";
 import { SimulatorChromeOverlays } from "./components/SimulatorChromeOverlays";
@@ -1117,7 +1118,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
 
   const serialBoardOptions = useMemo(() => {
     const ids = components
-      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(c.type))
+      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type))
       .map((c) => c.id)
       .sort((a, b) => a.localeCompare(b));
     if (hardwareBoardId && !ids.includes(hardwareBoardId))
@@ -1148,7 +1149,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const serialBoardKinds = useMemo(() => {
     const kinds = {};
     components
-      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(c.type))
+      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type))
       .forEach((c) => {
         kinds[c.id] = normalizeBoardKind(c.type);
       });
@@ -1198,7 +1199,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const boardComponents = useMemo(
     () =>
       components.filter((c) =>
-        /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(c.type),
+        /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type),
       ),
     [components],
   );
@@ -2450,7 +2451,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   useEffect(() => {
     if (!components) return;
     const currentBoardTypes = components
-      .filter((c) => /arduino|attiny|rp2040|pico|esp32|stm32|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5/i.test(c.type))
+      .filter((c) => /arduino|attiny|rp2040|pico|esp32|stm32|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b/i.test(c.type))
       .map((c) => c.type);
 
     const newTypesToPreload = currentBoardTypes.filter(type => !preloadedBoardsRef.current.has(type));
@@ -2543,6 +2544,20 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     pushSerialTxLine,
     clearSerialMonitor,
   } = useSerialIngress({ isRunning, serialPaused, setSerialHistory, pushSerialRxChunkRef });
+
+  // Pi Console input: deliberately uses the same host → guest wire message
+  // as window.OpenHWE2E.serialInput (the SERIAL_INPUT path) instead of the
+  // ring-first generic monitor sender, so a typed line reaches the runner's
+  // serialRx for the targeted board on every engine.
+  const piConsoleSerialInput = useCallback((boardId, text) => {
+    const raw = String(text ?? "");
+    const payload = raw.endsWith("\n") ? raw : raw + "\n";
+    const ref = workerRef.current;
+    if (!ref) return false;
+    ref.postMessage({ type: "SERIAL_INPUT", data: payload, targetBoardId: String(boardId) });
+    pushSerialTxLine(raw, String(boardId), "sim");
+    return true;
+  }, [pushSerialTxLine]);
 
   useEffect(() => {
     try {
@@ -4445,7 +4460,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             // not from `code` alone — without the file, firmware is empty.
             // Order: file+buffer first, active second — never setCode alone.
             const boards = (Array.isArray(comps) ? comps : []).filter((c) =>
-              /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(String(c?.type || "")),
+              /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
             );
             const boardId = boards[0]?.id || "uno1";
             const boardType = String(boards[0]?.type || "");
@@ -4554,7 +4569,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           const store = useEditorStore.getState();
           const files = Array.isArray(store.projectFiles) ? store.projectFiles : [];
           const comps = (componentsRef.current || []).filter((c) =>
-            /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(String(c?.type || '')),
+            /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || '')),
           );
           const boards = comps.map((c) => {
             const def = resolveBoardLanguage(c.type, { env: c.attrs?.env });
@@ -4607,6 +4622,35 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 target: window.__openhwLastCompilePayload.target,
               }
               : null,
+          };
+        } catch (err) {
+          return { ok: false, error: String(err?.message || err) };
+        }
+      },
+      // Board-mode / engine probe (e2e-only, read-only): the persisted
+      // attrs.engine value plus what the registry would actually run. Used
+      // by the Pi engine-selector spec to prove an honest fallback.
+      boardProbe({ ids = [] } = {}) {
+        try {
+          const want = Array.isArray(ids) && ids.length ? new Set(ids.map(String)) : null;
+          const comps = (componentsRef.current || []).filter(
+            (c) => !want || want.has(String(c?.id)),
+          );
+          return {
+            ok: true,
+            boards: comps.map((c) => {
+              const resolved = resolveBoardEngineRequest(c);
+              return {
+                id: String(c.id),
+                type: String(c.type || ""),
+                attrs: JSON.parse(JSON.stringify(c.attrs || {})),
+                family: resolved.family,
+                requested: resolved.requested,
+                engine: resolved.engine,
+                wired: resolved.wired,
+                reason: resolved.reason,
+              };
+            }),
           };
         } catch (err) {
           return { ok: false, error: String(err?.message || err) };
@@ -4827,7 +4871,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         let compileProbe = null;
         try {
           const boards = (componentsRef.current || []).filter((c) =>
-            /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5)/i.test(String(c?.type || "")),
+            /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
           );
           compileProbe = boards.map((b) => {
             let mainLen = -1;
@@ -5335,6 +5379,31 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             livePendingEditRequests={livePendingEditRequests}
           />
 
+          {(() => {
+            const experimental = components.filter(
+              (c) => resolveBoardEngineRequest(c).requested === "unkernel",
+            );
+            if (!experimental.length) return null;
+            const reason = resolveBoardEngineRequest(experimental[0]).reason;
+            return (
+              <div
+                data-testid="unkernel-engine-banner"
+                role="status"
+                style={{
+                  position: "fixed", top: 8, left: "50%", transform: "translateX(-50%)",
+                  zIndex: 9998, maxWidth: "min(720px, 92vw)",
+                  background: "rgba(120, 53, 15, 0.96)", color: "#fff",
+                  border: "1px solid var(--amber, #f59e0b)", borderRadius: 8,
+                  padding: "7px 12px", fontSize: 11, lineHeight: 1.35,
+                  boxShadow: "0 8px 28px rgba(0,0,0,0.45)", textAlign: "center",
+                }}
+              >
+                <strong>unkernel engine selected — experimental / not wired.</strong>{" "}
+                {experimental.map((c) => c.id).join(", ")}: {reason}
+              </div>
+            );
+          })()}
+
           <SimulatorDialogsGroup
             activeUser={activeUser}
             showShareDialog={showShareDialog}
@@ -5755,6 +5824,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               protocolLogs={protocolLogs}
               setProtocolLogs={setProtocolLogs}
               components={components}
+              serialHistory={serialHistory}
+              sendSerialInput={piConsoleSerialInput}
               componentTelemetryEnabled={componentTelemetryEnabled}
               setComponentTelemetryEnabled={setComponentTelemetryEnabled}
               telemetryMode={telemetryMode}
@@ -5768,6 +5839,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               onOpenTelemetryModal={() => setShowTelemetrySelectModal(true)}
               onMouseDownConsoleResize={onMouseDownConsoleResize}
               clearConsoleEntries={clearConsoleEntries}
+              clearSerialMonitor={clearSerialMonitor}
               downloadConsoleLog={downloadConsoleLog}
               showCanvasMenu={showCanvasMenu}
               setShowCanvasMenu={setShowCanvasMenu}
@@ -6454,6 +6526,35 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 })()}
                 visible={!!compContextMenu}
                 onClose={() => setCompContextMenu(null)}
+                onProperties={(target) => {
+                  const id = target?.id || compContextMenu?.compId;
+                  if (!id) return;
+                  setSelected(id);
+                  setShowComponentDesc(true);
+                }}
+                onDuplicate={(target) => {
+                  if (liveEditingDisabled) return;
+                  const id = target?.id || compContextMenu?.compId;
+                  const src = components.find((c) => c.id === id);
+                  if (!src) return;
+                  const used = new Set(components.map((c) => c.id));
+                  let newId = `${id}_copy`;
+                  let n = 1;
+                  while (used.has(newId)) newId = `${id}_copy${n++}`;
+                  saveHistory();
+                  setComponents((prev) => [
+                    ...prev,
+                    {
+                      ...src,
+                      id: newId,
+                      label: src.label ? `${src.label} copy` : src.label,
+                      x: (src.x || 0) + 24,
+                      y: (src.y || 0) + 24,
+                      attrs: { ...(src.attrs || {}) },
+                    },
+                  ]);
+                  setSelected(newId);
+                }}
                 onRename={() => {
                   const id = compContextMenu.compId;
                   const comp = components.find((c) => c.id === id);

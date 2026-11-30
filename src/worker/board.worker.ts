@@ -227,6 +227,12 @@ self.onmessage = async (e: MessageEvent) => {
                 // transport when bound, uart-tx post fallback otherwise.
                 {
                     ...options,
+                    // H4 tap: only an esp32sc runner with opt-in forwarding calls
+                    // it. The parent relays BLE_HCI_TX to the page exactly as
+                    // the in-process runner does; other boards are untouched.
+                    onBleHciTx: (buf: ArrayBuffer) => {
+                        post({ type: 'ble-hci-tx', boardId, data: buf });
+                    },
                     onByteTransmit: (tx: any) => {
                         if (uartTxRing) {
                             try {
@@ -378,6 +384,33 @@ self.onmessage = async (e: MessageEvent) => {
         } catch (err: any) {
             post({ type: 'error', boardId, message: String(err?.message || err) });
         }
+        return;
+    }
+
+    if (data.type === 'ble-forward' || data.type === 'BLE_FORWARD') {
+        const raw = data.mode ?? data.enabled;
+        const mode = raw === false ? 0 : raw === true ? 1 : Math.max(0, Math.min(2, Number(raw ?? 1) || 0));
+        let rc = 1;
+        try { rc = Number((runner as any)?.bleForward?.(mode)) || 0; } catch { /* ignore */ }
+        post({ type: 'BLE_FORWARD', boardId, rc });
+        return;
+    }
+
+    if (data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX') {
+        const src = data.data ?? data.hci;
+        const bytes = src instanceof Uint8Array ? src
+            : src instanceof ArrayBuffer ? new Uint8Array(src)
+            : Array.isArray(src) ? Uint8Array.from(src) : null;
+        let rc = 1;
+        try { if (bytes) rc = Number((runner as any)?.bleHciRx?.(bytes.slice())) || 0; } catch { /* ignore */ }
+        post({ type: 'BLE_HCI_RX', boardId, rc });
+        return;
+    }
+
+    if (data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY') {
+        const url = String(data.url || '').trim();
+        try { (runner as any)?.bleHciRelay?.(url); } catch { /* ignore */ }
+        post({ type: 'BLE_HCI_RELAY', boardId, url, state: url ? 'connecting' : 'closed' });
         return;
     }
 

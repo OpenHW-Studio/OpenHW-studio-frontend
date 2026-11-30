@@ -70,7 +70,7 @@ WirePreviewPath.displayName = 'WirePreviewPath';
 // Hoisted out of the render body: the same function reference is reused
 // across renders, and all per-render values arrive through `ctx`.
 function renderSceneComponent(comp, ctx) {
-  const { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick } = ctx;
+  const { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick } = ctx;
   const pins = comp.pins || PIN_DEFS[comp.type] || COMPONENT_REGISTRY[comp.type]?.manifest?.pins || [];
   const hasError = errorCompIds.has(comp.id);
   const isSelected = selected === comp.id;
@@ -82,7 +82,8 @@ function renderSceneComponent(comp, ctx) {
       id={comp.isGhost ? `ghost-${comp.id}` : `comp-master-${comp.id}`}
       style={{
         position: 'absolute',
-        left: comp.x, top: comp.y,
+        left: Number.isFinite(comp.x) ? comp.x : 0,
+        top: Number.isFinite(comp.y) ? comp.y : 0,
         zIndex: comp.type === 'openhw-image'
           ? (isSelected ? 1 : 0)
           : (comp.type.startsWith('wokwi-breadboard') || comp.type.startsWith('openhw-breadboard'))
@@ -302,10 +303,10 @@ function renderSceneComponent(comp, ctx) {
       {comp.type !== 'openhw-text' && comp.type !== 'openhw-image' && (
         <div style={{
           position: 'absolute',
-          top: (comp.rotation === 90 || comp.rotation === 270)
+          top: ((comp.rotation === 90 || comp.rotation === 270)
             ? comp.h / 2 + comp.w / 2 + 4
-            : comp.h + 4,
-          left: comp.w / 2,
+            : comp.h + 4) || 0,
+          left: comp.w / 2 || 0,
           transform: 'translateX(-50%)',
           fontSize: 10, color: hasError ? 'var(--red)' : 'var(--text3)',
           whiteSpace: 'nowrap', fontFamily: 'JetBrains Mono, monospace',
@@ -634,8 +635,8 @@ function CanvasSceneLayerBase({
             const attrs = getComponentStateAttrs(comp);
             const b = reg.BOUNDS(attrs);
             if (b) {
-                bW = b.w;
-                bH = b.h;
+                bW = Number.isFinite(b.w) ? b.w : bW;
+                bH = Number.isFinite(b.h) ? b.h : bH;
             }
         } else if (reg.BOUNDS) {
             bW = reg.BOUNDS.w || bW;
@@ -645,8 +646,8 @@ function CanvasSceneLayerBase({
         return (
           <div key={`cmenu-${comp.id}`} data-contextmenu="true" style={{
             position: 'absolute',
-            left: comp.x + bW / 2,
-            top: comp.y - 14,
+            left: (comp.x + bW / 2) || 0,
+            top: (comp.y - 14) || 0,
             transform: `translateX(-50%) translateY(-100%) scale(${1 / Math.max(canvasZoom, 0.01)})`,
             transformOrigin: 'bottom center',
             background: 'var(--bg2)', border: '1px solid var(--border)',
@@ -692,8 +693,8 @@ function CanvasSceneLayerBase({
         return (
           <div key={`menu-${w.id}`} style={{
             position: 'absolute',
-            left: menuPos.x,
-            top: menuPos.y - 8,
+            left: menuPos.x || 0,
+            top: (menuPos.y - 8) || 0,
             transform: 'translateX(-50%) translateY(-100%)',
             zIndex: 50,
             background: 'var(--bg2)', border: '1px solid var(--border)',
@@ -748,7 +749,7 @@ function CanvasSceneLayerBase({
 
       {/* Components (Layered: Breadboards on Bottom) */}
       {(() => {
-        const sceneCtx = { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick };
+        const sceneCtx = { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick };
 
         const breadboards = components.filter(c => c.type.startsWith('wokwi-breadboard') || c.type.startsWith('openhw-breadboard'));
         const others = components.filter(c => !c.type.startsWith('wokwi-breadboard') && !c.type.startsWith('openhw-breadboard'));

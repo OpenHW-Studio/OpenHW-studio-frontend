@@ -19,7 +19,7 @@ app (`OPENHW_F4_ENGINE=npm` remains a benchmark-only A/B switch).
 | file | md5 | role |
 |---|---|---|
 | `vendor/stm32_periph_wasm.js` | `5df75c9a6e57312b0b815a897a5d8d0a` | wasm-bindgen glue (exposes `tb_translate*`) |
-| `vendor/stm32_periph_wasm_bg.wasm` | `4e50ca2358ceea0f885ee9cdcbae1696` | engine wasm (CPU + peripherals, fused loop) |
+| `vendor/stm32_periph_wasm_bg.wasm` | `eaa153aa9765f09a7c486b6136b27da3` | engine wasm (CPU + peripherals, fused loop) |
 | `emulator.js` | `3dcca2e2523f0360c47db1ed1aae88ed` | wasm bindings facade (`tb`, `tbMinRun=600`, `tb_direct`) |
 | `stm32f4.js` | `1f36d0ed0514a08f9f99e483da40c85d` | board facade (byte-identical to npm) |
 | `loaders.js` | `abd3334f23021ceeaff7a17213910d36` | firmware/SVD loader |

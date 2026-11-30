@@ -88,6 +88,11 @@ console.log('--- end serial ---');
 const out = (mod._picoemu_get_gpio_out() >>> 0);
 console.log('GPIO OUT latch = 0x' + out.toString(16) + '  (bit15 GP15 = ' + ((out >> 15) & 1) +
   ', bit17 CS = ' + ((out >> 17) & 1) + ')');
+try {
+  const oe = (mod._picoemu_get_gpio_oe() >>> 0);
+  console.log('GPIO OE latch = 0x' + oe.toString(16) + '  (bit15 GP15 = ' + ((oe >> 15) & 1) +
+    ', bit16 LED = ' + ((oe >> 16) & 1) + ')');
+} catch (e) { console.log('GPIO OE latch unavailable:', e.message); }
 
 // SPI mirror observation.
 {

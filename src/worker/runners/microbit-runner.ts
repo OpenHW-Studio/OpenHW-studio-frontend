@@ -25,7 +25,7 @@
  * drives LED brightness models via onPWM.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
-import { createI2CBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
 // Owner's TWIM1 parts model (LSM303 + KL27) — host-side device models, not
 // engine bytes. MicroPython's CODAL boot probes these before the REPL comes
 // up; with no answers the guest spins forever (measured, 2026-11-28).
@@ -156,6 +156,8 @@ export class MicrobitRunner extends ArmRunnerBase {
     private matrixSticky = 0;
     private lastMatrixUnion = -1;
     private i2cBridge: any = null;
+    /** Host SPI bridge: engine SPIM2 byte events -> component models. */
+    private spiBridge: any = null;
     /** Component attrs by component id. Board attrs drive the host-side
      * injection points (tempC, adcMv, nfcField) — without this map every
      * board-attr path in this runner was dead code (same shape as the
@@ -250,6 +252,22 @@ export class MicrobitRunner extends ArmRunnerBase {
                     }
                 } catch { /* fall through to default init */ }
                 try { wasm.reset_state(); } catch { /* ignore */ }
+                try {
+                    const attrs0: any = (self as any).compAttrById?.get?.(self.boardId) || {};
+                    if (Number.isFinite(Number(attrs0.blePathLossDb))) {
+                        wasm.ble_set_air_path_loss_db?.(Number(attrs0.blePathLossDb) & 0xff);
+                    } else {
+                        // No explicit dB override: use the deterministic
+                        // two-ray/channel model driven by distance/channel.
+                        wasm.ble_clear_air_path_loss_db?.();
+                        if (Number.isFinite(Number(attrs0.bleDistanceM))) {
+                            wasm.ble_set_air_distance_m?.(Number(attrs0.bleDistanceM) & 0xffff);
+                        }
+                        if (Number.isFinite(Number(attrs0.bleChannel))) {
+                            wasm.ble_set_air_channel?.(Number(attrs0.bleChannel) & 0xff);
+                        }
+                    }
+                } catch { /* BLE path-loss attr never breaks boot */ }
                 self.mod = wasm;
                 // I2C slave registration BEFORE init (controllers snapshot
                 // at construction). TWIM0 serves the edge bus.
@@ -273,6 +291,11 @@ export class MicrobitRunner extends ArmRunnerBase {
                 self.isMicroPython = !!self.pyScript.trim()
                     && !String(firmware || '').startsWith('FIXEDBIN:');
                 if (self.isMicroPython) {
+                    // High-level microbit.spi.write() uses SPIM2 (codal
+                    // NRF52SPI on NRF_SPIM2). Register the bus tap BEFORE
+                    // init, like the I2C slaves, so guest bytes land in
+                    // the SPI event queue for the host bridge.
+                    try { wasm.spi_tap?.('SPIM2', null, null); } catch { /* ignore */ }
                     try { wasm.qspi_register_flash?.('QSPI', new Uint8Array(65536).fill(0xff)); } catch { /* ignore */ }
                     try {
                         self.mpLsm = new LSM303(wasm, 'TWIM1');
@@ -298,6 +321,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                         boardPinLevel: () => null,
                     };
                     self.i2cBridge = createI2CBridge(bridgeCtx);
+                    self.spiBridge = createSPIBridge(bridgeCtx);
                 } catch { /* bridge never breaks boot */ }
                 if (self.isMicroPython) {
                     // Real MicroPython firmware: parse the owner's Intel HEX
@@ -345,13 +369,38 @@ export class MicrobitRunner extends ArmRunnerBase {
                         console.warn('[MicrobitRunner] no firmware — idle.');
                         return;
                     }
+                    self.bleFineStep = /ble/i.test(String(fwUrl || ''));
+                    // Owner additive raw-SMP guest image: drives SVC 0xC0..C3
+                    // against the bridge's real Bumble pairing (both sides
+                    // derive the LTK). Never changes any other BLE cell.
+                    self.bleSmpGuest = /ble_smp_guest/i.test(String(fwUrl || ''));
+                    self.nvsProbe = /nvs/i.test(String(fwUrl || self.fixedFirmwareUrl || ''));
                     // Vector table: [SP, Reset+1] (raw .bin at base 0x0).
                     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
                     const sp = dv.getUint32(0, true) >>> 0;
                     const pc = (dv.getUint32(4, true) >>> 0) & ~1;
                     try {
                         self.cpu = new wasm.WasmCpu(sp, pc, 512 * 1024, 128 * 1024);
+                        // BLE fixed firmware calls SoftDevice SVCs; without
+                        // delivery the SVC arm raises a synchronous fault.
+                        self.cpu.set_deliver_irqs?.(true);
                         self.cpu.load_firmware(bytes, 0x0);
+                        // OPT-IN real Bumble air bridge. Board attr
+                        // `bleBridge` selects it; without it the built-in
+                        // in-process virtual air peer stays the default.
+                        try {
+                            const attrs: any = (self as any).compAttrById?.get?.(self.boardId) || {};
+                            const url = String(attrs.bleBridge || '').trim();
+                            if (/^wss?:\/\//.test(url)) {
+                                self.bleBridgeRequested = true;
+                                const ws = new WebSocket(url);
+                                ws.onmessage = (ev: any) => {
+                                    try { self.bleReplies.push(JSON.parse(String(ev.data))); } catch { /* ignore */ }
+                                };
+                                ws.onclose = () => { if (self.bleWs === ws) self.bleWs = null; };
+                                self.bleWs = ws;
+                            }
+                        } catch { /* bridge opt-in never breaks boot */ }
                     } catch (e) {
                         console.warn('[MicrobitRunner] cpu/firmware failed:', e);
                         return;
@@ -398,7 +447,8 @@ export class MicrobitRunner extends ArmRunnerBase {
                     ? Math.max(MP_STEP_SLICE, Math.floor(budget))
                     : Math.max(1, Math.floor(budget));
                 let stepped = 0;
-                try { stepped = Number(self.cpu.step(n)) || 0; } catch { stepped = 0; }
+                const slice = self.bleFineStep ? Math.min(n, 512) : n;
+                try { stepped = Number(self.cpu.step(slice)) || 0; } catch { stepped = 0; }
                 try { self.mod.tick_peripherals(); } catch { /* ignore */ }
                 if (self.isMicroPython) {
                     // Owner bench pump: AIRCR reboot, WFI sleep fast-forward
@@ -418,6 +468,7 @@ export class MicrobitRunner extends ArmRunnerBase {
                 }
                 try { self.driveRails(); } catch { /* never breaks tick */ }
                 try { self.pumpDma(); } catch { /* never breaks tick */ }
+                try { self.pumpBle(); } catch { /* never breaks tick */ }
                 try { self.pumpUartRx(); } catch { /* never breaks tick */ }
                 try { self.pumpPwm(); } catch { /* never breaks tick */ }
                 try { self.pollGpio(); } catch { /* never breaks tick */ }
@@ -480,6 +531,7 @@ export class MicrobitRunner extends ArmRunnerBase {
             close(): void {
                 try { (self as any).btnGen = (((self as any).btnGen || 0) + 1); } catch { /* ignore */ }
                 try { self.rxQueue.length = 0; } catch { /* ignore */ }
+                try { self.bleWs?.close(); self.bleWs = null; self.bleReplies.length = 0; self.blePending = null; } catch { /* ignore */ }
                 try {
                     self.mpReady = false;
                     self.mpInjectStarted = false;
@@ -534,13 +586,33 @@ export class MicrobitRunner extends ArmRunnerBase {
                         wasm.twim_complete_rxdma(name, t[2]);
                     } catch { /* ignore */ }
                 }
+                if (name === 'SPIM2' && this.spiBridge) this.pumpSpiEvents('SPIM2');
             }
         } catch { /* ignore */ }
+        // NVS host truth: expose the programmed word so the cell can
+        // assert engine flash persistence independent of the guest print.
+        try {
+            if (this.nvsProbe && cpu) {
+                (this.instances.get(this.boardId) as any)?.setState?.({
+                    nvsFlashWord: Array.from(cpu.mem_read(0x70000, 4)).map((b: any) => Number(b)),
+                });
+            }
+        } catch { /* telemetry never breaks the tick */ }
         // SAADC: the host owns the analog world. Convert the voltage on
         // the sampled AIN pin into SAADC counts and write the sample into
         // RESULT RAM BEFORE completing the transfer (owner recipe:
         // take_result -> mem_write -> complete_result; the guest then
         // reads its own RAM).
+        //
+        // MicroPython's CODAL AnalogIn (pin.read_analog()) additionally
+        // reads CH[n].RESULT (0x610+4n) directly, before the fixed-bin
+        // DMA path is armed. Feed that per-channel latch from the same
+        // host count so the MP path observes the injected value too.
+        try {
+            const mpCounts = this.saadcCounts();
+            wasm.saadc_set_analog_count?.(0, mpCounts & 0xffff);
+            wasm.saadc_set_analog_count?.(1, mpCounts & 0xffff);
+        } catch { /* MP-only latch, never breaks the pump */ }
         try {
             const t = wasm.saadc_take_result();
             if (t && t.length >= 2) {
@@ -569,8 +641,11 @@ export class MicrobitRunner extends ArmRunnerBase {
                 if (self.isMicroPython && self.mpFlash) {
                     try {
                         const addr = Number(e[0]) >>> 0;
-                        if (addr === 0xffffffff) cpu.mem_write(0, new Uint8Array(512 * 1024).fill(0xff));
-                        else cpu.mem_write(addr, new Uint8Array(4096).fill(0xff));
+                        // Flash programs are AND-only in the model now, so
+                        // an erase must use the driver-side fill API rather
+                        // than guest stores (which would be masked).
+                        if (addr === 0xffffffff) cpu.flash_fill(0, 512 * 1024, 0xff);
+                        else cpu.flash_fill(addr, 4096, 0xff);
                     } catch { /* ignore */ }
                 }
                 try { (wasm as any).nvmc_complete_erase?.(); } catch { /* ignore */ }
@@ -795,6 +870,283 @@ export class MicrobitRunner extends ArmRunnerBase {
         } catch { return false; }
     }
 
+    /** BLE virtual-air peer pump (every frame).
+     *
+     * Owner BLE face (sd_ble.rs) stages one job at a time; the demo's
+     * built-in loopback peer answers CONNECT with a real connection
+     * handle and a GATTC READ with the host battery level. This is NOT
+     * Linux/BlueZ/Bumble parity — it is the owner's documented virtual
+     * air path. The pinned MicroPython image has BLE disabled, so this
+     * pump is inert on MP boards and only drives fixed BLE firmware.
+     */
+    /** Fixed BLE firmware waits 500 evt_get iterations (~5k instr) for
+     *  the driver to answer a staged GAP/GATT job. A 20k slice exhausts
+     *  that loop before the pump runs, so BLE images step in 512-instr
+     *  quanta. Fixed non-BLE firmware keeps its original budget. */
+    private nvsProbe = false;
+    private bleFineStep = false;
+    /** Owner additive raw-SMP ABI guest (ble_smp_guest.bin). */
+    private bleSmpGuest = false;
+    private bleSmpPairSent = false;
+    private bleOwnerGuestLtk: number[] = [];
+    private bleOwnerBumbleLtk: number[] = [];
+    private bleOwnerSmpPdusIn = 0;
+    private bleOwnerSmpPdusOut = 0;
+    /** Opt-in real Bumble air bridge (owner tools/ble_air_bridge.py). */
+    private bleBridgeRequested = false;
+    private bleWs: WebSocket | null = null;
+    private bleReplies: any[] = [];
+    private blePending: any = null;
+    private bleOverAir = false;
+    private bleGattValue: number[] = [];
+    private bleWriteData: number[] = [];
+    private bleWriteError = -1;
+    private bleLastReply: any = null;
+    private bleRssiDbm = 0;
+    private bleSmpSource = 'none';
+    private bleRealLtk: number[] = [];
+    private bleBondHasKeys = false;
+    private bleBondKeyBytes: number[] = [];
+    private bleJobCount = 0;
+    private bleLastConn = -1;
+    /** Complete a JustWorks pairing locally and install deterministic
+     *  bond keys so the host can prove the security state numerically. */
+    private finishBlePairing(conn: number): void {
+        const wasm = this.mod as any;
+        try {
+            wasm.ble_complete_pairing?.(conn, true);
+            const peer = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+            const key = (seed: number) => Array.from({ length: 16 }, (_, i) => (seed + i) & 0xff);
+            wasm.ble_store_bond?.(peer, key(0x10), key(0x40), key(0x80), new Array(10).fill(0xA5));
+            this.bleBondHasKeys = !!wasm.ble_bond_has_keys?.(peer, new Array(10).fill(0xA5));
+            this.bleBondKeyBytes = Array.from(wasm.ble_bond_read_keys?.(peer) || []).map((b: any) => Number(b));
+        } catch { /* bond bookkeeping never breaks the tick */ }
+    }
+
+    private pumpBle(): void {
+        const wasm = this.mod as any;
+        if (!wasm?.ble_take_job) return;
+        // If the page requested a real Bumble bridge, never fall back
+        // to the in-process peer: wait until the socket is OPEN so every
+        // staged job has exactly one owner and one reply.
+        if (this.bleBridgeRequested && (!this.bleWs || this.bleWs.readyState !== 1)) return;
+        const bridged = !!this.bleWs && this.bleWs.readyState === 1;
+        let changed = false;
+        // 0) Owner additive raw-SMP ABI (guest SVC 0xC0..0xC3). The guest
+        // stack takes the bridge's real Bumble PublicKey/Random PDUs and
+        // derives its own LTK; the bridge derives the other one. Shuttle
+        // both directions over the same socket, then publish both keys so
+        // the cell can prove they match. Inert on every other BLE image.
+        if (bridged && this.bleSmpGuest) {
+            // FIFO order matters: the guest expects PublicKey, Random,
+            // Random, addresses in the order the bridge captured them.
+            const take: any[] = [];
+            this.bleReplies = this.bleReplies.filter((r: any) => {
+                if (r?.t === 'smp_pdu' || r?.t === 'smp_keys') { take.push(r); return false; }
+                return true;
+            });
+            for (const r of take) {
+                if (r.t === 'smp_pdu') {
+                    try { wasm.ble_owner_smp_pdu_inject?.(new Uint8Array(r.pdu || [])); } catch { /* never breaks tick */ }
+                    this.bleOwnerSmpPdusIn++;
+                } else {
+                    this.bleOwnerBumbleLtk = Array.from(r.ltk || []).map((b: any) => Number(b) & 0xff);
+                    this.bleSmpSource = String(r.smp || 'stub');
+                }
+                changed = true;
+            }
+            if (!this.bleSmpPairSent) {
+                this.bleSmpPairSent = true;
+                try { this.bleWs?.send(JSON.stringify({ t: 'smp_pair' })); }
+                catch { this.bleSmpPairSent = false; }
+            }
+            // Guest-posted raw PDUs (SVC 0xC1) -> bridge: the guest is a
+            // real PDU participant, not a passive receiver of bond keys.
+            try {
+                const posted: any = wasm.ble_owner_smp_take_post?.() || [];
+                let off = 0;
+                while (off < posted.length) {
+                    const n = Number(posted[off]) | 0; off++;
+                    if (n <= 0 || off + n > posted.length) break;
+                    const pdu = Array.from(posted.slice(off, off + n)).map((b: any) => Number(b) & 0xff);
+                    off += n;
+                    this.bleOwnerSmpPdusOut++;
+                    try { this.bleWs?.send(JSON.stringify({ t: 'smp_guest_pdu', data: pdu })); } catch { /* ignore */ }
+                    changed = true;
+                }
+                this.bleOwnerGuestLtk = Array.from(wasm.ble_owner_smp_guest_ltk?.() || [])
+                    .map((b: any) => Number(b) & 0xff);
+            } catch { /* owner ABI telemetry never breaks the tick */ }
+        }
+        // 1a) Bumble emits SMP-derived bond keys as a follow-up message
+        // after `paired`; it is not a reply to a staged wasm job.
+        if (bridged) {
+            const bi = this.bleReplies.findIndex((r: any) => r?.t === 'bond_keys');
+            if (bi >= 0) {
+                const k: any = this.bleReplies.splice(bi, 1)[0];
+                try {
+                    const wasmK = this.mod as any;
+                    const peer = Array.from(k.peer || []).map((b: any) => Number(b) & 0xff);
+                    const ltk = Array.from(k.ltk || []).map((b: any) => Number(b) & 0xff);
+                    const irk = Array.from(k.irk || ltk).map((b: any) => Number(b) & 0xff);
+                    const csrk = Array.from(k.csrk || ltk).map((b: any) => Number(b) & 0xff);
+                    const mid = Array.from(k.master_id || []).map((b: any) => Number(b) & 0xff);
+                    wasmK.ble_store_bond?.(peer, ltk, irk, csrk, mid);
+                    this.bleBondHasKeys = !!wasmK.ble_bond_has_keys?.(peer, mid);
+                    this.bleBondKeyBytes = Array.from(wasmK.ble_bond_read_keys?.(peer) || []).map((b: any) => Number(b));
+                    this.bleRealLtk = ltk;
+                    this.bleSmpSource = String(k.smp || 'stub');
+                } catch { /* key install never breaks the tick */ }
+                changed = true;
+            }
+        }
+        // 1b) Apply replies from the real Bumble bridge (async, one per job).
+        if (bridged && this.blePending) {
+            // The bridge sends a `hello` greeting on connect; never let
+            // it (or an unrelated reply) clear an in-flight job.
+            this.bleReplies = this.bleReplies.filter((r: any) => r?.t !== 'hello');
+            const want = this.blePending.tag === 1 ? 'connected'
+                : this.blePending.tag === 0 ? 'gatt'
+                : this.blePending.tag === 8 ? 'write_rsp'
+                : this.blePending.tag === 11 ? 'paired'
+                : this.blePending.tag === 3 ? 'rssi'
+                : 'disconnected';
+            const ri = this.bleReplies.findIndex((r: any) => r?.t === want || (want === 'write_rsp' && r?.t === 'cancel'));
+            const r = ri >= 0 ? this.bleReplies.splice(ri, 1)[0] : null;
+            if (r) {
+                this.bleLastReply = { t: r.t, error: r.error ?? 0, data: r.data || [], len: r.len ?? 0, overAir: r.overAir };
+                const p = this.blePending;
+                if (r.t === 'connected' && p.tag === 1) {
+                    const h = Number(wasm.ble_complete_gap_connect_ret?.(r.peer?.slice(0, 6) || p.addr));
+                    this.bleLastConn = Number.isFinite(h) ? h : -1;
+                    this.bleOverAir = r.overAir === true;
+                } else if (r.t === 'gatt' && p.tag === 0) {
+                    const vals = Array.from(r.value || []).map((b: any) => Number(b) & 0xff);
+                    wasm.ble_complete_gattc_read?.(p.conn, p.handle, p.offset, new Uint8Array(vals));
+                    this.bleGattValue = vals;
+                    this.bleOverAir = r.overAir === true;
+                } else if (r.t === 'rssi' && p.tag === 3) {
+                    const dbm = Number(r.rssi ?? -50);
+                    wasm.ble_complete_rssi?.(p.conn, dbm);
+                    this.bleRssiDbm = dbm;
+                    this.bleOverAir = r.overAir === true;
+                } else if (r.t === 'paired' && p.tag === 11) {
+                    // Real air: Bumble performed SMP; keys arrive separately
+                    // as bond_keys. Do NOT install deterministic keys here.
+                    wasm.ble_complete_pairing?.(p.conn, true);
+                    this.bleSmpSource = String(r.smp || 'stub');
+                    this.bleOverAir = r.overAir === true;
+                } else if ((r.t === 'write_rsp' || r.t === 'cancel') && p.tag === 8) {
+                    const vals = Array.from(r.data || []).map((b: any) => Number(b) & 0xff);
+                    if (r.t === 'write_rsp') {
+                        wasm.ble_complete_gattc_write?.(p.conn, p.handle, p.op, new Uint8Array(vals));
+                        this.bleWriteData = vals;
+                        this.bleWriteError = Number(r.error ?? 0);
+                    }
+                    this.bleOverAir = r.overAir === true;
+                }
+                this.blePending = null;
+                changed = true;
+            }
+        }
+        // 2) Drain one staged job per frame when no bridge reply is pending.
+        if (!this.blePending) {
+            for (let guard = 0; guard < 4; guard++) {
+                const job: any = wasm.ble_take_job();
+                if (!job || !job.length) break;
+                this.bleJobCount++;
+                changed = true;
+                const tag = Number(job[0]);
+                const conn = Number(job[1]) >>> 0;
+                const handle = Number(job[2]) >>> 0;
+                const offset = Number(job[3]) >>> 0;
+                if (bridged) {
+                    let msg: any = null;
+                    if (tag === 1) msg = { t: 'ble_connect', addr: Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff) };
+                    else if (tag === 0) msg = { t: 'ble_read', conn, handle, offset };
+                    else if (tag === 8) {
+                        // tag8 = [8, conn, op, handle, len] + staged bytes.
+                        const wdata = Array.from(wasm.ble_take_data?.() || []).map((b: any) => Number(b) & 0xff);
+                        msg = {
+                            t: 'ble_write', conn,
+                            op: Number(job[2]) >>> 0,
+                            handle: Number(job[3]) >>> 0,
+                            data: wdata,
+                        };
+                    } else if (tag === 11) msg = { t: 'ble_pair', conn };
+                    else if (tag === 3) msg = { t: 'ble_rssi', conn };
+                    else if (tag === 2) msg = { t: 'ble_disconnect', conn, reason: handle & 0xff };
+                    if (!msg) break;
+                    this.blePending = { tag, conn, handle, offset, op: Number(msg.op ?? 0), addr: msg.addr };
+                    try { this.bleWs?.send(JSON.stringify(msg)); } catch { this.blePending = null; }
+                    break; // one in-flight job over the air
+                }
+                // Built-in virtual air peer (default, in-process).
+                if (tag === 1) {
+                    const peer = Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff);
+                    const h = Number(wasm.ble_complete_gap_connect_ret?.(peer));
+                    this.bleLastConn = Number.isFinite(h) ? h : -1;
+                    this.bleOverAir = false;
+                } else if (tag === 0) {
+                    const batt = Number(wasm.ble_batt_level?.()) || 87;
+                    wasm.ble_complete_gattc_read?.(conn, handle, offset, new Uint8Array([batt & 0xff]));
+                    this.bleLastConn = conn;
+                    this.bleGattValue = [batt & 0xff];
+                    this.bleOverAir = false;
+                } else if (tag === 8) {
+                    const data = Array.from(wasm.ble_take_data?.() || []).map((b: any) => Number(b) & 0xff);
+                    wasm.ble_complete_gattc_write?.(conn, Number(job[2]) >>> 0, Number(job[3]) >>> 0, new Uint8Array(data));
+                    this.bleWriteData = data;
+                    this.bleWriteError = 0;
+                    this.bleOverAir = false;
+                } else if (tag === 2) {
+                    wasm.ble_complete_gap_disconnect?.(conn, handle & 0xff);
+                } else if (tag === 3) {
+                    const rssi = Number(wasm.ble_complete_rssi_with_path_loss?.(conn) ?? -50);
+                    this.bleRssiDbm = rssi;
+                } else if (tag === 11) {
+                    this.finishBlePairing(conn);
+                    this.bleSmpSource = 'virtual-stub';
+                } else {
+                    break;
+                }
+            }
+        }
+        if (changed || (this.mpDiagTick & 63) === 0) {
+            try {
+                (this.instances.get(this.boardId) as any)?.setState?.({
+                    bleEnabled: !!wasm.ble_enabled?.(),
+                    bleConnHandles: Array.from(wasm.ble_conn_handles?.() || []).map((h: any) => Number(h)),
+                    bleJobs: this.bleJobCount,
+                    bleLastConn: this.bleLastConn,
+                    bleBatt: Number(wasm.ble_batt_level?.()) || 0,
+                    bleQueueLen: Number(wasm.ble_queue_len?.()) || 0,
+                    bleBridge: bridged ? 'ws' : 'virtual',
+                    bleOverAir: this.bleOverAir,
+                    bleGattValue: this.bleGattValue,
+                    bleWriteData: this.bleWriteData,
+                    bleWriteError: this.bleWriteError,
+                    bleRepliesLen: this.bleReplies.length,
+                    blePendingTag: this.blePending?.tag ?? -1,
+                    bleWsState: this.bleWs?.readyState ?? -1,
+                    bleLastReply: this.bleLastReply,
+                    bleQueuedTypes: this.bleReplies.map((r: any) => r?.t),
+                    blePathLossDb: Number(wasm.ble_air_path_loss_db?.()) || 0,
+                    bleAirModel: Array.from(wasm.ble_air_model?.() || []).map((b: any) => Number(b)),
+                    bleRssiDbm: this.bleRssiDbm,
+                    bleSmpSource: this.bleSmpSource,
+                    bleRealLtk: this.bleRealLtk,
+                    bleBondHasKeys: this.bleBondHasKeys,
+                    bleBondKeyBytes: this.bleBondKeyBytes,
+                    bleOwnerGuestLtk: this.bleOwnerGuestLtk,
+                    bleOwnerBumbleLtk: this.bleOwnerBumbleLtk,
+                    bleOwnerSmpPdusIn: this.bleOwnerSmpPdusIn,
+                    bleOwnerSmpPdusOut: this.bleOwnerSmpPdusOut,
+                });
+            } catch { /* telemetry never breaks the tick */ }
+        }
+    }
+
     /** System-extras pump (every frame, after the DMA taps): drains
      * guest-initiated I2S/NFC takes into board-state counters (no air
      * peer staged — owner engine owns the air models; counts are future
@@ -891,6 +1243,33 @@ export class MicrobitRunner extends ArmRunnerBase {
                 }
             }
         } catch { /* ignore */ }
+    }
+
+    /** Drain SPIM byte events into the shared component bridge. The
+     * engine's complete_txdma pushes each MOSI byte (and CS edges) into
+     * the spi_tap queue; the bridge fans them out to host parts (e.g.
+     * MAX7219) and returns MISO bytes, which are pushed back before any
+     * staged RX DMA is completed. */
+    private pumpSpiEvents(peripheral: string): void {
+        const wasm = this.mod as any;
+        const br = this.spiBridge;
+        if (!wasm?.spi_take_events || !br) return;
+        try {
+            const ev = wasm.spi_take_events(peripheral);
+            if (!ev || !ev.length) return;
+            const answers: number[] = [];
+            let idx = 0;
+            for (const raw of ev) {
+                const w = Number(raw) >>> 0;
+                if ((w & (1 << 31)) !== 0) {
+                    // CS / boundary marker, not a data byte.
+                    continue;
+                }
+                answers.push(br.exchange(w & 0xff, idx++) & 0xff);
+            }
+            if (answers.length) wasm.spi_push_miso?.(peripheral, new Uint8Array(answers));
+            br.frame(true);
+        } catch { /* one bus drain never breaks the tick */ }
     }
 
     /** TWIM0 master transactions (SSD1306 edge OLED): TX stream feeds the

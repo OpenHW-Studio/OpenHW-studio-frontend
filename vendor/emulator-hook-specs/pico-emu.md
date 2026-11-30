@@ -38,6 +38,56 @@ design.
 | `_picoemu_eth_pop_tx(ptr, max)` | pop one TX Ethernet frame into `ptr` (<=16 pops per tick, 2048-byte buffer) |
 | `_picoemu_eth_push_rx(ptr, len)` | hand one RX Ethernet frame to the engine |
 
+### BLE HCI — the browser mirror of native `-bt-hci` (PROVEN 2026-11-28)
+
+The engine's CYW43 model already implements the BT shared bus + H4 ring; the
+browser runner now wires it to the unified gateway's BLE route. Opt in with
+board attr `ble: 'hci'` (default off, so WiFi cells are untouched).
+
+| Entry point | Role |
+|---|---|
+| `_picoemu_bt_hci_enable(1)` | enable the JS H4 ring (calls `wifi_ensure_init()`; CYW43 WiFi must be up for BT firmware download). `0` on teardown |
+| `_picoemu_bt_hci_pop_tx(ptr, max)` | pop one guest→controller H4 packet `[type]+payload` (<=16 pops/tick, 1088-byte buffer); type `0x01` = HCI command |
+| `_picoemu_bt_hci_push_rx(ptr, len)` | inject one controller→guest H4 packet (type `0x04` = HCI event) |
+| `_picoemu_set_mac(ptr, 6)` | set the per-instance CYW43 MAC (native `-mac` parity). Call after `_picoemu_init`, before `_wifi_enable`. Shared rooms need distinct MACs: the engine drops BLE ADV frames whose source equals the receiver's own MAC |
+
+With `ble:'hci'` set, an external controller's LE Connection Complete and
+ACL/ATT packets are bridged into the engine's host-side GATT DB (handles
+0x0011 read, 0x0012 read/write) and the ATT replies are emitted on the same
+H4 TX ring — proved by `pico-ble-gatt-external.spec.js` with a real Bumble
+central on both W boards. Without the attr, nothing changes.
+
+### Guest-DB bridge + room BLE network (PROVEN 2026-11-29)
+
+Two more ABI/transport capabilities close the "static DB only" gap:
+
+| Entry point / wire | Role |
+|---|---|
+| `_picoemu_gatt_register_attr(handle, uuid, props, ptr, len)` | host bridge registers ONE guest-defined GATT attribute (WASM export). Call post-`_picoemu_init`, before the central connects; rows survive `bt_gatt_db_reset()` on LE Connect. |
+| vendor HCI `0xFCD2` `[opcode][handle2][uuid2][props][vlen][value…]` | guest-side form of the same ABI; the engine answers Command Complete locally even while `bt_hci_js_mode` is active (a real controller does not know the opcode). |
+| board attr `gattDb: [{handle, uuid, props, value}]` | runner proxy registration for bare-metal guests that cannot emit vendor HCI (`value` is a hex byte string). |
+| room ethertype `0x88B6` (existing owner protocol) | virtual LE-U link: `0xF0` CONNECT_REQ, ATT req/resp, `0xF1` DISCONNECT. Two guests + a host central on one gateway room now work in the browser. |
+
+Critical browser-only fix in `picoemu_eth_push_rx`: the old `eth_from_gateway`
+boolean suppressed **every** frame generated during gateway RX delivery —
+including synchronous GATT replies built by `cyw43_vnet_rx`. It is now a
+pointer/length identity check on the injected buffer only, so ATT replies
+reach the WS uplink (BLE ADV beacons were emitted from the poll loop and
+were never affected). Native `-net-peer` was already correct; this was the
+missing transport for a connected virtual BLE network.
+
+Proof cells: `pico-ble-multiroom.spec.js` (two guests + host central in one
+room, CONNECT_REQ + ATT read/write seen from both MACs) and
+`pico-ble-gatt-guestdb.spec.js` (Bumble reads/writes handle 0x0015 UUID
+0x2A58 — absent from the static DB).
+
+WS route: `ws://127.0.0.1:5030/api/ble-gateway` (same gateway, raw H4 bytes
+proxied to an external controller on TCP `127.0.0.1:9544` — Bumble or a test
+controller). Proved by `tests/e2e/pico-ble.spec.js`: Pico W and Pico 2 W boot
+the owner's curated `ble_adv{,_pico2}.uf2`, the host controller records
+`0x0C03/0x2006/0x2008/0x200A/0x200B/0x200C`, and an injected LE Advertising
+Report makes the guest print `ARM BLE SCAN-OK`. No engine bytes changed.
+
 Our runner (`src/worker/runners/pico-runner.ts`, `startNetLink` /
 `pumpNetLink` / `stopNetLink`) owns the WebSocket
 (`src/worker/net/gateway-link.ts`): RX frames are `malloc`'d, copied into

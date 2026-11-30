@@ -9,22 +9,23 @@ Three copies of each byte live in this repo, and they are the same build:
 
 | file | md5 | copies |
 |---|---|---|
-| `nrf52833_periph_wasm.js` (glue) | `112f7ab323f20ba324f47cd4774e2308` | `public/vendor/board-engines/microbit/` (runtime fallback) + `src/worker/engines/microbit/` (bundler path) |
-| `nrf52833_periph_wasm_bg.wasm` | `d5a0e574319784def884edddb4fdcffd` | `public/vendor/board-engines/microbit/` + `public/wasm/` |
+| `nrf52833_periph_wasm.js` (glue) | `5ba8007f45f9d337af71b947514b3d2b` | `public/vendor/board-engines/microbit/` (runtime fallback) + `src/worker/engines/microbit/` (bundler path) |
+| `nrf52833_periph_wasm_bg.wasm` | `ec355ec4cd33c023fbb416d572092d79` | `public/vendor/board-engines/microbit/` + `public/wasm/` |
 
 `src/worker/runners/microbit-runner.ts` resolves them through
 `importEngine` (`src/worker/runners/arm-runner-base.ts`): the bundler path
 first (`../engines/microbit/nrf52833_periph_wasm.js`), the
 `/vendor/board-engines/microbit/…` URL at runtime in the deployed app.
 
-## Provenance (measured 2026-10-20)
+## Provenance (refreshed 2026-11-30)
 
 Copied verbatim from the engine owner's checkout
-`~/Documents/microbit-v2/demo/pkg/` — the committed `nrf52833-periph-wasm`
-0.2.0 freeze (owner commit `4a46800` "P164 OpenHW runner gear: PWM readback
-+ injection recipes + fixtures + frozen bundle"). The crate source and
-`demo/pkg` were last touched by that same commit and the tree was clean, so
-the committed pkg IS the current source — no rebuild needed.
+`~/Documents/microbit-v2/demo/pkg/`, rebuilt from ONE owner build on
+2026-11-30 adding the **additive owner raw-SMP ABI** (guest SVC 0xC0..0xC3
++ the `ble_owner_smp_pdu_inject` / `ble_owner_smp_take_post` /
+`ble_owner_smp_guest_ltk` host exports). The pinned 67 S132 SVC numbers and
+all S132 behavior are unchanged. The glue and wasm are byte-identical
+across all three repo copies (`npm run check:engine-bytes` → SAME).
 
 The same pair is guarded by a unit test:
 `tests/unit/worker/microbit-engine-pair.test.mjs` (sha256 of every copy +
