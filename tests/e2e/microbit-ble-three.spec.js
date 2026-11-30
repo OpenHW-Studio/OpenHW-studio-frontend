@@ -13,7 +13,11 @@ const PORT = 18876;
 const URL = `ws://127.0.0.1:${PORT}`;
 const BRIDGE = '/home/danish1075/Documents/microbit-v2/tools/ble_air_bridge.py';
 const LOG = '/tmp/opencode/mb-ble-three-bridge.log';
-const FW = '/firmware/microbit/ble_bumble_face.bin';
+// Three concurrent writes on one peer serialize across LocalLink; the
+// dedicated image extends the guest event wait from 50k to 500k SVC polls
+// so no board times out while the bridge serves the other two. Same S132
+// SVC flow and markers as ble_bumble_face.bin (md5 `07601f65`).
+const FW = '/firmware/microbit/ble_bumble_face_long.bin';
 const IDS = ['mb1', 'mb2', 'mb3'];
 
 test.describe('micro:bit v2 three-device BLE network (owner Bumble air)', () => {
