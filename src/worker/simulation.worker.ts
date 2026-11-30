@@ -1213,6 +1213,12 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     {
                         boardId: singleBoardId,
                         pyScript: singlePyScript,
+                        // H4 tap: only the esp32sc runner calls it, and only
+                        // when BLE forwarding is opt-in. Other boards never
+                        // pay an extra message or ABI call.
+                        onBleHciTx: (buf: ArrayBuffer) => {
+                            postMessage({ type: 'BLE_HCI_TX', boardId: singleBoardId || 'default', data: buf }, [buf]);
+                        },
                         serialBaudRate: Number(boardBaudMap?.[singleBoardId] ?? baudRate ?? 9600),
                         debugEnabled: false,
                         debugIntervalMs: 0,
@@ -1417,6 +1423,9 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 debugIntervalMs: 0,
                 speed: initialSpeed,
                 sessionId: data.networkRoomCode || '',
+                onBleHciTx: (buf: ArrayBuffer) => {
+                    postMessage({ type: 'BLE_HCI_TX', boardId: boardComp.id, data: buf }, [buf]);
+                },
                 onByteTransmit: ({ boardId, value, char, source }: any) => {
                     // Monitor channel is line-buffered (serial coherence);
                     // routing + recorder stay per-byte immediate.
@@ -1495,6 +1504,10 @@ const coreMessageHandler = async (e: MessageEvent) => {
                         boardStepAck.set(targetId, Math.max(0, Number(msg.seq) || 0));
                     } else if (msg.type === 'state') {
                         postRunnerState(msg.state, targetId);
+                    } else if (msg.type === 'ble-hci-tx') {
+                        // H4 packet from a board-worker esp32sc runner; relay
+                        // verbatim to the UI, mirroring the in-process tap.
+                        postMessage({ type: 'BLE_HCI_TX', boardId: targetId, data: msg.data });
                     } else if (msg.type === 'uart-tx') {
                         // Legacy per-byte post (fallback for boards without
                         // ring transport). Ring-capable boards never post
@@ -1531,6 +1544,9 @@ const coreMessageHandler = async (e: MessageEvent) => {
                         ...runnerOptions,
                         lockstep: true,
                         onByteTransmit: undefined,
+                        // Functions cannot cross postMessage; board workers
+                        // publish H4 directly, the parent relays it to the UI.
+                        onBleHciTx: undefined,
                         cmdBuffer: undefined,
                         evtBuffer: undefined,
                         lockstepBarrier: lockstepBarrier
@@ -2282,6 +2298,74 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 });
             }
         }
+    } else if (data.type === 'ble-forward' || data.type === 'BLE_FORWARD') {
+        // H4 forwarding router. The engine ABI is opt-in and pre-boot; a board
+        // that is not esp32sc simply ignores these messages. Same op names and
+        // payload fields as the clone's `wasm/worker-ble.js`, with an optional
+        // targetBoardId for multi-board runs.
+        const raw = data.mode ?? data.enabled;
+        const modeArg = raw === false ? 0 : raw === true ? 1 : Math.max(0, Math.min(2, Number(raw ?? 1) || 0));
+        const send = (r: any) => {
+            if (typeof r?.bleForward !== 'function') return 1;
+            try { return Number(r.bleForward(modeArg)) || 0; } catch { return 1; }
+        };
+        if (mode === 'single' && runner) {
+            postMessage({ type: 'BLE_FORWARD', boardId: data.targetBoardId || 'default', rc: send(runner) });
+        } else {
+            const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
+            for (const id of targets) {
+                const local = boardRunners.get(id);
+                if (local) postMessage({ type: 'BLE_FORWARD', boardId: id, rc: send(local) });
+                else {
+                    const bw = boardWorkers.get(id);
+                    try { bw?.postMessage({ type: 'ble-forward', mode: modeArg }); } catch { /* ignore */ }
+                }
+            }
+        }
+    } else if (data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX') {
+        const src = data.data ?? data.hci;
+        const bytes = src instanceof Uint8Array ? src
+            : src instanceof ArrayBuffer ? new Uint8Array(src)
+            : Array.isArray(src) ? Uint8Array.from(src) : null;
+        if (!bytes) { postMessage({ type: 'BLE_HCI_RX', rc: 1, reason: 'no H4 bytes' }); return; }
+        const send = (r: any) => {
+            if (typeof r?.bleHciRx !== 'function') return 1;
+            try { return Number(r.bleHciRx(bytes.slice())) || 0; } catch { return 1; }
+        };
+        if (mode === 'single' && runner) {
+            postMessage({ type: 'BLE_HCI_RX', boardId: data.targetBoardId || 'default', rc: send(runner) });
+        } else {
+            const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
+            for (const id of targets) {
+                const local = boardRunners.get(id);
+                if (local) postMessage({ type: 'BLE_HCI_RX', boardId: id, rc: send(local) });
+                else {
+                    const bw = boardWorkers.get(id);
+                    try { bw?.postMessage({ type: 'ble-hci-rx', data: bytes.slice().buffer }); } catch { /* ignore */ }
+                }
+            }
+        }
+    } else if (data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY') {
+        const url = String(data.url || '').trim();
+        const send = (r: any) => {
+            if (typeof r?.bleHciRelay !== 'function') return;
+            try { r.bleHciRelay(url); } catch { /* ignore */ }
+        };
+        if (mode === 'single' && runner) {
+            send(runner);
+            postMessage({ type: 'BLE_HCI_RELAY', boardId: data.targetBoardId || 'default', url, state: url ? 'connecting' : 'closed' });
+        } else {
+            const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
+            for (const id of targets) {
+                const local = boardRunners.get(id);
+                if (local) send(local);
+                else {
+                    const bw = boardWorkers.get(id);
+                    try { bw?.postMessage({ type: 'ble-hci-relay', url }); } catch { /* ignore */ }
+                }
+            }
+            postMessage({ type: 'BLE_HCI_RELAY', url, state: url ? 'connecting' : 'closed' });
+        }
     } else if (data.type === 'RESET') {
         if (mode === 'single' && runner) {
             if (typeof runner.reset === 'function') runner.reset();
@@ -2415,7 +2499,10 @@ self.onmessage = async (e) => {
         data.type === 'PCNT_INIT' ||
         data.type === 'TWAI_TX' ||
         data.type === 'RMT_PULSE' ||
-        data.type === 'SLEEP_START'
+        data.type === 'SLEEP_START' ||
+        data.type === 'ble-forward' || data.type === 'BLE_FORWARD' ||
+        data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX' ||
+        data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY'
     )) {
         earlyHardwareMessages.push(data);
         return;

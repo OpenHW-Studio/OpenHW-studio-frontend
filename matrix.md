@@ -737,7 +737,7 @@ browser. Component: `openhw-studio-emulator/src/components/ESP32SC/` (type
 `esp32sim`; `openhw-esp32` still → `runners/esp32-runner.ts` → `esp32-emu`
 (proved by the catalog resolution cell in the A/B spec).
 
-**Engine bytes:** pinned `esp32sim-bridge.wasm` md5 `bcdcb96d6b8e85f250eb4a0e5b99701d` (sha256 `b5cddd6466d273edde3ad1bde8be58e59d6e1de233ea1b06b95f00ac456a1115`)
+**Engine bytes:** pinned `esp32sim-bridge.wasm` md5 `d8563cce74b261861b0fbd9e32bae514` (sha256 `c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499`)
 (the clone's rebuilt bridge WASM; byte-identical in `src/engines/esp32sim/`,
 `public/vendor/board-engines/esp32sim/` and `public/wasm/`). Mask ROM:
 `public/firmware/esp32sc_rev300_rom.elf`, sha256
@@ -1525,3 +1525,44 @@ is populated only by S3 GDMA; `esp32c3/src/soc.rs:268` and
 per-port framed TX event), 1-Wire/DHT22 (no RMT/one-wire capture hook:
 `BridgeBoard::rmt_frame` forwards without recording), WiFi/BLE (no frontend
 radio host cell). These are not weakened cells — they assert nothing.
+
+### 2026-11-30 follow-up: forwarded HCI, I2S, one-wire, MicroPython BLE
+
+**Engine bytes:** rebuilt `esp32sim-bridge.wasm` md5
+`d8563cce74b261861b0fbd9e32bae514` (sha256
+`c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499`,
+4,945,773 bytes) adds one **additive** export,
+`esp32sim_bridge_gpio_schedule(e, ptr, cap)`; 10-byte records
+`u64le cycle, u8 pin, u8 level` feed the CLI's script timeline, so a host can
+place DHT reply edges at exact guest cycles. Three mirrors + `dist/` are
+byte-identical and `npm run check:engine-bytes` is OK. `npm run build` green.
+
+**I2S:** `tests/e2e/esp32sc-i2s.spec.js` unskips an S3 cell: guest needles
+`NEW:1 INIT:1 EN:1 I2S_FRAMES_SENT` plus host MAX98357 `totalFrameCount > 0`
+from `i2s_take`. The direct-ABI receipt
+`wasm/openhw-s3-i2s-take-evidence.json` records 132 captured frames; the
+captured PCM values are zero in this build, so the cell claims frame capture,
+not audio fidelity. C3/C6 stay skipped with the exact empty-`audio()` reason.
+
+**1-Wire:** `wasm/openhw-{s3,c3,c6}-onewire-schedule-evidence.json` prove the
+new schedule ABI and the existing GPIO-edge capture: guest start edge captured
+and host levels `0,1,0` observed on all three chips. Full DHT22 library decode
+at stock 26/70 us slots remains a **precise blocker**: the guest's GPIO
+polling loop costs more than a pulse width in this engine (measured 50/94 us
+for 26/70 us slots, later bits lost); `onewire-dht22-proof.mjs` retains the
+negative result and width trace. No component-truth DHT cell is claimed.
+
+**BLE:** MicroPython v1.29 `bluetooth` is now proven on S3 and C6 as well as
+C3 (scan/advertise with host truth, plus real Bumble GATT read
+`48656c6c6f20576f726c642073617973204e65696c` / write `4f4857` / read-back
+`4f4857`); receipts `wasm/openhw-mpy-{s3,c3,c6}-{scan,advertise,advertise-hci}-evidence.json`.
+The frontend worker now has `ble-forward` / `ble-hci-rx` / `ble-hci-relay` ops
+and an H4 fan-out; `tests/e2e/esp32sc-ble-hci.spec.js` drives the WebUI relay
+against a real Bumble central on S3/C3/C6 with curated flash images whose
+hashes are in `public/firmware/esp32sc-hci-ble-NOTICE.txt`. Final result: **3/3 green in one serial run** with the matching full
+`esp32sc-c6-hci-ble-app.elf` on C6 (the tiny C6 symbol ELF crashed the guest
+after the first H4 exchange, so the spec uses the full ELF there).
+Each run shows guest `01030c00` → Bumble `040e0401030c00`, Bumble
+`advertisement`/`connected`/SC pairing, and GATT read
+`48656c6c6f20576f726c642073617973204e65696c` / write `4f4857` / read-back
+`4f4857` / `gatt-complete`.

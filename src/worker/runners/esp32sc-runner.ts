@@ -12,7 +12,7 @@
  * instantiated here from `/wasm/esp32sim-bridge.wasm` (byte-identical to
  * `src/engines/esp32sim/esp32sim-bridge.wasm` and the vendor mirror). The
  * pinned rebuilt bridge (sha256
- * b5cddd6466d273edde3ad1bde8be58e59d6e1de233ea1b06b95f00ac456a1115) adds
+ * c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499) adds
  * controller-framed I2C/SPI transaction exports to the artifact the clone's
  * boot/component proofs use for all four chips. Each chip
  * loads its OWN mask ROM from `/firmware/<chip>_rom.elf`. When esp32sim
@@ -42,7 +42,11 @@
  *   BLE     opt-in built-in virtual controller (board attrs ble:1, bleElfUrl,
  *           bleNearby, bleConnect): the runner installs the VHCI hooks from a
  *           symbol-only ELF that matches the bundled firmware. Forwarded HCI
- *           needs a worker relay op and is NOT exposed here; see the matrix.
+ *           is opt-in too: `bleForwardMode` (1 external, 2 Bluedroid compat)
+ *           plus `bleHciRelayUrl` (a ws:// endpoint speaking one H4 packet per
+ *           binary frame, Bumble's ws-server framing). The same H4 path is
+ *           reachable from the worker's ble-forward / ble-hci-rx /
+ *           ble-hci-relay ops; no socket or extra WASM call exists when off.
  *   NETWORK  optional frame-level unified-gateway relay (ethernet relay ABI),
  *           OFF unless the board config carries gatewayUrl / gateway:1. With
  *           it off there is no socket, no poll and no extra WASM call.
@@ -252,6 +256,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             const o = options as any;
             if (o?.gatewayUrl) this.netGatewayUrl = String(o.gatewayUrl).trim();
             if (o?.sessionId) this.netRoom = String(o.sessionId).trim();
+            if (typeof o?.onBleHciTx === 'function') this.bleHciTxHook = o.onBleHciTx;
         } catch { /* attrs snapshot never breaks construction */ }
         void this.boot(this.cfg.family);
     }
@@ -293,6 +298,21 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private bleConnectRc = -1;
     private bleLines: string[] = [];
     private bleConnectedLogged = false;
+    /** Opt-in H4 relay. One binary WebSocket frame is one complete H4 packet,
+     *  the same contract as the clone's `ble-hci-relay` worker op. Owned by the
+     *  runner so both single-worker and board-worker boards use one path. */
+    private bleRelay: WebSocket | null = null;
+    private bleRelayUrl = '';
+    private bleRelayState = 'off';
+    private bleHciTxCount = 0;
+    private bleHciRxCount = 0;
+    private bleHciRxRejects = 0;
+    /** H4 packets produced before the relay socket opens (boot is fast on C6). */
+    private bleRelayQueue: Uint8Array[] = [];
+    private bleRelayFrameLogs = 0;
+    /** Parent/worker tap for H4 packets, used by the message router to publish
+     *  `BLE_HCI_TX` to the page. Never installed for other boards. */
+    private bleHciTxHook: ((data: ArrayBuffer) => void) | null = null;
 
     /** Opt-in virtual BLE controller. Needs a symbol-only ELF whose hook
      *  addresses match the firmware image; a different build would install
@@ -324,7 +344,130 @@ export class Esp32ScRunner extends ArmRunnerBase {
             this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
         }
         this.bleConnectCmd = String(attrs.bleConnect || '').trim();
+        const relay = String(attrs.bleHciRelayUrl || '').trim();
+        if (this.bleForward && relay) this.bleHciRelay(relay);
         this.publishBleState();
+    }
+
+    /** Worker op `ble-forward`: opt in/out of page-side H4 forwarding before boot.
+     *  0 off, 1 external-only, 2 Bluedroid compatibility (same ABI as the clone). */
+    public bleForward(mode: number): number {
+        const w = this.w, m = Math.max(0, Math.min(2, Number(mode) || 0));
+        if (!w || !this.emu || typeof w.esp32sim_ble_forward_mode !== 'function') return 1;
+        const rc = Number(w.esp32sim_ble_forward_mode(this.emu, m)) || 0;
+        if (rc === 0) this.bleForward = m;
+        this.publishBleState();
+        return rc;
+    }
+
+    /** Worker op `ble-hci-rx`: one complete H4 packet from the page controller. */
+    public bleHciRx(data: ArrayBuffer | Uint8Array | number[]): number {
+        const w = this.w;
+        if (!w || !this.emu || !this.bleForward || typeof w.esp32sim_ble_hci_rx_push !== 'function') return 1;
+        const bytes = data instanceof Uint8Array ? data
+            : data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+        if (!bytes.length || bytes.length > 1024) { this.bleHciRxRejects++; return 1; }
+        const rc = this.withBytes(bytes, (p, n) => Number(w.esp32sim_ble_hci_rx_push(this.emu, p, n)) || 0) ?? 1;
+        if (rc !== 0 && this.bleHciRxRejects < 3) {
+            console.warn('[Esp32ScRunner] BLE H4 push rejected', JSON.stringify({ rc, len: bytes.length, forward: this.bleForward }));
+        }
+        if (rc === 0) {
+            this.bleHciRxCount++;
+            if (this.bleHciRxCount === 1) {
+                console.log('[Esp32ScRunner] BLE H4 host truth', JSON.stringify({
+                    chip: this.chip, dir: 'relay-to-guest', hex: Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join(''),
+                    tx: this.bleHciTxCount, rx: this.bleHciRxCount, relay: this.bleRelayState,
+                }));
+            }
+            this.publishBleState();
+        } else this.bleHciRxRejects++;
+        return rc;
+    }
+
+    /** Worker op `ble-hci-relay`: a ws:// endpoint that speaks one H4 packet per
+     *  binary frame (Bumble's ws-server transport). An empty url disconnects. */
+    public bleHciRelay(url: string): void {
+        const target = String(url || '').trim();
+        if (this.bleRelay) {
+            const old = this.bleRelay;
+            this.bleRelay = null;
+            try { old.close(); } catch { /* ignore */ }
+        }
+        this.bleRelayUrl = target;
+        if (!target) { this.bleRelayState = 'closed'; this.publishBleState(); return; }
+        if (typeof WebSocket === 'undefined') { this.bleRelayState = 'unsupported'; return; }
+        try {
+            const ws = new WebSocket(target);
+            ws.binaryType = 'arraybuffer';
+            this.bleRelay = ws;
+            this.bleRelayState = 'connecting';
+            ws.onopen = () => {
+                if (this.bleRelay !== ws) return;
+                this.bleRelayState = 'open';
+                const queued = this.bleRelayQueue.splice(0);
+                for (const bytes of queued) { try { ws.send(bytes.buffer); } catch { /* ignore */ } }
+                console.log('[Esp32ScRunner] BLE H4 relay', JSON.stringify({ url: target, queued: queued.length }));
+                this.publishBleState();
+            };
+            ws.onclose = () => { if (this.bleRelay === ws) { this.bleRelay = null; this.bleRelayState = 'closed'; } this.publishBleState(); };
+            ws.onerror = () => { if (this.bleRelay === ws) this.bleRelayState = 'error'; this.publishBleState(); };
+            ws.onmessage = (e) => {
+                // Bumble's ws-server sends binary frames. Workers normally
+                // deliver ArrayBuffer because binaryType is set on open, but
+                // accept a Blob too (some browser builds hand one over).
+                try {
+                    const d: any = e.data;
+                    if (this.bleRelayFrameLogs < 3) {
+                        this.bleRelayFrameLogs++;
+                        console.log('[Esp32ScRunner] BLE relay frame', JSON.stringify({
+                            kind: d?.constructor?.name || typeof d, byteLength: d?.byteLength ?? -1,
+                        }));
+                    }
+                    if (d instanceof ArrayBuffer || d instanceof Uint8Array) this.bleHciRx(d);
+                    else if (d && typeof d.arrayBuffer === 'function') {
+                        void d.arrayBuffer().then((buf: ArrayBuffer) => this.bleHciRx(buf)).catch(() => { /* ignore */ });
+                    }
+                } catch (err) { console.warn('[Esp32ScRunner] BLE relay frame error', String(err)); }
+            };
+        } catch (e) {
+            this.bleRelay = null;
+            this.bleRelayState = 'error';
+            console.warn('[Esp32ScRunner] BLE HCI relay failed', String(e));
+        }
+        this.publishBleState();
+    }
+
+    /** Drain complete H4 packets from the engine to the relay and the worker tap.
+     *  Called only while forwarding is on, so a stock run pays no ABI call. */
+    private pumpBleHci(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.bleForward || typeof w.esp32sim_ble_hci_take !== 'function') return;
+        try {
+            const n = Number(w.esp32sim_ble_hci_take(this.emu)) || 0;
+            for (let i = 0; i < n; i++) {
+                const p = Number(w.esp32sim_ble_hci_ptr(this.emu, i)) || 0;
+                const len = Number(w.esp32sim_ble_hci_len(this.emu, i)) || 0;
+                if (!p || !len || len > 1024) continue;
+                const bytes = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice();
+                const buf = bytes.buffer as ArrayBuffer;
+                this.bleHciTxCount++;
+                if (this.bleHciTxCount === 1) {
+                    console.log('[Esp32ScRunner] BLE H4 host truth', JSON.stringify({
+                        chip: this.chip, dir: 'guest-to-relay', hex: Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join(''),
+                        tx: this.bleHciTxCount, rx: this.bleHciRxCount, relay: this.bleRelayState,
+                    }));
+                }
+                if (this.bleRelay && this.bleRelay.readyState === 1) {
+                    try { this.bleRelay.send(buf); } catch { /* send never breaks the tick */ }
+                } else if (this.bleRelay && this.bleRelayQueue.length < 64) {
+                    // Socket still connecting: keep the earliest H4 commands.
+                    this.bleRelayQueue.push(bytes);
+                }
+                if (this.bleHciTxHook) {
+                    try { this.bleHciTxHook(buf.slice(0)); } catch { /* tap never breaks the tick */ }
+                }
+            }
+        } catch { /* H4 tap never breaks the tick */ }
     }
 
     /** Host truth from the built-in controller, published with the board state. */
@@ -333,6 +476,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
             forward: this.bleForward, forwardRc: this.bleForwardRc,
             connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+            relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
+            hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
             lines: this.bleLines.slice(-12),
         } };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
@@ -951,6 +1096,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.drainOut();
                 // Frame relay pump runs only when a gateway was configured.
                 if (self.netLink) { try { self.pumpGateway(); } catch { /* net never breaks a tick */ } }
+                // H4 packets only exist when forwarding is opt-in; the built-in
+                // controller path pays nothing here.
+                self.pumpBleHci();
                 return ran;
             },
 
@@ -1034,6 +1182,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
             close(): void {
                 self.stopGateway();
+                try { self.bleHciRelay(''); } catch { /* ignore */ }
                 if (self.w && self.emu) {
                     try { self.w.esp32sim_delete(self.emu); } catch { /* ignore */ }
                 }
@@ -1077,6 +1226,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
                    forward: this.bleForward, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+                   relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
+                   hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
                    lines: this.bleLines.slice(-12) },
             logs: this.logs.slice(-6),
         };
