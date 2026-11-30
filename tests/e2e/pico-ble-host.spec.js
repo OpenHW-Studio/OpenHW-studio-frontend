@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+import { spawn } from 'child_process';
+import net from 'net';
 
 // VISIBLE FRONTEND HOST BLE CELL — the BLE proof is no longer only a raw
 // gateway-room WebSocket witness in the test process. This cell drives the
@@ -21,6 +23,34 @@ const BOARDS = [
 
 test.describe('Pico BLE visible frontend host component/test (testid + host truth)', () => {
   test.setTimeout(300000);
+  let bumble;
+
+  // The guest HCI transport needs a real controller to answer its RESET /
+  // vendor 0xFCD2 commands on the H4 uplink (same as the guestcreated cell).
+  const listening = (port) => new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1');
+    s.once('connect', () => { s.destroy(); resolve(true); });
+    s.once('error', () => resolve(false));
+    s.setTimeout(1500, () => { s.destroy(); resolve(false); });
+  });
+  test.beforeEach(async () => {
+    try { bumble?.kill('SIGKILL'); } catch { /* ignore */ }
+    bumble = spawn('python3', [
+      '-m', 'bumble.apps.controllers',
+      'tcp-server:127.0.0.1:9544', 'tcp-server:127.0.0.1:9545',
+    ], { cwd: '/home/danish1075/Documents/rp2350/Pico-emu', stdio: 'ignore' });
+    for (let i = 0; i < 40; i++) {
+      if (await listening(9544) && await listening(9545)) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!(await listening(9544)) || !(await listening(9545))) {
+      test.skip(true, 'Bumble virtual controllers did not start on :9544/:9545');
+    }
+  });
+  test.afterEach(() => {
+    try { bumble?.kill('SIGKILL'); } catch { /* ignore */ }
+    bumble = null;
+  });
 
   for (const board of BOARDS) {
     test(`${board.key} visible console testid + host BLE H4 counters`, async ({ page }) => {
