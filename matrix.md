@@ -1577,3 +1577,32 @@ Each run shows guest `01030c00` → Bumble `040e0401030c00`, Bumble
 `advertisement`/`connected`/SC pairing, and GATT read
 `48656c6c6f20576f726c642073617973204e65696c` / write `4f4857` / read-back
 `4f4857` / `gatt-complete`.
+
+### Guest-created GATT DB, visible BLE host cell, mixed-arch WiFi (2026-11-30)
+
+Closes the three remaining Pico gaps without changing engine wasm bytes
+(`c0acfbb`/`a3863ab8` preserved; no `src/cyw43.c` edit, so the pinned
+pico-emu glue `6db7199b` + wasm `c52436a0` are untouched and
+`npm run check:engine-bytes` stays green).
+
+| Gap | Cell | Host truth |
+|---|---|---|
+| Guest (not runner) creates the GATT table | `pico-ble-gatt-guestcreated.spec.js` | New owner firmware `test-firmware/ble_gatt_guest{,_pico2}.uf2` (generator `gen_ble_gatt_guest.py`, derived from `gen_ble_arm.py`) emits **vendor HCI 0xFCD2** on the CYW43 H2B ring after HCI RESET: handle `0x0015`, UUID `0x2A58`, props `0x0A`, value `4755455354444221` ("GUESTDB!"). Runner supplies **no `gattDb`** attr. Guest prints `ARM BLE GATTDB-OK` → `ADV-OK`; real Bumble central `CENTRAL_READ1:4755455354444221`, `CENTRAL_WRITE:42554d424c452121`, `CENTRAL_READ2:42554d424c452121`, `CENTRAL_DONE`. **2/2 green** on Pico W + Pico 2 W. |
+| BLE only in gateway frames → visible frontend host | `pico-ble-host.spec.js` + board UI `data-testid="pico-ble-status"` on `openhw-pico-w` / `openhw-pico-2-w` | The board component now renders an on-canvas BLE badge with data attributes; the cell asserts the badge is visible and drives a real Bumble central against the same guest-created characteristic (host truth `CENTRAL_READ1/WRITE/READ2/DONE` exact). Guest `ARM BLE GATTDB-OK`/`ADV-OK` in the verdict. **2/2 green** (one cell per W board). |
+| Concurrent Pico W + Pico 2 W stations in one room | `pico-wifi-mixed-room.spec.js` | Distinct CYW43 MACs `DE:AD:BE:EF:00:20` (M0+ server) / `DE:AD:BE:EF:00:21` (M33 client); `SRV-STATUS=3`, `CLI-STATUS=3`, **independent IPs `SRV-IP=192.168.4.20` / `CLI-IP=192.168.4.21`**; cross-traffic `SRV-RX:HELLO-MIXED`, `SRV-ECHOED`, `CLI-RX:ECHO:HELLO-MIXED`, `CLI-MIXED-DONE`. **1/1 green**. No transport fix needed. |
+
+- Owner native `ctest`: **511/511** (new `test_gatt_guest_hci_register` feeds the
+  exact guest FCD2 command through `bt_gatt_test_hci_cmd`, checks CC status 0,
+  then performs ATT read/write/read-back across the LE-Connect DB reset).
+- Firmware bytes: `web/ble_gatt_guest.uf2` md5 `190757ee79b6be01d4b1e43d9758a8a3`,
+  `web/ble_gatt_guest_pico2.uf2` md5 `c48639e9b15287317e0dc9b888cdbbcb`;
+  byte-identical copies in frontend `public/firmware/`.
+- Commits: owner `9e2a1ac`; frontend `0a77a28f`, `0ba44a3b`, `86d534ad`,
+  `50ae2617`, `dd7f4e10`, `d1b87cec`, `1baf4880`, `74d210b6`; emulator
+  `212ec57`. No push.
+- Honest limit unchanged: a full Arduino **BTstack `BLE.begin()`** still stalls
+  with Bumble/RootCanal (trace `…0x2018×4, 0x200B`); the guest-created table
+  is emitted by a bare-metal guest over the same ABI, not introspected from a
+  BTstack/MicroPython guest's RAM. The visible badge's data attributes do not
+  live-sync during a headless run (UI state channel), so its values are logged
+  rather than asserted; the host truth comes from the external central.
