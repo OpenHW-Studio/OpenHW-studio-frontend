@@ -465,6 +465,38 @@ const ENGINES = [
     ],
   },
   {
+    id: 'autowiring',
+    label: 'Autowiring engine (Rust → wasm, board pin tables)',
+    // The crate is a working copy outside this repo. Both crate folders
+    // (sim-autowire / openhw-studio-autowiring) hold byte-identical builds.
+    ownerRoot: '/home/danish1075/Documents/simulator/sim-autowire',
+    ownerBuild: 'pkg',
+    refreshRecipe: 'src/wasm/autowiring/BUILD_INFO.json',
+    groups: [
+      {
+        id: 'wasm-pair',
+        pair: true,
+        note: 'wasm-bindgen glue + engine wasm — MUST be from one build',
+        files: [
+          {
+            name: 'openhw_studio_autowiring_engine.js',
+            role: 'glue',
+            pinned: 'src/wasm/autowiring/openhw_studio_autowiring_engine.js',
+            copies: [],
+            owner: 'openhw_studio_autowiring_engine.js',
+          },
+          {
+            name: 'openhw_studio_autowiring_engine_bg.wasm',
+            role: 'wasm',
+            pinned: 'src/wasm/autowiring/openhw_studio_autowiring_engine_bg.wasm',
+            copies: [],
+            owner: 'openhw_studio_autowiring_engine_bg.wasm',
+          },
+        ],
+      },
+    ],
+  },
+  {
     id: 'sbc-emu',
     label: 'Raspberry Pi 4 B (rp4b, Linux on sbc-emu WASM)',
     ownerRoot: '/home/danish1075/Documents/simulator/sperte/sbc-emu',

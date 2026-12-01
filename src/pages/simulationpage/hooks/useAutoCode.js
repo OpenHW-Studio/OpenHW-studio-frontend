@@ -8,6 +8,14 @@ import {
 } from "../utils/hardwareUtils";
 import { getDefaultMainFileName, mergeCodeSnippet } from "../projectUtils";
 import { COMPONENT_REGISTRY } from "../utils/componentRegistry";
+import {
+  generateBoardAutocode,
+  mergeBoardAutocode,
+  baseAutocodeSource,
+  recordAutocode,
+  getGeneratedFile,
+  setGeneratedFile,
+} from "../utils/autocoding";
 
 /**
  * Auto-code domain, extracted verbatim from SimulatorPage.jsx.
@@ -87,6 +95,109 @@ export function useAutoCode({
 
       console.log("[handleAutoCode] Target board found:", targetBoardId);
       const manifest = COMPONENT_REGISTRY[comp.type]?.manifest || {};
+      const boardComp = components.find((c) => c.id === targetBoardId);
+      const boardKind = normalizeBoardKind(boardComp?.type || "");
+
+      // Board-aware generation first. esp32sim / Pyodide Pi / sbc-emu rp4b
+      // need Arduino C++, CPython or guest shell respectively; the WASM
+      // autowire engine only ever reads autocoding.arduino, so it cannot
+      // produce those languages. Everything else keeps the worker path.
+      const generated = generateBoardAutocode({
+        boardComp,
+        boardKind,
+        compId,
+        wires,
+        components,
+        manifest,
+      });
+      if (generated) {
+        console.log("[handleAutoCode] Board snippet:", generated.family, generated.variant, generated.language, generated.pins);
+        const filename = getDefaultMainFileName(boardKind, targetBoardId, {
+          rp2040Mode: boardComp?.attrs?.env || "native",
+        });
+        const fileKey = `${targetBoardId}:${filename}`;
+        const cached = getGeneratedFile(fileKey);
+        const files = Array.isArray(projectFilesRef?.current) ? projectFilesRef.current : [];
+        const existing = files.find(
+          (f) => f.boardId === targetBoardId || f.id === filename || f.name === filename,
+        ) || files.find((f) => f.kind === "code" || /\.(ino|py|c|cpp)$/i.test(f.name || ""));
+        // Python/shell snippets are self-contained. createDefaultMainCode()
+        // would prepend a MicroPython `from machine import Pin` preamble to
+        // rp4a (its family token is 'rp4a', not 'pi*'), which the Pyodide host
+        // cannot import. Generated families own their whole source file.
+        const priorFileContent = cached ?? (existing
+          ? (activeCodeFileId === existing.id || activeCodeFileId === existing.name
+              ? currentCodeRef?.current || ""
+              : existing.content || "")
+          : "");
+        const baseContent = generated.language === "arduino"
+          ? (priorFileContent || createDefaultMainCode(boardKind, targetBoardId, {
+              rp2040Mode: boardComp?.attrs?.env || "native",
+            }))
+          : baseAutocodeSource(priorFileContent, boardKind, generated.language);
+        const resolvedTargetFileId = existing?.id || filename;
+        setProjectFiles((prev) => {
+          const list = Array.isArray(prev) ? [...prev] : [];
+          const idx = list.findIndex((f) => f.id === resolvedTargetFileId);
+          const prevFile = idx >= 0 ? list[idx] : null;
+          const rawCurrent = cached ?? (prevFile
+            ? (activeCodeFileId === prevFile.id || activeCodeFileId === prevFile.name
+                ? currentCodeRef?.current || ""
+                : prevFile.content || "")
+            : baseContent);
+          const currentContent = generated.language === "arduino"
+            ? rawCurrent
+            : baseAutocodeSource(rawCurrent, boardKind, generated.language);
+          const content = mergeBoardAutocode(currentContent, generated, compId);
+          setGeneratedFile(fileKey, content);
+          recordAutocode({
+            compId,
+            componentType: comp.type,
+            boardId: targetBoardId,
+            boardType: boardComp?.type || "",
+            boardKind,
+            family: generated.family,
+            language: generated.language,
+            variant: generated.variant,
+            pins: generated.pins,
+            fileKey,
+            cachedLen: cached ? cached.length : 0,
+            filename,
+            path: prevFile?.path || `project/${targetBoardId}/${filename}`,
+            content,
+          });
+          const next = idx >= 0
+            ? (() => { list[idx] = { ...list[idx], content, dirty: true }; return list; })()
+            : [...list, {
+                id: filename,
+                path: `project/${targetBoardId}/${filename}`,
+                name: filename,
+                kind: "code",
+                boardId: targetBoardId,
+                boardKind,
+                content,
+                dirty: true,
+              }];
+          // Keep the live ref in step with the store so consecutive AutoCode
+          // clicks (LED then OLED, or a re-run) merge into the same file.
+          if (projectFilesRef && typeof projectFilesRef === "object") {
+            projectFilesRef.current = next;
+          }
+          return next;
+        });
+        if (activeCodeFileId === resolvedTargetFileId && typeof setCode === "function") {
+          const freshFile = (projectFilesRef?.current || []).find((f) => f.id === resolvedTargetFileId);
+          setCode(freshFile?.content ?? mergeBoardAutocode(baseContent, generated, compId));
+        }
+        if (openEditor) {
+          setOpenCodeTabs((tabs) => tabs.includes(resolvedTargetFileId) ? tabs : [...tabs, resolvedTargetFileId]);
+          setActiveCodeFileId(resolvedTargetFileId);
+          setCodeTab("code");
+          setIsPanelOpen(true);
+          setShowCodeExplorer(true);
+        }
+        return;
+      }
 
       // Call the worker
       console.log("[handleAutoCode] Sending request to worker...");

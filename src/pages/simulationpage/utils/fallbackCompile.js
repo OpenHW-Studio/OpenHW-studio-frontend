@@ -1,6 +1,7 @@
 import { normalizeBoardKind, boardCompToDisplayName, boardKindToDisplayName } from "./hardwareUtils";
 import { getCachedHex, setCachedHex } from "../../../services/offlineCache.js";
 import { compileCode } from "../../../services/simulatorService.js";
+import { formatCompileProgress } from "../../../compile/compileProgress.js";
 import { BOARD_FQBN } from "../constants/simulatorConstants";
 
 /**
@@ -26,6 +27,7 @@ export async function compileFallbackBoard(args, ctx) {
     appendConsoleEntry,
     logSerial,
     logCompileSummary,
+    setCompileStatus,
   } = ctx;
   let { result } = ctx;
         if (!result) {
@@ -54,6 +56,11 @@ export async function compileFallbackBoard(args, ctx) {
               target: fallbackKind,
               libraries_txt: librariesTxt,
               artifacts: ['hex', 'elf'],
+            }, {
+              onProgress: (event) => {
+                const formatted = formatCompileProgress(event);
+                if (formatted) setCompileStatus?.(formatted);
+              },
             });
             setCachedHex(cacheStr, board, result);
           }

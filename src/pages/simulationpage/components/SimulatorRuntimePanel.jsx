@@ -9,7 +9,12 @@ function SimulatorRuntimePanelBase({
   measuredSpeed,
   formatRunDuration,
 }) {
-  if (!isRunning || isCompiling) return null;
+  // While a run is live the panel always shows (falling back to the target
+  // setting until telemetry lands). After a run it stays up while the last
+  // filtered readout is still fresh/stale, so an idle-after-work board never
+  // silently disappears or flashes a single bursty 1% sample.
+  const hasReadout = measuredSpeed && Array.isArray(measuredSpeed.rows) && measuredSpeed.rows.length > 0;
+  if (isCompiling || (!isRunning && !hasReadout)) return null;
 
   return (
     <div
@@ -57,7 +62,9 @@ function SimulatorRuntimePanelBase({
         </div>
         <span
           data-speed-pill
-          style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono, "JetBrains Mono", monospace)', fontSize: '11px', fontWeight: 700, minWidth: '35px', position: 'relative', cursor: 'default' }}
+          data-speed-stale={hasReadout && measuredSpeed.stale ? 'true' : 'false'}
+          data-speed-rows={hasReadout ? measuredSpeed.rows.map((r) => `${r.id}|${r.tag.engineTag}|${r.state}`).join(',') : ''}
+          style={{ color: hasReadout && measuredSpeed.stale ? 'var(--text3)' : 'var(--accent)', fontFamily: 'var(--font-mono, "JetBrains Mono", monospace)', fontSize: '11px', fontWeight: 700, minWidth: '35px', position: 'relative', cursor: 'default' }}
           onMouseEnter={(e) => {
             try {
               const tip = e.currentTarget.querySelector('[data-pace-tip]');

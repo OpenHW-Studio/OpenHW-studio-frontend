@@ -4,6 +4,7 @@ import wasm from 'vite-plugin-wasm'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import fs from 'fs'
+import { compileAssetsPlugin } from './vite-plugins/compile-assets.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -89,6 +90,7 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       wasm(),
+      compileAssetsPlugin(),
       react({
         exclude: [/src[\\\/]worker[\\\/].*/, /openhw-studio-emulator[\\\/].*/],
       }),

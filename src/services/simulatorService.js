@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getAdminToken, getToken } from './authService.js';
+import { BROWSER_COMPILE_CACHE_REVISION, COMPILER_MODES, getCompilerMode } from '../compile/compilePreference.js';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ? `${import.meta.env.VITE_API_BASE_URL}` : '/api';
 const COMPILER_URL = API_BASE_URL;
@@ -137,7 +138,7 @@ export function getResponseArtifact(compiled, name) {
     return null;
 }
 
-async function computePayloadHash(payload) {
+async function computePayloadHash(payload, compilerMode = COMPILER_MODES.BACKEND) {
     const data = {
         code: payload.code || '',
         files: Array.isArray(payload.files)
@@ -148,6 +149,12 @@ async function computePayloadHash(payload) {
         libraries_txt: payload.libraries_txt || '',
         artifacts: Array.isArray(payload.artifacts) ? [...payload.artifacts].sort() : []
     };
+    // Backend entries keep the historical key (no `compiler` field) so the
+    // existing IndexedDB cache stays valid. Browser entries get their own key
+    // namespace: a browser artifact is never served to a backend-default user.
+    if (compilerMode === COMPILER_MODES.BROWSER) {
+        data.compiler = `${COMPILER_MODES.BROWSER}:r${BROWSER_COMPILE_CACHE_REVISION}`;
+    }
     const str = JSON.stringify(data);
     const msgUint8 = new TextEncoder().encode(str);
     const hashBuffer = await window.crypto.subtle.digest('SHA-1', msgUint8);
@@ -170,14 +177,74 @@ const getAdminAuthConfig = () => {
 };
 
 /**
- * Sends Arduino C++ code to the backend compiler.
+ * Compile seam shared by every caller in the simulator.
  *
- * New contract: pass `artifacts` (e.g. ['hex','elf'] or ['uf2','elf','map'])
- * alongside `fqbn`. The backend returns an `artifacts` map with exactly
- * those files: `{ hex: { fileName, encoding, data }, ... }`, plus the
- * legacy top-level fields (hex/elf/…) for back-compat.
+ * Legacy contract (kept): pass `artifacts` (e.g. ['hex','elf'] or
+ * ['uf2','elf','map']) alongside `fqbn`; the backend returns an `artifacts`
+ * map with exactly those files plus the legacy top-level `hex`/`elf` fields.
  */
-export async function compileCode(input) {
+function emitCompileProgress(onProgress, event) {
+    if (!onProgress) return;
+    try {
+        onProgress(event);
+    } catch {
+        // A UI logger must never break a compile.
+    }
+}
+
+function backendCompileErrorMessage(error) {
+    if (error.response && error.response.data && error.response.data.diagnostics) {
+        const diagnostics = error.response.data.diagnostics || {};
+        const stage = diagnostics.stage ? ` stage=${diagnostics.stage}` : '';
+        const category = diagnostics.category ? ` category=${diagnostics.category}` : '';
+        const highlights = Array.isArray(diagnostics.highlights) ? diagnostics.highlights.slice(0, 6).join('\n') : '';
+        const hint = diagnostics.hint ? `\nHint: ${diagnostics.hint}` : '';
+        const details = (error.response.data.details || '').trim();
+        const body = highlights || details || error.response.data.error || 'Unknown compile failure';
+        return `Compilation Failed:${stage}${category}\n${body}${hint}`;
+    }
+    return null;
+}
+
+/**
+ * The backend is the reference compiler: POST /api/compile and map the
+ * response/errors exactly as before the in-browser route existed.
+ */
+async function compileOnBackend(payload) {
+    try {
+        const response = await axios.post(`${COMPILER_URL}/compile`, payload, getUserAuthConfig());
+        if (response.data && (response.data.hex || response.data.buildId)) {
+            return response.data;
+        }
+        throw new Error('No hex returned from compiler');
+    } catch (error) {
+        const mapped = backendCompileErrorMessage(error);
+        if (mapped) throw new Error(mapped);
+        throw error;
+    }
+}
+
+function normalizeFailureReason(error) {
+    const message = String(error?.message || error || 'unknown browser compile failure');
+    const oneLine = message.replace(/\s+/g, ' ').trim();
+    return oneLine.length > 400 ? `${oneLine.slice(0, 400)}…` : oneLine;
+}
+
+/**
+ * Compiles an Arduino sketch through the user's chosen compiler.
+ *
+ * `backend` (default) is today's POST /api/compile path, unchanged.
+ * `browser` runs the hash-pinned WASM toolchain in a module worker and only
+ *          retries on the backend when it cannot produce a real artifact; the
+ *          retry carries `compilerFallback` + a logged reason.
+ *
+ * Cache keys are compiler-scoped: a browser artifact is never served to a
+ * backend-default user.
+ *
+ * @param {object|string} input compile payload (or bare sketch source)
+ * @param {{ onProgress?: (event: object) => void, forceBackend?: boolean }} [options]
+ */
+export async function compileCode(input, options = {}) {
     const payload = typeof input === 'string' ? { code: input } : (input || {});
     const targetFqbn = String(payload.fqbn || '').trim();
     if (!Array.isArray(payload.artifacts) || payload.artifacts.length === 0) {
@@ -190,52 +257,139 @@ export async function compileCode(input) {
         || payload.target === 'uno' || payload.target === 'pico'
         || payload.target === 'esp32' || payload.target === 'stm32f1' || payload.target === 'stm32f4'
         || payload.target === 'rp2040';
+    const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+    const mode = options.forceBackend ? COMPILER_MODES.BACKEND : getCompilerMode();
+    let backendHash = '';
+    let fallback = null;
+
+    const setCache = async (hash, data) => {
+        if (!hash) return;
+        try {
+            await setLocalCompileCache(hash, data);
+        } catch (e) {
+            console.warn('[Compile Cache] Client cache write error:', e);
+        }
+    };
+
+    if (mode === COMPILER_MODES.BROWSER) {
+        let browserHash = '';
+        try {
+            browserHash = await computePayloadHash(payload, COMPILER_MODES.BROWSER);
+            const cachedResult = await getLocalCompileCache(browserHash);
+            if (cachedResult && cachedResult.hex && cachedResult.compileSource === COMPILER_MODES.BROWSER) {
+                console.log('[Compile Cache] 🟢 in-browser compile cache hit.');
+                setTimeout(() => { setLocalCompileCache(browserHash, cachedResult); }, 50);
+                emitCompileProgress(onProgress, {
+                    phase: 'cache',
+                    level: 'info',
+                    message: 'Using the cached in-browser compile.',
+                });
+                return cachedResult;
+            }
+        } catch (e) {
+            console.warn('[Compile Cache] Client cache lookup error:', e);
+        }
+
+        emitCompileProgress(onProgress, {
+            phase: 'browser-start',
+            level: 'info',
+            message: `Compiling for ${targetFqbn || 'the board'} in the browser...`,
+        });
+
+        const startedAt = (globalThis.performance?.now?.() ?? Date.now());
+        try {
+            const { compileInBrowser } = await import('../compile/browserCompile.js');
+            const result = await compileInBrowser(payload, {
+                timeoutMs: options.timeoutMs,
+                onProgress: (event) => emitCompileProgress(onProgress, {
+                    phase: event?.phase || 'browser',
+                    level: 'debug',
+                    detail: event?.detail,
+                    percent: event?.percent,
+                }),
+            });
+            const elapsedMs = Math.round((globalThis.performance?.now?.() ?? Date.now()) - startedAt);
+            await setCache(browserHash, result);
+            emitCompileProgress(onProgress, {
+                phase: 'browser-done',
+                level: 'info',
+                message: `In-browser compile finished in ${(elapsedMs / 1000).toFixed(1)} s.`,
+                ms: elapsedMs,
+            });
+            return result;
+        } catch (error) {
+            const message = String(error?.message || '');
+            const inferredCode = /HTTP \d{3}|failed to fetch|networkerror|load failed/i.test(message)
+                ? 'E_BROWSER_ASSET'
+                : 'E_BROWSER_COMPILE';
+            const code = error?.code === 'E_BROWSER_WORKER' && /timed out/i.test(message)
+                ? 'E_BROWSER_TIMEOUT'
+                : (error?.code === 'E_BROWSER_COMPILE'
+                    && /HTTP \d{3}|failed to fetch|networkerror|load failed/i.test(message)
+                    ? 'E_BROWSER_ASSET'
+                    : (error?.code || inferredCode));
+            const reason = normalizeFailureReason(error);
+            fallback = { code, reason };
+            console.warn(`[Compile] in-browser unavailable (${code}): ${reason}`);
+            emitCompileProgress(onProgress, {
+                phase: 'fallback',
+                level: 'warn',
+                code,
+                message: `in-browser unavailable: ${reason} — compiling on backend`,
+            });
+            try {
+                globalThis.dispatchEvent?.(new CustomEvent('openhw:compiler-fallback', { detail: fallback }));
+            } catch {
+                // No DOM (unit tests) — the log line above is the contract.
+            }
+        }
+    }
 
     let hash = '';
     if (isUnoOrPico) {
         try {
             hash = await computePayloadHash(payload);
+            backendHash = hash;
             const cachedResult = await getLocalCompileCache(hash);
             if (cachedResult) {
                 console.log(`[Compile Cache] 🟢 client-side IndexedDB cache hit! Bypassing compile network request.`);
-                
                 // Touch timestamp in background to keep LRU fresh
                 setTimeout(() => setLocalCompileCache(hash, cachedResult), 50);
-                
-                return cachedResult;
+                // A fallback is a per-run diagnostic, never part of the
+                // cached artifact: a later backend-mode hit must not replay
+                // an old fallback reason.
+                const cachedResponse = {
+                    ...cachedResult,
+                    compileSource: cachedResult.compileSource || COMPILER_MODES.BACKEND,
+                };
+                delete cachedResponse.compilerFallback;
+                if (fallback) cachedResponse.compilerFallback = fallback;
+                return cachedResponse;
             }
         } catch (e) {
             console.warn('[Compile Cache] Client cache lookup error:', e);
         }
     }
 
-    try {
-        const response = await axios.post(`${COMPILER_URL}/compile`, payload, getUserAuthConfig());
-        if (response.data && (response.data.hex || response.data.buildId)) {
-            if (isUnoOrPico && hash) {
-                try {
-                    await setLocalCompileCache(hash, response.data);
-                    console.log(`[Compile Cache] 💾 Saved compile result to client-side IndexedDB cache.`);
-                } catch (e) {
-                    console.warn('[Compile Cache] Client cache write error:', e);
-                }
-            }
-            return response.data;
-        }
-        throw new Error('No hex returned from compiler');
-    } catch (error) {
-        if (error.response && error.response.data && error.response.data.diagnostics) {
-            const diagnostics = error.response.data.diagnostics || {};
-            const stage = diagnostics.stage ? ` stage=${diagnostics.stage}` : '';
-            const category = diagnostics.category ? ` category=${diagnostics.category}` : '';
-            const highlights = Array.isArray(diagnostics.highlights) ? diagnostics.highlights.slice(0, 6).join('\n') : '';
-            const hint = diagnostics.hint ? `\nHint: ${diagnostics.hint}` : '';
-            const details = (error.response.data.details || '').trim();
-            const body = highlights || details || error.response.data.error || 'Unknown compile failure';
-            throw new Error(`Compilation Failed:${stage}${category}\n${body}${hint}`);
-        }
-        throw error;
+    const result = await compileOnBackend(payload);
+    const response = {
+        ...result,
+        compileSource: COMPILER_MODES.BACKEND,
+        ...(fallback ? { compilerFallback: fallback } : {}),
+    };
+    if (isUnoOrPico && (hash || backendHash)) {
+        const { compilerFallback: _fallback, ...cacheable } = response;
+        await setCache(hash || backendHash, cacheable);
+        console.log(`[Compile Cache] 💾 Saved compile result to client-side IndexedDB cache.`);
     }
+    if (fallback) {
+        emitCompileProgress(onProgress, {
+            phase: 'backend-done',
+            level: 'warn',
+            message: 'Backend compile finished after the in-browser fallback.',
+        });
+    }
+    return response;
 }
 
 /**

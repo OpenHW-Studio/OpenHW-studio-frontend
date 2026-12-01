@@ -1,0 +1,256 @@
+/**
+ * browserSupport.js — the browser compiler's honest coverage gate.
+ *
+ * A compile may run in the browser only when the FQBN is one of the 14 real
+ * core packs and every requested library resolves to a PACKED catalog row for
+ * that exact board. Anything else throws a BrowserCompileError; compileCode
+ * turns that into a visible reason + backend fallback.
+ */
+import { assetUrl } from './assets.js';
+
+export const BROWSER_COMPILE_FQBNS = Object.freeze([
+  'arduino:avr:uno',
+  'arduino:avr:nano:cpu=atmega328old',
+  'arduino:avr:mega:cpu=atmega2560',
+  'arduino:avr:leonardo',
+  'rp2040:rp2040:rpipico',
+  'rp2040:rp2040:rpipicow',
+  'rp2040:rp2040:rpipico2',
+  'rp2040:rp2040:rpipico2:arch=riscv',
+  'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8',
+  'STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F411RE',
+  'esp32:esp32:esp32',
+  'esp32:esp32:esp32s3',
+  'esp32:esp32:esp32c3',
+  'esp32:esp32:esp32c6',
+]);
+
+export class BrowserCompileError extends Error {
+  constructor(code, message, cause = null) {
+    super(message);
+    this.name = 'BrowserCompileError';
+    this.code = code;
+    this.cause = cause;
+  }
+}
+
+export function checkBrowserSupport(fqbn) {
+  const target = String(fqbn || '').trim();
+  if (!target) return { ok: false, reason: 'the compile request has no FQBN' };
+  if (!BROWSER_COMPILE_FQBNS.includes(target)) {
+    return { ok: false, reason: `${target} has no browser core pack` };
+  }
+  return { ok: true, reason: null };
+}
+
+let registryPromise = null;
+
+export function loadCompilerRegistry() {
+  if (!registryPromise) {
+    registryPromise = (async () => {
+      const [registryRes, overlayRes] = await Promise.all([
+        fetch(assetUrl('/manifests/fqbns.json'), { cache: 'force-cache' }),
+        fetch(assetUrl('/manifests/board-runtime.json'), { cache: 'force-cache' }),
+      ]);
+      if (!registryRes.ok || !overlayRes.ok) {
+        throw new BrowserCompileError(
+          'E_BROWSER_ASSET',
+          `compiler manifests fetch failed (HTTP ${registryRes.status}/${overlayRes.status})`,
+        );
+      }
+      const [registry, overlay] = await Promise.all([registryRes.json(), overlayRes.json()]);
+      const boards = new Map((registry.fqbns || []).map((b) => [b.fqbn, b]));
+      const overlays = new Map((overlay.boards || []).map((b) => [b.fqbn, b]));
+      return { registry, boards, overlays };
+    })().catch((err) => {
+      registryPromise = null;
+      throw err instanceof BrowserCompileError
+        ? err
+        : new BrowserCompileError('E_BROWSER_ASSET', `compiler manifests unavailable: ${err.message}`, err);
+    });
+  }
+  return registryPromise;
+}
+
+function encodePackPath(repoRel) {
+  return String(repoRel || '')
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+}
+
+function packUrlFor(repoRel) {
+  return assetUrl(`/packs/main/${encodePackPath(repoRel)}`);
+}
+
+const libraryManifestPromises = new Map();
+
+function loadLibraryManifest(board) {
+  const slug = board?.slug;
+  if (!slug) throw new BrowserCompileError('E_BROWSER_ASSET', `${board?.fqbn || 'board'} has no library manifest slug`);
+  if (!libraryManifestPromises.has(slug)) {
+    const promise = (async () => {
+      const res = await fetch(assetUrl(`/manifests/libraries/${encodeURIComponent(slug)}.json`), {
+        cache: 'force-cache',
+      });
+      if (!res.ok) {
+        throw new BrowserCompileError(
+          'E_BROWSER_ASSET',
+          `library manifest for ${board.fqbn} failed (HTTP ${res.status})`,
+        );
+      }
+      return res.json();
+    })().catch((err) => {
+      libraryManifestPromises.delete(slug);
+      throw err;
+    });
+    libraryManifestPromises.set(slug, promise);
+  }
+  return libraryManifestPromises.get(slug);
+}
+
+const VALID_NAME_RE = /^[\w][\w\s.\-()]*$/;
+const VALID_VERSION_RE = /^\d+(\.\d+){0,3}$/;
+const MAX_LIBRARIES = 50;
+
+/** Same rules as the backend's libraryTxtParser (last version wins). */
+export function parseLibrariesTxt(txt) {
+  if (!txt || typeof txt !== 'string') return [];
+  const seen = new Map();
+  for (const raw of txt.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const at = line.indexOf('@');
+    let name = at === -1 ? line : line.slice(0, at).trim();
+    let version = at === -1 ? null : (line.slice(at + 1).trim() || null);
+    if (!name || !VALID_NAME_RE.test(name)) continue;
+    if (version && !VALID_VERSION_RE.test(version)) version = null;
+    seen.set(name.toLowerCase(), { name, version });
+    if (seen.size >= MAX_LIBRARIES) break;
+  }
+  return [...seen.values()];
+}
+
+async function resolvePackedLibraries(board, librariesTxt) {
+  const requested = parseLibrariesTxt(librariesTxt);
+  if (!requested.length) return [];
+  const manifest = await loadLibraryManifest(board);
+  const rows = manifest.libraries || manifest.rows || [];
+  const libs = [];
+  for (const entry of requested) {
+    const candidates = rows.filter(
+      (row) => String(row.name).toLowerCase() === entry.name.toLowerCase() && row.status === 'packed' && row.pack,
+    );
+    let row = null;
+    if (entry.version) {
+      row = candidates.find((candidate) => String(candidate.pack.version ?? '') === entry.version) || null;
+      if (!row) {
+        const available = candidates.map((candidate) => candidate.pack.version).filter(Boolean).join(', ');
+        throw new BrowserCompileError(
+          'E_BROWSER_UNSUPPORTED_LIBRARY',
+          `${entry.name}@${entry.version} is not packed for ${board.fqbn}${available ? ` (packed: ${available})` : ''}`,
+        );
+      }
+    } else {
+      row = candidates[0] || null;
+    }
+    if (!row) {
+      throw new BrowserCompileError(
+        'E_BROWSER_UNSUPPORTED_LIBRARY',
+        `${entry.name} is not packed for ${board.fqbn}`,
+      );
+    }
+    const repoRel = row.pack.repoPath || row.pack.path;
+    if (!repoRel || row.pack.bytes == null || !row.pack.sha256) {
+      throw new BrowserCompileError(
+        'E_BROWSER_UNSUPPORTED_LIBRARY',
+        `${entry.name} has no verified pack bytes for ${board.fqbn}`,
+      );
+    }
+    const version = String(row.pack.version ?? '');
+    libs.push({
+      name: entry.name,
+      key: `${entry.name}@${version}@${board.slug}`,
+      url: packUrlFor(repoRel),
+      bytes: row.pack.bytes,
+      sha256: row.pack.sha256,
+      flagsHash: row.pack.flagsHash,
+    });
+  }
+  return libs;
+}
+
+/**
+ * Build the `cfg` object the production full-worker expects. Throws
+ * BrowserCompileError for every unsupported/missing piece; no default pack,
+ * no invented flag, no silently dropped library.
+ */
+export async function buildBrowserConfig(payload, registry) {
+  const fqbn = String(payload?.fqbn || '').trim();
+  const support = checkBrowserSupport(fqbn);
+  if (!support.ok) throw new BrowserCompileError('E_BROWSER_UNSUPPORTED_FQBN', support.reason);
+
+  const board = registry.boards.get(fqbn);
+  if (!board) {
+    throw new BrowserCompileError('E_BROWSER_UNSUPPORTED_FQBN', `${fqbn} is missing from the compiler registry`);
+  }
+  if (!board.corePack?.repoPath || !board.corePack.sha256 || board.corePack.bytes == null) {
+    throw new BrowserCompileError('E_BROWSER_UNSUPPORTED_FQBN', `${fqbn} has no verified browser core pack`);
+  }
+
+  const family = board.family;
+  const mode = family === 'avr' ? 'generic-avr'
+    : family === 'rp2040' ? 'generic-rp2040'
+      : family === 'stm32' ? 'stm32'
+        : family === 'esp32' ? 'esp32'
+          : null;
+  if (!mode) {
+    throw new BrowserCompileError('E_BROWSER_UNSUPPORTED_FQBN', `${fqbn} family "${family}" is not browser-supported`);
+  }
+
+  const overlay = registry.overlays.get(fqbn) || {};
+  const boardId = overlay.board || board.board;
+  const libs = await resolvePackedLibraries(board, payload?.libraries_txt);
+
+  const core = board.corePack;
+  const packs = [{
+    kind: 'core',
+    key: board.slug,
+    name: board.fqbn,
+    url: packUrlFor(core.repoPath),
+    bytes: core.bytes,
+    sha256: core.sha256,
+    flagsHash: core.flagsHash,
+  }];
+
+  const auxPacks = (overlay.auxPacks || []).map((aux) => ({
+    ...aux,
+    url: assetUrl(aux.url),
+  }));
+
+  const arch = family === 'esp32'
+    ? (boardId === 'classic' || boardId === 's3' ? 'xtensa-esp-elf' : 'riscv32-esp-elf')
+    : null;
+
+  return {
+    fqbn,
+    family,
+    mode,
+    board: boardId,
+    packs,
+    auxPacks,
+    libs,
+    triple: arch,
+    arch,
+    options: [],
+    optionTokens: [],
+    imageConfig: {},
+    zips: [],
+    note: board.board,
+  };
+}
+
+export function resetCompilerRegistryForTests() {
+  registryPromise = null;
+  libraryManifestPromises.clear();
+}

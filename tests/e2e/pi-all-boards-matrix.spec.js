@@ -62,6 +62,8 @@ def rpi_poll():
 const KNOWN_CONSOLE_ERRORS = new Set([
   'Warning: `NaN` is an invalid value for the `%s` css style property',
   'Warning: Each child in a list should have a unique "key" prop.%s%s See https://reactjs.org/link/warning-keys for more information.%s',
+  'Warning: Invalid DOM property `%s`. Did you mean `%s`?%s font-size fontSize',
+  'Warning: Invalid DOM property `%s`. Did you mean `%s`?%s font-family fontFamily',
 ]);
 
 function watchErrors(page, errors) {
@@ -107,6 +109,10 @@ async function openSimulator(page) {
 // board failure: retry the WHOLE cell from a fresh page, never a single
 // assertion. Any other error is rethrown and fails the cell.
 const RELOAD_ERROR = /Execution context was destroyed|Target page, context or browser has been closed|Cannot read properties of undefined \(reading '(serialInput|setupCircuit|run|snapshot|stop)'\)/;
+// The harness drops a run's serial slice when a concurrent source edit makes
+// Vite restart the worker between setup and START. Retry the WHOLE cell from
+// a fresh page, never a single assertion (same rule as RELOAD_ERROR).
+const RUN_CAPTURE_RETRY = /RUN_CAPTURE_RETRY/;
 
 function wiring(id) {
   // Pin names come from the shared 40-pin board manifest in
@@ -252,6 +258,16 @@ test.describe('Pi all-boards matrix — component truth + measured speed', () =>
           expect(speed.shown).toBeLessThanOrEqual(999);
           expect(Number.isFinite(speed.ema)).toBe(true);
 
+          // LEDLogic computes illuminated on its next model update; a guest
+          // script that finishes immediately can leave the final verdict one
+          // tick behind. Poll the LIVE host telemetry while the run is up —
+          // this is a host-model read, not a guest opinion.
+          await expect.poll(() => page.evaluate(() => {
+            const rows = window.OpenHWTelemetry?.getLatestTelemetry?.() || [];
+            const t = rows.find((x) => x.id === 'led1');
+            return !!(t?.details?.state?.illuminated || t?.details?.state?.analogVoltages?.A > 2);
+          }), { timeout: 15000 }).toBe(true);
+
           await runP;
           expect(runFailure, `run threw: ${runFailure && String(runFailure)}`).toBeNull();
           console.log(`${board.family} VERDICT:`, JSON.stringify({
@@ -259,6 +275,12 @@ test.describe('Pi all-boards matrix — component truth + measured speed', () =>
             serial: String(verdict?.serial || '').slice(0, 400),
           }));
           expect(verdict?.ok).toBe(true);
+          if (!verdict?.pass) {
+            const why = JSON.stringify(verdict?.reasons || []);
+            if (/no serial output captured|serial missing needle/.test(why)) {
+              throw new Error(`RUN_CAPTURE_RETRY ${why}`);
+            }
+          }
           expect(verdict?.pass).toBe(true);
           const serial = String(verdict?.serial || '');
           expect(serial, 'serial needle').toContain(NEEDLE);
@@ -283,7 +305,7 @@ test.describe('Pi all-boards matrix — component truth + measured speed', () =>
           return; // all four cells green for this board
         } catch (err) {
           const msg = String(err?.message || err);
-          if (attempt < 3 && RELOAD_ERROR.test(msg)) {
+          if (attempt < 3 && (RELOAD_ERROR.test(msg) || RUN_CAPTURE_RETRY.test(msg))) {
             console.log(`${board.family} RETRY ${attempt} after dev-server reload:`, msg.slice(0, 200),
               'navigations:', JSON.stringify(navigations));
             await page.waitForTimeout(2000);

@@ -31,6 +31,33 @@ const DISK_SECTORS = 65536;
 const RAM_MB = 512;
 const STEP_BUDGET = 2_000_000;
 
+/**
+ * Repo-pinned engine bytes never change during a session. Cache them at
+ * module scope so the second run in the same worker skips the network, and
+ * fetch the 32 MiB SD card ASYNCHRONOUSLY (in parallel with wasm + snapshot)
+ * instead of doing a synchronous XHR inside the guest's first disk read.
+ * The sync XHR stalled the simulation worker for the whole download.
+ */
+const ASSET_CACHE = new Map<string, Promise<ArrayBuffer>>();
+function cachedArrayBuffer(url: string): Promise<ArrayBuffer> {
+  let p = ASSET_CACHE.get(url);
+  if (!p) {
+    p = fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`${url.split('/').pop()}: ${r.status}`);
+      return r.arrayBuffer();
+    });
+    // A failed fetch must not poison the cache for a later retry.
+    p.catch(() => { if (ASSET_CACHE.get(url) === p) ASSET_CACHE.delete(url); });
+    ASSET_CACHE.set(url, p);
+  }
+  return p;
+}
+const diskBytes = (): Promise<Uint8Array> =>
+  cachedArrayBuffer(DISK_URL).then((buf) => new Uint8Array(buf));
+// Start the card transfer as soon as this runner module is imported, so it
+// overlaps worker startup instead of adding to boot latency.
+if (typeof fetch === 'function') void diskBytes().catch(() => { /* loadFirmware reports */ });
+
 const PIN_MAP = [
   'EN', 'VP', 'VN', '34', '35', '32', '33', '25', '26', '27', '14', '12', '13', 'GND.2', 'VIN',
   '23', '22', '1', '3', '21', '19', '18', '5', '17', '16', '4', '2', '15', 'GND.1', '3V3',
@@ -68,9 +95,12 @@ class SbcEmuEngine implements ArmEngineHooks {
   private outputPins = new Set<number>();
   /** Board GPIO numbers a host model can drive (injected into the guest). */
   private inputPins = new Set<number>();
-  private inputInsts: Array<{ inst: any; pin: number }> = [];
-  private sensorInsts: any[] = [];
-  private analogEndpoints: Array<{ inst: any; pin: number; epPin: string; ch: number }> = [];
+  // Last value pushed into the guest for each host model. Every tick used to
+  // re-push unchanged values (up to 3 wasm crossings per sensor), which is
+  // pure overhead on the 12 ms tick path.
+  private inputInsts: Array<{ inst: any; pin: number; last?: number }> = [];
+  private sensorInsts: Array<{ inst: any; last: [number | null, number | null, number | null] }> = [];
+  private analogEndpoints: Array<{ inst: any; pin: number; epPin: string; ch: number; last?: number }> = [];
   private i2cEndpoints: Wired[] = [];
   private spiEndpoints: Wired[] = [];
   private i2cInstalled = false;
@@ -88,25 +118,21 @@ class SbcEmuEngine implements ArmEngineHooks {
 
   async loadFirmware(_firmware: string, _boardType: string): Promise<void> {
     this.t0 = performance.now();
-    // Only wasm + snapshot are on the boot critical path. The 32 MiB card is
-    // fetched synchronously on the first guest disk read (the upstream browser
-    // host does the same), so boot no longer waits for that download.
-    const [wasm, snapshot] = await Promise.all([
-      fetch(WASM_URL).then((r) => { if (!r.ok) throw new Error(`sbc-emu.wasm: ${r.status}`); return r.arrayBuffer(); }),
-      fetch(SNAPSHOT_URL).then((r) => { if (!r.ok) throw new Error(`rp4b snapshot: ${r.status}`); return r.arrayBuffer(); }),
+    // All three pinned assets are fetched in parallel and memoized. The card
+    // used to be fetched with a synchronous XHR on the first guest disk read,
+    // which blocked the simulation worker for the whole 32 MiB transfer.
+    const [wasm, snapshot, card] = await Promise.all([
+      cachedArrayBuffer(WASM_URL),
+      cachedArrayBuffer(SNAPSHOT_URL),
+      diskBytes(),
     ]);
+    this.disk = card;
     const env = {
       // Serve the pinned image; sbc-emu applies guest-written sectors from its
       // own in-memory overlay (no host write callback exists in the C ABI).
       sbc_disk_read: (lba: number, count: number, ptr: number) => {
-        if (this.disk.length === 0) {
-          const xhr = new XMLHttpRequest();
-          xhr.open('GET', DISK_URL, false);
-          xhr.responseType = 'arraybuffer';
-          xhr.send();
-          if (xhr.status !== 200 && xhr.status !== 206) throw new Error(`rp4b SD image: ${xhr.status}`);
-          this.disk = new Uint8Array(xhr.response as ArrayBuffer);
-        }
+        // No synchronous network I/O on the tick path: the card arrived
+        // during boot alongside the wasm and snapshot.
         const dst = ptr >>> 0;
         const from = Math.floor(lba) * 512;
         const len = Math.floor(count) * 512;
@@ -175,18 +201,20 @@ class SbcEmuEngine implements ArmEngineHooks {
       if (INPUT_ONLY.test(type)) {
         this.inputPins.add(pin);
         const key = `${e.inst?.id || ''}:${pin}`;
-        if (!seenInput.has(key)) { seenInput.add(key); this.inputInsts.push({ inst: e.inst, pin }); }
+        if (!seenInput.has(key)) { seenInput.add(key); this.inputInsts.push({ inst: e.inst, pin, last: NaN }); }
       } else {
         this.outputPins.add(pin);
       }
       if (typeof e.inst?.getPinVoltage === 'function' && ANALOG.test(type)) {
         let ch = pin < 8 ? pin : this.analogEndpoints.length % 8;
-        this.analogEndpoints.push({ inst: e.inst, pin, epPin: e.pinId, ch });
+        this.analogEndpoints.push({ inst: e.inst, pin, epPin: e.pinId, ch, last: NaN });
       }
     }
     for (const e of endpoints) {
       const type = String(e.inst?.type || '');
-      if (SENSOR.test(type) && !this.sensorInsts.includes(e.inst)) this.sensorInsts.push(e.inst);
+      if (SENSOR.test(type) && !this.sensorInsts.some((s) => s.inst === e.inst)) {
+        this.sensorInsts.push({ inst: e.inst, last: [null, null, null] });
+      }
     }
     const seenI2c = new Set<string>();
     const seenSpi = new Set<string>();
@@ -222,31 +250,38 @@ class SbcEmuEngine implements ArmEngineHooks {
     this.installI2cReplies();
     // Digital inputs: buttons/switches publish state; analogue models publish
     // a pin voltage. -1 releases the line so the BCM2711 pull decides.
-    for (const { inst, pin } of this.inputInsts) {
+    for (const ep of this.inputInsts) {
       // Every component inherits BaseComponent.getPinVoltage (0 for unknown
       // pins), so NEVER use it to override a button/switch's own state here.
       // Analogue models are handled by the MCP3008 loop below.
-      const s = inst?.state || {};
-      const high = !!(s.pressed ?? s.on ?? s.closed ?? (s.value === true || s.value === '1' || s.value === 1));
-      this.ex.sbc_gpio_input(pin, high ? 1 : -1);
+      const s = ep.inst?.state || {};
+      const high = !!(s.pressed ?? s.on ?? s.closed ?? (s.value === true || s.value === '1' || s.value === 1)) ? 1 : -1;
+      if (ep.last === high) continue;
+      ep.last = high;
+      this.ex.sbc_gpio_input(ep.pin, high);
     }
-    for (const inst of this.sensorInsts) {
-      const temp = sensorField(inst, ['temperature', 'temp', 'temperatureC', 'temperature_c']);
-      const pressure = sensorField(inst, ['pressure', 'pressurePa', 'pressure_hpa']);
-      const humidity = sensorField(inst, ['humidity', 'humidityRH', 'humidity_rh']);
-      if (temp !== null) this.ex.sbc_set_sensor(0, temp);
+    for (const ep of this.sensorInsts) {
+      const temp = sensorField(ep.inst, ['temperature', 'temp', 'temperatureC', 'temperature_c']);
+      const rawPressure = sensorField(ep.inst, ['pressure', 'pressurePa', 'pressure_hpa']);
       // BMP180-family models publish pascals; BME280's IIO input is hPa.
-      if (pressure !== null) this.ex.sbc_set_sensor(1, pressure > 5000 ? pressure / 100 : pressure);
-      if (humidity !== null) this.ex.sbc_set_sensor(2, humidity);
+      const pressure = rawPressure !== null && rawPressure > 5000 ? rawPressure / 100 : rawPressure;
+      const humidity = sensorField(ep.inst, ['humidity', 'humidityRH', 'humidity_rh']);
+      if (temp !== null && ep.last[0] !== temp) { ep.last[0] = temp; this.ex.sbc_set_sensor(0, temp); }
+      if (pressure !== null && ep.last[1] !== pressure) { ep.last[1] = pressure; this.ex.sbc_set_sensor(1, pressure); }
+      if (humidity !== null && ep.last[2] !== humidity) { ep.last[2] = humidity; this.ex.sbc_set_sensor(2, humidity); }
     }
-    for (const { inst, epPin, ch } of this.analogEndpoints) {
-      let volts = Number(inst?.getPinVoltage?.(epPin));
+    for (const ep of this.analogEndpoints) {
+      let volts = Number(ep.inst?.getPinVoltage?.(ep.epPin));
       if (!Number.isFinite(volts) || volts <= 0) {
         for (const p of ['SIG', 'A0', 'p2', '2', 'WIPER', 'HORZ', 'VERT', 'OUT', 'AO']) {
-          try { const v = Number(inst.getPinVoltage(p)); if (Number.isFinite(v) && v > 0) { volts = v; break; } } catch { /* next */ }
+          try { const v = Number(ep.inst.getPinVoltage(p)); if (Number.isFinite(v) && v > 0) { volts = v; break; } } catch { /* next */ }
         }
       }
-      if (Number.isFinite(volts)) this.ex.sbc_set_adc(ch, Math.min(3.3, Math.max(0, volts)));
+      if (!Number.isFinite(volts)) continue;
+      const clamped = Math.min(3.3, Math.max(0, volts));
+      if (ep.last === clamped) continue;
+      ep.last = clamped;
+      this.ex.sbc_set_adc(ep.ch, clamped);
     }
   }
 

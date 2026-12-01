@@ -9,12 +9,21 @@
   unchanged default; rp4b keeps its sbc-emu identity. Evidence:
   `tests/e2e/pi-unkernel.spec.js`, assets/provenance in
   `src/engines/unkernel/{README,PROVENANCE}.md`.
+- **2026-12-01 (e2e authority, this branch, uncommitted)** — one
+  `pi-full-matrix.spec.js` run covers all seven board × engine combinations
+  with host-truth component assertions and live speed telemetry: **7 passed,
+  18 explicitly skipped with exact engine reasons** (`--workers=1`). The
+  stale `pi-engine-selector.spec.js` expectations were updated to the wired
+  contract (engine `unkernel`, `wired:true`, real Debian boot); its three
+  board cells are RED only because the UI menu/banner still carry the
+  approach-B "NOT WIRED" wording (see the Pi section below). Build status is
+  owned by other agents; this lane changed only e2e specs and this docs hunk.
 - **2026-11-29 (superseded approach B)** — the selector originally shipped
   unkernel as selectable-but-NOT-WIRED with a Pyodide fallback; that state is
-  gone from the registry/runner. `docs/pi-engine-selector.md` describes the
-  historical approach B and the older `pi-engine-selector.spec.js` still
-  asserts it — those two need their owner's update; do not read them as the
-  current engine contract.
+  gone from the registry/runner. `docs/pi-engine-selector.md` and the UI
+  (`ComponentContextMenu.jsx` / `SimulatorPage.jsx`) still describe approach B;
+  the updated `pi-engine-selector.spec.js` now asserts the wired contract and
+  fails until those UI/docs files are corrected by their owner.
 
 Living tracker of what each board family actually does — and, just as
 important, what it does **not**. Every cell carries a **value AND its
@@ -954,9 +963,62 @@ currently bridged to host component models (the other four are wired to the
 kernel with defaults, `PARTIAL`). `gpiozero` 1.6.2 has no gpiod pin factory
 (`BadPinFactory`); use `gpiod` directly. Assets are ~106 MB and the worker
 needs JSPI. Details: `src/engines/unkernel/{README,PROVENANCE}.md`.
-The older `pi-engine-selector.spec.js` and `docs/pi-engine-selector.md` still
-describe approach B and are owned by another agent; they are not the current
-contract.
+The updated `pi-engine-selector.spec.js` asserts this contract (menu wording,
+`engine:'unkernel'`, `wired:true`, real Debian boot, saved `diagram.json`).
+`docs/pi-engine-selector.md` and the UI strings are still approach B and are
+owned by another agent; they are not the current contract.
+
+### Authoritative board × engine e2e matrix (2026-12-01, uncommitted)
+
+`tests/e2e/pi-full-matrix.spec.js` — `TMPDIR/TEMP/TMP=$PWD/.tmp-vitest`,
+`--workers=1`: **7 passed / 18 skipped / 0 failed**. Every cell runs one live
+WebUI circuit and reads host truth (component telemetry, host-injected bytes
+read back by the guest, or `window.__simPaceByBoard`). No guest "OK" print is
+accepted alone.
+
+| Board / engine | GPIO LED + button | I2C OLED | I2C EEPROM | SPI MAX7219 (rp4b: 74HC595) | ADC pot | PWM servo | UART round-trip | Speed pill |
+|---|---|---|---|---|---|---|---|---|
+| pi3 / Pyodide | FULL (`led1` illuminated, `btn1` pressed, guest `PIF_BTN_PRESSED`) | FULL (1024 VRAM bytes lit, i2cRx>0) | FULL (0x50 write/read `[AA,BB]`) | FULL (`matrix[0]=0xFF`) | FULL (pot 80 → `PIF_ADC1:512`) | FULL (`targetAngle=92.72°`) | FULL (`PIF_UART_RX:PIF_UI_7719`) | FULL — **132%**, virtual script clock |
+| rp4a / Pyodide | FULL | FULL | FULL | FULL | FULL | FULL | FULL | FULL — **200%**, guest/wall 979/602 ms (virtual) |
+| pi5 / Pyodide | FULL | FULL | FULL | FULL | FULL | FULL | FULL | FULL — **181%**, guest/wall 539/438 ms (virtual) |
+| pi3 / unkernel | FULL (live LED 3.3 V while guest holds line 17; button → guest `Value.ACTIVE`) | SKIP | SKIP | SKIP | SKIP | SKIP | FULL (`PIF_UK_READ:PIF_UI_7719`) | SKIP |
+| rp4a / unkernel | FULL | SKIP | SKIP | SKIP | SKIP | SKIP | FULL | SKIP |
+| pi5 / unkernel | FULL | SKIP | SKIP | SKIP | SKIP | SKIP | FULL | SKIP |
+| rp4b / sbc-emu | FULL (`led1` on; host `btn1` held; guest `PIF_SBC_BTN=1`) | FULL (16 VRAM bytes lit via `guestbus i2cw`) | SKIP | FULL via **74HC595** `storageReg=129` (MAX7219 has no guest helper) | FULL (`in_voltage5_raw=205`, pot 80) | SKIP | FULL (`PIF_SBC_DONE=PIF_UI_7719`) | FULL — **187%**, 0.8 MIPS, real guest clock |
+
+Measured speed numbers above are from the final serial run of the matrix
+(log: `.tmp-vitest/pi-logs/full-matrix-current.log`); earlier warm runs in the
+same session gave pi3 193–252%, rp4a 128–235%, pi5 172–239%, rp4b 19–246%.
+The pill now labels Pyodide rows **virtual** (script-advanced clock, not
+real-time speed) and sbc-emu rows **real guest clock**; those labels are part
+of the assertion (`waitForSpeed`).
+
+Skip reasons are exact and carried in the spec's `test.skip` titles:
+- unkernel I2C/SPI/ADC/PWM: only the **GPIO** hook is bridged to host
+  component models; the other chardevs use default host behaviour
+  (`docs/pi-unkernel.md:32-34`).
+- unkernel speed pill: `stepBudget()` returns 0, so `simTimeMs`/EMA stay 0
+  (`src/worker/runners/unkernel-runner.ts:185`); measured `simMs=0, ema=0` on
+  all three slots.
+- rp4b MAX7219 / EEPROM / PWM: no guest helper or host hook for those chips
+  (`sbcemu-components.spec.js:234-247`, `SKIP_CASES` lines 360, 389, 205-232).
+
+**Open blockers found (not fixed here — no runner/source/UI edits):**
+1. UI is still approach B: `ComponentContextMenu.jsx:83-84` renders badge
+   `NOT WIRED` and note "experimental · not wired — no browser SDK bundle /
+   host bridge here; Pyodide still runs"; `SimulatorPage.jsx:5401` renders
+   "unkernel engine selected — experimental / not wired." Evidence:
+   `pi-engine-selector.spec.js --workers=1` → **3 failed / 1 passed**, each
+   failing at `expect(un).not.toMatch(/NOT WIRED|not wired/i)`. The resolver
+   and a real Debian boot already pass (rp4b cell + `pi-unkernel.spec.js`).
+2. unkernel host LED is illuminated while the guest holds line 17 high, but
+   the **final** verdict snapshot after a button interaction shows A=0 /
+   `pinToggles.A=1` on all three slots (`liveLed:true, finalLed:false` in
+   every unkernel cell). Runner re-publish issue; reported, not patched.
+3. Pre-existing UI-only React warnings (Invalid DOM property `font-size` /
+   `font-family` in `Tb6612fngUI`, unique `key` prop in `CanvasSceneLayer`,
+   Monaco init / DNS errors) are filtered **by exact first line** in the
+   Pi e2e specs; every other console/page error still fails a cell.
 
 ## Raspberry Pi 4 B (rp4b) — Linux on sbc-emu WASM (opt-in, 2026-11-28)
 
@@ -1606,3 +1668,80 @@ pico-emu glue `6db7199b` + wasm `c52436a0` are untouched and
   BTstack/MicroPython guest's RAM. The visible badge's data attributes do not
   live-sync during a headless run (UI state channel), so its values are logged
   rather than asserted; the host truth comes from the external central.
+
+## Pi runner performance profile (2026-12-01, uncommitted, pi-runner lane)
+
+Measured with a CDP-instrumented Playwright harness (`.tmp-vitest/perf/pi-prof.mjs`,
+not committed): Chromium headless against the live dev server, 12 s steady-state
+window (30 s for unkernel), 2 runs per slot before and after, plus a third
+confirming run for rp4a/pi5. "Needle" = wall ms from run start to the guest's
+own serial needle; "guest/wall" = the UI's measured EMA from the runner's guest
+clock; "main task" = CDP `Performance.TaskDuration` delta on the page target;
+"worker busy" = CPU-profile samples minus `(idle)` samples in the simulation
+worker target. Runs share one machine with other lanes' e2e work, so wall-time
+variance is real; the deterministic improvements (shim fetch span, worker
+busy CPU) are far larger than the noise.
+
+| slot / engine | needle before → after (ms) | guest/wall before → after | worker busy before → after (ms) | main task before → after (ms) | Pyodide shim span before → after (ms) |
+|---|---|---|---|---|---|
+| pi3 / pyodide | 11482, 12542 → 9998, 9616 (avg 12012 → 9807) | 2.78, 2.42 → 2.31, 2.47 | 3859, 5550 → 3541, 3606 (avg 4705 → 3574, −24%) | 13.98, 17.66 → 14.89, 14.66 | 422 → 86, 100 |
+| rp4a / pyodide | 7749, 7910 → 15181, 10724, 7373 (noisy; third run 7373 < both before) | 2.65, 1.95 → 2.49, 3.11 | 3898, 4582 → 3175, 3412 (avg 4240 → 3294, −22%) | 14.68, 15.48 → 11.95, 14.33 | 316 → 89, 76, 255 |
+| pi5 / pyodide | 6829, 13207 → 11810, 14502, 6294 (noisy; third run 6294 < both before) | 2.56, 2.51 → 2.75, 2.24 | 3636, 6511 → 3266, 3471 (avg 5074 → 3369, −34%) | 13.17, 19.42 → 13.15, 15.52 | 431 → 89, 85, 79 |
+| rp4b / sbc-emu | 4500, 7179 → 4247, 6058 | 1.08, 1.02 → 1.84, 1.03 | 2780, 3074 → 2446, 2624 (avg 2927 → 2535, −13%) | 14.99, 15.16 → 14.49, 13.66 | n/a |
+| rp4a / unkernel | 7501, 7223 → 5720, 6600 | 0 (engine has no guest instruction clock; stage/log telemetry only) | 5859, 5307 → 4644, 4708 (avg 5583 → 4676, −16%) | 24.42, 23.19 → 22.79, 23.08 | n/a |
+
+Main-thread long tasks (per 24 s window) stayed high and are **not** attributed
+to these runners: e.g. pi3 60/63 tasks totalling 6.7/9.3 s before vs 77/67
+totalling 7.9/6.7 s after; unkernel 120/102 → 133/128 with ~10.9 s total both
+sides. CDP main-thread sampling attributes the hot frames to
+`html2canvas.js:5591 copyCSSStyles` (up to 805 samples), `chunk-FD5SMSK5.js:7649
+diffProperties` / `:3366 validateProperty$1` / `:3460 warnUnknownProperties`,
+and Monaco `editor.api-…:43 measureReferenceDomElement`; all UI-owned, left
+untouched. The separate `autowiring.worker.ts` burns ~2.1–2.6 s CPU in every
+Pi window (also outside this lane).
+
+### Optimizations applied (runner files only)
+
+- `src/worker/runners/rpi-pyodide-runner.ts`: the 72 immutable shims are now
+  fetched in bounded parallel batches of 12 with a module-level text cache
+  (one await per batch instead of 72 serial awaits, and zero re-fetches on a
+  second boot in the same worker); `numpy` is loaded only when the guest script
+  mentions `numpy`/`picamera2` (otherwise a multi-MB wheel was unpacked at
+  boot); `pumpAdc` publishes a new state object only when the board facts or
+  channel values actually change, instead of allocating and marking
+  `stateChanged` on every 8 ms tick (the guest ADC wiring still updates on
+  every raw change). Script resolution moved ahead of `ensurePyodide()` so the
+  lazy-numpy predicate sees the real sketch.
+- `src/worker/runners/sbcemu-runner.ts`: wasm, snapshot and the 32 MiB SD card
+  are fetched in parallel and memoized at module scope; the synchronous XHR
+  inside `sbc_disk_read` (a multi-hundred-ms worker stall on first guest disk
+  access) is gone; wired inputs, sensors and analogue channels cache the last
+  value pushed into the guest, so unchanged values no longer cross the wasm
+  boundary every 12 ms tick. Guest semantics are unchanged: every value change
+  is still pushed.
+- `src/worker/runners/unkernel-runner.ts`: the pinned data template is cached
+  across boots, console encoder/decoder are reused, and held-line telemetry is
+  re-asserted at most every 80 ms (guest line writes still publish
+  synchronously through the wasm import). LED telemetry cells remain green.
+
+No guest semantics, no test assertion, and no engine byte mirror was changed
+(`npm run check:engine-bytes` is untouched; no wasm/vendor file was edited).
+`npm run build` stayed green; `public/version.json` build noise was reverted.
+
+### Regression evidence
+
+- `tests/e2e/pi-performance.spec.js` (new, this lane): **5/5 passed** — real
+  guest needle + wired host LED truth on pi3/rp4a/pi5 pyodide, rp4b sbc-emu,
+  rp4a unkernel; also asserts shim count/span and nonzero guest/wall EMA.
+- `pi-console.spec.js`: **9/9 passed**.
+- `pi-all-boards-matrix.spec.js`: **4/4 passed**.
+- `board-speed-panel.spec.js`: **4 passed, 1 skipped** (the skip is the
+  pre-declared unkernel engine gap). First attempt failed only because another
+  lane edited UI sources mid-run and Vite navigated the page; a rerun with no
+  concurrent edit passed.
+- `pi-full-matrix.spec.js` (different lane's spec): the three Pyodide cells
+  failed with `serial missing needle: PIF_READY / no serial output captured`.
+  They fail identically with all three runner files restored to HEAD (verified
+  by a A/B run, logs in `.tmp-vitest/perf/e2e-pi-full-matrix-py-baseline.log`),
+  so this is a harness/spec issue, not a runner regression. Its 4 non-Pyodide
+  cells (unkernel ×3, rp4b ×1) passed with the optimized runners.

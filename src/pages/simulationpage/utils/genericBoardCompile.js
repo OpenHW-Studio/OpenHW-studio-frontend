@@ -1,6 +1,8 @@
 import { boardCompToDisplayName } from "./hardwareUtils";
 import { getCachedHex, setCachedHex } from "../../../services/offlineCache.js";
 import { compileCode } from "../../../services/simulatorService.js";
+import { COMPILER_MODES, getCompilerMode } from "../../../compile/compilePreference.js";
+import { formatCompileProgress } from "../../../compile/compileProgress.js";
 
 /**
  * Generic per-board compile domain: arduino sketches for every board family.
@@ -35,6 +37,7 @@ export async function compileGenericBoard(args, ctx) {
     appendConsoleEntry,
     logSerial,
     logCompileSummary,
+    setCompileStatus,
   } = ctx;
   let { result } = ctx;
             const libFile = (projectFiles || []).find(f => f.path === `project/${boardComp.id}/library.txt`);
@@ -49,7 +52,7 @@ export async function compileGenericBoard(args, ctx) {
             const usbCdcAttr = String((boardComp && boardComp.attrs && boardComp.attrs.usbCdc) ?? '').toLowerCase();
             const usbCdcMode = usbCdcAttr === '1' || usbCdcAttr === 'true' || usbCdcAttr === 'on' || usbCdcAttr === 'yes';
 
-            const cacheKeyBoard = `${kind}:${boardComp.id}${usbCdcMode ? ':usbcdc' : ''}`;
+            const cacheKeyBoard = `${kind}:${boardComp.id}${usbCdcMode ? ':usbcdc' : ''}:${getCompilerMode()}`;
             const cacheSource = [
               compileSource,
               targetFqbn,
@@ -59,7 +62,7 @@ export async function compileGenericBoard(args, ctx) {
 
             appendConsoleEntry(
               "info",
-              `Compiling for ${boardCompToDisplayName(boardComp, kind)}...`,
+              `Compiling for ${boardCompToDisplayName(boardComp, kind)}${getCompilerMode() === COMPILER_MODES.BROWSER ? " (in-browser)" : ""}...`,
               "simulator",
             );
             let compiled = await getCachedHex(cacheSource, cacheKeyBoard);
@@ -124,7 +127,18 @@ export async function compileGenericBoard(args, ctx) {
                 if (typeof window !== 'undefined') {
                   window.__openhwLastCompilePayload = compilePayload;
                 }
-                compiled = await compileCode(compilePayload);
+                compiled = await compileCode(compilePayload, {
+                  onProgress: (event) => {
+                    if (!event) return;
+                    const formatted = formatCompileProgress(event);
+                    if (formatted) setCompileStatus?.(formatted);
+                    if (event.phase === "fallback" || event.level === "warn") {
+                      appendConsoleEntry("warn", event.message, "simulator");
+                    } else if (event.phase === "browser-start" || event.phase === "browser-done") {
+                      appendConsoleEntry("info", event.message, "simulator");
+                    }
+                  },
+                });
                 setCachedHex(cacheSource, cacheKeyBoard, compiled);
               } catch (compileErr) {
                 throw compileErr;
@@ -132,6 +146,19 @@ export async function compileGenericBoard(args, ctx) {
             }
 
             boardHexMap[boardComp.id] = compiled.hex;
+            if (typeof window !== 'undefined') {
+              // Debug side-channel for e2e: which compiler produced the
+              // artifact, and why a browser attempt fell back.
+              window.__openhwLastCompileResult = {
+                fqbn: targetFqbn,
+                boardId: boardComp.id,
+                compileSource: compiled.compileSource || 'backend',
+                compilerFallback: compiled.compilerFallback || null,
+                artifactType: compiled.artifactType || null,
+                cache: compiled.cache || null,
+                finishedAt: Date.now(),
+              };
+            }
             logCompileSummary(compiled, boardComp, kind);
             if (!result) result = compiled;
 

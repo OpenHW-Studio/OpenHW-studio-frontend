@@ -80,6 +80,15 @@ describe.skipIf(!emuPresent)('autowiring engine wiring (bundled wasm)', () => {
     ['openhw-microbit-v2', 'openhw-dht22'],
     ['openhw-8086', 'openhw-dht22'],
     ['openhw-arduino-uno', 'openhw-mq2-gas-sensor'],
+    // Manifest-driven families added for the esp32sim host bridge and the
+    // Raspberry Pi peripheral models (rp4b is the Linux guest-bus twin).
+    ['openhw-esp32s3', 'openhw-dht22'],
+    ['openhw-esp32c3', 'openhw-dht22'],
+    ['openhw-esp32c6', 'openhw-dht22'],
+    ['openhw-pi3', 'openhw-dht22'],
+    ['openhw-rp4a', 'openhw-dht22'],
+    ['openhw-rp4b', 'openhw-dht22'],
+    ['openhw-pi5', 'openhw-dht22'],
   ];
 
   test('every wire lands on a pin the board actually has', async () => {
@@ -117,6 +126,137 @@ describe.skipIf(!emuPresent)('autowiring engine wiring (bundled wasm)', () => {
         signalWires.length >= 2,
         `${boardKind} + ${compKind}: expected at least power + signal wires, got ${signalWires.length}`,
       );
+    }
+  });
+
+  // Board families whose compiled-in pin table differs from the classic
+  // defaults. Every expected pin below is a manifest pin AND a runner-bridge
+  // pin (esp32sim-chips.spec.js / rpi-boards.spec.js host-truth cells).
+  const BOARD_FAMILIES = [
+    {
+      board: 'openhw-esp32s3', family: 'esp32s3',
+      pins: { led: '5', sda: '6', scl: '7', sck: '12', mosi: '14', cs: '15', adc: '2' },
+      bus: { i2c: 0, spi: 0 },
+    },
+    {
+      board: 'openhw-esp32c3', family: 'esp32c3',
+      pins: { led: '5', sda: '6', scl: '7', sck: '12', mosi: '14', cs: '15', adc: '2' },
+      bus: { i2c: 0, spi: 0 },
+    },
+    {
+      board: 'openhw-esp32c6', family: 'esp32c6',
+      pins: { led: '5', sda: '6', scl: '7', sck: '12', mosi: '14', cs: '15', adc: '2' },
+      bus: { i2c: 0, spi: 0 },
+    },
+    {
+      board: 'openhw-pi3', family: 'pi3',
+      pins: { led: '17', sda: '2', scl: '3', sck: '18', mosi: '19', cs: '21', adc: '5' },
+      bus: { i2c: 1, spi: 0 },
+    },
+    {
+      board: 'openhw-rp4a', family: 'rp4a',
+      pins: { led: '17', sda: '2', scl: '3', sck: '18', mosi: '19', cs: '21', adc: '5' },
+      bus: { i2c: 1, spi: 0 },
+    },
+    {
+      board: 'openhw-rp4b', family: 'rp4b', // same BCM map, Linux guest bus
+      pins: { led: '17', sda: '2', scl: '3', sck: '18', mosi: '19', cs: '21', adc: '5' },
+      bus: { i2c: 1, spi: 0 },
+    },
+    {
+      board: 'openhw-pi5', family: 'pi5',
+      pins: { led: '17', sda: '2', scl: '3', sck: '18', mosi: '19', cs: '21', adc: '5' },
+      bus: { i2c: 1, spi: 0 },
+    },
+  ];
+
+  const PLAN_COMPONENTS = [
+    ['led1', 'openhw-led'],
+    ['oled1', 'openhw-ssd1306-oled'],
+    ['mx1', 'openhw-max7219'],
+    ['pot1', 'openhw-potentiometer'],
+  ];
+
+  function boardPinsUsed(plan) {
+    return new Set(
+      (plan.added_wires || [])
+        .map((w) => String(w.to || ''))
+        .filter((to) => to.startsWith('board1:'))
+        .map((to) => to.slice('board1:'.length)),
+    );
+  }
+
+  test('board-family pin lookups: bus triples and roles drive the wires', async () => {
+    const engine = await loadEngine();
+    for (const { board, pins } of BOARD_FAMILIES) {
+      const used = new Set();
+      const reasoning = [];
+      for (const [id, type] of PLAN_COMPONENTS) {
+        engine.reset();
+        const bm = manifestOf(board);
+        engine.ingestComponent('board1', board, 0, 0, 100, 100, pinsOf(bm));
+        const cm = manifestOf(type);
+        engine.ingestComponent(id, type, 200, 0, 40, 40, pinsOf(cm));
+        const plan = engine.generateAutonomousSetup(
+          { id, type, x: 200, y: 0, w: 40, h: 40, attrs: {} },
+          cm, 'board1', [], false, false,
+        );
+        assert.notEqual(typeof plan, 'string', `${board} + ${type}: ${plan}`);
+        for (const p of boardPinsUsed(plan)) used.add(p);
+        reasoning.push(...(plan.reasoning || []));
+      }
+      for (const [role, pin] of Object.entries(pins)) {
+        assert.ok(used.has(pin), `${board}: ${role} pin ${pin} not used by AutoWire (got ${[...used].join(',')})`);
+      }
+      // ground and the 3V3 rail must be real manifest pins as well
+      const boardPinIds = new Set(pinsOf(manifestOf(board)).map((p) => p.id));
+      for (const pin of used) assert.ok(boardPinIds.has(pin), `${board}: wired pin ${pin} is not on the board`);
+      assert.ok(
+        reasoning.some((r) => /Strict Routing: Assigned I2C hardware/.test(String(r))),
+        `${board}: no I2C bus routing reason`,
+      );
+      assert.ok(
+        reasoning.some((r) => /Strict Routing: Assigned SPI hardware/.test(String(r))),
+        `${board}: no SPI bus routing reason`,
+      );
+    }
+  });
+
+  test('board-family aliases map Arduino conventions to the host board pin', async () => {
+    const engine = await loadEngine();
+    for (const { board, pins, bus } of BOARD_FAMILIES) {
+      // LED_BUILTIN alias: the LED manifest asks for Arduino pin 13, but
+      // AutoWire must land on the board's real host LED pin.
+      engine.reset();
+      const bm = manifestOf(board);
+      const cm = manifestOf('openhw-led');
+      engine.ingestComponent('board1', board, 0, 0, 100, 100, pinsOf(bm));
+      engine.ingestComponent('comp1', 'openhw-led', 200, 0, 40, 40, pinsOf(cm));
+      const plan = engine.generateAutonomousSetup(
+        { id: 'comp1', type: 'openhw-led', x: 200, y: 0, w: 40, h: 40, attrs: {} },
+        cm, 'board1', [], false, false,
+      );
+      assert.ok(boardPinsUsed(plan).has(pins.led), `${board}: LED_BUILTIN alias did not reach ${pins.led}`);
+
+      // Bus instance index is visible in the reasoning string; Pi boards
+      // use SMBus(1) while the esp32sim chips use bus 0.
+      engine.reset();
+      const om = manifestOf('openhw-ssd1306-oled');
+      engine.ingestComponent('board1', board, 0, 0, 100, 100, pinsOf(bm));
+      engine.ingestComponent('comp1', 'openhw-ssd1306-oled', 200, 0, 40, 40, pinsOf(om));
+      const oledPlan = engine.generateAutonomousSetup(
+        { id: 'comp1', type: 'openhw-ssd1306-oled', x: 200, y: 0, w: 40, h: 40, attrs: {} },
+        om, 'board1', [], false, false,
+      );
+      assert.ok(
+        (oledPlan.reasoning || []).some((r) => String(r).includes(`I2C hardware (Bus ${bus.i2c})`)),
+        `${board}: expected I2C bus ${bus.i2c}`,
+      );
+      assert.ok(boardPinsUsed(oledPlan).has(pins.sda));
+      assert.ok(boardPinsUsed(oledPlan).has(pins.scl));
+
+      // findNearestBoard must recognise Pi boards too (board_id === '').
+      assert.equal(engine.findNearestBoard(210, 0), 'board1');
     }
   });
 

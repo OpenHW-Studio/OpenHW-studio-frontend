@@ -228,6 +228,15 @@ export function handleWorkerStateMessage(msg, msgArrivalMs, ctx) {
             // Measured-pace tracking (sim ms per wall ms, EMA per board).
             // Powers the runtime pill's actual-vs-setting readout so the
             // panel can never claim 100% while the engine runs slower.
+            // Identity fields come from the wired component (already in this
+            // ingest context); the display layer uses them to tag each row
+            // with its real engine (pyodide virtual vs sbc-emu guest clock).
+            const paceIdentity = {
+              type: String(boardComp?.type || ''),
+              ...(String(boardComp?.attrs?.engine || '').toLowerCase() === 'unkernel'
+                ? { engine: 'unkernel' }
+                : {}),
+            };
             try {
               const simMs = Number(msg.simTimeMs);
               if (Number.isFinite(simMs) && typeof window !== 'undefined') {
@@ -256,15 +265,17 @@ export function handleWorkerStateMessage(msg, msgArrivalMs, ctx) {
                     // without whiplash. Same fixed point, less jump.
                     const ema = prev.ema === undefined ? inst : prev.ema * 0.85 + inst * 0.15;
                     store[boardIdKey] = {
+                      ...paceIdentity,
                       wallMs: nowMs, simMs, ema, at: nowMs,
                       winWallMs, winGuestMs: winGuestMs + Math.max(0, simMs - prev.simMs),
                       ...(Number.isFinite(mips) ? { mips } : {}),
                     };
                   } else {
-                    store[boardIdKey] = { ...(prev || {}), at: nowMs };
+                    store[boardIdKey] = { ...(prev || {}), ...paceIdentity, at: nowMs };
                   }
                 } else {
                   store[boardIdKey] = {
+                    ...paceIdentity,
                     wallMs: nowMs, simMs, ema: prev && !stale ? prev.ema : undefined,
                     at: nowMs, winWallMs, winGuestMs,
                     ...(Number.isFinite(mips) ? { mips } : {}),

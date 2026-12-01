@@ -74,12 +74,26 @@ const FLAG = {
 // comes from the manifest.
 const FAMILY_RULES = [
   [/esp32.*cam|cam.*esp32/i, 'esp32cam'],
+  // ESP32-S3/C3/C6 share the esp32sim host bridge but NOT the classic
+  // ESP32 pin defaults (I2C 21/22, SPI 18/23/19). Their manifests declare
+  // I2C 6/7, SPI 12/13/14/15, LEDC 16, button 4 and LED 5, so they must
+  // land in their own families before the generic /esp32/ rule below.
+  [/esp32s3/i, 'esp32s3'],
+  [/esp32c3/i, 'esp32c3'],
+  [/esp32c6/i, 'esp32c6'],
   [/esp32/i, 'esp32'],
   [/attiny|tiny85/i, 'attiny85'],
   [/arduino-nano|\bnano\b/i, 'nano'],
   [/arduino-mega|\bmega\b/i, 'mega'],
   [/arduino-uno|\buno\b/i, 'uno'],
   [/pico|rp2040|rp2350/i, 'pico'],
+  // Raspberry Pi peripheral boards (BCM numbering). `openhw-pi4` is a
+  // hidden runtime alias of rp4a and must resolve to the same map; rp4b
+  // keeps that physical map but runs the Linux sbc-emu guest bus.
+  [/rp4b|raspberry-pi-4-linux/i, 'rp4b'],
+  [/rp4a|openhw-pi4|raspberry-pi-4(?!-linux)/i, 'rp4a'],
+  [/openhw-pi5|raspberry-pi-5|\bpi5\b/i, 'pi5'],
+  [/openhw-pi3|raspberry-pi-3|\bpi3\b/i, 'pi3'],
   [/microbit|micro:bit|nrf52/i, 'microbit'],
   // F1 family (bluepill / maple / gd32 / nucleo / f103x) BEFORE F4.
   [/stm32.*f1|f103|gd32|maple|nucleo|bluepill/i, 'stm32f1'],
@@ -247,7 +261,13 @@ function loadOverrides() {
     for (const [bus, list] of Object.entries(rawFam.buses || {})) {
       buses[bus] = list;
     }
-    families[name] = { roles, buses };
+    // Curated Arduino-style name → board pin aliases (e.g. a board whose
+    // built-in LED is GPIO5 maps the Arduino "13" convention to "5").
+    const aliases = { ...(parent.aliases || {}) };
+    for (const [alias, pin] of Object.entries(rawFam.aliases || {})) {
+      aliases[alias] = pin;
+    }
+    families[name] = { roles, buses, aliases };
     return families[name];
   };
   for (const name of Object.keys(raw.families)) resolve(name);
@@ -517,6 +537,17 @@ function emitRust(ctx) {
         .map((t) => `BusTriple { a: ${rustStr(t[0])}, b: ${rustStr(t[1])}, c: ${rustStr(t[2] || '')}, idx: ${t[3] | 0} }`)
         .join(', ');
       L.push(`    (${rustStr(fam)}, ${rustStr(bus)}, &[${items}]),`);
+    }
+  }
+  L.push('];');
+  L.push('');
+  L.push('/// Curated Arduino-style pin-name aliases for families whose built-in');
+  L.push('/// functions do not sit on the conventional Arduino pin (e.g. LED_BUILTIN');
+  L.push('/// is GPIO5 on the esp32sim DevKits and GPIO17 on the Pi header).');
+  L.push('pub static FAMILY_PIN_ALIASES: &[(&str, &str, &str)] = &[');
+  for (const [fam, data] of Object.entries(overrides.families)) {
+    for (const [alias, pin] of Object.entries(data.aliases || {})) {
+      L.push(`    (${rustStr(fam)}, ${rustStr(alias)}, ${rustStr(pin)}),`);
     }
   }
   L.push('];');

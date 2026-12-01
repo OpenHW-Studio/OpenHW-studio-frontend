@@ -25,6 +25,25 @@ import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { UNKERNEL_ASSETS } from '../../engines/unkernel/index.ts';
 
 const RAM_MIB = 512;
+/** Immutable, repo-pinned template bytes — reuse across boots in one worker. */
+const TEMPLATE_CACHE = new Map<string, Promise<ArrayBuffer>>();
+function cachedTemplate(url: string): Promise<ArrayBuffer> {
+  let p = TEMPLATE_CACHE.get(url);
+  if (!p) {
+    p = fetch(url).then((r) => {
+      if (!r.ok) throw new Error(`data template: HTTP ${r.status}`);
+      return r.arrayBuffer();
+    });
+    p.catch(() => { if (TEMPLATE_CACHE.get(url) === p) TEMPLATE_CACHE.delete(url); });
+    TEMPLATE_CACHE.set(url, p);
+  }
+  return p;
+}
+const LINE_ENCODER = new TextEncoder();
+const LINE_DECODER = new TextDecoder();
+/** Host telemetry capture only needs a few samples per second, not one per
+ * 8 ms simulator tick. Guest line writes still publish synchronously. */
+const TELEMETRY_REFRESH_MS = 80;
 
 /** Guest Python used when the editor has no script. Real Debian gpiod, not a JS shim. */
 const DEFAULT_SCRIPT = `import time
@@ -78,7 +97,7 @@ class UnkernelEngine implements ArmEngineHooks {
     const line = String(text).replace(/\r?\n+$/, '');
     this.logLines.push(line);
     if (this.logLines.length > 64) this.logLines.shift();
-    const bytes = new TextEncoder().encode(line + '\r\n');
+    const bytes = LINE_ENCODER.encode(line + '\r\n');
     for (const b of bytes) this.tx.push(b);
   }
 
@@ -93,14 +112,11 @@ class UnkernelEngine implements ArmEngineHooks {
         throw new Error(`unsupported browser: ${(support.problems || []).join('; ') || 'no JSPI'}`);
       }
       this.stage = 'assets';
-      // Fetch all three assets in parallel. The distro is read lazily with
-      // Range requests; the data template carries CPython + gpiod in the
-      // Debian overlay upper (built once from the pinned Debian image).
+      // The distro is read lazily with Range requests by the SDK; only the
+      // data template is fetched here, and its pinned bytes are cached for
+      // later boots in the same worker.
       const [template] = await Promise.all([
-        fetch(absolute(UNKERNEL_ASSETS.dataTemplate)).then((r) => {
-          if (!r.ok) throw new Error(`data template: HTTP ${r.status}`);
-          return r.arrayBuffer();
-        }),
+        cachedTemplate(absolute(UNKERNEL_ASSETS.dataTemplate)),
       ]);
       this.stage = 'boot';
       const self = this;
@@ -135,13 +151,13 @@ class UnkernelEngine implements ArmEngineHooks {
           // through verbatim.
           const chunks = Array.isArray(bytes) ? bytes : [bytes];
           for (const chunk of chunks) {
-            this.consolePending += new TextDecoder().decode(chunk);
+            this.consolePending += LINE_DECODER.decode(chunk);
             let nl: number;
             while ((nl = this.consolePending.indexOf('\n')) >= 0) {
               const line = this.consolePending.slice(0, nl + 1);
               this.consolePending = this.consolePending.slice(nl + 1);
               if (/^\[\s*\d+\.\d+\]/.test(line)) continue;
-              for (const b of new TextEncoder().encode(line)) this.tx.push(b & 0xff);
+              for (const b of LINE_ENCODER.encode(line)) this.tx.push(b & 0xff);
             }
           }
         },
@@ -188,8 +204,15 @@ class UnkernelEngine implements ArmEngineHooks {
     // enables telemetry a couple of seconds after Run, and our synchronous
     // publish happened earlier. Re-asserting the level (without re-driving
     // voltages) lets BaseComponent capture the logic level in its ring.
+    // Re-asserting 125 times/s was pure churn; 80 ms still gives the UI
+    // several samples per second, and guest writes publish synchronously.
+    if (!this.outputs.size) return;
+    const now = performance.now();
+    if (now - this.lastTelemetryRefresh < TELEMETRY_REFRESH_MS) return;
+    this.lastTelemetryRefresh = now;
     this.owner.refreshGuestGpioTelemetry();
   }
+  private lastTelemetryRefresh = 0;
   isHalted(): boolean { return false; }
   drainUartOut(): number[] { return this.tx.splice(0, this.tx.length); }
   injectUartByte(value: number): void {

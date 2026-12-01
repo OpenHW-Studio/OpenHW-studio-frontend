@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 // ─── Tiny button component ───────────────
-export function Btn({ children, onClick, color, title, disabled, iconOnly, style = {}, className = '' }) {
+export function Btn({ children, onClick, color, title, disabled, iconOnly, style = {}, className = '', ...rest }) {
   const [hov, setHov] = useState(false)
   const [clicked, setClicked] = useState(false)
   const isInteractive = !disabled && hov;
@@ -20,6 +20,7 @@ export function Btn({ children, onClick, color, title, disabled, iconOnly, style
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
       className={className}
+      {...rest}
       style={{
         background: disabled ? 'transparent' : (color ? (isInteractive ? color : 'transparent') : isInteractive ? 'var(--border)' : 'var(--card)'),
         border: '1px solid ' + (color || 'var(--border)'),
