@@ -1,0 +1,222 @@
+import { test, expect } from '@playwright/test';
+
+/**
+ * Compiler selector + in-browser WASM compiler.
+ *
+ * The compiler choice lives in the F1 menu and is read by the single
+ * `simulatorService.compileCode` seam:
+ *   - backend (default): POST /api/compile, unchanged.
+ *   - browser: the hash-pinned clang/ld.lld WASM toolchain runs in a dedicated
+ *     module WORKER (never on the main thread), and only falls back to the
+ *     backend when it cannot produce an honest artifact.
+ *
+ * Cells assert routing through the public UI (`window.OpenHWE2E`), the
+ * `window.__openhwLastCompileResult` side-channel written by the compile path,
+ * real serial output from the flashed firmware, and (browser cell) the
+ * compile-worker itself.
+ */
+
+const UNO_SKETCH = 'void setup(){Serial.begin(9600);Serial.println("CBW_ALIVE");}\nvoid loop(){Serial.println("CBW_TICK");delay(400);}\n';
+const UNO_ASSET_FALLBACK_SKETCH = 'void setup(){Serial.begin(9600);Serial.println("CBW_ASSET_FALLBACK");}\nvoid loop(){Serial.println("CBW_ASSET_TICK");delay(400);}\n';
+// Pico 2 W is real hardware coverage on the backend, but its FQBN
+// (rp2040:rp2040:rpipico2w) has no browser core pack: the honest route is a
+// named fallback, not a fake artifact. Serial1 is the UART the pico runner
+// captures (same transport as the Pico 2 W WiFi cells).
+const PICO2W_SKETCH = 'void setup(){Serial1.begin(115200);delay(500);Serial1.println("CBW_FALLBACK");}\nvoid loop(){Serial1.println("CBW_FALLBACK_TICK");delay(500);}\n';
+
+async function gotoSimulator(page) {
+  await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 60000 });
+}
+
+function collectConsole(page) {
+  const lines = [];
+  page.on('console', (msg) => {
+    const type = msg.type();
+    if (type === 'warning' || type === 'warn' || type === 'error') lines.push(msg.text());
+  });
+  return lines;
+}
+
+async function openF1(page) {
+  await page.keyboard.press('F1');
+  await expect(page.getByTestId('compiler-mode-backend')).toBeVisible({ timeout: 10000 });
+}
+
+/**
+ * Set up a circuit and run it. A dev-server full reload (HMR) can destroy the
+ * evaluate context mid-run; recover once by waiting for the remounted e2e
+ * hook and replaying the cell, instead of reporting a compile failure.
+ */
+async function runCircuit(page, circuit, runArgs) {
+  const attempt = async () => {
+    const setup = await page.evaluate((args) => window.OpenHWE2E.setupCircuit(args), circuit);
+    expect(setup.ok).toBe(true);
+    return page.evaluate((args) => window.OpenHWE2E.run(args), runArgs);
+  };
+  try {
+    return await attempt();
+  } catch (err) {
+    if (!/Execution context was destroyed|navigat/i.test(String(err?.message || ''))) throw err;
+    await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 60000 });
+    return attempt();
+  }
+}
+
+test.describe('compiler selector + in-browser compiler', () => {
+  test.setTimeout(120000);
+
+  test('F1 selects the compiler and the choice survives a reload', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+    });
+    await gotoSimulator(page);
+
+    // Default is the backend compiler, both on screen and in storage.
+    await openF1(page);
+    await expect(page.getByTestId('compiler-mode-backend')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('compiler-mode-browser')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('compiler-mode-note')).toContainText('server (default)');
+
+    // Selecting the in-browser compiler closes the menu and persists.
+    await page.getByTestId('compiler-mode-browser').click();
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem('openhw.compiler.mode')))
+      .toBe('browser');
+
+    await openF1(page);
+    await expect(page.getByTestId('compiler-mode-browser')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('compiler-mode-note')).toContainText('WASM toolchain');
+
+    // A reload must read the persisted preference, not the default.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 60000 });
+    await openF1(page);
+    await expect(page.getByTestId('compiler-mode-browser')).toHaveAttribute('aria-pressed', 'true');
+
+    // And back to backend, persisted too (leaves the default in place).
+    await page.getByTestId('compiler-mode-backend').click();
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem('openhw.compiler.mode')))
+      .toBe('backend');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 60000 });
+    await openF1(page);
+    await expect(page.getByTestId('compiler-mode-backend')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+  });
+
+  test('browser mode compiles Uno in a worker with /api/compile unreachable', async ({ page, context }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    const workerUrls = [];
+    page.on('worker', (worker) => workerUrls.push(worker.url()));
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code: UNO_SKETCH,
+    }, {
+      forMs: 6000,
+      serialNeedle: 'CBW_ALIVE',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+    expect(verdict.serial || '').toContain('CBW_TICK');
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result).not.toBeNull();
+    expect(result.compileSource).toBe('browser');
+    expect(result.compilerFallback).toBeNull();
+    expect(result.artifactType).toBe('hex');
+    expect(backendCompileRequests).toBe(0);
+
+    // The toolchain runs off the main thread: a module worker owns the
+    // compile. Its URL is Vite's worker_file transform of compile-worker.js.
+    const compileWorkers = page.workers().filter((w) => w.url().includes('compile-worker'));
+    expect(compileWorkers.length, `workers: ${JSON.stringify(workerUrls)}`).toBeGreaterThan(0);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
+  test('unsupported browser FQBN falls back to the backend with a named reason', async ({ page }) => {
+    test.setTimeout(360000);
+    let backendCompileRequests = 0;
+    page.on('request', (request) => {
+      if (request.url().includes('/api/compile')) backendCompileRequests += 1;
+    });
+    const consoleLines = collectConsole(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'p2w1', type: 'openhw-pico-2-w', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code: PICO2W_SKETCH,
+    }, {
+      forMs: 16000,
+      serialNeedle: 'CBW_FALLBACK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+    expect(verdict.serial || '').toContain('CBW_FALLBACK_TICK');
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result).not.toBeNull();
+    expect(result.compileSource).toBe('backend');
+    expect(result.compilerFallback?.code).toBe('E_BROWSER_UNSUPPORTED_FQBN');
+    expect(String(result.compilerFallback?.reason || '')).toContain('rp2040:rp2040:rpipico2w');
+    expect(backendCompileRequests).toBeGreaterThan(0);
+    expect(consoleLines.some((line) => line.includes('in-browser unavailable') && line.includes('E_BROWSER_UNSUPPORTED_FQBN'))).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
+  test('compiler-asset failure falls back to the backend, never a stale artifact', async ({ page, context }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    await context.route('**/compile-assets/**', (route) => route.abort());
+    page.on('request', (request) => {
+      if (request.url().includes('/api/compile')) backendCompileRequests += 1;
+    });
+    const consoleLines = collectConsole(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code: UNO_ASSET_FALLBACK_SKETCH,
+    }, {
+      forMs: 6000,
+      serialNeedle: 'CBW_ASSET_FALLBACK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+    expect(verdict.serial || '').toContain('CBW_ASSET_TICK');
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result).not.toBeNull();
+    expect(result.compileSource).toBe('backend');
+    expect(result.compilerFallback?.code).toBe('E_BROWSER_ASSET');
+    expect(backendCompileRequests).toBeGreaterThan(0);
+    expect(consoleLines.some((line) => line.includes('in-browser unavailable') && line.includes('E_BROWSER_ASSET'))).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+});

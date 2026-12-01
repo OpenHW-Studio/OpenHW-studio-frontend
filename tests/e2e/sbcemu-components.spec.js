@@ -20,6 +20,14 @@ async function boot(page, components, wires) {
     if (route.request().url().includes('/compile')) return route.continue();
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
   });
+  // Other agents edit sources in parallel; drop ONLY Vite HMR reload frames.
+  await page.routeWebSocket((url) => url.host === 'localhost:5173', (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((msg) => {
+      if (/"type":"(update|full-reload)"/.test(String(msg))) return;
+      ws.send(msg);
+    });
+  });
   await page.addInitScript(() => window.localStorage.setItem('openhw-tour-completed', 'true'));
   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.OpenHWE2E, null, { timeout: 90000 });

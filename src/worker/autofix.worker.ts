@@ -15,6 +15,12 @@ const BOARD_TYPE_PATTERNS = [
   'arduino-uno', 'arduino-nano', 'arduino-mega',
   'rp2040', 'pico', 'raspberry-pi-pico',
   'esp32', 'esp8266',
+  // esp32sim chip boards and Raspberry Pi peripheral boards use the
+  // manifest-driven pin tables too. Without these the BFS cannot trace a
+  // broken component back to the board that owns the pin.
+  'esp32s3', 'esp32c3', 'esp32c6',
+  'openhw-pi3', 'openhw-pi4', 'openhw-rp4a', 'openhw-rp4b', 'openhw-pi5',
+  'raspberry-pi-3', 'raspberry-pi-4', 'raspberry-pi-5', 'rpi3', 'rpi4', 'rpi5',
 ];
 
 // Passive components whose internal pins are electrically connected

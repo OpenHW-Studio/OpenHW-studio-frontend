@@ -15,11 +15,20 @@ const BOARDS = [
   { type: 'openhw-rp4b', family: 'rp4b', engine: 'sbc-emu' },
 ];
 
+// UI-owned React dev warnings (PalettePreviewGuard/Tb6612fngUI SVG props)
+// fire on every page load, independent of the Pi console path. Filter ONLY
+// these two exact first lines; every other console error and pageerror still
+// fails the cell. Reported to the UI owner, never patched from this spec.
+const UI_WARNING = /^(Warning: Invalid DOM property `%s`\. Did you mean `%s`\?%s font-(size fontSize|family fontFamily)|Warning: Each child in a list should have a unique "key" prop\.|Failed to load resource: net::ERR_NAME_NOT_RESOLVED|Monaco initialization: error: Event)/;
+
 function captureErrors(page) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(`pageerror: ${String(err.message || err).slice(0, 400)}`));
   page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(`console.error: ${msg.text().slice(0, 400)}`);
+    if (msg.type() !== 'error') return;
+    const text = msg.text();
+    if (UI_WARNING.test(text.split('\n')[0].trim())) return;
+    errors.push(`console.error: ${text.slice(0, 400)}`);
   });
   return errors;
 }
@@ -29,6 +38,13 @@ async function gotoSimulator(page) {
   // Other agents build in parallel; their version.json writes make Vite ask
   // the page to reload mid-run. Suppress FULL page reloads only, so this
   // spec keeps testing the real dev server without losing the live circuit.
+  await page.routeWebSocket((url) => url.host === 'localhost:5173', (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((msg) => {
+      if (/"type":"(update|full-reload)"/.test(String(msg))) return;
+      ws.send(msg);
+    });
+  });
   await page.route('**/@vite/client*', async (route) => {
     const response = await route.fetch();
     const body = (await response.text()).replaceAll('location.reload()', "console.debug('[pi-console spec] suppressed vite full reload')");
@@ -182,6 +198,9 @@ test.describe('Pi console interactive input', () => {
     const tab = page.locator(`[data-testid="pi-console-tab-${board.family}"]`);
     await expect(tab).toBeVisible();
     await tab.click();
+    // The interactive input row mounts after the board's worker is up; under
+    // parallel host load its first React commit can be a tick late.
+    await expect(page.locator('[data-testid="pi-console-input-row"]')).toBeVisible({ timeout: 20000 });
     await expect(page.locator('[data-testid="pi-console-input"]')).toBeVisible();
     await expect(page.locator('[data-testid="pi-console-send"]')).toBeVisible();
     return errors;

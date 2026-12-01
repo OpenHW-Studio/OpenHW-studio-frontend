@@ -16,6 +16,8 @@ function F1MenuOverlayBase({
   setTelemetryMode,
   respectExitSide,
   setRespectExitSide,
+  compilerMode = 'backend',
+  onSelectCompiler,
   onOpenTelemetryModal,
   setShowSpeedDialog,
   simulationSpeed,
@@ -172,6 +174,44 @@ function F1MenuOverlayBase({
           >
             Select Telemetry Components
           </Btn>
+
+          <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
+            Compiler
+          </div>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Compiler">
+            {[
+              { id: 'backend', label: 'Backend compiler' },
+              { id: 'browser', label: 'In-browser compiler' },
+            ].map(({ id, label }) => {
+              const selected = id === 'browser' ? compilerMode === 'browser' : compilerMode !== 'browser';
+              return (
+                <Btn
+                  key={id}
+                  data-testid={`compiler-mode-${id}`}
+                  aria-pressed={selected}
+                  onClick={() => onSelectCompiler?.(id)}
+                  style={{
+                    justifyContent: 'center',
+                    padding: '10px 12px',
+                    background: selected ? 'color-mix(in srgb, var(--accent) 12%, var(--card))' : 'var(--bg)',
+                    border: selected ? '1px solid var(--accent)' : '1px solid var(--border)',
+                    color: selected ? 'var(--accent)' : 'var(--text2)',
+                    fontWeight: selected ? 700 : 500,
+                  }}
+                >
+                  {label}
+                </Btn>
+              );
+            })}
+          </div>
+          <div
+            className="text-[10px] text-[var(--text3)] px-1 leading-snug"
+            data-testid="compiler-mode-note"
+          >
+            {compilerMode === 'browser'
+              ? 'Applies to the next compile/run. The WASM toolchain compiles first; unsupported boards and failures fall back to the backend with a logged reason.'
+              : 'Applies to the next compile/run. Compiles on the server (default).'}
+          </div>
 
           <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
             System & Emulation Controls

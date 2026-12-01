@@ -1,0 +1,266 @@
+/**
+ * browserCompile.js — runs the real WASM toolchain and adapts its result to
+ * the backend compile contract the simulator already consumes.
+ *
+ * Every failure is a BrowserCompileError with a named code. compileCode logs
+ * the reason and retries on the backend; no stale artifact is returned.
+ */
+import { preprocess } from './runtime/preprocess.js';
+import { compileInWorker } from './compileClient.js';
+import {
+  BrowserCompileError,
+  buildBrowserConfig,
+  checkBrowserSupport,
+  loadCompilerRegistry,
+} from './browserSupport.js';
+
+function asBytes(entry) {
+  const raw = entry?.bytes;
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (ArrayBuffer.isView(raw)) return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  return new Uint8Array(0);
+}
+
+function toBase64(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < view.length; i += chunk) {
+    binary += String.fromCharCode(...view.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function hasMagic(bytes, expected) {
+  if (bytes.length < expected.length) return false;
+  return expected.every((byte, index) => bytes[index] === byte);
+}
+
+function safeSketchName(value) {
+  const cleaned = String(value || 'sketch')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/^[^a-zA-Z0-9_]+/, '_');
+  return cleaned || 'sketch';
+}
+
+function buildTabs(payload) {
+  const mainName = `${safeSketchName(payload?.sketchName)}.ino`;
+  const mainCode = String(payload?.code || '');
+  const files = Array.isArray(payload?.files) ? payload.files : [];
+  const tabs = [{ name: mainName, source: mainCode }];
+  for (const file of files) {
+    const name = String(file?.name || '').trim();
+    if (!name) continue;
+    const source = String(file?.content ?? '');
+    // The caller already passes the main sketch in `code`. If it also includes
+    // the same .ino tab, keep one copy (identical content) instead of emitting
+    // duplicate setup()/loop() definitions.
+    if (/\.ino$/i.test(name) && (name === mainName || source === mainCode)) continue;
+    tabs.push({ name, source });
+  }
+  return tabs;
+}
+
+function buildStdout(steps) {
+  const lines = [];
+  for (const step of steps || []) {
+    if (step?.stderr) lines.push(String(step.stderr).trimEnd());
+    if (step?.stdout) lines.push(String(step.stdout).trimEnd());
+  }
+  const text = lines.filter(Boolean).join('\n');
+  return text.length > 200000 ? `${text.slice(0, 200000)}\n… output truncated …` : text;
+}
+
+function firstFatalStep(steps) {
+  return (steps || []).find((step) => step?.fatal && (step.exit !== 0 || step.trapped || step.thrown)) || null;
+}
+
+function adaptResult(result, cfg) {
+  const artifact = result?.artifact;
+  const elfBytes = asBytes(artifact);
+  if (!elfBytes.length || !hasMagic(elfBytes, [0x7f, 0x45, 0x4c, 0x46])) {
+    throw new BrowserCompileError('E_BROWSER_COMPILE', 'the browser compiler returned no valid ELF artifact');
+  }
+  const elfName = artifact?.name || 'firmware.elf';
+  const elfBase64 = toBase64(elfBytes);
+  const artifacts = {
+    elf: { fileName: elfName, encoding: 'base64', data: elfBase64 },
+  };
+
+  let primaryName = 'hex';
+  let primaryFileName = 'firmware.hex';
+  let primaryEncoding = 'utf8';
+  let primaryData = '';
+  let legacyHex = '';
+  let artifactType = 'hex';
+  let intelHex = '';
+  let uf2 = '';
+
+  if (cfg.family === 'avr') {
+    const packaged = result.packaged;
+    const bytes = asBytes(packaged);
+    if (packaged?.kind !== 'hex' || !bytes.length) {
+      throw new BrowserCompileError('E_BROWSER_COMPILE', 'the AVR packager produced no Intel HEX artifact');
+    }
+    primaryData = new TextDecoder().decode(bytes);
+    if (!primaryData.startsWith(':')) {
+      throw new BrowserCompileError('E_BROWSER_COMPILE', 'the AVR packager produced a malformed Intel HEX file');
+    }
+    legacyHex = primaryData;
+    intelHex = primaryData;
+    primaryFileName = packaged.name || 'firmware.hex';
+  } else if (cfg.family === 'rp2040') {
+    const packaged = result.packaged;
+    const bytes = asBytes(packaged);
+    if (packaged?.kind !== 'uf2' || !bytes.length) {
+      throw new BrowserCompileError('E_BROWSER_COMPILE', 'the RP2040 packager produced no UF2 artifact');
+    }
+    if (!hasMagic(bytes, [0x55, 0x46, 0x32, 0x0a])) {
+      throw new BrowserCompileError('E_BROWSER_COMPILE', 'the RP2040 artifact has no UF2 magic block');
+    }
+    primaryName = 'uf2';
+    artifactType = 'uf2';
+    primaryEncoding = 'base64';
+    primaryData = toBase64(bytes);
+    legacyHex = `UF2BASE64:${primaryData}`;
+    uf2 = legacyHex;
+    primaryFileName = packaged.name || 'firmware.uf2';
+  } else if (cfg.family === 'stm32') {
+    const packaged = result.packaged;
+    const bytes = asBytes(packaged);
+    if (packaged?.kind !== 'bin' || !bytes.length) {
+      throw new BrowserCompileError('E_BROWSER_COMPILE', 'the STM32 packager produced no binary flash image');
+    }
+    primaryName = 'bin';
+    artifactType = 'bin';
+    primaryEncoding = 'base64';
+    primaryData = toBase64(bytes);
+    legacyHex = primaryData;
+    primaryFileName = packaged.name || 'firmware.bin';
+  } else if (cfg.family === 'esp32') {
+    const bytes = asBytes(result.merged);
+    // ESP32 classic/S3 merged images put the bootloader at 0x1000, so byte
+    // 0 is 0xFF flash padding; C3/C6 put it at 0x0. The worker validated
+    // the app image before merging and reports its magic — check that,
+    // never the merged file's first byte.
+    const appMagic = String(result.merged?.appBinMagic || '');
+    const hasAppHeader = /^e9/i.test(appMagic)
+      || (appMagic === '' && bytes.length > 0 && bytes[0] === 0xe9);
+    if (!bytes.length || !hasAppHeader) {
+      throw new BrowserCompileError('E_BROWSER_COMPILE', 'the ESP32 image merger produced no 0xE9 merged flash image');
+    }
+    primaryName = 'bin';
+    artifactType = 'bin';
+    primaryEncoding = 'base64';
+    primaryData = toBase64(bytes);
+    legacyHex = primaryData;
+    primaryFileName = result.merged?.name || 'firmware.bin';
+  } else {
+    throw new BrowserCompileError('E_BROWSER_UNSUPPORTED_FQBN', `${cfg.fqbn} family "${cfg.family}" has no artifact adapter`);
+  }
+
+  artifacts[primaryName] = { fileName: primaryFileName, encoding: primaryEncoding, data: primaryData };
+
+  const steps = (result.steps || []).map((step) => ({
+    name: step.name,
+    tool: step.tool,
+    exit: step.exit,
+    ms: step.ms,
+    bytes: step.bytes,
+    fatal: !!step.fatal,
+  }));
+  const fatal = firstFatalStep(result.steps);
+  const diagnostics = fatal
+    ? {
+      stage: 'browser',
+      category: 'compile',
+      highlights: [String(fatal.stderr || fatal.thrown || `${fatal.name} exited ${fatal.exit}`).slice(0, 4000)],
+      hint: 'The in-browser compiler failed; the backend compiler will be tried automatically.',
+    }
+    : null;
+
+  return {
+    // Legacy primary contract (same fields the backend returns).
+    hex: legacyHex,
+    artifactType,
+    artifactPayload: primaryData,
+    uf2,
+    intelHex,
+    artifactName: primaryFileName,
+    artifactOutputNames: Object.keys(artifacts),
+    outputFiles: Object.values(artifacts).map((entry) => entry.fileName),
+    success: true,
+    elf: `ELFBASE64:${elfBase64}`,
+    elfName,
+    gdb: null,
+    stdout: buildStdout(result.steps),
+    diagnostics,
+    // New contract.
+    artifacts,
+    requestedArtifacts: Object.keys(artifacts),
+    cache: 'browser',
+    compileSource: 'browser',
+    compiler: 'wasm-clang',
+    buildId: `browser-${String(result.totalMs ?? 0).toString(36)}-${elfBase64.slice(0, 12)}`,
+    totalMs: result.totalMs ?? null,
+    browserCompile: {
+      family: cfg.family,
+      mode: cfg.mode,
+      board: cfg.board,
+      packs: (result.packs || []).map((pack) => pack.name || pack.key || null).filter(Boolean),
+      steps,
+      targetNote: result.targetNote || null,
+    },
+  };
+}
+
+export async function compileInBrowser(payload, { onProgress = null, timeoutMs } = {}) {
+  const support = checkBrowserSupport(payload?.fqbn);
+  if (!support.ok) {
+    throw new BrowserCompileError('E_BROWSER_UNSUPPORTED_FQBN', support.reason);
+  }
+
+  let registry;
+  let cfg;
+  try {
+    registry = await loadCompilerRegistry();
+    cfg = await buildBrowserConfig(payload, registry);
+  } catch (err) {
+    throw err instanceof BrowserCompileError
+      ? err
+      : new BrowserCompileError('E_BROWSER_ASSET', `could not prepare the browser compile: ${err.message}`, err);
+  }
+
+  let tabs;
+  let pre;
+  try {
+    tabs = buildTabs(payload);
+    pre = preprocess(tabs);
+  } catch (err) {
+    throw new BrowserCompileError('E_BROWSER_COMPILE', `sketch preprocessing failed: ${err.message}`, err);
+  }
+
+  const result = await compileInWorker(
+    {
+      source: pre.source,
+      cfg: {
+        ...cfg,
+        tabs,
+        tus: pre.tus,
+        preprocessed: { order: pre.order, headers: pre.headers, gaps: pre.gaps },
+      },
+    },
+    { onProgress, timeoutMs },
+  );
+
+  return adaptResult(result, cfg);
+}
+
+export const __test = {
+  adaptResult,
+  buildTabs,
+  toBase64,
+  hasMagic,
+  safeSketchName,
+};

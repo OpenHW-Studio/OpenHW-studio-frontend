@@ -1,4 +1,9 @@
 import { useEffect, useRef } from "react";
+import {
+  BoardPaceTracker,
+  buildSpeedDisplay,
+  PACE_STALE_MS,
+} from "../utils/boardSpeedDisplay.js";
 
 /**
  * Run-timing/status effects domain, extracted verbatim from
@@ -9,6 +14,11 @@ import { useEffect, useRef } from "react";
  * Behavior contract: identical dep arrays, identical boot backdate math,
  * identical failed/lost -> error mapping. Verify via run-timer +
  * hardware-status Playwright checks.
+ *
+ * Speed-panel addition (ui-owned): the 250ms ticker now fits a bounded
+ * guest/wall window from the raw pace samples and publishes a board-tagged
+ * display with an explicit engine tag (virtual vs real guest) plus a 3s
+ * stale state. Numbers come only from window.__simPaceByBoard telemetry.
  */
 export function useRunTimingEffects({
   isBooting,
@@ -24,6 +34,23 @@ export function useRunTimingEffects({
   setMeasuredSpeed,
 }) {
     const bootStartedAtRef = useRef(null);
+    const paceTrackerRef = useRef(new BoardPaceTracker());
+    const wasRunningRef = useRef(false);
+    const stoppedAtRef = useRef(0);
+
+    // A fresh run starts a fresh filtering window; stale rows from the
+    // previous run must not bleed into its first samples. When a run stops,
+    // remember the time so the readout can go stale after 3 s even if the
+    // worker emits a few trailing state frames.
+    useEffect(() => {
+      if (isRunning && !wasRunningRef.current) {
+        paceTrackerRef.current = new BoardPaceTracker();
+        stoppedAtRef.current = 0;
+      } else if (!isRunning && wasRunningRef.current) {
+        stoppedAtRef.current = Date.now();
+      }
+      wasRunningRef.current = !!isRunning;
+    }, [isRunning]);
 
     // Track when boot starts
     useEffect(() => {
@@ -49,48 +76,42 @@ export function useRunTimingEffects({
     }, [isRunning, isCompiling, isBooting]);
 
     useEffect(() => {
-      if (!isRunning || !runStartedAtMs || isCompiling || isBooting) return;
+      // Keep the measured readout alive for a few seconds after a run stops:
+      // an idle-after-work guest must show the filtered run rate + a 'stale'
+      // marker, never a fresh 1% burst. Note handleStop() clears
+      // runStartedAtMs, so pace tracking must NOT depend on it — only the
+      // elapsed-time readout does.
+      if (isCompiling || isBooting) return;
+      if (!isRunning && !paceTrackerRef.current.rows.size) return;
 
       const updateElapsed = () => {
-        setRunDurationSec(Math.max(0, (Date.now() - runStartedAtMs) / 1000));
-        // Measured pace per board (sim-rate ÷ speed setting), comma-joined
-        // in run order — never averaged, so one stalled board can't hide
-        // behind healthy ones. Null until samples land (pill falls back).
+        const now = Date.now();
+        if (isRunning && runStartedAtMs) setRunDurationSec(Math.max(0, (now - runStartedAtMs) / 1000));
         try {
           const store = (typeof window !== 'undefined' && window.__simPaceByBoard) || {};
-          const now = Date.now();
           const speed = Number(simulationSpeed) > 0 ? Number(simulationSpeed) : 1;
-          const rows = [];
-          for (const [bid, entry] of Object.entries(store)) {
-            if (!entry || now - Number(entry.at || 0) > 3000) continue;
-            const ema = Number(entry.ema);
-            if (!Number.isFinite(ema) || ema < 0) continue;
-            const id = String(bid);
-            const pct = Math.max(0, Math.min(999, Math.round((ema / speed) * 100)));
-            // Guest/wall totals + MIPS when the runner publishes them
-            // (sbc-emu does; board-level models don't have an instruction
-            // counter, so they simply omit MIPS).
-            const guestMs = Number(entry.winGuestMs);
-            const wallMs = Number(entry.winWallMs);
-            const detail = [];
-            if (Number.isFinite(guestMs) && Number.isFinite(wallMs) && now > wallMs) {
-              detail.push(`guest ${Math.round(guestMs)}ms / wall ${Math.round(now - wallMs)}ms`);
-            }
-            const mips = Number(entry.mips);
-            if (Number.isFinite(mips) && mips > 0) detail.push(`${mips.toFixed(1)} MIPS`);
-            rows.push({ id, pct, detail: `${id}: ${pct}%${detail.length ? ` · ${detail.join(' · ')}` : ''}` });
-          }
-          rows.sort((a, b) => (a.id < b.id ? -1 : 1));
-          setMeasuredSpeed(
-            rows.length > 0
-              ? {
-                  // Board ids stay visible: a comma-joined list of bare
-                  // numbers couldn't say WHICH board was slow.
-                  label: rows.slice(0, 6).map((r) => `${r.id}: ${r.pct}%`).join(', '),
-                  title: rows.map((r) => r.detail).join('\n') + `\ntarget ${Math.round(speed * 100)}%`,
-                }
-              : null,
+          // The e2e harness publishes its verdict duration (wallMs) here when
+          // it has one; the window then follows the actual workload instead
+          // of a fixed guess. Ordinary runs fall back to a bounded window.
+          const verdictMs = Number(
+            (typeof window !== 'undefined' && (
+              window.__openhwSpeedVerdict?.wallMs ?? window.__openhwSpeedVerdictMs
+            )) || 0,
           );
+          paceTrackerRef.current.sample(store, now, speed, [], verdictMs);
+          if (!isRunning && stoppedAtRef.current && now - stoppedAtRef.current > PACE_STALE_MS) {
+            for (const row of paceTrackerRef.current.rows.values()) row.stale = true;
+          }
+          const display = buildSpeedDisplay(
+            paceTrackerRef.current.rows, store, now, speed, [], verdictMs,
+          );
+          setMeasuredSpeed(display);
+          // Once every tracked row has been stale for a while, drop the
+          // readout so the pill falls back to the requested speed setting.
+          if (!isRunning && stoppedAtRef.current && display?.stale && now - stoppedAtRef.current > 6000) {
+            paceTrackerRef.current = new BoardPaceTracker();
+            setMeasuredSpeed(null);
+          }
         } catch {
           try { setMeasuredSpeed(null); } catch { /* ignore */ }
         }
@@ -99,7 +120,7 @@ export function useRunTimingEffects({
       updateElapsed();
       const timer = setInterval(updateElapsed, 250);
       return () => clearInterval(timer);
-    }, [isRunning, runStartedAtMs, isCompiling, isBooting]);
+    }, [isRunning, runStartedAtMs, isCompiling, isBooting, simulationSpeed]);
 
     useEffect(() => {
       if (!hardwareStatus) return;

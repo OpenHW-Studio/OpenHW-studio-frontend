@@ -83,6 +83,7 @@ import { handleWorkerControlMessage } from "./utils/workerControlPlane";
 import { postWorkerStartMessage } from "./utils/workerStartPostamble";
 import { resolveGuidedFirmware } from "./utils/guidedFirmware";
 import { compileFallbackBoard } from "./utils/fallbackCompile";
+import { COMPILER_MODES, getCompilerMode, setCompilerMode } from "../../compile/compilePreference.js";
 import { setupRunWorkers } from "./runWorkers";
 import { compileGenericBoard } from "./utils/genericBoardCompile";
 import {
@@ -956,6 +957,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     return () => document.head.removeChild(style);
   }, []);
   const [isCompiling, setIsCompiling] = useState(false);
+  const [compileStatus, setCompileStatus] = useState(null);
+  useEffect(() => {
+    if (!isCompiling) setCompileStatus(null);
+  }, [isCompiling]);
   const [isBooting, setIsBooting] = useState(false); // TODO: Declare booting state tracking
   const [isPaused, setIsPaused] = useState(false);
   /** true while firmware is in deep/light sleep — shows a sleeping badge in UI */
@@ -1767,6 +1772,19 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   }, [currentProjectName]);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [showF1Menu, setShowF1Menu] = useState(false);
+  // Global compiler choice (F1): backend stays the default; the in-browser
+  // route is opt-in and falls back to the backend with a logged reason.
+  const [compilerMode, setCompilerModeState] = useState(() => getCompilerMode());
+  const handleSelectCompiler = useCallback((nextMode) => {
+    const applied = setCompilerMode(nextMode);
+    setCompilerModeState(applied);
+    appendConsoleEntry(
+      "info",
+      `Compiler set to ${applied === COMPILER_MODES.BROWSER ? "in-browser" : "backend"} — applies to the next compile/run.`,
+      "simulator",
+    );
+    setShowF1Menu(false);
+  }, [appendConsoleEntry]);
   const [simulationSpeed, setSimulationSpeed] = useState(1.0);
   const simulationSpeedPercent = Math.max(0, Math.round(simulationSpeed * 100));
   // Measured pace per board ({label, title}), null until samples land.
@@ -3871,6 +3889,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 appendConsoleEntry,
                 logSerial,
                 logCompileSummary,
+                setCompileStatus,
                 result,
               },
             );
@@ -3916,6 +3935,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           appendConsoleEntry,
           logSerial,
           logCompileSummary,
+          setCompileStatus,
           result,
         },
       ));
@@ -5235,6 +5255,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             handleResume={handleResume}
             handleStop={handleStop}
             isCompiling={isCompiling}
+            compileStatus={compileStatus}
             isBooting={isBooting}
             assessmentMode={assessmentMode}
             assessmentProjectName={assessmentProjectName}
@@ -5464,6 +5485,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         <F1MenuOverlay
           showF1Menu={showF1Menu}
           setShowF1Menu={setShowF1Menu}
+          compilerMode={compilerMode}
+          onSelectCompiler={handleSelectCompiler}
           downloadSimulationJson={downloadSimulationJson}
           generateTeacherKey={generateTeacherKey}
           openFirmwareDownloadDialog={openFirmwareDownloadDialog}
@@ -5722,6 +5745,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                     <button
                       onClick={handleRun}
                       disabled={isCompiling}
+                      title={isCompiling ? (compileStatus?.detail || 'Compiling...') : 'Run'}
                       style={{
                         display: 'flex', alignItems: 'center', gap: 6,
                         background: 'var(--accent)', border: 'none', color: '#000',
@@ -5733,7 +5757,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                       onMouseLeave={(e) => { e.target.style.transform = 'none'; e.target.style.boxShadow = 'none' }}
                     >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
-                      {isCompiling ? 'Compiling...' : 'Run'}
+                      {isCompiling ? (compileStatus?.label || 'Compiling...') : 'Run'}
                     </button>
                     <button
                       onClick={() => {

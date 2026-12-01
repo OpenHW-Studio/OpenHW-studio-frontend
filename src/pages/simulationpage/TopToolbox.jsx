@@ -330,6 +330,7 @@ function TopToolboxInternal(props) {
     handleResume,
     handleStop,
     isCompiling,
+    compileStatus = null,
     isBooting,
     assessmentMode,
     assessmentProjectName,
@@ -762,7 +763,7 @@ function TopToolboxInternal(props) {
           title={
             isRunning || isCompiling || isBooting
               ? isCompiling
-                ? "Compiling…"
+                ? compileStatus?.detail || "Compiling…"
                 : isBooting
                   ? "Booting…"
                   : isPaused
@@ -789,7 +790,7 @@ function TopToolboxInternal(props) {
                 >
                   <path d="M21 12a9 9 0 1 1-4.5-7.8" />
                 </svg>
-                Compiling…
+                {compileStatus?.label || "Compiling…"}
               </>
             ) : isBooting ? (
               <>

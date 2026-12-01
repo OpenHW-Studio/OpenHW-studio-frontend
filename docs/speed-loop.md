@@ -260,3 +260,51 @@ inner iters/s). This loop removes that dependency.
     pages and reports min/median/max. Strict thresholds 0.9/0.97 are
     available via env; the committed defaults (0.8/0.9) are what this
     shared host sustains, with the quiet-box numbers recorded above.
+
+15. **Speed-panel display contract (2026-11-30, ui-owned).** The left/runtime
+    panel no longer shows a bare percentage that could be read as real-time
+    speed for a virtual-time board. Every board row is tagged with the engine
+    that actually produced the telemetry in `window.__simPaceByBoard`:
+
+    | board | engine tag | meaning of the percent |
+    |---|---|---|
+    | `pi3` / `rp4a` / `pi5` | `virtual` (pyodide) | guest/wall of an in-process virtual millisecond clock; a script can advance minutes of virtual time in milliseconds of wall time. **Not a real-time speed.** |
+    | `rp4b` | `real guest` (sbc-emu) | the AArch64 guest clock paced against wall, fast-forwarded while idle; the hover tip also shows the runner's MIPS counter when present. |
+    | unkernel slot | `real guest, target only` | **runner gap:** `unkernel-runner.stepBudget()` returns 0, so no guest clock is published. The pill shows the requested target explicitly labelled "target only"; it is never presented as a measurement. |
+
+    Example labels: `rp4a_1: 228% (virtual)`, `rp4b_1: 104% (real guest)`,
+    `pi3_unk: 100% (real guest, target only) stale`. The tooltip explains the
+    virtual-vs-real semantics and includes the per-row guest/wall window and
+    MIPS when published.
+
+    **Filtering.** The ingest keeps publishing the runner's own slow EMA; the
+    UI collects those EMA samples in a bounded per-board window whose horizon
+    is the harness `verdict.wallMs` when available (otherwise 8 s), takes the
+    **75th percentile** after discarding non-positive samples, and requires at
+    least three samples before replacing the target label with a measured
+    rate. Two alternatives were tried and rejected: a least-squares fit on raw
+    cumulative `simMs` counters breaks when runners rebase those counters on
+    stop/restart, and the plain median decays to ~16% on a Pyodide board that
+    finishes its script and then idles. The 75th percentile is the sustained
+    pace while the guest was executing: single-frame dips (WFI fast-forward,
+    host GC, idle after GPIO write) and boot spikes do not move it. After
+    **3 s** without an active run the row is marked `stale` (dimmed); the panel
+    keeps the last filtered value visible for a short grace period instead of
+    showing a live rate that is no longer being fed.
+
+    **Evidence.** `tests/e2e/pi-speed-panel-all.spec.js` runs a workload per
+    engine and asserts a non-empty, finite, board-tagged percentage, the
+    correct engine tag, no `NaN`, a post-work stale state, and a clean reload;
+    `tests/e2e/board-speed-panel.spec.js` and `tests/e2e/runtime-pill.spec.js`
+    remain green.
+
+    **Honest limits.** On this shared dev server a Pyodide board sometimes
+    boots without executing the sketch (guest clock stays at 0 and the
+    harness serial capture is empty, with no console/page error) and a
+    startup print can land before the harness's 1.5 s post-stop serial mark.
+    Neither is a speed-panel defect: both specs retry the whole cell from a
+    fresh page when the guest clock never advances, and the Pyodide cells
+    prove their workload through the guest-clock EMA behind the pill rather
+    than through `verdict.serial`. rp4b and unkernel cells still assert
+    `verdict.pass` with their guest-UART needles. Runner-side boot hardening
+    belongs to the engine owner (no runner code was touched here).

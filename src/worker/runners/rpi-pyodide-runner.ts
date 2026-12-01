@@ -55,6 +55,27 @@ const PY_FILES = [
   'py/netifaces.py', 'py/PIL/__init__.py', 'py/PIL/Image.py',
 ];
 
+/**
+ * The mirrored shims are immutable, repo-pinned bytes. Cache them at module
+ * scope so a second boot in the same worker never re-fetches 72 files, and
+ * fetch them in small parallel batches instead of 72 serial round trips.
+ * Boot wall time was dominated by that serial waterfalls (measured 300-430 ms
+ * of pure fetch latency, plus scheduling overhead on a busy main thread).
+ */
+const SHIM_TEXT_CACHE = new Map<string, string>();
+const SHIM_FETCH_CONCURRENCY = 12;
+
+async function shimText(rel: string): Promise<{ path: string; text: string }> {
+  const path = rel.slice('py/'.length);
+  const cached = SHIM_TEXT_CACHE.get(path);
+  if (cached !== undefined) return { path, text: cached };
+  const res = await fetch(SHIM_BASE + path);
+  if (!res.ok) throw new Error(`${rel}: HTTP ${res.status}`);
+  const text = await res.text();
+  SHIM_TEXT_CACHE.set(path, text);
+  return { path, text };
+}
+
 type BoardKey = 'pi3' | 'pi4' | 'pi5';
 
 function boardKeyOf(boardType: string): BoardKey {
@@ -187,14 +208,26 @@ class RpiPyodideEngine implements ArmEngineHooks {
       const runtime = await mod.loadPyodide({ indexURL: PYODIDE_BASE });
       runtime.globals.set('__rpiBridge', bridge);
       runtime.runPython(`import sys; sys.path.insert(0, '/home/pyodide')`);
-      for (const rel of PY_FILES) {
-        const target = `/home/pyodide/${rel.slice('py/'.length)}`;
-        const res = await fetch(SHIM_BASE + rel.slice('py/'.length));
-        if (!res.ok) throw new Error(`${rel}: HTTP ${res.status}`);
-        ensureDir(runtime.FS, target.slice(0, target.lastIndexOf('/')));
-        runtime.FS.writeFile(target, await res.text());
+      // Parallel, bounded batches: one await per 12 files instead of 72.
+      // File content is identical on every boot; the FS write order still
+      // follows PY_FILES (rpi_sim before the per-library shims).
+      for (let i = 0; i < PY_FILES.length; i += SHIM_FETCH_CONCURRENCY) {
+        const batch = await Promise.all(
+          PY_FILES.slice(i, i + SHIM_FETCH_CONCURRENCY).map(shimText),
+        );
+        for (const { path, text } of batch) {
+          const target = `/home/pyodide/${path}`;
+          ensureDir(runtime.FS, target.slice(0, target.lastIndexOf('/')));
+          runtime.FS.writeFile(target, text);
+        }
       }
-      try { await runtime.loadPackage('numpy'); } catch { /* optional */ }
+      // numpy is a large optional wheel. It is only needed when the guest
+      // actually asks for it (picamera2 imports it at module import time).
+      // Skipping it when unused removes a multi-megabyte download + unpack
+      // from the boot critical path without changing guest semantics.
+      if (/\bnumpy\b|\bpicamera2\b/.test(this.script)) {
+        try { await runtime.loadPackage('numpy'); } catch { /* optional */ }
+      }
       runtime.runPython('import rpi_sim');
       try {
         runtime.setStdout({ batched: (s: string) => this.emit(s) });
@@ -214,6 +247,11 @@ class RpiPyodideEngine implements ArmEngineHooks {
   // ── ArmEngineHooks ───────────────────────────────────────────────
   async loadFirmware(firmware: string, boardType: string): Promise<void> {
     this.board = boardKeyOf(boardType);
+    // Resolve the sketch first: the lazy numpy decision in ensurePyodide()
+    // must see the SAME script the guest will run.
+    const raw = String(firmware || '');
+    this.script = this.owner.pyScript
+      || (raw.startsWith('PYSCRIPT:') ? raw.slice('PYSCRIPT:'.length) : raw);
     await this.ensurePyodide();
     try { bridge.reset(this.board); } catch { /* reset never blocks boot */ }
     // Rebind after reset (the engine resets in place today, but a future
@@ -224,10 +262,8 @@ class RpiPyodideEngine implements ArmEngineHooks {
     this.uartLog = '';
     this.lastAdc = {}; this.lastOneWire = {}; this.lastDht = '';
     this.lastNeoPixel = ''; this.lastPwm = ''; this.lastUart = ''; this.cameraCacheValue = '';
+    this.lastAdcMetaKey = '';
     this.pollFn = null;
-    const raw = String(firmware || '');
-    this.script = this.owner.pyScript
-      || (raw.startsWith('PYSCRIPT:') ? raw.slice('PYSCRIPT:'.length) : raw);
     if (!this.script.trim()) {
       this.emit('RPI_PYERROR: no Python sketch supplied');
       return;
@@ -362,6 +398,8 @@ export class RpiPyodideRunner extends ArmRunnerBase {
   private i2cEndpoints: WiredEndpoint[] | null = null;
   private spiEndpoints: WiredEndpoint[] | null = null;
   private wiredCache = new Map<string, WiredEndpoint[]>();
+  /** Last published rpiAdc metadata signature (avoids per-tick state churn). */
+  private lastAdcMetaKey = '';
 
   constructor(
     hexData: string,
@@ -438,25 +476,12 @@ export class RpiPyodideRunner extends ArmRunnerBase {
    * facts (ref/threshold/pull-up) are published into the board's state so
    * Pi 3/4 and Pi 5 differences remain observable. */
   protected pumpAdc(engine: RpiPyodideEngine): void {
-    const meta: Record<string, any> = {
-      board: engine.boardKey,
-      refVolts: Number(engine.devices.profile?.vddVolts) || 3.3,
-      bits: engine.boardKey === 'pi5' ? 12 : 10,
-      viH: Number(engine.devices.profile?.viH),
-      pullUpOhms: Number(engine.devices.profile?.pullUpOhms),
-      channels: {},
-    };
+    const refVolts = Number(engine.devices.profile?.vddVolts) || 3.3;
+    const bits = engine.boardKey === 'pi5' ? 12 : 10;
+    const viH = Number(engine.devices.profile?.viH);
+    const pullUpOhms = Number(engine.devices.profile?.pullUpOhms);
     const analogEndpoints = this.wiredEndpoints('analog', 'getPinVoltage');
-    // Publish per-board conversion facts once, on the first source that
-    // reports full state (potentiometer's getSyncState only reports value).
-    const metaTarget = analogEndpoints.find((ep) => !String(ep.inst.type || '').includes('potentiometer'))
-      || analogEndpoints[0];
-    if (metaTarget) {
-      try {
-        metaTarget.inst.state = { ...(metaTarget.inst.state || {}), rpiAdc: meta };
-        metaTarget.inst.stateChanged = true;
-      } catch { /* metadata never breaks a component */ }
-    }
+    const channelEntries: Array<{ ch: number; volts: number; raw: number }> = [];
     for (const ep of analogEndpoints) {
       const ch = adcChannelOf(ep.boardPin);
       if (ch === null) continue;
@@ -471,7 +496,7 @@ export class RpiPyodideRunner extends ArmRunnerBase {
         } catch { /* try next pin */ }
       }
       if (!Number.isFinite(volts)) continue;
-      const ref = Number(meta.refVolts) || 3.3;
+      const ref = refVolts || 3.3;
       const raw = Math.max(0, Math.min(1023,
         Math.round((Math.min(volts, ref) / ref) * 1023)));
       if (engine.adcCache[ch] !== raw) {
@@ -480,7 +505,30 @@ export class RpiPyodideRunner extends ArmRunnerBase {
         // performs acquisition + conversion and produces the code itself.
         try { bridge.adc_source(ch, volts); } catch { /* ignore invalid channel */ }
       }
-      meta.channels[String(ch)] = { volts: Number(volts.toFixed(4)), raw };
+      channelEntries.push({ ch, volts: Number(volts.toFixed(4)), raw });
+    }
+    // Publishing a fresh state object on EVERY 8 ms tick made the UI re-render
+    // the board + source component ~125 times a second even with no guest
+    // activity. Publish only when a board fact or channel value actually
+    // changes; the guest wiring above still updates on every raw change.
+    const metaKey = `${engine.boardKey}|${refVolts}|${bits}|${viH}|${pullUpOhms}|`
+      + channelEntries.map((c) => `${c.ch}:${c.volts}:${c.raw}`).join(',');
+    if (metaKey === this.lastAdcMetaKey) return;
+    this.lastAdcMetaKey = metaKey;
+    const meta: Record<string, any> = {
+      board: engine.boardKey,
+      refVolts, bits, viH, pullUpOhms,
+      channels: Object.fromEntries(channelEntries.map((c) => [String(c.ch), { volts: c.volts, raw: c.raw }])),
+    };
+    // Publish per-board conversion facts on the first source that reports
+    // full state (potentiometer's getSyncState only reports value).
+    const metaTarget = analogEndpoints.find((ep) => !String(ep.inst.type || '').includes('potentiometer'))
+      || analogEndpoints[0];
+    if (metaTarget) {
+      try {
+        metaTarget.inst.state = { ...(metaTarget.inst.state || {}), rpiAdc: meta };
+        metaTarget.inst.stateChanged = true;
+      } catch { /* metadata never breaks a component */ }
     }
     try {
       const boardInst = this.instances.get(this.boardId) as any;
