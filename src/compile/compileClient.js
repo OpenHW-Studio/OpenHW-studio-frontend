@@ -32,6 +32,16 @@ function terminateWorker(reason) {
   failAll(new BrowserCompileError('E_BROWSER_WORKER', reason));
 }
 
+function releaseWorkerIfIdle() {
+  if (!worker || pending.size > 0) return;
+  try {
+    worker.terminate();
+  } catch {
+    // already gone
+  }
+  worker = null;
+}
+
 function ensureWorker() {
   if (worker) return worker;
   worker = new Worker(new URL('./worker/compile-worker.js', import.meta.url), { type: 'module' });
@@ -48,6 +58,7 @@ function ensureWorker() {
     pending.delete(msg.id);
     if (msg.ok) {
       entry.resolve(msg);
+      releaseWorkerIfIdle();
       return;
     }
     const error = msg.error || {};
@@ -56,6 +67,7 @@ function ensureWorker() {
       'E_BROWSER_COMPILE',
       detail || 'the in-browser compiler produced no artifact',
     ));
+    releaseWorkerIfIdle();
   };
   worker.onmessageerror = () => terminateWorker('compiler worker message could not be decoded');
   worker.onerror = (event) => {

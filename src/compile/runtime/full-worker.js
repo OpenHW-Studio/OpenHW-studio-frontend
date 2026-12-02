@@ -184,6 +184,26 @@ function mount(state, pack) {
   }
 }
 
+const CPP_ONLY_FLAGS = new Set([
+  '-fno-rtti',
+  '-frtti',
+  '-fno-exceptions',
+  '-fexceptions',
+  '-fno-threadsafe-statics',
+  '-fpermissive',
+  '-fno-use-cxa-atexit',
+  '-xc++',
+]);
+
+function adaptArgvForTu(argv, tuPath) {
+  if (!/\.c$/i.test(String(tuPath || ''))) return argv;
+  return argv.filter((tok) => {
+    if (CPP_ONLY_FLAGS.has(tok)) return false;
+    if (/^-std=(gnu\+\+|c\+\+)/i.test(tok)) return false;
+    return true;
+  });
+}
+
 /**
  * AVR and RP2040 boards share the same plan shape: steps[] with a sketch and
  * link action, artifacts.core/objects, includeDirs/defines. Library packs add
@@ -261,13 +281,13 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     if (state.failure) break;
     const name = cfg.tus[i];
     const safe = name.replace(/[^A-Za-z0-9_]/g, '_');
-    const path = `/build/tab${i}.cpp`;
+    const path = `/build/tab${i}${/\.c$/i.test(name) ? '.c' : '.cpp'}`;
     state.files.set(path, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
     const out = `/build/tab${i}.o`;
     const tuArgv = [...expand(compile.argv, { ...compileValues, '{{IN}}': [path], '{{OUT}}': [out] })];
     if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) tuArgv.push('-I/build');
     tuArgv.push(...(cfg.optionTokens ?? []));
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, compile.tool, tuArgv, out, true);
+    await step(ctx, state, `clang (${name}) → tab${i}.o`, compile.tool, adaptArgvForTu(tuArgv, path), out, true);
     tuObjects.push(out);
   }
 
@@ -277,7 +297,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     for (let i = 0; i < zipTus.length; i++) {
       const tu = zipTus[i];
       const out = `/build/zip${i}.o`;
-      await step(ctx, state, `clang (zip ${tu.name}) → zip${i}.o`, compile.tool,
+      const zipArgv = adaptArgvForTu(
         [...expand(compile.argv, { ...compileValues, '{{IN}}': [tu.path], '{{OUT}}': [out] }),
           // Uploaded ZIP sources are arbitrary user C++/C. The AVR board plan
           // has no C++ ABI runtime archive (no libstdc++.a), so compile ZIP TUs
@@ -285,7 +305,10 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
           // typeinfo/vtable references that cannot be linked here. This is a
           // real clang flag, not a harvested ABI value or an invented pack.
           ...(cfg.family === 'avr' ? ['-fno-rtti'] : []),
-          ...(cfg.optionTokens ?? [])], out, true);
+          ...(cfg.optionTokens ?? [])],
+        tu.path,
+      );
+      await step(ctx, state, `clang (zip ${tu.name}) → zip${i}.o`, compile.tool, zipArgv, out, true);
     }
   }
   const zipObjects = zipTus.map((_, i) => `/build/zip${i}.o`);
@@ -586,13 +609,13 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (let i = 0; i < (cfg.tus ?? []).length; i++) {
     if (state.failure) break;
     const name = cfg.tus[i];
-    const tuPath = `/build/tab${i}.cpp`;
+    const tuPath = `/build/tab${i}${/\.c$/i.test(name) ? '.c' : '.cpp'}`;
     state.files.set(tuPath, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
     const out = `/build/tab${i}.o`;
     const argv = expand(sketchStep.argv, { ...values, '{{IN}}': [tuPath], '{{OUT}}': [out] });
     if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) argv.push('-I/build');
     argv.push(...(cfg.optionTokens ?? []));
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, sketchStep.tool, argv, out, true);
+    await step(ctx, state, `clang (${name}) → tab${i}.o`, sketchStep.tool, adaptArgvForTu(argv, tuPath), out, true);
     tuObjects.push(out);
   }
   for (const planStep of plan.steps) {
@@ -614,7 +637,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     if (planStep.id === 'sketch' && sketchStep && !state.failure) {
       for (let i = 0; i < zipTus.length; i++) {
         await step(ctx, state, `clang (zip ${zipTus[i].name})`, sketchStep.tool,
-          expand(sketchStep.argv, { ...values, '{{IN}}': [zipTus[i].path], '{{OUT}}': [`/build/zip${i}.o`] }),
+          adaptArgvForTu(expand(sketchStep.argv, { ...values, '{{IN}}': [zipTus[i].path], '{{OUT}}': [`/build/zip${i}.o`] }), zipTus[i].path),
           `/build/zip${i}.o`, true);
       }
     }
@@ -723,7 +746,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
   for (let i = 0; i < (cfg.tus ?? []).length; i++) {
     if (state.failure) break;
     const name = cfg.tus[i];
-    const tuPath = `/build/tab${i}.cpp`;
+    const tuPath = `/build/tab${i}${/\.c$/i.test(name) ? '.c' : '.cpp'}`;
     state.files.set(tuPath, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
     const out = `/build/tab${i}.o`;
     const argv = [];
@@ -732,7 +755,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
       else if (tok === OBJ) argv.push(out);
       else argv.push(tok);
     }
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, 'clang', argv, out, true);
+    await step(ctx, state, `clang (${name}) → tab${i}.o`, 'clang', adaptArgvForTu(argv, tuPath), out, true);
     tuObjects.push(out);
   }
   for (let i = 0; i < zipTus.length; i++) {
@@ -744,7 +767,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
     }
     // Replace only the sketch source input with this ZIP TU.
     for (let j = 0; j < argv.length; j++) if (argv[j] === SRC) argv[j] = zipTus[i].path;
-    await step(ctx, state, `clang (zip ${zipTus[i].name}) → zip${i}.o`, 'clang', argv, out, true);
+    await step(ctx, state, `clang (zip ${zipTus[i].name}) → zip${i}.o`, 'clang', adaptArgvForTu(argv, zipTus[i].path), out, true);
   }
   if (state.failure) return;
   const DRIVER_ONLY = new Set([
@@ -777,6 +800,19 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
   // __init_array_start/__init_array_end bracket (KEEP .init_array), so clang's
   // global constructor actually runs. See web/build-classic-ctor-overlay.mjs
   // and packs/test-esp32-global-ctors.mjs (30/30, static bracket proof).
+  if (cfg.board === 'classic') {
+    for (const [ldPath, ldBytes] of state.files) {
+      if (!ldPath.startsWith('/lnk/') || !ldPath.endsWith('.ld')) continue;
+      const ldText = new TextDecoder().decode(ldBytes);
+      if (ldText.includes('__init_array_start = ABSOLUTE(.);') && !ldText.includes('.init_array)')) {
+        const patched = ldText.replace(
+          '__init_array_start = ABSOLUTE(.);',
+          '__init_array_start = ABSOLUTE(.);\n    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) .init_array .init_array.*))'
+        );
+        state.files.set(ldPath, new TextEncoder().encode(patched));
+      }
+    }
+  }
   if (cfg.board === 'c6') {
     // ESP32-C6 compatibility shim, NOT an IDF script. The real arduino-cli GNU
     // ld map (evidence: eval/pack100/esp-fini.json) shows every `.fini_array`

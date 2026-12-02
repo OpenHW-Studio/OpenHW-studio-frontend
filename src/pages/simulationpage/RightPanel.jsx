@@ -8,6 +8,7 @@ import { AgentPanel } from '../../agent/panel.jsx';
 import { Btn } from './Btn';
 import { getBoardColors } from './projectUtils';
 import { fetchLibrariesInfo } from '../../services/simulatorService';
+import { fetchLibraryIndex, computeLibraryAutofill } from '../../compile/libraryAutofill.js';
 // Lazy-load the heavy Blockly editor to improve initial LCP metrics
 const BlocklyEditor = React.lazy(() => import('../../components/BlocklyEditor.jsx'));
 
@@ -39,6 +40,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     setCodeTab,
     onCreateCodeFile,
     onSaveCodeFile,
+    onAutofillLibraryTxt,
     setFileMenu,
     setFolderMenu,
     collapsedBoards,
@@ -150,6 +152,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       setCodeTab={setCodeTab}
                       onCreateCodeFile={onCreateCodeFile}
                       onSaveCodeFile={onSaveCodeFile}
+                      onAutofillLibraryTxt={onAutofillLibraryTxt}
                       setFileMenu={setFileMenu}
                       setFolderMenu={setFolderMenu}
                       collapsedBoards={collapsedBoards}
@@ -565,6 +568,12 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       </div>
 
                       {[
+                        ...(fileName.toLowerCase() === 'library.txt' && typeof onAutofillLibraryTxt === 'function' ? [{
+                          label: 'Autofill from #includes',
+                          icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1M5.6 18.4l2.1-2.1m8.6-8.6 2.1-2.1" /></svg>,
+                          color: 'var(--accent)',
+                          action: () => onAutofillLibraryTxt(theFile),
+                        }] : []),
                         { label: 'Save', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v13a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>, action: () => onSaveCodeFile(fileMenu.fileId) },
                         { label: 'Edit', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg>, action: () => { onOpenCodeFile(fileMenu.fileId); if (setSelected) setSelected(null); } },
                         { label: 'Duplicate', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>, action: () => onDuplicateCodeFile(fileMenu.fileId) },
@@ -1046,7 +1055,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     blocklyXml, setBlocklyXml, blocklyGeneratedCode, setBlocklyGeneratedCode, useBlocklyCode, setUseBlocklyCode,
     projectFiles, openCodeTabs, activeCodeFileId, showCodeExplorer,
     onToggleCodeExplorer, onOpenCodeFile, onCloseCodeTab,
-    onSaveCodeFile, onDuplicateCodeFile, onRenameCodeFile, onDeleteCodeFile, onDownloadCodeFile,
+    onSaveCodeFile, onUpdateCodeFileContent, onDuplicateCodeFile, onRenameCodeFile, onDeleteCodeFile, onDownloadCodeFile,
     onToggleCodeFileDisabled,
     onCreateCodeFile, onCreateCodeTab, onUploadCodeFile,
     libQuery, setLibQuery, handleSearchLibraries, isSearchingLib, libMessage, libInstalled, libResults, handleInstallLibrary, installingLib,
@@ -1292,6 +1301,43 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     });
     setCode(newLines.join('\n'));
   }, [code, setCode]);
+
+  const handleAutofillLibraryTxt = React.useCallback(async (targetFile) => {
+    if (!targetFile) return;
+    try {
+      const index = await fetchLibraryIndex();
+      const targetPath = String(targetFile.path || '');
+      const lastSlash = targetPath.lastIndexOf('/');
+      const dirPrefix = lastSlash >= 0 ? targetPath.slice(0, lastSlash + 1) : '';
+      const isBoardScoped = dirPrefix.split('/').filter(Boolean).length >= 2;
+
+      const codeSources = (projectFiles || [])
+        .filter((f) => {
+          if (!f || f.kind !== 'code') return false;
+          if (String(f.name || '').toLowerCase().endsWith(DISABLED_FILE_SUFFIX)) return false;
+          if (!isBoardScoped) return true;
+          return String(f.path || '').startsWith(dirPrefix);
+        })
+        .map((f) => (f.id === activeCodeFileId ? code : f.content || ''));
+
+      const currentLibContent = targetFile.id === activeCodeFileId ? code : (targetFile.content || '');
+      const { nextContent, added } = computeLibraryAutofill(currentLibContent, codeSources, index);
+
+      if (added.length > 0) {
+        if (typeof onUpdateCodeFileContent === 'function') {
+          onUpdateCodeFileContent(targetFile.id, nextContent);
+        } else if (targetFile.id === activeCodeFileId) {
+          setCode(nextContent);
+        }
+        onOpenCodeFile?.(targetFile.id);
+        console.info(`[library.txt] Autofilled ${added.length} ${added.length === 1 ? 'library' : 'libraries'}: ${added.join(', ')}`);
+      } else {
+        console.info('[library.txt] All resolved #include libraries and dependencies are already present.');
+      }
+    } catch (err) {
+      console.warn('[library.txt] Autofill failed:', err?.message || err);
+    }
+  }, [activeCodeFileId, code, onOpenCodeFile, onUpdateCodeFileContent, projectFiles, setCode]);
 
   React.useEffect(() => {
     if (!isActiveFileLibraryTxt) {
@@ -1888,6 +1934,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 setCodeTab={setCodeTab}
                 onCreateCodeFile={onCreateCodeFile}
                 onSaveCodeFile={onSaveCodeFile}
+                onAutofillLibraryTxt={handleAutofillLibraryTxt}
                 setFileMenu={setFileMenu}
                 setFolderMenu={setFolderMenu}
                 collapsedBoards={collapsedBoards}
@@ -2154,7 +2201,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     useBlocklyCode, setUseBlocklyCode,
     blocklyDisabled, setBlocklyDisabled,
     projectFiles, openCodeTabs, activeCodeFileId, showCodeExplorer, onToggleCodeExplorer, onOpenCodeFile, onCloseCodeTab,
-    onSaveCodeFile, onDuplicateCodeFile, onRenameCodeFile, onDeleteCodeFile, onDownloadCodeFile,
+    onSaveCodeFile, onUpdateCodeFileContent, onDuplicateCodeFile, onRenameCodeFile, onDeleteCodeFile, onDownloadCodeFile,
     onToggleCodeFileDisabled,
     onCreateCodeFile, onCreateCodeTab, onUploadCodeFile,
     libQuery, setLibQuery, handleSearchLibraries, isSearchingLib, libMessage, libInstalled, libResults, handleInstallLibrary, installingLib,
@@ -2205,7 +2252,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
         useBlocklyCode, setUseBlocklyCode,
         blocklyDisabled, setBlocklyDisabled,
         projectFiles, openCodeTabs, activeCodeFileId, showCodeExplorer, onToggleCodeExplorer, onOpenCodeFile, onCloseCodeTab,
-        onSaveCodeFile, onDuplicateCodeFile, onRenameCodeFile, onDeleteCodeFile, onDownloadCodeFile,
+        onSaveCodeFile, onUpdateCodeFileContent, onDuplicateCodeFile, onRenameCodeFile, onDeleteCodeFile, onDownloadCodeFile,
         onToggleCodeFileDisabled,
         onCreateCodeFile, onCreateCodeTab, onUploadCodeFile,
         libQuery, setLibQuery, handleSearchLibraries, isSearchingLib, libMessage, libInstalled, libResults, handleInstallLibrary, installingLib,
