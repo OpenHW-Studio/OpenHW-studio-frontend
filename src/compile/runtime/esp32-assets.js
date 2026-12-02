@@ -19,11 +19,11 @@ export const ESP32_ASSETS = Object.freeze({
   },
   "classic-overlay": {
     "url": "/packs/esp32/classic-overlay.tar.br",
-    "bytes": 344904,
-    "sha256": "b395133c3500052d810675dea48948a5fb6865af22d7ec3065128df72eb226fd",
+    "bytes": 345165,
+    "sha256": "e1b4d35359e187a8e2b0ae0a97a97bd399d778e6bb7261f9a76bb4e73d1ea529",
     "files": 2,
     "unpackedBytes": 1696768,
-    "unpackedSha256": "22cbb82b11c9b0374f97e294f90930f3c11afa516ca90309579949da802e37d3"
+    "unpackedSha256": "c21c9845843f25d412698f6993e4610790911e5fe604c3e19374ac2b37608549"
   },
   "c3-overlay": {
     "url": "/packs/esp32/c3-overlay.tar.br",
@@ -67,10 +67,10 @@ export const ESP32_ASSETS = Object.freeze({
   },
   "s3-overlay": {
     "url": "/packs/esp32/s3-overlay.tar.br",
-    "bytes": 11716,
-    "sha256": "1074922d62657e81a73fa2641660472ac892fd1920d8a7be3d883eb8a477121b",
+    "bytes": 11722,
+    "sha256": "f84bd1aa39168249d67b47100bb5389d9fab3156dc6dd199abbecad72901bbc2",
     "files": 1,
     "unpackedBytes": 101376,
-    "unpackedSha256": "8b29140cdb8a8579edb40019623fef8faf94b657721018555bd5e722b33ab617"
+    "unpackedSha256": "57e394d0b8ee480d6958a99e2333882cdfa8c522d13ecd02a685b6c71b0b13bc"
   }
 });

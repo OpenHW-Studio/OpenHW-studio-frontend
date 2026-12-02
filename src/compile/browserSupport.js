@@ -6,6 +6,7 @@
  * that exact board. Anything else throws a BrowserCompileError; compileCode
  * turns that into a visible reason + backend fallback.
  */
+import { createEngine } from 'arduino-compiler-wasm';
 import { assetUrl } from './assets.js';
 
 export const BROWSER_COMPILE_FQBNS = Object.freeze([
@@ -48,9 +49,11 @@ let registryPromise = null;
 export function loadCompilerRegistry() {
   if (!registryPromise) {
     registryPromise = (async () => {
-      const [registryRes, overlayRes] = await Promise.all([
+      const [registryRes, overlayRes, catalogRes, policyRes] = await Promise.all([
         fetch(assetUrl('/manifests/fqbns.json'), { cache: 'force-cache' }),
         fetch(assetUrl('/manifests/board-runtime.json'), { cache: 'force-cache' }),
+        fetch(assetUrl('/manifests/libraries-index.json'), { cache: 'force-cache' }),
+        fetch(assetUrl('/manifests/core-libraries.json'), { cache: 'force-cache' }),
       ]);
       if (!registryRes.ok || !overlayRes.ok) {
         throw new BrowserCompileError(
@@ -58,10 +61,22 @@ export function loadCompilerRegistry() {
           `compiler manifests fetch failed (HTTP ${registryRes.status}/${overlayRes.status})`,
         );
       }
-      const [registry, overlay] = await Promise.all([registryRes.json(), overlayRes.json()]);
+      const [registry, overlay, catalog, policy] = await Promise.all([
+        registryRes.json(),
+        overlayRes.json(),
+        catalogRes.ok ? catalogRes.json() : Promise.resolve(null),
+        policyRes.ok ? policyRes.json() : Promise.resolve(null),
+      ]);
       const boards = new Map((registry.fqbns || []).map((b) => [b.fqbn, b]));
       const overlays = new Map((overlay.boards || []).map((b) => [b.fqbn, b]));
-      return { registry, boards, overlays };
+      const engine = createEngine({
+        registry,
+        overlay,
+        catalog: catalog || undefined,
+        policy: policy || undefined,
+        urlFor: (pack) => packUrlFor(pack?.repoPath || pack?.path),
+      });
+      return { registry, boards, overlays, engine };
     })().catch((err) => {
       registryPromise = null;
       throw err instanceof BrowserCompileError
@@ -131,13 +146,33 @@ export function parseLibrariesTxt(txt) {
   return [...seen.values()];
 }
 
-async function resolvePackedLibraries(board, librariesTxt) {
-  const requested = parseLibrariesTxt(librariesTxt);
-  if (!requested.length) return [];
+function payloadTabsForResolve(payload) {
+  const tabs = [{ name: 'sketch.ino', source: String(payload?.code || '') }];
+  for (const file of Array.isArray(payload?.files) ? payload.files : []) {
+    if (file?.name) tabs.push({ name: String(file.name), source: String(file.content ?? '') });
+  }
+  return tabs;
+}
+
+async function resolvePackedLibraries(board, payload, engine) {
+  const requested = parseLibrariesTxt(payload?.libraries_txt);
+  const uploadedZips = Array.isArray(payload?.uploads) ? payload.uploads : [];
+  const uploadByName = new Map(
+    uploadedZips
+      .filter((z) => z && typeof z.name === 'string')
+      .map((z) => [z.name.toLowerCase(), z]),
+  );
+
   const manifest = await loadLibraryManifest(board);
   const rows = manifest.libraries || manifest.rows || [];
-  const libs = [];
+
+  const selectedKeys = [];
   for (const entry of requested) {
+    // An uploaded ZIP with the same library name shadows the catalog row,
+    // allowing non-packed libraries to compile in-browser.
+    if (uploadByName.has(entry.name.toLowerCase())) {
+      continue;
+    }
     const candidates = rows.filter(
       (row) => String(row.name).toLowerCase() === entry.name.toLowerCase() && row.status === 'packed' && row.pack,
     );
@@ -168,16 +203,53 @@ async function resolvePackedLibraries(board, librariesTxt) {
       );
     }
     const version = String(row.pack.version ?? '');
-    libs.push({
-      name: entry.name,
-      key: `${entry.name}@${version}@${board.slug}`,
-      url: packUrlFor(repoRel),
-      bytes: row.pack.bytes,
-      sha256: row.pack.sha256,
-      flagsHash: row.pack.flagsHash,
-    });
+    selectedKeys.push(version ? `${row.name}@${version}` : row.name);
   }
-  return libs;
+
+  // Use wasm-compiler's createEngine().resolve() to auto-add built-in core
+  // libraries (Wire, SPI, EEPROM, SoftwareSerial) and apply shadowing rules.
+  if (engine) {
+    const resolved = engine.resolve({
+      fqbn: board.fqbn,
+      tabs: payloadTabsForResolve(payload),
+      selected: selectedKeys,
+      uploads: uploadedZips,
+    });
+    if (resolved.missing?.length) {
+      const first = resolved.missing[0];
+      throw new BrowserCompileError(
+        'E_BROWSER_UNSUPPORTED_LIBRARY',
+        `${first.key} is not packed for ${board.fqbn} (${first.reason})`,
+      );
+    }
+    const libs = resolved.libraries
+      .filter((lib) => lib.repoPath && lib.bytes != null && lib.sha256)
+      .map((lib) => ({
+        name: lib.name,
+        key: `${lib.name}@${lib.version ?? ''}@${board.slug}`,
+        url: packUrlFor(lib.repoPath),
+        bytes: lib.bytes,
+        sha256: lib.sha256,
+        flagsHash: lib.flagsHash,
+      }));
+    return { libs, zips: resolved.uploads || uploadedZips };
+  }
+
+  const libs = !requested.length
+    ? []
+    : selectedKeys.map((k) => {
+      const [name, version = ''] = k.split('@');
+      const row = rows.find((r) => r.name === name && String(r.pack?.version ?? '') === version && r.status === 'packed');
+      return {
+        name: row.name,
+        key: `${row.name}@${version}@${board.slug}`,
+        url: packUrlFor(row.pack.repoPath || row.pack.path),
+        bytes: row.pack.bytes,
+        sha256: row.pack.sha256,
+        flagsHash: row.pack.flagsHash,
+      };
+    });
+  return { libs, zips: uploadedZips };
 }
 
 /**
@@ -210,7 +282,7 @@ export async function buildBrowserConfig(payload, registry) {
 
   const overlay = registry.overlays.get(fqbn) || {};
   const boardId = overlay.board || board.board;
-  const libs = await resolvePackedLibraries(board, payload?.libraries_txt);
+  const { libs, zips } = await resolvePackedLibraries(board, payload, registry.engine);
 
   const core = board.corePack;
   const packs = [{
@@ -245,7 +317,7 @@ export async function buildBrowserConfig(payload, registry) {
     options: [],
     optionTokens: [],
     imageConfig: {},
-    zips: [],
+    zips,
     note: board.board,
   };
 }

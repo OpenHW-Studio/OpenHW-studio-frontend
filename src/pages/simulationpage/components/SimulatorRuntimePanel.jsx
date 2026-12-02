@@ -83,10 +83,10 @@ function SimulatorRuntimePanelBase({
             <span
               data-pace-tip
               style={{
-                display: 'none', position: 'absolute', top: 'calc(100% + 8px)', left: '50%', transform: 'translateX(-50%)',
+                display: 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
                 background: 'var(--bg2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '8px',
                 padding: '6px 10px', fontSize: '10px', fontWeight: 500, whiteSpace: 'pre-line', textAlign: 'left',
-                boxShadow: '0 4px 16px rgba(0,0,0,0.35)', zIndex: 200, pointerEvents: 'none', minWidth: 'max-content',
+                boxShadow: '0 4px 16px rgba(0,0,0,0.35)', zIndex: 200, pointerEvents: 'none', minWidth: 'max-content', maxWidth: '340px',
               }}
             >
               {measuredSpeed.title}

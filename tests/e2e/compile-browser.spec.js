@@ -219,4 +219,187 @@ test.describe('compiler selector + in-browser compiler', () => {
     expect(consoleLines.some((line) => line.includes('in-browser unavailable') && line.includes('E_BROWSER_ASSET'))).toBe(true);
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
+
+  test('browser mode compiles Uno with packed library (Servo) + auto Wire', async ({ page, context }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <Servo.h>',
+      '#include <Wire.h>',
+      'Servo s;',
+      'void setup(){',
+      '  Serial.begin(9600);',
+      '  Wire.begin();',
+      '  s.attach(9);',
+      '  s.write(90);',
+      '  Serial.println("UNO_SERVO_OK");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code,
+      librariesTxt: 'Servo\n',
+    }, {
+      forMs: 8000,
+      serialNeedle: 'UNO_SERVO_OK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result?.compileSource).toBe('browser');
+    expect(result?.compilerFallback).toBeNull();
+    expect(backendCompileRequests).toBe(0);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
+  test('browser mode compiles Pico with packed library (Servo)', async ({ page, context }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <Servo.h>',
+      'Servo s;',
+      'void setup(){',
+      '  Serial1.begin(115200);',
+      '  s.attach(2);',
+      '  s.write(45);',
+      '  delay(300);',
+      '  Serial1.println("PICO_SERVO_OK");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'pico1', type: 'openhw-pico', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code,
+      librariesTxt: 'Servo\n',
+    }, {
+      forMs: 12000,
+      serialNeedle: 'PICO_SERVO_OK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result?.compileSource).toBe('browser');
+    expect(result?.artifactType).toBe('uf2');
+    expect(result?.compilerFallback).toBeNull();
+    expect(backendCompileRequests).toBe(0);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
+  test('browser mode compiles STM32 Bluepill with packed library (Servo)', async ({ page, context }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <Servo.h>',
+      'Servo s;',
+      'void setup(){',
+      '  Serial.begin(115200);',
+      '  s.attach(PA0);',
+      '  s.write(90);',
+      '  Serial.println("STM32_SERVO_OK");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'stm1', type: 'openhw-stm32-bluepill', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code,
+      librariesTxt: 'Servo\n',
+    }, {
+      forMs: 12000,
+      serialNeedle: 'STM32_SERVO_OK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result?.compileSource).toBe('browser');
+    expect(result?.compilerFallback).toBeNull();
+    expect(backendCompileRequests).toBe(0);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
+  test('unpacked library in library.txt falls back to backend compiler', async ({ page }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    page.on('request', (request) => {
+      if (request.url().includes('/api/compile')) backendCompileRequests += 1;
+    });
+    const consoleLines = collectConsole(page);
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <MFRC522.h>',
+      'MFRC522 rfid(10, 9);',
+      'void setup(){',
+      '  Serial.begin(9600);',
+      '  Serial.println("BACKEND_LIB_OK");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code,
+      librariesTxt: 'MFRC522\n',
+    }, {
+      forMs: 8000,
+      serialNeedle: 'BACKEND_LIB_OK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result?.compileSource).toBe('backend');
+    expect(result?.compilerFallback?.code).toBe('E_BROWSER_UNSUPPORTED_LIBRARY');
+    expect(backendCompileRequests).toBeGreaterThan(0);
+    expect(consoleLines.some((line) => line.includes('E_BROWSER_UNSUPPORTED_LIBRARY'))).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
 });

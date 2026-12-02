@@ -24,11 +24,6 @@ const TOOLCHAIN_FILES = Object.freeze({
     sha256: '7546c54c07c392e231ea450f8e3aaa6680346ffeb08e13d97d970b26d88666e5',
     type: 'application/wasm',
   },
-  'bundle.json': {
-    bytes: 16041646,
-    sha256: '1e44a685e60a73119c9ee33b4b547f7216877470485ac8cc47e93be1ef905bbd',
-    type: 'application/json; charset=utf-8',
-  },
   'include.tgz': {
     bytes: 1111224,
     sha256: '0298d7c982208f1d78fb7b3cb39980fa993218858a4c7b7ec6ba19695fb31c1d',
@@ -124,6 +119,19 @@ export function compileAssetsPlugin(options = {}) {
             });
           }
         }
+      }
+    }
+    const libIndexFile = path.join(root, 'libraries/index.json');
+    if (fs.existsSync(libIndexFile)) {
+      const libIndex = JSON.parse(fs.readFileSync(libIndexFile, 'utf8'));
+      for (const entry of libIndex.entries || []) {
+        const rel = normalizeRepoPath(entry.repoPath || entry.path);
+        if (!rel || entry.bytes == null || !entry.sha256 || packs.has(rel)) continue;
+        packs.set(rel, {
+          bytes: entry.bytes,
+          sha256: entry.sha256,
+          name: `${entry.name}@${entry.version ?? '?'}`,
+        });
       }
     }
     allowlist = { packs, manifests, fqbnCount: registry.fqbns?.length ?? 0, error: null };
@@ -279,6 +287,18 @@ export function compileAssetsPlugin(options = {}) {
         }
         if (rel === 'manifests/board-options.json') {
           serveFile(req, res, path.join(root, 'web/board-options.json'), { type: 'application/json; charset=utf-8' });
+          return;
+        }
+        if (rel === 'manifests/core-libraries.json') {
+          serveFile(req, res, path.join(root, 'data/core-libraries.json'), { type: 'application/json; charset=utf-8' });
+          return;
+        }
+        if (rel === 'manifests/libraries-index.json') {
+          serveFile(req, res, path.join(root, 'libraries/index.json'), { type: 'application/json; charset=utf-8' });
+          return;
+        }
+        if (rel === 'manifests/esp32-fs.json') {
+          serveFile(req, res, path.join(root, 'web/esp32-fs.json'), { type: 'application/json; charset=utf-8' });
           return;
         }
         const libManifest = /^manifests\/libraries\/([A-Za-z0-9._-]+)\.json$/.exec(rel);

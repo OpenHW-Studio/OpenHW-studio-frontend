@@ -21,6 +21,7 @@ import {
  * stale state. Numbers come only from window.__simPaceByBoard telemetry.
  */
 export function useRunTimingEffects({
+  components = [],
   isBooting,
   isRunning,
   isCompiling,
@@ -89,6 +90,17 @@ export function useRunTimingEffects({
         if (isRunning && runStartedAtMs) setRunDurationSec(Math.max(0, (now - runStartedAtMs) / 1000));
         try {
           const store = (typeof window !== 'undefined' && window.__simPaceByBoard) || {};
+          const activeIds = Array.isArray(components) && components.length > 0
+            ? new Set(components.map((c) => String(c?.id || '')).filter(Boolean))
+            : null;
+          if (activeIds) {
+            for (const key of Object.keys(store)) {
+              if (!activeIds.has(key)) delete store[key];
+            }
+            for (const key of paceTrackerRef.current.rows.keys()) {
+              if (!activeIds.has(key)) paceTrackerRef.current.rows.delete(key);
+            }
+          }
           const speed = Number(simulationSpeed) > 0 ? Number(simulationSpeed) : 1;
           // The e2e harness publishes its verdict duration (wallMs) here when
           // it has one; the window then follows the actual workload instead
@@ -98,12 +110,12 @@ export function useRunTimingEffects({
               window.__openhwSpeedVerdict?.wallMs ?? window.__openhwSpeedVerdictMs
             )) || 0,
           );
-          paceTrackerRef.current.sample(store, now, speed, [], verdictMs);
+          paceTrackerRef.current.sample(store, now, speed, components, verdictMs);
           if (!isRunning && stoppedAtRef.current && now - stoppedAtRef.current > PACE_STALE_MS) {
             for (const row of paceTrackerRef.current.rows.values()) row.stale = true;
           }
           const display = buildSpeedDisplay(
-            paceTrackerRef.current.rows, store, now, speed, [], verdictMs,
+            paceTrackerRef.current.rows, store, now, speed, components, verdictMs,
           );
           setMeasuredSpeed(display);
           // Once every tracked row has been stale for a while, drop the
@@ -120,7 +132,7 @@ export function useRunTimingEffects({
       updateElapsed();
       const timer = setInterval(updateElapsed, 250);
       return () => clearInterval(timer);
-    }, [isRunning, runStartedAtMs, isCompiling, isBooting, simulationSpeed]);
+    }, [components, isRunning, runStartedAtMs, isCompiling, isBooting, simulationSpeed]);
 
     useEffect(() => {
       if (!hardwareStatus) return;

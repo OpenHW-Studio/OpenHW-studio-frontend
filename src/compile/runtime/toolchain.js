@@ -9,6 +9,7 @@ import * as fflate from '../vendor/fflate.js';
 // Runs inside the module worker only. No request-time compile server: the dev
 // server serves immutable static bytes; all compilation happens in the browser.
 import { ESP32_ASSETS as RAW_ESP32_ASSETS } from './esp32-assets.js';
+import { repairXtensaPack } from './xtensa-addends.js';
 // Static hosts publish gzip transcodes of the hash-pinned .tar.br packs. The
 // manifests keep their original brotli names for provenance; resolve them to
 // the .tar.gz route here so the same specs work on Pages and the dev server.
@@ -21,7 +22,6 @@ export const TOOLCHAIN = Object.freeze({
   version: 'clang-v3',
   base: assetUrl('/toolchain/clang-v3/'),
   wasm: 'clang.wasm',
-  bundle: 'bundle.json',
   includes: 'include.tgz',
   bytes: 80735841,
   sha256: '7546c54c07c392e231ea450f8e3aaa6680346ffeb08e13d97d970b26d88666e5',
@@ -30,7 +30,6 @@ export const TOOLCHAIN = Object.freeze({
 
 const URLS = {
   wasm: TOOLCHAIN.base + TOOLCHAIN.wasm,
-  bundle: TOOLCHAIN.base + TOOLCHAIN.bundle,
   includes: TOOLCHAIN.base + TOOLCHAIN.includes,
 };
 
@@ -305,24 +304,20 @@ async function decodePackBytes(bytes, label) {
   return tar;
 }
 
-/** Mount /usr/include (bundle + tgz); returns a fresh Map per build. */
+/** Mount clang's resource headers from include.tgz; fresh Map per build. */
 export function getFs(onProgress = () => {}) {
   if (!fsPromise) {
     fsPromise = (async () => {
       const t0 = performance.now();
-      const [bundleResp, tgzResp] = await Promise.all([
-        fetch(URLS.bundle, { cache: 'force-cache' }),
-        fetch(URLS.includes, { cache: 'force-cache' }),
-      ]);
-      if (!bundleResp.ok || !tgzResp.ok) {
-        throw new Error(`VFS fetch failed: bundle=${bundleResp.status} include=${tgzResp.status}`);
+      const tgzResp = await fetch(URLS.includes, { cache: 'force-cache' });
+      if (!tgzResp.ok) {
+        throw new Error(`VFS fetch failed: include=${tgzResp.status}`);
       }
-      const [bundle, gz] = await Promise.all([bundleResp.json(), tgzResp.arrayBuffer()]);
+      const gz = await tgzResp.arrayBuffer();
       const tar = parseTar(await gunzip(gz));
-      const files = new Map(Object.entries(bundle.vfs ?? {}).map(([p, text]) => [p, enc.encode(String(text))]));
+      const files = new Map();
       for (const [p, bytes] of tar.files) files.set(p, bytes);
       const meta = {
-        bundleFiles: Object.keys(bundle.vfs ?? {}).length,
         tarFiles: tar.files.size,
         tarDirs: tar.dirs.size,
         totalFiles: files.size,
@@ -457,6 +452,16 @@ export function getPack(spec, onProgress = () => {}) {
         throw new Error(`pack file sha256 mismatch: ${(spec.name ?? spec.key)}:${p}`);
       }
     }
+    // Integrity is checked above, on the published bytes. Only then repair the
+    // Xtensa in-place literal addends lld ignores (see xtensa-addends.js).
+    // Sizes never change, so meta.files stays true; the repair is applied once
+    // to the cached pack and is idempotent if a caller runs it again.
+    let addendFix = null;
+    if (spec.xtensaAddends) {
+      const t1 = performance.now();
+      const fixed = repairXtensaPack(tar);
+      addendFix = { ...fixed, ms: Math.round(performance.now() - t1) };
+    }
     const verified = {
       meta, plan, files: tar,
       stats: {
@@ -468,6 +473,7 @@ export function getPack(spec, onProgress = () => {}) {
         bytes: [...tar.values()].reduce((n, b) => n + b.byteLength, 0),
         flagsHash: meta.flagsHash,
         ms: Math.round(performance.now() - t0),
+        xtensaAddends: addendFix,
       },
     };
     onProgress({

@@ -139,7 +139,7 @@ async function step(ctx, state, name, tool, args, out, fatal) {
   return r;
 }
 
-async function loadPacks(ctx, state, specs) {
+async function loadPacks(ctx, state, specs, xtensaAddends = false) {
   const out = [];
   for (const spec of specs) {
     out.push(await ctx.getPack({
@@ -150,6 +150,7 @@ async function loadPacks(ctx, state, specs) {
       sha256: spec.sha256,
       flagsHash: spec.flagsHash,
       cleanPaths: false,
+      xtensaAddends,
     }, (p) => ctx.progress(state.id, p.phase, p.detail, p.percent)));
   }
   return out;
@@ -360,7 +361,11 @@ export function makeFullBuilder(ctx) {
       ctx.module = module;
       const { files: vfs, meta: fsMeta } = await ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent));
       state.files = new Map(vfs);
-      const corePacks = await loadPacks(ctx, state, cfg.packs);
+      // Xtensa packs are GCC-built: their R_XTENSA_32 addends live in the
+      // literal slot (bfd "partial_inplace"), which lld ignores. Repair them on
+      // the verified pack bytes once, before anything is mounted or linked.
+      const xtensaAddends = cfg.family === 'esp32' && /xtensa/i.test(String(cfg.triple ?? cfg.arch ?? ''));
+      const corePacks = await loadPacks(ctx, state, cfg.packs, xtensaAddends);
       // The pruned core pack is only a faster first fetch; the full core pack
       // is mounted LAST so its superset of real pico-sdk archives (e.g. the
       // i2c objects in libpico.a) wins instead of being shadowed by the
@@ -368,7 +373,7 @@ export function makeFullBuilder(ctx) {
       for (const p of [...corePacks].reverse()) mount(state, p);
       let libPacks = [];
       if (cfg.libs?.length) {
-        libPacks = await loadPacks(ctx, state, cfg.libs);
+        libPacks = await loadPacks(ctx, state, cfg.libs, xtensaAddends);
         for (const p of libPacks) mount(state, p);
       }
       // Servo's upstream header asks for avr/ServoTimers.h while the pack is flat.

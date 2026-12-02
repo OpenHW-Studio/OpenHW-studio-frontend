@@ -20,7 +20,7 @@ export const COMPILER_MODE_EVENT = 'openhw:compiler-mode';
  * flash-LMA + contiguous UF2 fixes in elf-package.js, ESP32 merged-image
  * header check fix.)
  */
-export const BROWSER_COMPILE_CACHE_REVISION = 4;
+export const BROWSER_COMPILE_CACHE_REVISION = 6;
 
 export function normalizeCompilerMode(value) {
   return value === COMPILER_MODES.BROWSER ? COMPILER_MODES.BROWSER : COMPILER_MODES.BACKEND;

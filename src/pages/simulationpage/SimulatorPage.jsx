@@ -2469,7 +2469,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   useEffect(() => {
     if (!components) return;
     const currentBoardTypes = components
-      .filter((c) => /arduino|attiny|rp2040|pico|esp32|stm32|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b/i.test(c.type))
+      .filter((c) => /arduino|attiny/i.test(c.type))
       .map((c) => c.type);
 
     const newTypesToPreload = currentBoardTypes.filter(type => !preloadedBoardsRef.current.has(type));
@@ -4313,6 +4313,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   // ── Run timing/status effects ───────────────────────────────────────────────
   // Lives in hooks/useRunTimingEffects.js (identical backdate + ticker).
   const { bootStartedAtRef } = useRunTimingEffects({
+    components,
     isBooting,
     isRunning,
     isCompiling,
@@ -4457,7 +4458,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     window.__openhwRunRef.current = handleRun;
     const e2e = {
       version: 3,
-      setupCircuit({ components: comps = [], wires: w = [], code: sketch = "" } = {}) {
+      setupCircuit({ components: comps = [], wires: w = [], code: sketch = "", librariesTxt = null } = {}) {
         // NOTE: all setters go through e2eLiveRef (refreshed every render),
         // never the mount-time closure — zustand + useState setters are
         // stable, but reading them via ref guards against HMR/StrictMode
@@ -4514,6 +4515,27 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               });
               store.setFileContent(inoPath, sketch);
               store.openCodeFile(inoPath);
+              if (typeof librariesTxt === "string") {
+                const libPath = `project/${boardId}/library.txt`;
+                store.setProjectFiles((prev) => {
+                  const list = Array.isArray(prev) ? [...prev] : [];
+                  const idx = list.findIndex((f) => f?.id === libPath || f?.path === libPath);
+                  const entry = {
+                    id: libPath,
+                    path: libPath,
+                    name: "library.txt",
+                    kind: "text",
+                    language: "plaintext",
+                    boardId,
+                    dirty: true,
+                    content: librariesTxt,
+                  };
+                  if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+                  else list.push(entry);
+                  return list;
+                });
+                store.setFileContent(libPath, librariesTxt);
+              }
             } catch {
               const L2 = live();
               try {

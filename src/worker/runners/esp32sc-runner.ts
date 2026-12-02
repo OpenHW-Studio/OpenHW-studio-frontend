@@ -876,6 +876,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (!w || !this.emu) return;
         // GPIO output edges → host LEDs / protocol models.
         this.spiEdgeStash = [];
+        const deferredGpioEdges: Array<{ pin: number; high: boolean; cycles: number }> = [];
+        const deferGpioForSpi = !!(this.spiBridge && this.spiDcEntries.length === 0);
         try {
             const p = Number(w.esp32sim_alloc(16 * 128)) || 0;
             if (p) {
@@ -887,12 +889,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         const dv = new DataView(buf.buffer, buf.byteOffset);
                         for (let i = 0; i < n; i++) {
                             const pin = buf[i * 16 + 8], high = !!buf[i * 16 + 9];
+                            const cycles = Number(dv.getBigUint64(i * 16, true));
                             this.bridgeStats.gpioEdges++;
                             if (this.spiDcEntries.length === 1) {
                                 this.spiEdgeStash.push({ gpio: pin, high });
                             }
-                            // publishGpio owns the dedup state; never pre-set it here.
-                            try { this.publishGpio(`GPIO${pin}`, high, undefined, Number(dv.getBigUint64(i * 16, true))); } catch { /* ignore */ }
+                            if (deferGpioForSpi) {
+                                deferredGpioEdges.push({ pin, high, cycles });
+                            } else {
+                                // publishGpio owns the dedup state; never pre-set it here.
+                                try { this.publishGpio(`GPIO${pin}`, high, undefined, cycles); } catch { /* ignore */ }
+                            }
                         }
                         if (n < 128) break;
                     }
@@ -985,8 +992,24 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             }
                             if (n < cap - 64) break;
                         }
-                        if (!txns.length) continue;
+                        if (!txns.length) {
+                            const rawChunks: number[] = [];
+                            const takeRaw = (w as any).esp32sim_bridge_spi_take;
+                            if (typeof takeRaw === 'function') {
+                                for (let iter = 0; iter < 16; iter++) {
+                                    const rawN = Number(takeRaw(this.emu, host, p, cap)) || 0;
+                                    if (!rawN) break;
+                                    const rawBuf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, rawN);
+                                    for (let i = 0; i < rawN; i++) rawChunks.push(rawBuf[i]);
+                                    if (rawN < cap - 64) break;
+                                }
+                            }
+                            if (!rawChunks.length) continue;
+                            txns.push(Uint8Array.from(rawChunks));
+                            this.bridgeStats.spiTxns++;
+                        }
                         const dcPlan = this.spiDcPlanForTxns(txns);
+                        this.spiDcApplied = null;
                         const reply: number[] = [];
                         let byteIndex = 0;
                         for (let t = 0; t < txns.length; t++) {
@@ -1008,7 +1031,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         if (slaves.length === 1) {
                             try {
                                 const inst = slaves[0];
-                                if (inst.csActive && typeof inst.onPinStateChange === 'function') {
+                                if ((inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';
                                     try { if (typeof inst.getCSPinName === 'function') pin = String(inst.getCSPinName()) || 'CS'; } catch { /* default */ }
                                     try { inst.onPinStateChange(pin, true, 0); } catch { /* ignore */ }
@@ -1023,6 +1046,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
             } catch { /* SPI tap never breaks a tick */ }
         }
         this.spiEdgeStash = [];
+        for (const e of deferredGpioEdges) {
+            try { this.publishGpio(`GPIO${e.pin}`, e.high, undefined, e.cycles); } catch { /* ignore */ }
+        }
         this.driveEsp32Adc();
         this.driveEsp32Pwm();
         this.driveEsp32I2s();
@@ -1208,10 +1234,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // Bounded slices: esp32sim_run takes a u32 cycle count and the
                 // proven harnesses use 1 M per call (pacing.mjs cap).
                 while (want > 0 && !self.runRc) {
-                    const slice = Math.min(RUN_SLICE, want);
+                    const maxSlice = self.spiDcEntries.length > 0 ? 8_000 : RUN_SLICE;
+                    const slice = Math.min(maxSlice, want);
                     try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
                     catch { self.runRc = 1; break; }
-                    if (self.spiDcEntries.length > 0) self.tickBridge();
+                    if (self.spiBridge || self.i2cBridge) self.tickBridge();
                     ran += slice;
                     want -= slice;
                 }

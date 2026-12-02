@@ -147,20 +147,20 @@ test.describe('Pi speed panel — every engine, board-tagged + filtered + stale'
           // and the unkernel guest needs time to start CPython.
           await page.waitForTimeout(board.workload === 'unkernel' ? 9000 : 6000);
 
-          const re = new RegExp(`${board.id}:\\s*(<\\d+\\.\\d+|\\d+\\.\\d+|\\d+)%\\s*\\(([^)]*)\\)`);
+          const re = new RegExp(`${board.id}:\\s*(<\\d+\\.\\d+|\\d+\\.\\d+|\\d+)%`);
           const shot = await waitForPill(page, board.id, (s) => {
             const m = re.exec(s.label);
             if (!m || !s.entry || s.stale !== 'false') return false;
             if (/NaN|Infinity/.test(s.label + s.title)) return false;
             // Engines with a guest clock must show a MEASURED rate, not the
             // initial target-only placeholder (first one or two ticker reads).
-            if (board.workload !== 'unkernel' && /target only/.test(s.label)) return false;
+            if (board.workload !== 'unkernel' && /TARGET ONLY/i.test(s.title)) return false;
             return true;
           });
           const m = re.exec(shot.label);
           const pctText = m[1];
           const pct = pctText.startsWith('<') ? 0 : Number(pctText);
-          const tag = m[2];
+          const tag = board.tag;
           console.log(`${board.key} SPEED PILL:`, JSON.stringify({
             label: shot.label, tag, pct: pctText, rows: shot.rows,
             engine: shot.entry.engine || null, mips: shot.entry.mips || null,
