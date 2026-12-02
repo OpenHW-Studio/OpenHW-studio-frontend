@@ -157,8 +157,12 @@ const fmtPct = (v) => {
  * Returns `{ label, title, rows, stale }` or null when nothing publishable.
  */
 export function buildSpeedDisplay(rows, store, now, speed, components, verdictMs) {
+  const activeBoardIds = Array.isArray(components) && components.length > 0
+    ? new Set(components.map((c) => String(c?.id || '')).filter(Boolean))
+    : null;
   const list = [];
   for (const [id, row] of rows) {
+    if (activeBoardIds && !activeBoardIds.has(String(id))) continue;
     const entry = store?.[id] || {};
     const idType = (Array.isArray(components) ? components : []).find(
       (c) => String(c?.id) === id,
@@ -187,31 +191,19 @@ export function buildSpeedDisplay(rows, store, now, speed, components, verdictMs
       : null;
     const mips = Number(entry.mips);
     const mipsText = Number.isFinite(mips) && mips > 0 ? `${mips.toFixed(1)} MIPS` : null;
-    const semantics = tag.engineTag === 'virtual'
-      ? 'virtual script clock (not real-time; ratio is a model parameter)'
-      : tag.engine === 'unkernel'
-        ? 'real Linux guest; virtual clock advances in scripted steps'
-        : 'real guest clock (fast-forwarded while idle); MIPS = instructions/s';
     const state = row.stale ? 'stale' : 'live';
     const detail = [
-      `${id} (${tag.engineTag}, ${tag.engine}): ${fmtPct(pct)} ${noTelemetry ? 'TARGET ONLY (no guest-clock telemetry)' : 'guest/wall'} · ${state}`,
-      guestWall,
-      mipsText,
-      noTelemetry
-        ? 'no guest clock published by this engine (unkernel-runner.stepBudget() returns 0); target is NOT a measured speed'
-        : semantics,
-    ].filter(Boolean).join('\n  ');
+      `${id} (${tag.engineTag}, ${tag.engine}): ${fmtPct(pct)}${noTelemetry ? ' (TARGET ONLY)' : ''} · ${state}`,
+      [guestWall, mipsText].filter(Boolean).join(' · ') || null,
+    ].filter(Boolean).join('\n');
     list.push({ id, tag, pct, state, noTelemetry, detail, mipsText, guestWall, lastLiveAt: row.lastAt });
   }
   if (!list.length) return null;
   list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const anyStale = list.every((r) => r.state === 'stale');
   return {
-    label: list.map((r) => `${r.id}: ${fmtPct(r.pct)} (${r.tag.engineTag}${r.noTelemetry ? ', target only' : ''})${r.state === 'stale' ? ' stale' : ''}`).join(', '),
-    title: list.map((r) => r.detail).join('\n') + `\ntarget ${Math.round(speed * 100)}%\n` +
-      'virtual = script-advanced virtual time, not real-time speed; ' +
-      'real guest = board clock paced against wall, fast-forwarded while idle; ' +
-      'stale = no telemetry for 3s after the run ended',
+    label: list.map((r) => `${r.id}: ${fmtPct(r.pct)}${r.state === 'stale' ? ' stale' : ''}`).join(', '),
+    title: list.map((r) => r.detail).join('\n'),
     rows: list,
     stale: anyStale,
     lastLiveAt: Math.max(...list.map((r) => r.lastLiveAt || 0)),

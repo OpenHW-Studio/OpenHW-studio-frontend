@@ -366,23 +366,29 @@ test.describe('esp32sim chips (S3 / C3 / C6)', () => {
             code: UART_CODE,
           });
           expect(setup.ok).toBe(true);
+          let runDone = false;
           const runP = page.evaluate(() => window.OpenHWE2E.run({
             forMs: 25000, serialNeedle: 'UART_DONE', telemetryMode: 'detail',
-          }));
-          await page.waitForTimeout(9000);
-          const pushed = await page.evaluate(() => {
-            try {
-              if (typeof window.OpenHWE2E?.serialInput === 'function') {
-                const r = window.OpenHWE2E.serialInput('Z', 'board1');
-                if (r?.ok !== false) return 'api:board1';
-              }
-              if (typeof window.__sabSerialRxPushToBoard === 'function') {
-                return window.__sabSerialRxPushToBoard('board1', 'Z') ? 'ring:board1' : 'ring:refused';
-              }
-              return typeof window.__sabSerialRxPush === 'function'
-                ? (window.__sabSerialRxPush('Z') ? 'ring:shared' : 'ring:refused') : 'no-push-helper';
-            } catch (e) { return 'push-threw:' + String(e?.message || e); }
-          });
+          })).finally(() => { runDone = true; });
+          let pushed = 'no-push-helper';
+          const deadline = Date.now() + 20000;
+          while (!runDone && Date.now() < deadline) {
+            await page.waitForTimeout(1000);
+            if (runDone) break;
+            pushed = await page.evaluate(() => {
+              try {
+                if (typeof window.OpenHWE2E?.serialInput === 'function') {
+                  const r = window.OpenHWE2E.serialInput('Z', 'board1');
+                  if (r?.ok !== false) return 'api:board1';
+                }
+                if (typeof window.__sabSerialRxPushToBoard === 'function') {
+                  return window.__sabSerialRxPushToBoard('board1', 'Z') ? 'ring:board1' : 'ring:refused';
+                }
+                return typeof window.__sabSerialRxPush === 'function'
+                  ? (window.__sabSerialRxPush('Z') ? 'ring:shared' : 'ring:refused') : 'no-push-helper';
+              } catch (e) { return 'push-threw:' + String(e?.message || e); }
+            });
+          }
           console.log('CHIP_UART_PUSH', chip.key, pushed);
           expect(pushed).toMatch(/^(api|ring):/);
           verdict = await runP;

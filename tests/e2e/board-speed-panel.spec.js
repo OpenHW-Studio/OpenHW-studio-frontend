@@ -19,7 +19,7 @@ const panelSnapshot = async (page) => page.evaluate(() => {
   };
 });
 
-async function waitForSpeed(page, boardId, timeoutMs = 15000) {
+async function waitForSpeed(page, boardId, timeoutMs = 15000, requireMips = false) {
   const end = Date.now() + timeoutMs;
   let last = null;
   while (Date.now() < end) {
@@ -32,11 +32,19 @@ async function waitForSpeed(page, boardId, timeoutMs = 15000) {
     const ema = Number(entry?.ema);
     const expected = Number.isFinite(ema) && ema > 0 && speed > 0
       ? Math.max(0, Math.round((ema / speed) * 100)) : null;
+    const shownNum = shown ? (shown[1].startsWith('<') ? 0 : Number(shown[1])) : null;
     // The panel itself filters bursty runner samples over the verdict window;
     // demanding a second "stable" statistic here only raced the boot/snapshot
     // transient. Require a real board-tagged number and no NaN.
-    if (shown && expected !== null && !/NaN|Infinity/.test(last.label + last.title)) {
-      return { ...last, shown: shown[1].startsWith('<') ? 0 : Number(shown[1]), expected, entry };
+    if (
+      shownNum !== null
+      && expected !== null
+      && !/NaN|Infinity/.test(last.label + last.title)
+      && !/TARGET ONLY/i.test(last.title)
+      && (!requireMips || /MIPS/.test(last.title))
+      && Math.abs(shownNum - expected) <= Math.max(100, expected * 0.75)
+    ) {
+      return { ...last, shown: shownNum, expected, entry };
     }
     await page.waitForTimeout(500);
   }
@@ -158,7 +166,7 @@ test.describe('runtime speed panel (per-board guest pace)', () => {
         expect(seen).toContain('RP4B_SPEED_OK');
       }
 
-      const shot = await waitForSpeed(page, board.id);
+      const shot = await waitForSpeed(page, board.id, 15000, !isPy);
       console.log(`${board.type} SPEED PANEL:`, JSON.stringify({
         label: shot.label, title: shot.title, shown: shot.shown, expected: shot.expected,
         ema: shot.entry.ema, mips: shot.entry.mips,

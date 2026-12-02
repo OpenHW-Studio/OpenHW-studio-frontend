@@ -71,9 +71,12 @@ async function openTab(page, family, id = 'pi1') {
     await page.locator('#tour-console-btn').click();
   }
   const tab = page.locator(`[data-testid="pi-console-tab-${family}"][title*="${id}"]`);
+  const row = page.locator(`[data-testid="pi-console-input-row"][data-board-id="${id}"]`);
   await expect(tab).toBeVisible();
-  await tab.click();
-  await expect(page.locator(`[data-testid="pi-console-input-row"][data-board-id="${id}"]`)).toBeVisible();
+  await expect(async () => {
+    await tab.click();
+    await expect(row).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 15000 });
   await expect(page.locator('[data-testid="pi-console-input"]')).toBeVisible();
   await expect(page.locator('[data-testid="pi-console-send"]')).toBeVisible();
 }

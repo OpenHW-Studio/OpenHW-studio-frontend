@@ -269,6 +269,14 @@ export default defineConfig(({ mode }) => {
         // esp32-emu's partition-table MD5 (custom CSV path, never hit on
         // merged-bin boot) — stub it so the worker-entry transform loads.
         { find: 'node:crypto', replacement: path.resolve(__dirname, 'src/worker/shims/node-crypto-stub.ts') },
+        {
+          find: /^arduino-compiler-wasm$/,
+          replacement: path.resolve(env.VITE_COMPILE_ASSET_DIR || '/home/danish1075/Pictures/wasm-compiler', 'src/engine/index.js'),
+        },
+        {
+          find: /^arduino-compiler-wasm\/(.*)$/,
+          replacement: path.resolve(env.VITE_COMPILE_ASSET_DIR || '/home/danish1075/Pictures/wasm-compiler', 'src/engine/$1'),
+        },
       ],
     },
     optimizeDeps: {
@@ -351,6 +359,7 @@ export default defineConfig(({ mode }) => {
           '/home/danish1075/Documents/rp2350/Pico-emu',
           '/home/danish1075/Documents/esp32 emu',
           '/home/danish1075/Documents/stm32 F4',
+          env.VITE_COMPILE_ASSET_DIR || '/home/danish1075/Pictures/wasm-compiler',
           ...(resolvedEmulatorPath ? [resolvedEmulatorPath] : []),
         ],
       },

@@ -13,6 +13,10 @@ import {
   checkBrowserSupport,
   loadCompilerRegistry,
 } from './browserSupport.js';
+import {
+  listBrowserLibraryZips,
+  resolveUploadedZipsForBoard,
+} from './zipLibraries.js';
 
 function asBytes(entry) {
   const raw = entry?.bytes;
@@ -225,7 +229,14 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
   let cfg;
   try {
     registry = await loadCompilerRegistry();
-    cfg = await buildBrowserConfig(payload, registry);
+    const board = registry.boards.get(String(payload?.fqbn || '').trim());
+    const storedUploads = await listBrowserLibraryZips();
+    const inlineUploads = Array.isArray(payload?.uploads) ? payload.uploads : [];
+    const mergedUploads = [...storedUploads, ...inlineUploads];
+    const resolvedZips = mergedUploads.length
+      ? await resolveUploadedZipsForBoard(mergedUploads, board?.family || null)
+      : [];
+    cfg = await buildBrowserConfig({ ...payload, uploads: resolvedZips }, registry);
   } catch (err) {
     throw err instanceof BrowserCompileError
       ? err

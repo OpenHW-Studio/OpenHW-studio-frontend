@@ -238,7 +238,7 @@ export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
             if (slaves.length !== 1) return;
             const inst = slaves[0];
             if (!inst || typeof (inst as any)?.onPinStateChange !== 'function') return;
-            if (!(inst as any)?.csActive) return;
+            if (!((inst as any)?.csActive ?? (inst as any)?.state?.csActive)) return;
             if ((inst as any)?.csActivelow === false) return; // active-high: HIGH asserts
             let pending = 0;
             try {
@@ -302,7 +302,7 @@ export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
                     // synth-close below would skip forever).
                     if (slaves.length === 1) {
                         try {
-                            if (!(inst as any)?.csActive && typeof (inst as any)?.onPinStateChange === 'function') {
+                            if (!((inst as any)?.csActive ?? (inst as any)?.state?.csActive) && typeof (inst as any)?.onPinStateChange === 'function') {
                                 let pin = 'CS';
                                 try {
                                     if (typeof (inst as any)?.getCSPinName === 'function') {
