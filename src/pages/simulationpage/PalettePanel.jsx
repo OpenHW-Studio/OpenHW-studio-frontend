@@ -26,7 +26,8 @@ const PalettePanel = memo(({
   buildValidationSourceFromRegistry,
   buildIndexSourceFromRegistry,
   writeEditCopyPayload,
-  forceExpand = false
+  forceExpand = false,
+  showRpiBoards = false,
 }) => {
 
   useEffect(() => {

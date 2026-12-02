@@ -34,6 +34,8 @@ export async function compileGenericBoard(args, ctx) {
   } = args;
   const {
     boardHexMap,
+    boardElfMap,
+    boardBleMap,
     appendConsoleEntry,
     logSerial,
     logCompileSummary,
@@ -146,6 +148,17 @@ export async function compileGenericBoard(args, ctx) {
             }
 
             boardHexMap[boardComp.id] = compiled.hex;
+            if (boardElfMap && typeof compiled?.elf === 'string' && compiled.elf) {
+              boardElfMap[boardComp.id] = compiled.elf.startsWith('ELFBASE64:')
+                ? compiled.elf.slice('ELFBASE64:'.length)
+                : compiled.elf;
+            }
+            if (boardBleMap && (
+              /btcble/i.test(String(compiled?.fqbn || targetFqbn || ''))
+              || /^\s*#\s*include\s*[<"](?:BLE|BTstackLib|SerialBT|BluetoothAudio|BluetoothHCI|BluetoothHIDMaster|KeyboardBLE|MouseBLE|JoystickBLE|KeyboardBT|MouseBT|JoystickBT|HID_Bluetooth)\.h[>"]/m.test(String(compileSource || code || ''))
+            )) {
+              boardBleMap[boardComp.id] = true;
+            }
             if (typeof window !== 'undefined') {
               // Debug side-channel for e2e: which compiler produced the
               // artifact, and why a browser attempt fell back.

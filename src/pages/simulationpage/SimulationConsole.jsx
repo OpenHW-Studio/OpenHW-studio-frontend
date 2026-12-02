@@ -476,7 +476,7 @@ export function SimulationConsolePanel({
                 key={tab.key}
                 data-testid={tab.family ? `pi-console-tab-${tab.family}` : undefined}
                 title={tab.family ? `${tab.label} — ${tab.id} guest serial output` : undefined}
-                onClick={() => startTransition(() => setActiveTab(tab.key))}
+                onClick={() => setActiveTab(tab.key)}
                 style={{
                   padding: '4px 10px',
                   borderRadius: 6,

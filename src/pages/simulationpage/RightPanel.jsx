@@ -856,7 +856,7 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                       }}
                     >
                       {(serialBaudOptions && serialBaudOptions.length ? serialBaudOptions : ['9600', '19200', '38400', '57600', '115200']).map((baud) => (
-                        <option key={baud} value={baud}>{baud}</option>
+                        <option key={baud} value={baud} style={{ background: 'var(--bg2)', color: 'var(--text)' }}>{baud}</option>
                       ))}
                     </select>
                   </div>
@@ -1063,6 +1063,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     projectName,
     editingDisabled = false,
     editingDisabledMessage = 'Editing is disabled.',
+    showDebugPanel = true,
     boardLineEndings, setBoardLineEndings,
     boardAutoscrolls, setBoardAutoscrolls,
     boardBaudRates, setBoardBaudRates,
@@ -1557,12 +1558,12 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     <aside
       ref={asideRef}
       data-tour-step="ide"
-      className="relative bg-[var(--bg2)] border-l border-[var(--border)] flex flex-col shrink-0 overflow-hidden"
+      className="relative bg-[var(--bg2)] border-l border-[var(--border)] flex flex-col shrink-0 overflow-visible"
       style={{
         width: isDragging ? 'var(--panel-width)' : (isPanelOpen ? panelWidth : 0),
         transition: isDragging ? 'none' : 'width 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
         willChange: isDragging ? 'width' : 'auto',
-        contain: isDragging ? 'size layout paint' : 'none',
+        contain: isDragging ? 'size layout' : 'none',
         borderLeft: isPanelOpen ? undefined : 'none',
       }}
       onDoubleClick={(e) => e.stopPropagation()}
@@ -1584,15 +1585,15 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
         />
       )}
 
-      {/* Toggle Button — floats outside panel edge so always clickable */}
+      {/* Toggle Button — attached to left edge of panel */}
       <button
         type="button"
         onClick={() => setIsPanelOpen(!isPanelOpen)}
         title={isPanelOpen ? 'Hide panel' : 'Show panel'}
         aria-label={isPanelOpen ? 'Hide panel' : 'Show panel'}
         style={{
-          position: 'fixed',
-          right: isPanelOpen ? panelWidth : 0,
+          position: 'absolute',
+          left: -20,
           top: '50%',
           transform: 'translateY(-50%)',
           height: 48,
@@ -1603,12 +1604,11 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
           borderRadius: '8px 0 0 8px',
           color: 'var(--text3)',
           cursor: 'pointer',
-          zIndex: 1200,
+          zIndex: 30,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           boxShadow: '-2px 0 8px rgba(0,0,0,0.2)',
-          transition: isDragging ? 'none' : 'right 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
         }}
       >
         {isPanelOpen ? (
@@ -1807,28 +1807,33 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 overflow: 'hidden'
               }}>
                 {/* Sliding indicator */}
-                <div style={{
-                  position: 'absolute',
-                  top: '3px',
-                  bottom: '3px',
-                  left: '3px',
-                  width: 'calc((100% - 6px - 12px) / 4)',
-                  background: 'var(--accent)',
-                  borderRadius: '6px',
-                  transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                  transform: `translateX(calc(${['code', 'block', 'serial', 'debug'].indexOf(codeTab)} * (100% + 4px)))`,
-                  zIndex: 0
-                }} />
-                {[
-                  { id: 'code', label: 'Code', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg> },
-                  { id: 'block', label: 'Blocks', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg> },
-                  { id: 'serial', label: 'Serial', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg> },
-                  { id: 'debug', label: 'Debug', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M2 12h3M19 12h3M12 2v3M12 19v3" /></svg> },
-                ].map(({ id, label, icon }) => (
+                {(() => {
+                  const visibleTabs = [
+                    { id: 'code', label: 'Code', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="16 18 22 12 16 6" /><polyline points="8 6 2 12 8 18" /></svg> },
+                    { id: 'block', label: 'Blocks', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg> },
+                    { id: 'serial', label: 'Serial', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg> },
+                    ...(showDebugPanel ? [{ id: 'debug', label: 'Debug', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M2 12h3M19 12h3M12 2v3M12 19v3" /></svg> }] : []),
+                  ];
+                  const activeIdx = Math.max(0, visibleTabs.findIndex((t) => t.id === codeTab));
+                  return (
+                    <>
+                      <div style={{
+                        position: 'absolute',
+                        top: '3px',
+                        bottom: '3px',
+                        left: '3px',
+                        width: `calc((100% - 6px - ${(visibleTabs.length - 1) * 4}px) / ${visibleTabs.length})`,
+                        background: 'var(--accent)',
+                        borderRadius: '6px',
+                        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                        transform: `translateX(calc(${activeIdx} * (100% + 4px)))`,
+                        zIndex: 0
+                      }} />
+                      {visibleTabs.map(({ id, label, icon }) => (
                   <button
                     key={id}
                     data-tour-id={`tab-${id}`}
-                    onClick={() => React.startTransition(() => setCodeTab(id))}
+                    onClick={() => setCodeTab(id)}
                     className="group"
                     style={{
                       flex: 1,
@@ -1860,7 +1865,10 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                       whiteSpace: 'nowrap'
                     }}>{label}</span>
                   </button>
-                ))}
+                      ))}
+                    </>
+                  );
+                })()}
               </div>
             </div>
                         {codeTab === 'code' && (
@@ -1949,10 +1957,10 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 demoEditorMode={demoEditorMode}
               />
             )}
-            {codeTab === 'debug' && (
+            {showDebugPanel && codeTab === 'debug' && (
               <AgentPanel />
             )}
-            {codeTab === 'debug' && debugControls && (
+            {showDebugPanel && codeTab === 'debug' && debugControls && (
               <DebugPanel
                 isRunning={isRunning}
                 halted={debugControls.halted}
@@ -2169,7 +2177,8 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     serialSplitRatio, setSerialSplitRatio,
     serialBoardFilter2, setSerialBoardFilter2,
     plotterTimeDiv, setPlotterTimeDiv,
-    debugControls = null
+    debugControls = null,
+    showDebugPanel = true,
   } = props;
 
   const [activePanel, setActivePanel] = React.useState('code');
@@ -2218,7 +2227,8 @@ const RightPanelBase = React.forwardRef((props, ref) => {
         serialSplitRatio, setSerialSplitRatio,
         serialBoardFilter2, setSerialBoardFilter2,
         plotterTimeDiv, setPlotterTimeDiv,
-        debugControls
+        debugControls,
+        showDebugPanel
       }}
     />
   );

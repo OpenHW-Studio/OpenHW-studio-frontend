@@ -22,6 +22,8 @@ export function postWorkerStartMessage(worker, args, ctx) {
     options,
     buildSimulationJsonPayload,
     boardHexMap,
+    boardElfMap,
+    boardBleMap,
     boardBaudMap,
     simulationSpeed,
     componentTelemetryEnabled,
@@ -152,6 +154,10 @@ export function postWorkerStartMessage(worker, args, ctx) {
           customLogics: customLogics,
           boardHexMap:
             Object.keys(boardHexMap).length > 0 ? boardHexMap : undefined,
+          boardElfMap:
+            boardElfMap && Object.keys(boardElfMap).length > 0 ? boardElfMap : undefined,
+          boardBleMap:
+            boardBleMap && Object.keys(boardBleMap).length > 0 ? boardBleMap : undefined,
           boardBaudMap:
             Object.keys(boardBaudMap).length > 0 ? boardBaudMap : undefined,
           baudRate: selectedRunBaud,

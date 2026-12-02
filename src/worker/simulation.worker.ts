@@ -1134,6 +1134,8 @@ const coreMessageHandler = async (e: MessageEvent) => {
             wires,
             customLogics,
             boardHexMap,
+            boardElfMap,
+            boardBleMap,
             baudRate,
             boardBaudMap,
             debugSyncHeartbeat,
@@ -1212,6 +1214,8 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     (stateObj) => postRunnerState(stateObj, singleBoardId || 'default'),
                     {
                         boardId: singleBoardId,
+                        firmwareElf: (singleBoardId && (boardElfMap as any)?.[singleBoardId]) || undefined,
+                        bleVirtual: !!(singleBoardId && (boardBleMap as any)?.[singleBoardId]),
                         pyScript: singlePyScript,
                         // H4 tap: only the esp32sc runner calls it, and only
                         // when BLE forwarding is opt-in. Other boards never
@@ -1416,6 +1420,8 @@ const coreMessageHandler = async (e: MessageEvent) => {
             const boardIdx = boardIdToIdx.has(boardComp.id) ? boardIdToIdx.get(boardComp.id)! : multiIdx;
             const runnerOptions = {
                 boardId: boardComp.id,
+                firmwareElf: (boardElfMap as any)?.[boardComp.id] || undefined,
+                bleVirtual: !!(boardBleMap as any)?.[boardComp.id],
                 pyScript,
                 boardIdx,
                 serialBaudRate: Number(boardBaudMap?.[boardComp.id] ?? baudRate ?? 9600),

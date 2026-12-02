@@ -9,12 +9,8 @@ function SimulatorRuntimePanelBase({
   measuredSpeed,
   formatRunDuration,
 }) {
-  // While a run is live the panel always shows (falling back to the target
-  // setting until telemetry lands). After a run it stays up while the last
-  // filtered readout is still fresh/stale, so an idle-after-work board never
-  // silently disappears or flashes a single bursty 1% sample.
   const hasReadout = measuredSpeed && Array.isArray(measuredSpeed.rows) && measuredSpeed.rows.length > 0;
-  if (isCompiling || (!isRunning && !hasReadout)) return null;
+  if (isCompiling || !isRunning) return null;
 
   return (
     <div

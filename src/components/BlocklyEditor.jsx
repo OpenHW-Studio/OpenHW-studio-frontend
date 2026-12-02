@@ -3968,6 +3968,7 @@ const BlockPreview = React.memo(function BlockPreview({ type, onDragStart, onDra
     host.innerHTML = ''
 
     const previewWs = B.inject(host, {
+      media: `https://unpkg.com/blockly@${BLOCKLY_VER}/media/`,
       renderer: 'zelos',
       theme: buildTheme(B, isDark),
       readOnly: true,
@@ -4452,6 +4453,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       : buildBoardGenerator(B, profile.language, profile)
 
     const ws = B.inject(wsContainerRef.current, {
+      media: `https://unpkg.com/blockly@${BLOCKLY_VER}/media/`,
       readOnly: false,
       toolbox: null,
       theme: buildTheme(B, isDark),
@@ -5043,7 +5045,9 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
           width: 24,
           height: 48,
           background: tok.sidebar,
-          border: `1px solid ${tok.border}`,
+          borderTop: `1px solid ${tok.border}`,
+          borderRight: `1px solid ${tok.border}`,
+          borderBottom: `1px solid ${tok.border}`,
           borderLeft: showSidebar ? 'none' : `1px solid ${tok.border}`,
           borderRadius: '0 8px 8px 0',
           display: 'flex',

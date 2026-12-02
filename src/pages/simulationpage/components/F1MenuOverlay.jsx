@@ -18,6 +18,10 @@ function F1MenuOverlayBase({
   setRespectExitSide,
   compilerMode = 'backend',
   onSelectCompiler,
+  showRpiBoards = false,
+  onToggleRpiBoards,
+  showDebugPanel = false,
+  onToggleDebugPanel,
   onOpenTelemetryModal,
   setShowSpeedDialog,
   simulationSpeed,
@@ -251,6 +255,40 @@ function F1MenuOverlayBase({
           >
             <span>Respect Pin Exit Sides</span>
             <span className="text-xs font-bold font-mono">{respectExitSide ? 'ON' : 'OFF'}</span>
+          </Btn>
+
+          <Btn
+            data-testid="toggle-rpi-boards"
+            aria-pressed={!!showRpiBoards}
+            onClick={() => onToggleRpiBoards?.()}
+            style={{
+              width: '100%',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              background: showRpiBoards ? 'var(--card)' : 'var(--bg)',
+              border: showRpiBoards ? '1px solid var(--accent)' : '1px solid var(--border)',
+              color: showRpiBoards ? 'var(--accent)' : 'var(--text2)',
+            }}
+          >
+            <span>Show Raspberry Pi Boards (3/4/5)</span>
+            <span className="text-xs font-bold font-mono">{showRpiBoards ? 'ON' : 'OFF'}</span>
+          </Btn>
+
+          <Btn
+            data-testid="toggle-debug-panel"
+            aria-pressed={!!showDebugPanel}
+            onClick={() => onToggleDebugPanel?.()}
+            style={{
+              width: '100%',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              background: showDebugPanel ? 'var(--card)' : 'var(--bg)',
+              border: showDebugPanel ? '1px solid var(--accent)' : '1px solid var(--border)',
+              color: showDebugPanel ? 'var(--accent)' : 'var(--text2)',
+            }}
+          >
+            <span>Show Debug Panel</span>
+            <span className="text-xs font-bold font-mono">{showDebugPanel ? 'ON' : 'OFF'}</span>
           </Btn>
 
           <Btn

@@ -244,9 +244,21 @@ function normalizeFailureReason(error) {
  * @param {object|string} input compile payload (or bare sketch source)
  * @param {{ onProgress?: (event: object) => void, forceBackend?: boolean }} [options]
  */
+const RP2040_BT_INCLUDE_RE = /^\s*#\s*include\s*[<"](?:BLE|BTstackLib|SerialBT|BluetoothAudio|BluetoothHCI|BluetoothHIDMaster|KeyboardBLE|MouseBLE|JoystickBLE|KeyboardBT|MouseBT|JoystickBT|HID_Bluetooth)\.h[>"]/m;
+
 export async function compileCode(input, options = {}) {
     const payload = typeof input === 'string' ? { code: input } : (input || {});
-    const targetFqbn = String(payload.fqbn || '').trim();
+    let targetFqbn = String(payload.fqbn || '').trim();
+    if (/^rp2040:rp2040:rpipico2?w$/i.test(targetFqbn)) {
+        const allSrc = [
+            String(payload.code || ''),
+            ...(Array.isArray(payload.files) ? payload.files.map((f) => String(f?.content || '')) : []),
+        ].join('\n');
+        if (RP2040_BT_INCLUDE_RE.test(allSrc)) {
+            targetFqbn = `${targetFqbn}:ipbtstack=ipv4btcble`;
+            payload.fqbn = targetFqbn;
+        }
+    }
     if (!Array.isArray(payload.artifacts) || payload.artifacts.length === 0) {
         payload.artifacts = defaultArtifactsForFqbn(targetFqbn);
     }
