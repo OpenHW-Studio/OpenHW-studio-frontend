@@ -257,10 +257,17 @@ test.describe('compiler selector + in-browser compiler', () => {
       serialNeedle: 'UNO_SERVO_OK',
       telemetryMode: 'detail',
     });
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
+      compileSource: result?.compileSource,
+      fallback: result?.compilerFallback,
+      libZipRequests,
+      backendCompileRequests,
+      errors: verdict.errors,
+      consoleTail: consoleLines.slice(-8),
+    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-
-    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
     expect(result?.compileSource).toBe('browser');
     expect(result?.compilerFallback).toBeNull();
     expect(backendCompileRequests).toBe(0);
@@ -303,10 +310,17 @@ test.describe('compiler selector + in-browser compiler', () => {
       serialNeedle: 'PICO_SERVO_OK',
       telemetryMode: 'detail',
     });
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
+      compileSource: result?.compileSource,
+      fallback: result?.compilerFallback,
+      libZipRequests,
+      backendCompileRequests,
+      errors: verdict.errors,
+      consoleTail: consoleLines.slice(-8),
+    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-
-    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
     expect(result?.compileSource).toBe('browser');
     expect(result?.artifactType).toBe('uf2');
     expect(result?.compilerFallback).toBeNull();
@@ -349,19 +363,27 @@ test.describe('compiler selector + in-browser compiler', () => {
       serialNeedle: 'STM32_SERVO_OK',
       telemetryMode: 'detail',
     });
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
+      compileSource: result?.compileSource,
+      fallback: result?.compilerFallback,
+      libZipRequests,
+      backendCompileRequests,
+      errors: verdict.errors,
+      consoleTail: consoleLines.slice(-8),
+    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-
-    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
     expect(result?.compileSource).toBe('browser');
     expect(result?.compilerFallback).toBeNull();
     expect(backendCompileRequests).toBe(0);
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 
-  test('unpacked library in library.txt falls back to backend compiler', async ({ page }) => {
+  test('unpacked library unavailable as ZIP falls back to backend compiler', async ({ page, context }) => {
     test.setTimeout(240000);
     let backendCompileRequests = 0;
+    await context.route('**/api/lib-zip**', (route) => route.abort());
     page.on('request', (request) => {
       if (request.url().includes('/api/compile')) backendCompileRequests += 1;
     });
@@ -392,14 +414,70 @@ test.describe('compiler selector + in-browser compiler', () => {
       serialNeedle: 'BACKEND_LIB_OK',
       telemetryMode: 'detail',
     });
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
+      compileSource: result?.compileSource,
+      fallback: result?.compilerFallback,
+      libZipRequests,
+      backendCompileRequests,
+      errors: verdict.errors,
+      consoleTail: consoleLines.slice(-8),
+    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-
-    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
     expect(result?.compileSource).toBe('backend');
     expect(result?.compilerFallback?.code).toBe('E_BROWSER_UNSUPPORTED_LIBRARY');
     expect(backendCompileRequests).toBeGreaterThan(0);
     expect(consoleLines.some((line) => line.includes('E_BROWSER_UNSUPPORTED_LIBRARY'))).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
+  test('unpacked library (ModbusMaster) is fetched as ZIP from backend and compiled in-browser', async ({ page, context }) => {
+    test.setTimeout(240000);
+    let backendCompileRequests = 0;
+    let libZipRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    page.on('request', (request) => {
+      if (request.url().includes('/api/lib-zip')) libZipRequests += 1;
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <ModbusMaster.h>',
+      'ModbusMaster node;',
+      'void setup(){',
+      '  Serial.begin(9600);',
+      '  node.begin(1, Serial);',
+      '  Serial.println("MODBUS_BROWSER_ZIP_OK");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code,
+      librariesTxt: 'ModbusMaster\n',
+    }, {
+      forMs: 10000,
+      serialNeedle: 'MODBUS_BROWSER_ZIP_OK',
+      telemetryMode: 'detail',
+    });
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    expect(result?.compileSource).toBe('browser');
+    expect(result?.compilerFallback).toBeNull();
+    expect(libZipRequests).toBeGreaterThan(0);
+    expect(backendCompileRequests).toBe(0);
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 });

@@ -100,7 +100,7 @@ function packUrlFor(repoRel) {
 
 const libraryManifestPromises = new Map();
 
-function loadLibraryManifest(board) {
+export function loadLibraryManifest(board) {
   const slug = board?.slug;
   if (!slug) throw new BrowserCompileError('E_BROWSER_ASSET', `${board?.fqbn || 'board'} has no library manifest slug`);
   if (!libraryManifestPromises.has(slug)) {
