@@ -119,6 +119,24 @@ body {
     color 0.3s ease;
 }
 
+html.theme-transitioning body,
+html.theme-transitioning header,
+html.theme-transitioning aside,
+html.theme-transitioning main {
+  transition-property: background-color, color, border-color;
+  transition-duration: 200ms;
+  transition-timing-function: ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-transitioning body,
+  html.theme-transitioning header,
+  html.theme-transitioning aside,
+  html.theme-transitioning main {
+    transition-duration: 0ms;
+  }
+}
+
 /* ─── CUSTOM SCROLLBAR ────────────────────────────────────────────────────── */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;

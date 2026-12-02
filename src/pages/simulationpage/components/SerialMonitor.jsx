@@ -333,20 +333,21 @@ export const BaudRateSelector = ({ value, onChange }) => {
       {isOpen && (
         <div style={{
           position: 'absolute', bottom: '100%', right: 0, marginBottom: 8, width: 100,
-          background: 'rgba(20, 20, 25, 0.85)', backdropFilter: 'blur(16px)',
-          border: '1px solid rgba(255, 255, 255, 0.1)', borderRadius: 8,
-          boxShadow: '0 10px 30px rgba(0,0,0,0.5)', zIndex: 1000, overflow: 'hidden'
+          background: 'color-mix(in srgb, var(--bg2) 96%, transparent)', backdropFilter: 'blur(16px)',
+          border: '1px solid var(--border)', borderRadius: 8,
+          boxShadow: '0 10px 30px rgba(0,0,0,0.22)', zIndex: 1000, overflow: 'hidden'
         }}>
           {options.map(opt => (
             <div
               key={opt}
               onClick={() => { onChange(opt); setIsOpen(false); }}
               style={{
-                padding: '8px 12px', fontSize: 11, color: value === opt ? 'var(--accent)' : 'var(--text2)',
-                cursor: 'pointer', background: value === opt ? 'rgba(0,255,255,0.08)' : 'transparent',
+                padding: '8px 12px', fontSize: 11, color: value === opt ? 'var(--accent)' : 'var(--text)',
+                fontWeight: value === opt ? 700 : 500,
+                cursor: 'pointer', background: value === opt ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : 'transparent',
                 fontFamily: 'JetBrains Mono, monospace'
               }}
-              className="hover:bg-white/5"
+              className="hover:bg-[var(--bg3)]"
             >
               {opt}
             </div>

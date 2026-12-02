@@ -49,6 +49,8 @@ export function useRunTimingEffects({
         stoppedAtRef.current = 0;
       } else if (!isRunning && wasRunningRef.current) {
         stoppedAtRef.current = Date.now();
+        paceTrackerRef.current = new BoardPaceTracker();
+        setMeasuredSpeed(null);
       }
       wasRunningRef.current = !!isRunning;
     }, [isRunning]);

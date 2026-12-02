@@ -1,4 +1,5 @@
 import React, { createContext, useState, useCallback, useRef } from 'react';
+import { applyThemeWithTransition } from '../../utils/themeTransition.js';
 
 /**
  * ChromeUIContext stores all non-hot UI chrome state (menus, panels, inspectors, dialogs).
@@ -99,12 +100,7 @@ export function ChromeUIProvider({ children }) {
   const toggleTheme = useCallback(() => {
     const current = document.documentElement.dataset.theme || 'light';
     const newTheme = current === 'dark' ? 'light' : 'dark';
-    document.documentElement.dataset.theme = newTheme;
-    try {
-      localStorage.setItem('theme', newTheme);
-    } catch (e) {
-      console.error('Failed to save theme', e);
-    }
+    applyThemeWithTransition(newTheme);
     setTheme(newTheme);
   }, []);
 

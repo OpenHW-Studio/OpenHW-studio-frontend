@@ -237,6 +237,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }, options);
         self.runner = this;
         this.chip = resolveChip(options);
+        this.firmwareElfBase64 = typeof (options as any)?.firmwareElf === 'string'
+            ? (options as any).firmwareElf : '';
         try {
             for (const w of (wiresDef || [])) {
                 const ends = [String((w as any)?.from || ''), String((w as any)?.to || '')];
@@ -292,7 +294,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private netFramesOut = 0;
     private netFramesIn = 0;
 
-    /** Opt-in virtual BLE: install only when board attrs ask for it. */
+    /** Opt-in virtual BLE: install only when board attrs or compiled ELF ask for it. */
+    private firmwareElfBase64 = '';
     private bleEnabled = false;
     private bleElfRc = -1;
     private bleNearbyRc = -1;
@@ -323,19 +326,22 @@ export class Esp32ScRunner extends ArmRunnerBase {
      *  hooks at wrong addresses, so the URL is explicit board config. */
     private async startBle(): Promise<void> {
         const w = this.w;
-        if (!w || !this.emu) return;
+        if (!w || !this.emu || typeof w.esp32sim_ble_virtual !== 'function') return;
         const attrs: any = this.compAttrById.get(this.boardId) || {};
-        const optIn = String(attrs.ble ?? '') === '1' || !!attrs.bleElfUrl;
-        if (!optIn || typeof w.esp32sim_ble_virtual !== 'function') return;
         const url = String(attrs.bleElfUrl || '').trim();
-        if (!url) return;
-        let res: Response;
-        try { res = await fetch(url); } catch (e) { console.warn('[Esp32ScRunner] BLE ELF fetch failed', String(e)); return; }
-        if (!res.ok) { console.warn('[Esp32ScRunner] BLE ELF HTTP', res.status); return; }
-        const elf = new Uint8Array(await res.arrayBuffer());
+        let elf: Uint8Array | null = null;
+        if (url) {
+            let res: Response;
+            try { res = await fetch(url); } catch (e) { console.warn('[Esp32ScRunner] BLE ELF fetch failed', String(e)); return; }
+            if (!res.ok) { console.warn('[Esp32ScRunner] BLE ELF HTTP', res.status); return; }
+            elf = new Uint8Array(await res.arrayBuffer());
+        } else if (this.firmwareElfBase64) {
+            try { elf = b64ToU8(this.firmwareElfBase64); } catch { return; }
+        }
+        if (!elf || !elf.length) return;
         this.bleElfRc = this.withBytes(elf, (p, n) => Number(w.esp32sim_ble_virtual(this.emu, p, n)) || 0) ?? -1;
         if (this.bleElfRc !== 0) {
-            console.warn('[Esp32ScRunner] BLE ELF rejected', this.bleElfRc, this.logs.slice(-3));
+            if (url) console.warn('[Esp32ScRunner] BLE ELF rejected', this.bleElfRc, this.logs.slice(-3));
             return;
         }
         this.bleEnabled = true;

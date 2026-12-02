@@ -204,6 +204,8 @@ export class PicoRunner extends ArmRunnerBase {
     // central reads the GUEST table, not the engine's static DB.
     private gattDb: Array<{ handle: number; uuid: number; props: number; value: Uint8Array }> = [];
     private netBle = false;
+    private bleVirtual = false;
+    private bleEverOpened = false;
     private bleWs: WebSocket | null = null;
     private bleQueue: Uint8Array[] = [];
     private bleClosed = false;
@@ -308,6 +310,7 @@ export class PicoRunner extends ArmRunnerBase {
                 // stay byte-for-byte unchanged when the attr is absent.
                 const bleRaw = String(battrs?.ble ?? (options as any)?.bleHci ?? '').toLowerCase();
                 this.netBle = bleRaw === 'hci' || bleRaw === '1' || bleRaw === 'true' || bleRaw === 'on';
+                this.bleVirtual = bleRaw === 'virtual' || !!(options as any)?.bleVirtual;
                 this.boardMac = String(battrs?.macAddress ?? '').trim();
                 // Guest GATT table registration. Bare-metal guests cannot
                 // call JS exports, so the board definition supplies the same
@@ -1034,19 +1037,30 @@ export class PicoRunner extends ArmRunnerBase {
      * H4 ring in both directions; here the WS replaces the native socket. */
     private startBleHci(): void {
         const mod: any = this.mod;
-        if (!this.netBle || !mod || this.bleWs) return;
+        if ((!this.netBle && !this.bleVirtual) || !mod || this.bleWs) return;
         if (typeof mod._picoemu_bt_hci_enable !== 'function'
             || typeof mod._picoemu_bt_hci_pop_tx !== 'function'
             || typeof mod._picoemu_bt_hci_push_rx !== 'function') return;
         try { mod._picoemu_bt_hci_enable(1); } catch { return; }
         this.bleClosed = false;
+        if (!this.netBle) {
+            this.bleUp = true;
+            this.publishBleStatus();
+            return;
+        }
         let ws: WebSocket;
         try { ws = new WebSocket(this.bleGatewayUrl()); }
-        catch { this.publishBleStatus(); return; }
+        catch {
+            this.bleVirtual = true;
+            this.bleUp = true;
+            this.publishBleStatus();
+            return;
+        }
         this.bleWs = ws;
         try { ws.binaryType = 'arraybuffer'; } catch { /* ignore */ }
         ws.onopen = () => {
             this.bleUp = true;
+            this.bleEverOpened = true;
             try {
                 while (this.bleQueue.length > 0 && ws.readyState === 1) {
                     const f = this.bleQueue.shift();
@@ -1069,10 +1083,49 @@ export class PicoRunner extends ArmRunnerBase {
                 this.publishBleStatus();
             } catch { /* ingress never breaks the sim */ }
         };
-        const down = () => { this.bleUp = false; this.publishBleStatus(); };
+        const down = () => {
+            this.bleUp = false;
+            if (!this.bleEverOpened) this.bleVirtual = true;
+            this.publishBleStatus();
+        };
         ws.onerror = down;
         ws.onclose = () => { if (this.bleWs === ws) this.bleWs = null; down(); };
         this.publishBleStatus();
+    }
+
+    /** Virtual HCI responder for standalone Pico W / Pico 2 W BLE sketches
+     *  when no external Bumble controller is attached. */
+    private respondVirtualHci(h4: Uint8Array): void {
+        const mod: any = this.mod;
+        if (!mod || h4.length < 4 || h4[0] !== 0x01) return;
+        const lo = h4[1];
+        const hi = h4[2];
+        const op = lo | (hi << 8);
+        let extra: number[] = [];
+        if (op === 0x1001) extra = [0x09, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00]; // Local Version
+        else if (op === 0x1002) extra = new Array(64).fill(0xff); // Supported Commands
+        else if (op === 0x1003) extra = [0xff, 0xff, 0x8f, 0xfe, 0xdb, 0xff, 0x5b, 0x87]; // Local Features (LE + BR/EDR)
+        else if (op === 0x1005) extra = [0xfb, 0x00, 0x40, 0x08, 0x00, 0x08, 0x00]; // Read Buffer Size
+        else if (op === 0x1009) extra = [0x01, 0x00, 0xef, 0xbe, 0xad, 0xde]; // BD_ADDR
+        else if (op === 0x2002) extra = [0xfb, 0x00, 0x08]; // LE Read Buffer Size
+        else if (op === 0x2003) extra = [0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]; // LE Local Features
+        else if (op === 0x200f) extra = [0x08]; // LE White List Size
+        else if (op === 0x201c) extra = new Array(8).fill(0xff); // LE Supported States
+        else if (op === 0x202f) extra = [0xfb, 0x00, 0x48, 0x08, 0xfb, 0x00, 0x48, 0x08]; // LE Max Data Len
+        const evt = new Uint8Array(7 + extra.length);
+        evt[0] = 0x04;
+        evt[1] = 0x0e;
+        evt[2] = 4 + extra.length;
+        evt[3] = 0x01;
+        evt[4] = lo;
+        evt[5] = hi;
+        evt[6] = 0x00;
+        for (let i = 0; i < extra.length; i++) evt[7 + i] = extra[i];
+        const p = mod._malloc(evt.length);
+        mod.HEAPU8.set(evt, p);
+        try { mod._picoemu_bt_hci_push_rx(p, evt.length); this.bleRx += evt.length; }
+        catch { /* ignore */ }
+        try { mod._free(p); } catch { /* ignore */ }
     }
 
     /** ≤16 H4 packets per tick from the engine's BT JS ring to the gateway.
@@ -1080,7 +1133,7 @@ export class PicoRunner extends ArmRunnerBase {
     private pumpBleHci(): void {
         const ws = this.bleWs;
         const mod: any = this.mod;
-        if (!ws || !mod || ws.readyState !== 1) return;
+        if (!mod || ((!ws || ws.readyState !== 1) && !this.bleVirtual)) return;
         try {
             for (let i = 0; i < 16; i++) {
                 const p = mod._malloc(1088);
@@ -1092,8 +1145,12 @@ export class PicoRunner extends ArmRunnerBase {
                 try { mod._free(p); } catch { /* ignore */ }
                 if (h4[0] === 0x01) this.bleCmds++;
                 this.bleTx += h4.length;
-                try { ws.send(h4 as any); }
-                catch { this.bleQueue.push(h4); break; }
+                if (ws && ws.readyState === 1) {
+                    try { ws.send(h4 as any); }
+                    catch { this.bleQueue.push(h4); break; }
+                } else if (this.bleVirtual) {
+                    this.respondVirtualHci(h4);
+                }
             }
             this.publishBleStatus();
         } catch { /* pump never breaks the tick */ }

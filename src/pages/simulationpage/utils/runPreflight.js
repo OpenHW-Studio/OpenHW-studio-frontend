@@ -91,6 +91,8 @@ export async function runPreflight(args, ctx) {
             ? serialBoardFilter
             : "";
         const boardHexMap = {};
+        const boardElfMap = {};
+        const boardBleMap = {};
         const boardPythonMap = {};
         const boardPythonFilesMap = {};
         const boardRuntimeEnvMap = {};
@@ -108,6 +110,8 @@ export async function runPreflight(args, ctx) {
     selectedRunBaud,
     selectedRunBoardId,
     boardHexMap,
+    boardElfMap,
+    boardBleMap,
     boardPythonMap,
     boardPythonFilesMap,
     boardRuntimeEnvMap,

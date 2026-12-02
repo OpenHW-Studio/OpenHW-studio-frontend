@@ -299,6 +299,32 @@ export function getComponentTooltip(type, item = {}) {
   return warning ? `${label}\n⚠️ ${warning}` : label || undefined;
 }
 
+const RPI_BOARD_TYPES = new Set([
+  'openhw-pi3',
+  'openhw-rp4a',
+  'openhw-rp4b',
+  'openhw-pi5',
+]);
+const SHOW_RPI_KEY = 'openhw.boards.showRpi';
+
+export function getShowRpiBoards() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SHOW_RPI_KEY) : null;
+    if (raw === 'true' || raw === '1') return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
+export function setShowRpiBoards(enabled) {
+  const next = !!enabled;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SHOW_RPI_KEY, next ? 'true' : 'false');
+    }
+  } catch { /* ignore */ }
+  return next;
+}
+
 /**
  * Checks if a component should be hidden from Palette Panel & Quick Add search.
  * @param {string} type 
@@ -306,7 +332,9 @@ export function getComponentTooltip(type, item = {}) {
  */
 export function isComponentHidden(type) {
   if (!type) return false;
-  return !!COMPONENT_STATUS_CONFIG[type]?.hide;
+  if (COMPONENT_STATUS_CONFIG[type]?.hide) return true;
+  if (RPI_BOARD_TYPES.has(type) && !getShowRpiBoards()) return true;
+  return false;
 }
 
 /**

@@ -19,7 +19,7 @@ const panelSnapshot = async (page) => page.evaluate(() => {
   };
 });
 
-async function waitForSpeed(page, boardId, timeoutMs = 15000, requireMips = false) {
+async function waitForSpeed(page, boardId, timeoutMs = 15000) {
   const end = Date.now() + timeoutMs;
   let last = null;
   while (Date.now() < end) {
@@ -32,19 +32,11 @@ async function waitForSpeed(page, boardId, timeoutMs = 15000, requireMips = fals
     const ema = Number(entry?.ema);
     const expected = Number.isFinite(ema) && ema > 0 && speed > 0
       ? Math.max(0, Math.round((ema / speed) * 100)) : null;
-    const shownNum = shown ? (shown[1].startsWith('<') ? 0 : Number(shown[1])) : null;
     // The panel itself filters bursty runner samples over the verdict window;
     // demanding a second "stable" statistic here only raced the boot/snapshot
     // transient. Require a real board-tagged number and no NaN.
-    if (
-      shownNum !== null
-      && expected !== null
-      && !/NaN|Infinity/.test(last.label + last.title)
-      && !/TARGET ONLY/i.test(last.title)
-      && (!requireMips || /MIPS/.test(last.title))
-      && Math.abs(shownNum - expected) <= Math.max(100, expected * 0.75)
-    ) {
-      return { ...last, shown: shownNum, expected, entry };
+    if (shown && expected !== null && !/NaN|Infinity/.test(last.label + last.title) && !/TARGET ONLY/i.test(last.title)) {
+      return { ...last, shown: shown[1].startsWith('<') ? 0 : Number(shown[1]), expected, entry };
     }
     await page.waitForTimeout(500);
   }
@@ -84,110 +76,111 @@ test.describe('runtime speed panel (per-board guest pace)', () => {
       for (let cellAttempt = 1; cellAttempt <= 6; cellAttempt += 1) {
         errors.length = 0;
         try {
-      // UI-owned React dev warnings fire on ANY run, including plain UNO —
-      // out of scope for this cell. Filter ONLY these exact warnings; every
-      // other console error/page error still fails. Reported to UI owner.
-      const KNOWN_UI_WARNINGS = [
-        /Warning: `NaN` is an invalid value for the `%s` css style property/,
-        /^Warning: Invalid DOM property `%s`\. Did you mean `%s`\?%s font-(size fontSize|family fontFamily)/,
-        /^Warning: Each child in a list should have a unique "key" prop\./,
-      ];
-      page.on('console', (m) => {
-        if (m.type() !== 'error') return;
-        const line = m.text().split('\n')[0].trim();
-        if (KNOWN_UI_WARNINGS.some((re) => re.test(line))) return;
-        errors.push(m.text());
-      });
-      page.on('pageerror', (e) => errors.push(String(e)));
-      await page.addInitScript(() => window.localStorage.setItem('openhw-tour-completed', 'true'));
-      await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
-      await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 60000 });
-      await page.waitForTimeout(5000);
-
-      const isPy = board.type !== 'openhw-rp4b';
-      const code = isPy
-        // Advance the guest clock eagerly at startup as well as from the
-        // poll hook: a script that finishes before the first runner tick
-        // otherwise publishes simTimeMs=0 forever (target-only pill).
-        ? "from rpi_sim import _bridge\nprint('RPI_SPEED_READY')\ndef rpi_poll():\n    _bridge.clock_set(_bridge.clock_ms() + 20)\nfor _ in range(15):\n    rpi_poll()\n"
-        : '# rp4b commands are typed into the guest UART by the harness\n';
-      let setup = null;
-      for (let attempt = 0; attempt < 3 && !setup?.ok; attempt += 1) {
-        try {
+          // UI-owned React dev warnings fire on ANY run, including plain UNO —
+          // out of scope for this cell. Filter ONLY these exact warnings; every
+          // other console error/page error still fails. Reported to UI owner.
+          const KNOWN_UI_WARNINGS = [
+            /Warning: `NaN` is an invalid value for the `%s` css style property/,
+            /^Warning: Invalid DOM property `%s`\. Did you mean `%s`\?%s font-(size fontSize|family fontFamily)/,
+            /^Warning: Each child in a list should have a unique "key" prop\./,
+          ];
+          page.on('console', (m) => {
+            if (m.type() !== 'error') return;
+            const line = m.text().split('\n')[0].trim();
+            if (KNOWN_UI_WARNINGS.some((re) => re.test(line))) return;
+            errors.push(m.text());
+          });
+          page.on('pageerror', (e) => errors.push(String(e)));
+          await page.addInitScript(() => window.localStorage.setItem('openhw-tour-completed', 'true'));
+          await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
           await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 60000 });
-          setup = await page.evaluate(({ type, id, py }) => window.OpenHWE2E.setupCircuit({
-            components: [{ id, type, attrs: {}, x: 100, y: 100 }],
-            wires: [],
-            code: py,
-          }), { type: board.type, id: board.id, py: code });
-        } catch {
-          // A dev-server HMR reload can drop the harness between waits.
-          await page.waitForTimeout(1500);
-        }
-      }
-      expect(setup?.ok).toBe(true);
-      if (isPy) {
-        // Write the sketch into the per-board main file explicitly: a single
-        // setupCircuit code write can race the editor's file mirror on a warm
-        // dev page, leaving the compile unit empty (guest clock never moves).
-        const wrote = await page.evaluate(({ id, py }) => window.OpenHWE2E.setupCircuitBoards({ extra: { [id]: py } }), { id: board.id, py: code });
-        expect(wrote?.ok, JSON.stringify(wrote)).toBe(true);
-      }
+          await page.waitForTimeout(5000);
 
-      // Give the panel the harness verdict duration up front so its rolling
-      // window follows this workload instead of a fixed guess.
-      await page.evaluate((ms) => { window.__openhwSpeedVerdictMs = ms; }, isPy ? 17000 : 29000);
-      let runP;
-      if (isPy) {
-        // The workload proof for this cell is the guest clock behind the pill;
-        // the harness serial mark can be taken after the startup print on a
-        // warm page, so no needle is requested here (see pi-speed-panel-all).
-        runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 10000 }));
-      } else {
-        runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 24000, serialNeedle: 'RP4B_SPEED_OK' }));
-        // Snapshot boot takes a moment; the guest shell does not reprint its
-        // prompt, so the first command is also the boot/liveness proof.
-        await page.waitForTimeout(1800);
-        const needleAt = Date.now() + 20000;
-        let inputOk = false;
-        while (Date.now() < needleAt) {
-          inputOk = !!(await page.evaluate((id) => window.OpenHWE2E.serialInput('echo RP4B_SPEED_OK > /dev/ttyAMA0\n', id), board.id)).ok;
-          if (inputOk) break;
-          await page.waitForTimeout(200);
-        }
-        expect(inputOk).toBe(true);
-        const seenAt = Date.now() + 20000;
-        let seen = '';
-        while (Date.now() < seenAt) {
-          seen = await page.evaluate(() => String(window.OpenHWE2E.snapshot()?.serialText || ''));
-          if (seen.includes('RP4B_SPEED_OK')) break;
-          await page.waitForTimeout(100);
-        }
-        expect(seen).toContain('RP4B_SPEED_OK');
-      }
+          const isPy = board.type !== 'openhw-rp4b';
+          const code = isPy
+            // Advance the guest clock eagerly at startup as well as from the
+            // poll hook: a script that finishes before the first runner tick
+            // otherwise publishes simTimeMs=0 forever (target-only pill).
+            ? "from rpi_sim import _bridge\nprint('RPI_SPEED_READY')\ndef rpi_poll():\n    _bridge.clock_set(_bridge.clock_ms() + 20)\nfor _ in range(15):\n    rpi_poll()\n"
+            : '# rp4b commands are typed into the guest UART by the harness\n';
+          let setup = null;
+          for (let attempt = 0; attempt < 3 && !setup?.ok; attempt += 1) {
+            try {
+              await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 60000 });
+              setup = await page.evaluate(({ type, id, py }) => window.OpenHWE2E.setupCircuit({
+                components: [{ id, type, attrs: {}, x: 100, y: 100 }],
+                wires: [],
+                code: py,
+              }), { type: board.type, id: board.id, py: code });
+            } catch {
+              // A dev-server HMR reload can drop the harness between waits.
+              await page.waitForTimeout(1500);
+            }
+          }
+          expect(setup?.ok).toBe(true);
+          if (isPy) {
+            // Write the sketch into the per-board main file explicitly: a single
+            // setupCircuit code write can race the editor's file mirror on a warm
+            // dev page, leaving the compile unit empty (guest clock never moves).
+            const wrote = await page.evaluate(({ id, py }) => window.OpenHWE2E.setupCircuitBoards({ extra: { [id]: py } }), { id: board.id, py: code });
+            expect(wrote?.ok, JSON.stringify(wrote)).toBe(true);
+          }
 
-      const shot = await waitForSpeed(page, board.id, 15000, !isPy);
-      console.log(`${board.type} SPEED PANEL:`, JSON.stringify({
-        label: shot.label, title: shot.title, shown: shot.shown, expected: shot.expected,
-        ema: shot.entry.ema, mips: shot.entry.mips,
-      }));
-      expect(shot.label).toContain(`${board.id}:`);
-      expect(shot.shown).toBeGreaterThan(0);
-      // The panel fits the 75th percentile of all runner EMA samples in the
-      // verdict window; this cell polls at 500 ms, so its own percentile is
-      // computed from a sparser stream. Allow a generous band (still catches
-      // NaN, zero, the old 1%-flash, and a wildly fabricated rate) instead of
-      // demanding identical samples from two different cadences.
-      expect(Math.abs(shot.shown - shot.expected)).toBeLessThanOrEqual(Math.max(100, shot.expected * 0.75));
-      if (!isPy) expect(shot.title).toContain('MIPS');
+          // Give the panel the harness verdict duration up front so its rolling
+          // window follows this workload instead of a fixed guess.
+          await page.evaluate((ms) => { window.__openhwSpeedVerdictMs = ms; }, isPy ? 17000 : 29000);
+          let runP;
+          if (isPy) {
+            // The workload proof for this cell is the guest clock behind the pill;
+            // the harness serial mark can be taken after the startup print on a
+            // warm page, so no needle is requested here (see pi-speed-panel-all).
+            runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 10000 }));
+          } else {
+            runP = page.evaluate(() => window.OpenHWE2E.run({ forMs: 24000, serialNeedle: 'RP4B_SPEED_OK' }));
+            // Snapshot boot takes a moment; the guest shell does not reprint its
+            // prompt, so the first command is also the boot/liveness proof.
+            await page.waitForTimeout(1800);
+            const needleAt = Date.now() + 20000;
+            let inputOk = false;
+            while (Date.now() < needleAt) {
+              inputOk = !!(await page.evaluate((id) => window.OpenHWE2E.serialInput('echo RP4B_SPEED_OK > /dev/ttyAMA0\n', id), board.id)).ok;
+              if (inputOk) break;
+              await page.waitForTimeout(200);
+            }
+            expect(inputOk).toBe(true);
+            const seenAt = Date.now() + 20000;
+            let seen = '';
+            while (Date.now() < seenAt) {
+              seen = await page.evaluate(() => String(window.OpenHWE2E.snapshot()?.serialText || ''));
+              if (seen.includes('RP4B_SPEED_OK')) break;
+              await page.waitForTimeout(100);
+            }
+            expect(seen).toContain('RP4B_SPEED_OK');
+          }
 
-      const verdict = await runP;
-      expect(verdict.ok).toBe(true);
-      if (!isPy) expect(verdict.pass).toBe(true);
-      await page.evaluate(() => window.OpenHWE2E.stop());
-      await page.waitForTimeout(1000);
-      expect(errors, `console/page errors: ${errors.join('\n')}`).toEqual([]);
-        return;
+          const shot = await waitForSpeed(page, board.id, 15000, !isPy);
+          console.log(`${board.type} SPEED PANEL:`, JSON.stringify({
+            label: shot.label, title: shot.title, shown: shot.shown, expected: shot.expected,
+            ema: shot.entry.ema, mips: shot.entry.mips,
+          }));
+          expect(shot.label).toContain(`${board.id}:`);
+          expect(shot.shown).toBeGreaterThan(0);
+          // The panel fits the 75th percentile of all runner EMA samples in the
+          // verdict window; this cell polls at 500 ms, so its own percentile is
+          // computed from a sparser stream. Allow a generous band (still catches
+          // NaN, zero, the old 1%-flash, and a wildly fabricated rate) instead of
+          // demanding identical samples from two different cadences.
+          expect(Math.abs(shot.shown - shot.expected)).toBeLessThanOrEqual(Math.max(100, shot.expected * 0.75));
+          if (!isPy) expect(shot.title).toContain('MIPS');
+
+          const verdict = await runP;
+          expect(verdict.ok).toBe(true);
+          if (!isPy) expect(verdict.pass).toBe(true);
+          await page.evaluate(() => window.OpenHWE2E.stop());
+          await expect(page.locator('[data-speed-pill]')).toHaveCount(0);
+          await page.waitForTimeout(500);
+          expect(errors, `console/page errors: ${errors.join('\n')}`).toEqual([]);
+          return;
         } catch (err) {
           const msg = String(err?.message || err);
           if (cellAttempt < 6 && /no stable speed entry|speed pill condition not met/.test(msg)) {

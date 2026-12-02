@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { applyThemeWithTransition } from "../utils/themeTransition.js";
 
 /**
  * ThemeToggleSlider
@@ -35,8 +36,7 @@ export default function ThemeToggleSlider({ size = "md" }) {
   const toggle = () => {
     const current = document.documentElement.dataset.theme || "light";
     const next = current === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem("theme", next);
+    applyThemeWithTransition(next);
     setTheme(next);
   };
 

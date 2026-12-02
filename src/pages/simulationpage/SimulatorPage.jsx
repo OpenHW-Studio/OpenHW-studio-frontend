@@ -6,6 +6,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
+import { applyThemeWithTransition } from "../../utils/themeTransition.js";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { useGamification } from "../../context/GamificationContext.jsx";
 import { PROJECTS } from "../../services/gamification/ProjectsConfig.js";
@@ -48,7 +49,7 @@ import { resolveBoardLanguage, getBoardMainFileName } from '../../utils/boardLan
 
 // Modular Imports
 import { TopToolbox } from "./TopToolbox";
-import { isComponentHidden, getComponentWarning, resolveComponentDetails } from "./utils/componentVisibilityConfig";
+import { isComponentHidden, getComponentWarning, resolveComponentDetails, getShowRpiBoards, setShowRpiBoards } from "./utils/componentVisibilityConfig";
 import {
   calculateProjectPlanApplication,
   getRotatedPoint,
@@ -465,10 +466,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const toggleTheme = useCallback(() => {
     const current = document.documentElement.dataset.theme || "light";
     const newTheme = current === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = newTheme;
-    try {
-      localStorage.setItem("theme", newTheme);
-    } catch { /* storage unavailable — attribute still wins */ }
+    applyThemeWithTransition(newTheme);
     setTheme(newTheme);
   }, []);
 
@@ -1772,6 +1770,14 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   }, [currentProjectName]);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [showF1Menu, setShowF1Menu] = useState(false);
+  const [showRpiBoards, setShowRpiBoardsState] = useState(() => getShowRpiBoards());
+  const [showDebugPanel, setShowDebugPanel] = useState(() => {
+    try {
+      const raw = localStorage.getItem('openhw.debug.showPanel');
+      if (raw === 'true' || raw === '1') return true;
+    } catch { /* ignore */ }
+    return false;
+  });
   // Global compiler choice (F1): backend stays the default; the in-browser
   // route is opt-in and falls back to the backend with a logged reason.
   const [compilerMode, setCompilerModeState] = useState(() => getCompilerMode());
@@ -3793,6 +3799,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       const {
         selectedRunBaud,
         boardHexMap,
+        boardElfMap,
+        boardBleMap,
         boardBaudMap,
         programmableBoards,
         isBackendProxy,
@@ -3807,6 +3815,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         { canvasOnly, readOnly, projectName, programmableBoards },
         {
           boardHexMap,
+          boardElfMap,
+          boardBleMap,
           boardBaudMap,
           boardBaudRates,
           BOARD_DEFAULT_BAUD,
@@ -3886,6 +3896,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               },
               {
                 boardHexMap,
+                boardElfMap,
+                boardBleMap,
                 appendConsoleEntry,
                 logSerial,
                 logCompileSummary,
@@ -4205,6 +4217,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           options,
           buildSimulationJsonPayload,
           boardHexMap,
+          boardElfMap,
+          boardBleMap,
           boardBaudMap,
           simulationSpeed,
           componentTelemetryEnabled,
@@ -5508,6 +5522,15 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           showF1Menu={showF1Menu}
           setShowF1Menu={setShowF1Menu}
           compilerMode={compilerMode}
+          showRpiBoards={showRpiBoards}
+          onToggleRpiBoards={() => setShowRpiBoardsState((prev) => setShowRpiBoards(!prev))}
+          showDebugPanel={showDebugPanel}
+          onToggleDebugPanel={() => setShowDebugPanel((prev) => {
+            const next = !prev;
+            try { localStorage.setItem('openhw.debug.showPanel', next ? 'true' : 'false'); } catch { /* ignore */ }
+            if (!next && codeTab === 'debug') setCodeTab('code');
+            return next;
+          })}
           onSelectCompiler={handleSelectCompiler}
           downloadSimulationJson={downloadSimulationJson}
           generateTeacherKey={generateTeacherKey}
@@ -5541,6 +5564,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 isPaletteHovered={isPaletteHovered}
                 setIsPaletteHovered={setIsPaletteHovered}
                 theme={theme}
+                showRpiBoards={showRpiBoards}
                 liveEditingDisabled={liveEditingDisabled}
                 addComponentAtCenter={handlePaletteAdd}
                 emulatorReady={emulatorReady}
@@ -5955,6 +5979,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               {/* RIGHT PANEL */}
               <RightPanel
                 ref={rightPanelRef}
+                showDebugPanel={showDebugPanel}
                 isPanelOpen={isPanelOpen}
                 panelWidth={panelWidth}
                 isDragging={isDragging}
