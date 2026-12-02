@@ -572,11 +572,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         emulatorRef.current = ns;
         try {
           await ensureDisplayRenderContext();
-        } catch (_) { }
+        } catch (_) {}
         if (!protocolAnalyzerRef.current && ns?.ProtocolAnalyzer) {
           try {
             protocolAnalyzerRef.current = new ns.ProtocolAnalyzer();
-          } catch (_) { }
+          } catch (_) {}
         }
         setEmulatorReady(true);
         forceRegistryTick((t) => t + 1);
@@ -587,7 +587,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     if (gamificationMode) {
       getComponentMap()
         .then(() => forceRegistryTick((t) => t + 1))
-        .catch(() => { });
+        .catch(() => {});
     }
   }, [gamificationMode]);
   useEffect(() => {
@@ -1738,7 +1738,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   if (typeof window !== "undefined") window.__sabSerialPushRef = pushSerialRxChunkRef;
   const handleEsp32Interaction = useCallback(() => false, []);
   const startEsp32Session = useCallback(async () => false, []);
-  const stopEsp32Session = useCallback(() => { }, []);
+  const stopEsp32Session = useCallback(() => {}, []);
   const esp32Socket = null;
   const applyLiveNeopixelData = useCallback((neopixelState) => {
     liveNeopixelDataRef.current = neopixelState || {};
@@ -3637,7 +3637,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       if (!emulatorRef.current?.runUnifiedValidation) throw new Error('Emulator still loading');
       return emulatorRef.current.runUnifiedValidation(...a);
     },
-    FullCircuitValidator: new Proxy(function () { }, {
+    FullCircuitValidator: new Proxy(function () {}, {
       construct(_t, args) {
         if (!emulatorRef.current?.FullCircuitValidator) throw new Error('Emulator still loading');
         return new emulatorRef.current.FullCircuitValidator(...args);
@@ -3749,7 +3749,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           if (!protocolAnalyzerRef.current && ns?.ProtocolAnalyzer) {
             try {
               protocolAnalyzerRef.current = new ns.ProtocolAnalyzer();
-            } catch (_) { }
+            } catch (_) {}
           }
           setEmulatorReady(true);
         } catch (err) {
@@ -4155,7 +4155,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                   };
                   handleTelemetryStateMessageRef.current(synth);
                 } catch { /* hydrate never breaks ingest */ }
-              }).catch(() => { });
+              }).catch(() => {});
             } catch { /* ignore */ }
           },
         });
@@ -4464,8 +4464,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         // stable, but reading them via ref guards against HMR/StrictMode
         // remounts holding dead dispatch fns.
         const L = live();
-        const setComponents = L.setComponents || (() => { });
-        const setWires = L.setWires || (() => { });
+        const setComponents = L.setComponents || (() => {});
+        const setWires = L.setWires || (() => {});
         try {
           setComponents(Array.isArray(comps) ? comps : []);
           setWires(Array.isArray(w) ? w : []);
@@ -4539,12 +4539,12 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             } catch {
               const L2 = live();
               try {
-                (L2.setActiveCodeFileId || (() => { }))(inoPath);
-                (L2.setOpenCodeTabs || (() => { }))((prev) => {
+                (L2.setActiveCodeFileId || (() => {}))(inoPath);
+                (L2.setOpenCodeTabs || (() => {}))((prev) => {
                   const list = Array.isArray(prev) ? [...prev] : [];
                   return list.includes(inoPath) ? list : [...list, inoPath];
                 });
-                (L2.setCode || (() => { }))(sketch);
+                (L2.setCode || (() => {}))(sketch);
               } catch { /* ignore */ }
             }
           }
@@ -4590,7 +4590,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       // files — drives the main-file rename/retarget path deterministically.
       switchBoardType({ componentId, type, attrs = {} } = {}) {
         try {
-          const setComponents = live().setComponents || (() => { });
+          const setComponents = live().setComponents || (() => {});
           setComponents((prev) => (Array.isArray(prev) ? prev : []).map((c) =>
             String(c?.id) === String(componentId)
               // Replace attrs: a board-family switch must not carry over the
@@ -4764,8 +4764,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           }
           await sleep(2500);
           try { setComponentTelemetryEnabled(true); } catch { /* ignore */ }
-          if (mode) {
-            try { setTelemetryMode(mode); } catch { /* ignore */ }
+          if (mode) { try { setTelemetryMode(mode); } catch { /* ignore */ }
           }
           await sleep(Math.max(1000, Number(forMs) || 8000));
           // Deterministic telemetry enable: post DIRECTLY to the live
@@ -6690,7 +6689,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                   const manifest = reg?.manifest || {};
                   const resolved = resolveComponentDetails(comp.type, manifest);
                   const docSlug = resolved?.docSlug || manifest?.docSlug || comp.type;
-
+                  
                   const rawDocsBase = import.meta.env.VITE_DOCS_URL || "https://openhw-studio.fossee.in/docs";
                   const cleanBase = String(rawDocsBase).trim().replace(/\/+$/, "");
                   const docUrl = manifest.helpUrl || `${cleanBase}/components/${docSlug}`;
