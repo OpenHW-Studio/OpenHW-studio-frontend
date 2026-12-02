@@ -539,15 +539,18 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   }
   state.plan = plan;
   const zipTus = [];
+  const zipIncludes = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
-        const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
+      const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
+      if (/\.(c|cc|cpp|cxx)$/i.test(f.name) && !/^examples\//i.test(f.name)) {
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
-        state.files.set('/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, ''), new Uint8Array(f.bytes));
+        state.files.set(at, new Uint8Array(f.bytes));
+        const dir = at.slice(0, at.lastIndexOf('/'));
+        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
     }
   }
@@ -555,7 +558,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     ...(plan.includes ?? []).map((d) => String(d).replace(/^-I/, '')),
     ...libPacks.flatMap((l) => l.plan.includeDirs ?? []),
     ...libIncludeDirs(libPacks),
-    ...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name),
+    ...zipIncludes,
   ])];
   const declaredObjects = [
     ...(plan.directObjects ?? []).map((p) => p === '{{SKETCH_OBJ}}' ? OBJ : p),
@@ -673,11 +676,19 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
   // Uploaded ZIP libraries: mount real headers and compile source TUs with
   // the same plan argv (exactly like planBuild/stmBuild).
   const zipTus = [];
+  const zipIncludes = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
-      const at = '/inc/zip/' + zip.name + '/' + String(f.name).replace(/^\/+/, '');
+      const cleanName = String(f.name).replace(/^\/+/, '');
+      const at = '/inc/zip/' + zip.name + '/' + cleanName;
       state.files.set(at, new Uint8Array(f.bytes));
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
+      if (/\.(c|cc|cpp|cxx)$/i.test(cleanName) && !/^examples\//i.test(cleanName)) {
+        zipTus.push({ name: f.name, path: at });
+      }
+      if (/\.(h|hpp|hh|hxx)$/i.test(cleanName)) {
+        const dir = at.slice(0, at.lastIndexOf('/'));
+        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
+      }
     }
   }
   const compileArgv = [...preamble];
@@ -702,7 +713,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
     }
   }
   compileArgv.push(...libIncludes.map((d) => '-I' + d));
-  compileArgv.push(...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name));
+  compileArgv.push(...zipIncludes.map((d) => '-I' + d));
   compileArgv.push(...(cfg.optionTokens ?? []));
   const c = await step(ctx, state, 'clang (ESP32 plan) → sketch.o', 'clang', compileArgv, OBJ, true);
   if (state.failure || !c.bytesBuffer) return;

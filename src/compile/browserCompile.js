@@ -12,8 +12,11 @@ import {
   buildBrowserConfig,
   checkBrowserSupport,
   loadCompilerRegistry,
+  loadLibraryManifest,
+  parseLibrariesTxt,
 } from './browserSupport.js';
 import {
+  fetchAndCacheBackendLibraryZip,
   listBrowserLibraryZips,
   resolveUploadedZipsForBoard,
 } from './zipLibraries.js';
@@ -232,7 +235,33 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
     const board = registry.boards.get(String(payload?.fqbn || '').trim());
     const storedUploads = await listBrowserLibraryZips();
     const inlineUploads = Array.isArray(payload?.uploads) ? payload.uploads : [];
-    const mergedUploads = [...storedUploads, ...inlineUploads];
+    let mergedUploads = [...storedUploads, ...inlineUploads];
+
+    // If any requested library in library.txt is not packed for this board and
+    // not yet in IndexedDB, try fetching its .zip from the backend so it can
+    // still compile in-browser and be cached for future builds.
+    const requested = parseLibrariesTxt(payload?.libraries_txt);
+    if (board && requested.length) {
+      const manifest = await loadLibraryManifest(board).catch(() => null);
+      const rows = manifest?.libraries || manifest?.rows || [];
+      const haveNames = new Set(mergedUploads.map((u) => String(u?.name || '').toLowerCase()).filter(Boolean));
+      for (const entry of requested) {
+        const lower = entry.name.toLowerCase();
+        if (haveNames.has(lower)) continue;
+        const isPacked = rows.some(
+          (r) => String(r.name).toLowerCase() === lower && r.status === 'packed' && r.pack
+            && (!entry.version || String(r.pack.version ?? '') === entry.version),
+        );
+        if (isPacked) continue;
+        const fetched = await fetchAndCacheBackendLibraryZip(entry.name);
+        if (fetched) {
+          haveNames.add(lower);
+          const refreshed = await listBrowserLibraryZips();
+          mergedUploads = [...refreshed, ...inlineUploads];
+        }
+      }
+    }
+
     const resolvedZips = mergedUploads.length
       ? await resolveUploadedZipsForBoard(mergedUploads, board?.family || null)
       : [];

@@ -73,6 +73,12 @@ export default defineConfig(({ mode }) => {
   const esp32EngineDir = engineFromOwner
     ? esp32Folder
     : path.resolve(__dirname, 'src/engines/esp32-emu/dist/sab');
+  const ownerWasmEngineDir = env.VITE_COMPILE_ASSET_DIR
+    ? path.resolve(env.VITE_COMPILE_ASSET_DIR, 'src/engine')
+    : '/home/danish1075/Pictures/wasm-compiler/src/engine';
+  const wasmEngineDir = engineSource !== 'snapshot' && fs.existsSync(path.join(ownerWasmEngineDir, 'index.js'))
+    ? ownerWasmEngineDir
+    : path.resolve(__dirname, 'src/compile/engine');
 
   const useAlias = !!resolvedEmulatorPath && fs.existsSync(resolvedEmulatorPath);
 
@@ -271,11 +277,11 @@ export default defineConfig(({ mode }) => {
         { find: 'node:crypto', replacement: path.resolve(__dirname, 'src/worker/shims/node-crypto-stub.ts') },
         {
           find: /^arduino-compiler-wasm$/,
-          replacement: path.resolve(env.VITE_COMPILE_ASSET_DIR || '/home/danish1075/Pictures/wasm-compiler', 'src/engine/index.js'),
+          replacement: path.join(wasmEngineDir, 'index.js'),
         },
         {
           find: /^arduino-compiler-wasm\/(.*)$/,
-          replacement: path.resolve(env.VITE_COMPILE_ASSET_DIR || '/home/danish1075/Pictures/wasm-compiler', 'src/engine/$1'),
+          replacement: path.join(wasmEngineDir, '$1'),
         },
       ],
     },
