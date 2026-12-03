@@ -3054,6 +3054,18 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     );
   }, [code, activeCodeFileId]);
 
+  const updateCodeFileContent = useCallback((fileId, nextContent) => {
+    setProjectFiles((prev) =>
+      prev.map((f) => (
+        f.id === fileId ? { ...f, content: nextContent, dirty: true } : f
+      )),
+    );
+    if (fileId === activeCodeFileId) {
+      suppressCodeSyncRef.current = true;
+      setCode(nextContent);
+    }
+  }, [activeCodeFileId]);
+
   useEffect(() => {
     const nextDefault =
       BOARD_DEFAULT_BAUD[selectedSerialBoardKind] ||
@@ -6018,6 +6030,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 onOpenCodeFile={openCodeFile}
                 onCloseCodeTab={closeCodeTab}
                 onSaveCodeFile={saveCodeFile}
+                onUpdateCodeFileContent={updateCodeFileContent}
                 onDuplicateCodeFile={duplicateCodeFile}
                 onRenameCodeFile={renameCodeFile}
                 onDeleteCodeFile={deleteCodeFile}

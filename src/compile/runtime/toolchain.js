@@ -540,12 +540,20 @@ export function getAuxPack(spec, onProgress = () => {}) {
         }
         throw new Error(`GET ${url} -> HTTP ${response.status}`);
       }
+      let auxHeader = response.headers.get('X-Pack-SHA256');
+      let unpackedHeader = response.headers.get('X-Pack-Unpacked-SHA256');
+      if ((auxHeader && auxHeader !== spec.sha256) || (unpackedHeader && unpackedHeader !== spec.unpackedSha256)) {
+        response = await fetch(url, { cache: 'reload' });
+        if (!response.ok) {
+          throw new Error(`GET ${url} -> HTTP ${response.status}`);
+        }
+        auxHeader = response.headers.get('X-Pack-SHA256');
+        if (auxHeader && auxHeader !== spec.sha256) {
+          throw new Error(`aux pack hash header mismatch: ${url}`);
+        }
+      }
       bytes = new Uint8Array(await response.arrayBuffer());
       bytes = await decodePackBytes(bytes, url);
-      const auxHeader = response.headers.get('X-Pack-SHA256');
-      if (auxHeader && auxHeader !== spec.sha256) {
-        throw new Error(`aux pack hash header mismatch: ${url}`);
-      }
       await rememberPack(url, bytes, spec.sha256, url.split('/').pop());
     }
     const unpackedHash = response.headers.get('X-Pack-Unpacked-SHA256');
