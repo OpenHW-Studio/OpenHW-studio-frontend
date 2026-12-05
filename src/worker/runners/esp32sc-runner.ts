@@ -57,6 +57,7 @@ import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../b
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/wasm/esp32sim-bridge.wasm';
+const MICROPYTHON_BASE_URL = '/firmware/micropython_esp32.bin';
 /** Max cycles per esp32sim_run call. The worker entry uses the same 1 M slice. */
 const RUN_SLICE = 1_000_000;
 
@@ -208,6 +209,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private insnsAtBoot = 0;
     /** Which esp32sim chip this board boots. Set from board type/chip attr. */
     private chip: Esp32ChipKey = 'esp32';
+    private pyScript = '';
+    private isMicroPython = false;
+    private pyPromptSeen = false;
+    private pyUartTail = '';
+    private pyPendingLines: string[] = [];
+    private pyQueue = '';
+    private pyQueuePos = 0;
+    private pyWaitingPrompt = false;
+    private pyInjectAttempts = 0;
+    private pyLastPumpMs = 0;
 
     protected engine = this.makeEngine();
 
@@ -218,7 +229,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         componentsDef: any[],
         wiresDef: any[],
         onStateUpdate: (state: any) => void,
-        options: AVRRunnerOptions & { gatewayUrl?: string; sessionId?: string } = {},
+        options: AVRRunnerOptions & { pyScript?: string; gatewayUrl?: string; sessionId?: string } = {},
     ) {
         // Telemetry-only wrapper: esp32sc's base simTimeMs is already guest
         // cycles ÷ 240 MHz, so just mirror it as `guestMs` on the state
@@ -236,6 +247,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             onStateUpdate(state);
         }, options);
         self.runner = this;
+        try { this.pyScript = String((options as any)?.pyScript || ''); } catch { this.pyScript = ''; }
         this.chip = resolveChip(options);
         this.firmwareElfBase64 = typeof (options as any)?.firmwareElf === 'string'
             ? (options as any).firmwareElf : '';
@@ -648,6 +660,49 @@ export class Esp32ScRunner extends ArmRunnerBase {
     protected maxBudgetPerTick(): number { return 4_000_000; }
     protected cyclesPerMicrosecond(): number { return this.cfg.cpuHz / 1_000_000; }
 
+    /** Build the paced REPL line queue using base64 chunks so indentation,
+     *  quotes, and newlines never corrupt, and wait for `>>> ` between lines. */
+    private startPythonInject(): void {
+        try {
+            const script = this.pyScript.replace(/\r\n/g, '\n');
+            const bytes = new TextEncoder().encode(script);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            const b64 = btoa(bin);
+            const lines: string[] = ['_b=b""'];
+            for (let i = 0; i < b64.length; i += 48) {
+                lines.push(`_b+=b"${b64.slice(i, i + 48)}"`);
+            }
+            lines.push('import ubinascii;exec(ubinascii.a2b_base64(_b).decode())');
+            this.pyPendingLines = lines;
+            this.pyQueue = '';
+            this.pyQueuePos = 0;
+            this.pyWaitingPrompt = false;
+        } catch { /* retry next pump */ }
+    }
+
+    /** Paced MP inject: `esp32sim_in_text` `{t:'serial', line}` appends `\n`,
+     *  so send one complete line per `>>> ` prompt. */
+    private pumpPythonInject(): void {
+        if (!this.isMicroPython || !this.pyScript.trim() || !this.w || !this.emu) return;
+        const now = Date.now();
+        if (now - this.pyLastPumpMs < 40) return;
+        this.pyLastPumpMs = now;
+        try {
+            if (this.pyPromptSeen && this.pyInjectAttempts === 0) {
+                this.startPythonInject();
+                this.pyInjectAttempts = 1;
+            }
+            if (this.pyPromptSeen && this.pyPendingLines.length > 0) {
+                const nextLine = this.pyPendingLines.shift()!;
+                this.pyPromptSeen = false;
+                this.pyUartTail = '';
+                const msg = JSON.stringify({ t: 'serial', line: nextLine, src: 'uart0' });
+                this.withText(msg, (p, n) => this.w.esp32sim_in_text(this.emu, p, n));
+            }
+        } catch { /* retry next tick */ }
+    }
+
     /** Drain the esp32sim outbox. Every kind-1 message is JSON text; serial
      *  rows are the guest's TX bytes. Other rows (board/stat/emu) are kept as
      *  boot evidence only. */
@@ -699,6 +754,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 try { msg = JSON.parse(raw); } catch { continue; }
                 if (msg && msg.t === 'serial' && typeof msg.data === 'string') {
                     for (let k = 0; k < msg.data.length; k++) this.txQueue.push(msg.data.charCodeAt(k) & 0xff);
+                    if (this.isMicroPython) {
+                        this.pyUartTail = (this.pyUartTail + msg.data).slice(-64);
+                        if (this.pyUartTail.includes('>>> ')) this.pyPromptSeen = true;
+                    }
                 } else if (msg && msg.t === 'board') {
                     if (this.boards.length < 4) this.boards.push(msg);
                 } else if (msg && msg.t === 'emu' && typeof msg.msg === 'string') {
@@ -1254,6 +1313,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     fw = '';
                 }
                 const s = fw;
+                self.isMicroPython = false;
                 if (s || fixedBytes) {
                     let img: Uint8Array | null = null;
                     if (fixedBytes) {
@@ -1273,6 +1333,26 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         } catch { /* boot ROM only */ }
                     }
                     if (img) self.withBytes(img, (p, n) => self.w.esp32sim_load(self.emu, 5, p, n));
+                } else if (self.pyScript.trim() && self.chip === 'esp32') {
+                    try {
+                        const mpRes = await fetch(MICROPYTHON_BASE_URL);
+                        if (!mpRes.ok) throw new Error(`HTTP ${mpRes.status}`);
+                        const mpBytes = new Uint8Array(await mpRes.arrayBuffer());
+                        const flashSize = cfg.flashMb * 1024 * 1024;
+                        const img = new Uint8Array(flashSize).fill(0xff);
+                        img.set(mpBytes.subarray(0, Math.max(0, flashSize - 0x1000)), 0x1000);
+                        self.withBytes(img, (p, n) => self.w.esp32sim_load(self.emu, 5, p, n));
+                        self.isMicroPython = true;
+                        self.pyPromptSeen = false;
+                        self.pyUartTail = '';
+                        self.pyPendingLines = [];
+                        self.pyQueue = '';
+                        self.pyQueuePos = 0;
+                        self.pyWaitingPrompt = false;
+                        self.pyInjectAttempts = 0;
+                    } catch (e) {
+                        console.warn('[Esp32ScRunner] MicroPython fetch failed', String(e));
+                    }
                 }
                 // BLE hooks must be installed before boot; default-off path adds
                 // no fetch and no ABI call at all.
@@ -1281,6 +1361,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.bootAt = Date.now();
                 try { self.insnsAtBoot = Number(self.w.esp32sim_insns(self.emu)) || 0; } catch { self.insnsAtBoot = 0; }
                 self.drainOut();
+                if (self.isMicroPython) self.pumpPythonInject();
                 console.log(`[Esp32ScRunner] boot rc=${self.bootRc} chip=${JSON.stringify(self.boards)} logs=${JSON.stringify(self.logs.slice(-3))}`);
             },
 
@@ -1301,6 +1382,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     want -= slice;
                 }
                 self.drainOut();
+                if (self.isMicroPython) self.pumpPythonInject();
                 // Frame relay pump runs only when a gateway was configured.
                 if (self.netLink) { try { self.pumpGateway(); } catch { /* net never breaks a tick */ } }
                 // H4 packets only exist when forwarding is opt-in; the built-in
@@ -1311,6 +1393,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
             drainUartOut(): number[] {
                 self.drainOut();
+                if (self.isMicroPython) self.pumpPythonInject();
                 const out = self.txQueue;
                 self.txQueue = [];
                 return out;
