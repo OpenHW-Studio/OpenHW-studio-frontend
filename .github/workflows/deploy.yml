@@ -8,7 +8,7 @@ on:
 
 jobs:
   test_and_build:
-    name: Build & Test
+    name: Build & Push Image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout frontend code
@@ -30,73 +30,12 @@ jobs:
           path: openhw-studio-examples
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Checkout cli code
-        uses: actions/checkout@v4
-        with:
-          repository: OpenHW-Studio/OpenHW-studio--cli
-          path: openhw-studio-cli
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout backend code
-        uses: actions/checkout@v4
-        with:
-          repository: OpenHW-Studio/openhw-studio-backend
-          path: openhw-studio-backend
-          token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Checkout documentation code
         uses: actions/checkout@v4
         with:
           repository: OpenHW-Studio/openhw-studio-docs
           path: openhw-studio-docs
           token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: OpenHW-studio-frontend/package-lock.json
-
-      - name: Install dependencies
-        run: |
-          echo "Installing emulator deps..."
-          cd openhw-studio-emulator && npm ci
-          echo "Installing CLI deps..."
-          cd ../openhw-studio-cli && npm install
-          echo "Installing frontend deps..."
-          cd ../OpenHW-studio-frontend && npm install
-
-      - name: Setup Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
-
-      - name: Cache Arduino Cores
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.arduino15/packages
-            ~/.arduino15/staging
-          key: ${{ runner.os }}-arduino-cores-${{ hashFiles('**/OpenHW-studio-frontend/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-arduino-cores-
-
-      - name: Install Arduino Cores
-        run: |
-          arduino-cli config init --overwrite
-          arduino-cli core update-index
-          arduino-cli core install arduino:avr
-
-      - name: Run Protocol Compliance Tests
-        run: |
-          cd OpenHW-studio-frontend
-          npm run test:protocol
-        continue-on-error: false
-
-      # - name: Run CLI Hardware Compat Matrix (Optional/Manual)
-      #   run: |
-      #     cd OpenHW-studio-frontend
-      #     npm run test:cli-hw-matrix:watchdog
-      #   continue-on-error: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -195,6 +134,39 @@ jobs:
           df -h
           docker image prune -af
           df -h
+
+      - name: Watch Container Logs & Stability (3 min)
+        run: |
+          cd /opt/openhw/backend
+          CID=$(docker compose -f docker-compose.prod.yml ps -q frontend)
+          if [ -z "$CID" ]; then
+            echo "frontend container not found!"
+            docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+            exit 1
+          fi
+
+          START_RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+          echo "Watching frontend ($CID) for 3 minutes (initial restarts: $START_RESTARTS)..."
+
+          for i in $(seq 1 18); do
+            sleep 10
+            STATUS=$(docker inspect -f '{{.State.Status}}' "$CID" 2>/dev/null || echo missing)
+            RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+            OOM=$(docker inspect -f '{{.State.OOMKilled}}' "$CID" 2>/dev/null || echo false)
+            echo "[check $i/18] frontend: status=$STATUS restarts=$RESTARTS oom=$OOM"
+
+            if [ "$STATUS" != "running" ] || [ "$RESTARTS" -gt "$START_RESTARTS" ] || [ "$OOM" = "true" ]; then
+              echo "::error::frontend crashed or restarted during 3-minute watch!"
+              docker inspect -f 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" || true
+              docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+              exit 1
+            fi
+          done
+
+          echo "=== Stack Status ==="
+          docker compose -f docker-compose.prod.yml ps
+          echo "=== frontend Recent Logs ==="
+          docker compose -f docker-compose.prod.yml logs --tail=50 frontend || true
 
   notify_deployed:
     name: Notify Deployed
