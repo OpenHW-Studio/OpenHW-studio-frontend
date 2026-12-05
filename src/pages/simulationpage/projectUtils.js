@@ -727,7 +727,9 @@ export function buildProjectPayload({
   projectFiles = [],
   openCodeTabs = [],
   activeCodeFileId = '',
-  exportedAt = ''
+  exportedAt = '',
+  author = '',
+  exportedFrom = '',
 } = {}) {
   const componentsArray = Array.isArray(components) ? components : [];
   const detectedBoardComponent = componentsArray.find((component) => hardwareUtils.isProgrammableBoardType(component?.type));
@@ -795,7 +797,35 @@ export function buildProjectPayload({
   }
 
   if (name) payload.name = String(name);
-  if (exportedAt) payload.exportedAt = String(exportedAt);
+  if (exportedAt) {
+    payload.exportedAt = String(exportedAt);
+    payload.exportedFrom = String(exportedFrom || 'https://openhw-studio.fossee.in');
+    payload.exportedNote = 'Exported from OpenHW Studio';
+    if (author) payload.author = String(author);
+  }
+
+  const bleBoards = componentsArray
+    .filter((c) => c?.attrs?.ble && c.attrs.ble !== 'off')
+    .map((c) => {
+      let gattDb = c.attrs.gattDb;
+      if (typeof gattDb === 'string') {
+        try { gattDb = JSON.parse(gattDb); } catch { /* keep raw string */ }
+      }
+      return {
+        componentId: String(c.id || ''),
+        boardType: String(c.type || ''),
+        mode: String(c.attrs.ble),
+        engine: c.attrs.bleWorkerEngine || undefined,
+        deviceName: c.attrs.bleDeviceName || undefined,
+        macAddress: c.attrs.macAddress || undefined,
+        gatewayUrl: c.attrs.bleGatewayUrl || c.attrs.bleBridge || undefined,
+        gattDb: gattDb || undefined,
+      };
+    });
+  if (bleBoards.length > 0) {
+    payload.bleConfig = bleBoards;
+  }
+
   return payload;
 }
 

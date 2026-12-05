@@ -503,14 +503,42 @@ export async function getInstalledComponents() {
     return response.data.components || [];
 }
 
+let _publicComponentsCache = null;
+let _publicComponentsCacheAt = 0;
+let _publicComponentsInFlight = null;
+const PUBLIC_COMPONENTS_TTL_MS = 30000;
+
+export function invalidatePublicComponentsCache() {
+    _publicComponentsCache = null;
+    _publicComponentsCacheAt = 0;
+}
+
 export async function deleteInstalledComponent(id) {
     const response = await axios.delete(`${COMPILER_URL}/admin/components/installed/${id}`, getAdminAuthConfig());
+    invalidatePublicComponentsCache();
     return response.data;
 }
 
-export async function fetchPublicInstalledComponents() {
-    const response = await axios.get(`${COMPILER_URL}/components/public-installed`);
-    return response.data.components || [];
+export async function fetchPublicInstalledComponents(forceRefresh = false) {
+    const now = Date.now();
+    if (!forceRefresh && _publicComponentsCache && (now - _publicComponentsCacheAt) < PUBLIC_COMPONENTS_TTL_MS) {
+        return _publicComponentsCache;
+    }
+    if (_publicComponentsInFlight) {
+        return _publicComponentsInFlight;
+    }
+    _publicComponentsInFlight = axios
+        .get(`${COMPILER_URL}/components/public-installed`)
+        .then((response) => {
+            const list = response.data.components || [];
+            _publicComponentsCache = list;
+            _publicComponentsCacheAt = Date.now();
+            return list;
+        })
+        .finally(() => {
+            _publicComponentsInFlight = null;
+        });
+    return _publicComponentsInFlight;
 }
 
 export async function fetchComponentsVersion() {
@@ -679,10 +707,11 @@ export async function fetchPublicSystemStatus() {
 export async function fetchMaintenanceStatus() {
     try {
         const response = await axios.get(`${COMPILER_URL}/public/maintenance-status`);
-        return response.data.enabled || false;
+        return response.data?.enabled === true;
     } catch (e) {
-        // If connection fails (e.g. backend down), consider it maintenance/offline
-        return true; 
+        // Do not lock the simulator into maintenance mode when offline or backend is unreachable.
+        // Only an explicit HTTP 503 with maintenance enabled should trigger maintenance mode.
+        return e?.response?.status === 503;
     }
 }
 

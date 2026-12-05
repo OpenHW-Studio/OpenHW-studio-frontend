@@ -493,11 +493,6 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                                   type="button"
                                   onClick={() => {
                                     if (updateComponentAttr) updateComponentAttr(boardId, 'env', 'micropython');
-                                    const pyPath = `project/${boardId}/main.py`;
-                                    const hasPy = (projectFiles || []).some(f => f.id === pyPath);
-                                    if (!hasPy && onCreateCodeFile) {
-                                      onCreateCodeFile('main.py', true, `project/${boardId}`);
-                                    }
                                   }}
                                   style={{
                                     padding: '2px 8px',

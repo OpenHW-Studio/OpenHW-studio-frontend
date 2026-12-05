@@ -174,6 +174,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
     externalStepping: boolean = false;
     solverMode: 'logic' = 'logic';
     debugService: DebugService | null = null;
+    readyPromise: Promise<void> = Promise.resolve();
 
     protected currentWires: any[] = [];
     protected speed = 1.0;
@@ -267,17 +268,20 @@ export abstract class ArmRunnerBase implements BoardRunner {
     }
 
     /** Async boot: load firmware, then start the tick timer. Subclasses call after super(). */
-    protected async boot(boardType: string): Promise<void> {
-        await this.engine.loadFirmware(this.hexData, boardType);
-        // Input levels must exist BEFORE the first step: the firmware's very
-        // first loop iteration samples GPIO earlier than any per-tick poll,
-        // and F1/F4 latch IDR only from a level that was already present
-        // (proven: first scan of a keypad reads every column LOW, then all
-        // HIGH once a poll has run).
-        try { this.pollGpioBidirectional(); } catch { /* never blocks boot */ }
-        this.running = true;
-        this.lastTime = performance.now();
-        this.runLoop();
+    protected boot(boardType: string): Promise<void> {
+        this.readyPromise = (async () => {
+            await this.engine.loadFirmware(this.hexData, boardType);
+            // Input levels must exist BEFORE the first step: the firmware's very
+            // first loop iteration samples GPIO earlier than any per-tick poll,
+            // and F1/F4 latch IDR only from a level that was already present
+            // (proven: first scan of a keypad reads every column LOW, then all
+            // HIGH once a poll has run).
+            try { this.pollGpioBidirectional(); } catch { /* never blocks boot */ }
+            this.running = true;
+            this.lastTime = performance.now();
+            this.runLoop();
+        })();
+        return this.readyPromise;
     }
 
     // ── Engine tick ──────────────────────────────────────────────

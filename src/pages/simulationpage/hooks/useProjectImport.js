@@ -53,6 +53,8 @@ export function useProjectImport({
   wireStartRef,
   captureThumbnailRef,
   lastCompiledRef,
+  setSerialHistory,
+  importingProjectRef,
   canvasOnly,
   appendConsoleEntry,
 }) {
@@ -80,6 +82,7 @@ export function useProjectImport({
       }
 
       saveHistory();
+      if (importingProjectRef) importingProjectRef.current = true;
       if (meta?.board) setBoard(meta.board);
       if (Object.prototype.hasOwnProperty.call(meta || {}, "code"))
         setCode(String(meta.code || ""));
@@ -94,7 +97,7 @@ export function useProjectImport({
       setWires(normalizedConnections);
 
       const importedBoards = normalizedComponents.filter((c) =>
-        /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro)/i.test(c.type),
+        /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type),
       );
       let normalizedFiles = normalizeProjectFiles(
         Array.isArray(meta?.projectFiles) ? meta.projectFiles : [],
@@ -151,6 +154,36 @@ export function useProjectImport({
       }
 
       normalizedFiles = normalizeProjectFiles(normalizedFiles);
+      // Ensure each imported board's main file matches SimulatorPage's expectedMainPath
+      // so SimulatorPage's board-sync effect never disables an imported `sketch.ino`.
+      if (importedBoards.length > 0) {
+        importedBoards.forEach((bc) => {
+          const boardKind = normalizeBoardKind(bc.type);
+          const expectedName = getDefaultMainFileName(boardKind, bc.id, bc.attrs || {});
+          const expectedPath = `project/${bc.id}/${expectedName}`;
+          if (!normalizedFiles.some((f) => f.id === expectedPath)) {
+            const candidateIdx = normalizedFiles.findIndex(
+              (f) =>
+                (f.path || f.id || "").startsWith(`project/${bc.id}/`) &&
+                /\.(ino|c|cpp|py)$/i.test(f.name || f.path || ""),
+            );
+            if (candidateIdx >= 0) {
+              const prev = normalizedFiles[candidateIdx];
+              normalizedFiles[candidateIdx] = {
+                ...prev,
+                id: expectedPath,
+                path: expectedPath,
+                name: expectedName,
+                kind: "code",
+                boardId: bc.id,
+                boardKind,
+              };
+            }
+          }
+        });
+        normalizedFiles = normalizeProjectFiles(normalizedFiles);
+      }
+
       const normalizedTabs = normalizeOpenCodeTabs(
         Array.isArray(meta?.openCodeTabs) ? meta.openCodeTabs : [],
         normalizedFiles,
@@ -159,14 +192,32 @@ export function useProjectImport({
         typeof meta?.activeCodeFileId === "string"
           ? meta.activeCodeFileId.trim()
           : "";
+      const isCodeFile = (f) =>
+        f &&
+        f.id !== "project/diagram.json" &&
+        (f.kind === "code" || /\.(ino|h|hpp|c|cpp|py)$/i.test(f.name || f.path || ""));
       const activeId = normalizedFiles.some((f) => f.id === preferredActive && f.id !== "project/diagram.json")
         ? preferredActive
-        : normalizedTabs.find((t) => t !== "project/diagram.json") ||
+        : normalizedTabs.find((t) => {
+            const f = normalizedFiles.find((nf) => nf.id === t);
+            return isCodeFile(f);
+          }) ||
+          normalizedFiles.find((f) => isCodeFile(f))?.id ||
+          normalizedTabs.find((t) => t !== "project/diagram.json") ||
           normalizedFiles.find((f) => f.id !== "project/diagram.json")?.id ||
           "";
+      const finalTabs =
+        activeId && !normalizedTabs.includes(activeId)
+          ? [activeId, ...normalizedTabs]
+          : normalizedTabs;
+      const activeFileObj = normalizedFiles.find((f) => f.id === activeId);
+      if (activeFileObj && typeof activeFileObj.content === "string") {
+        setCode(activeFileObj.content);
+      }
       setProjectFiles(normalizedFiles);
-      setOpenCodeTabs(normalizedTabs);
+      setOpenCodeTabs(finalTabs);
       setActiveCodeFileId(activeId);
+      setSerialHistory?.([]);
 
       if (meta?.id) {
         currentProjectIdRef.current = meta.id;
@@ -215,6 +266,8 @@ export function useProjectImport({
       wireStartRef,
       captureThumbnailRef,
       lastCompiledRef,
+      setSerialHistory,
+      importingProjectRef,
       canvasOnly,
     ],
   );

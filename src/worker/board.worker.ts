@@ -76,6 +76,7 @@ let barrierCells: Int32Array | null = null;
 let barrierAckIdx = 1;
 let barrierQuantumMs = 8;
 let barrierStopped = false;
+let blePort: MessagePort | null = null;
 
 function post(event: any): void {
     try { (self as any).postMessage(event); } catch { /* ignore */ }
@@ -120,6 +121,7 @@ async function runBarrierLoop(): Promise<void> {
     const cells = barrierCells;
     if (!cells) return;
     let last = 0;
+    let hotCount = 0;
     try {
         last = Atomics.load(cells, BARRIER_STEP_IDX);
     } catch { last = 0; }
@@ -139,14 +141,15 @@ async function runBarrierLoop(): Promise<void> {
             });
             if (next !== last) {
                 last = next;
-                // Hot path: NO yield here. The parent only posts the next
-                // sequence after collecting this ACK, so no new work can be
-                // pending yet — yielding would burn ~1-4ms of timer tax per
-                // quantum for nothing (observed: halved pace). The loop
-                // re-polls, finds no advance, and yields after the wait
-                // below, so control messages still land within ~one quantum.
+                // Yield periodically on the hot path so inbound control and
+                // BLE RX messages (ble-hci-rx, FLUSH, STOP) never starve when
+                // a lagging board is continuously catching up.
+                if (++hotCount < 4) continue;
+                hotCount = 0;
+                await barrierYield();
                 continue;
             }
+            hotCount = 0;
         } catch { /* poll never breaks the loop */ }
         try {
             Atomics.wait(cells, BARRIER_STEP_IDX, last, 25);
@@ -231,6 +234,12 @@ self.onmessage = async (e: MessageEvent) => {
                     // it. The parent relays BLE_HCI_TX to the page exactly as
                     // the in-process runner does; other boards are untouched.
                     onBleHciTx: (buf: ArrayBuffer) => {
+                        if (blePort) {
+                            try {
+                                blePort.postMessage({ type: 'H4_TX', boardId, data: buf }, [buf]);
+                                return;
+                            } catch { /* fall back to coordinator */ }
+                        }
                         post({ type: 'ble-hci-tx', boardId, data: buf });
                     },
                     onByteTransmit: (tx: any) => {
@@ -244,6 +253,12 @@ self.onmessage = async (e: MessageEvent) => {
                     },
                 },
             );
+            // Wait for async WASM/firmware boot (ArmRunnerBase.boot) before
+            // exposing the runner to lockstep quanta or posting 'ready'.
+            if ((runner as any)?.readyPromise) {
+                try { await (runner as any).readyPromise; } catch { /* boot errors surfaced by runner */ }
+                if (barrierStopped || !runner) return;
+            }
             // Phase A lockstep: when the parent drives quanta, hand the loop
             // over immediately (no free-running ticks before the first STEP —
             // own-loop guards make a stray tick a safe no-op regardless).
@@ -279,10 +294,25 @@ self.onmessage = async (e: MessageEvent) => {
             if (barrierCells) Atomics.notify(barrierCells, BARRIER_STEP_IDX);
         } catch { /* wakeup best-effort; terminate() follows */ }
         try { runner?.stop?.(); } catch { /* ignore */ }
+        try { blePort?.close(); } catch { /* ignore */ }
+        blePort = null;
         runner = null;
         barrierCells = null;
         uartTxRing = null;
         uartRxRing = null;
+        return;
+    }
+
+    if (data.type === 'ATTACH_BLE_PORT' && data.port) {
+        try { blePort?.close(); } catch { /* ignore */ }
+        blePort = data.port as MessagePort;
+        blePort.onmessage = (pev: MessageEvent) => {
+            const m = pev.data || {};
+            if (m.type === 'BLE_H4_RX' && m.data) {
+                const bytes = m.data instanceof Uint8Array ? m.data : new Uint8Array(m.data);
+                try { (runner as any)?.bleHciRx?.(bytes); } catch { /* ignore */ }
+            }
+        };
         return;
     }
 

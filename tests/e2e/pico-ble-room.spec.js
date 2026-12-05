@@ -11,7 +11,7 @@ import { test, expect } from '@playwright/test';
 // Room protocol (owner test-firmware/ble_peer_test.py):
 //   dst[6] src[6] ethertype=0x88B5 peerMAC[6] dlen data[dlen] pad-to-31
 const ROOM = 'blerroom1';
-const GATEWAY_WS = `ws://127.0.0.1:5030/api/network-gateway?sessionId=${ROOM}`;
+const GATEWAY_WS = `ws://127.0.0.1:5099/api/network-gateway?sessionId=${ROOM}`;
 const GUEST_MAC = Buffer.from([0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE]);
 const PEER_MAC = Buffer.from([0x11, 0x22, 0x33, 0x44, 0x55, 0x66]);
 

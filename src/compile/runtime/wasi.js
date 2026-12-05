@@ -184,7 +184,7 @@ export class WASIHost {
     if (target > 2 ** 31) return this.setErrno(ERRNO.FBIG ?? 23);
     const next = new Uint8Array(target);
     next.set((f.data ?? new Uint8Array(0)).subarray(0, Math.min(target, f.data?.length ?? 0)));
-    f.data = next;
+    f.data = next; f.dirty = true;
     return ERRNO.SUCCESS;
   }
 
@@ -355,7 +355,7 @@ export class WASIHost {
         const next = new Uint8Array(Math.max(old.length, end));
         next.set(old); // preserve trailing bytes beyond the written range
         next.set(chunk, f.offset);
-        f.data = next; f.offset = end;
+        f.data = next; f.offset = end; f.dirty = true;
       }
       n += len;
     }
@@ -402,8 +402,10 @@ export class WASIHost {
     if (!f) return this.setErrno(ERRNO.BADF);
     // std streams are kept open (browser host simplification).
     if (f.kind !== 'stdin' && f.kind !== 'stdout' && f.kind !== 'stderr') {
-      // Persist writes from the fd's private buffer back into the in-memory FS.
-      if (f.kind === 'file' && f.path) this.files.set(f.path, f.data ?? new Uint8Array(0));
+      // Persist only files this fd actually changed. Read-only files still
+      // point at the pack's original bytes, so closing them must not replace
+      // that view with a private copy.
+      if (f.kind === 'file' && f.path && f.dirty) this.files.set(f.path, f.data ?? new Uint8Array(0));
       f.closed = true;
     }
     // The stale-errno fix: a clean close must leave errno at 0.
@@ -444,7 +446,15 @@ export class WASIHost {
     if (isDir) {
       this.fds.set(nfd, { kind: 'dir', path, fsFlags: 0 });
     } else {
-      this.fds.set(nfd, { kind: 'file', path, inode: inodeOf(path), data: Uint8Array.from(data), offset: 0, fsFlags: 0 });
+      // Do NOT copy the file here. A read-only open (the common case: clang
+      // headers, lld archives) can read the pack's verified bytes in place.
+      // The old Uint8Array.from(data) copied every opened file and fd_close
+      // then wrote the copy back, so a single ESP32 link duplicated ~260 MB
+      // of archives and headers. Writes copy-on-write in fd_write instead.
+      this.fds.set(nfd, {
+        kind: 'file', path, inode: inodeOf(path), data, offset: 0, fsFlags: 0,
+        dirty: !!(oflags & 8), // O_TRUNC changed the contents
+      });
     }
     this.view().setUint32(openedFdPtr, nfd, true);
     return ERRNO.SUCCESS;

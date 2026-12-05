@@ -35,6 +35,9 @@ ENV VITE_ADMIN_EMAILS=$VITE_ADMIN_EMAILS
 ARG VITE_DOCS_URL
 ENV VITE_DOCS_URL=$VITE_DOCS_URL
 
+ARG VITE_PUBLIC_GATEWAY_URL=wss://openhw-studio.fossee.in/api/network-gateway
+ENV VITE_PUBLIC_GATEWAY_URL=$VITE_PUBLIC_GATEWAY_URL
+
 # Build the frontend app
 RUN NODE_OPTIONS="--max-old-space-size=4096" npm run build
 

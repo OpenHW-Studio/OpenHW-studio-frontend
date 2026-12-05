@@ -4213,6 +4213,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
   const [variables, setVariables] = useState([])
   const [canUndo, setCanUndo] = useState(false)
   const [canRedo, setCanRedo] = useState(false)
+  const [pinConflicts, setPinConflicts] = useState([])
   const [isDark, setIsDark] = useState(
     () => document.documentElement.getAttribute('data-theme') === 'dark'
   )
@@ -4490,17 +4491,78 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
           (standalone(block) || BOARD_STATEMENT_TYPES.has(block.type)) && !block.isEnabled()
           && !block.getParent() && !block.getNextBlock()
           && Date.now() - (freshBoardBlocks.get(block) || 0) < 10000)
-        if (boardOrphans.length === 0) return
-        reenablingBoardBlocks = true
-        B.Events.disable()
-        try {
-          boardOrphans.forEach(block => block.setEnabled(true))
-        } finally {
-          B.Events.enable()
-          reenablingBoardBlocks = false
+        if (boardOrphans.length > 0) {
+          reenablingBoardBlocks = true
+          B.Events.disable()
+          try {
+            boardOrphans.forEach(block => block.setEnabled(true))
+          } finally {
+            B.Events.enable()
+            reenablingBoardBlocks = false
+          }
         }
       })
     }
+
+    const PIN_FIELDS = ['PIN', 'PIN1', 'PIN2', 'PIN_R', 'PIN_G', 'PIN_B', 'TRIG', 'ECHO', 'CLK', 'DIO', 'DATA_PIN', 'CS_PIN']
+    const pinGroupForBlock = (type) => {
+      if (type === 'led_turn' || type === 'led_fade') return 'LED'
+      if (type === 'rgb_led_set') return 'RGB LED'
+      if (type === 'motor_turn' || type === 'motor_speed') return 'Motor'
+      if (type === 'buzzer_tone' || type === 'buzzer_stop' || type === 'analog_set_pitch_pin' || type === 'analog_pitch') return 'Buzzer'
+      if (type === 'digital_sensor_read' || type === 'digital_sensor_is_on' || type === 'digital_pin_is') return 'Digital Input / Button'
+      if (type === 'digital_write_pin') return 'Digital Output'
+      if (type === 'analog_sensor_setup' || type === 'analog_sensor_read') return 'Analog Sensor'
+      if (type.startsWith('servo_')) return 'Servo'
+      if (type.startsWith('ultrasonic_')) return 'Ultrasonic'
+      if (type.startsWith('dht_')) return 'DHT Sensor'
+      return type
+    }
+    const validatePinConflicts = () => {
+      const pinUses = new Map() // pin -> [{ block, group, field }]
+      const allBlocks = ws.getAllBlocks(false)
+      for (const block of allBlocks) {
+        if (!block || !block.isEnabled()) continue
+        const group = pinGroupForBlock(block.type)
+        for (const fieldName of PIN_FIELDS) {
+          if (!block.getField(fieldName)) continue
+          const val = String(block.getFieldValue(fieldName) || '').trim()
+          if (!val) continue
+          if (!pinUses.has(val)) pinUses.set(val, [])
+          pinUses.get(val).push({ block, group, field: fieldName })
+        }
+      }
+
+      const blockWarnings = new Map()
+      const conflictMessages = []
+      for (const [pin, uses] of pinUses.entries()) {
+        const groups = [...new Set(uses.map((u) => u.group))]
+        const sameBlockMultiField = uses.length > 1 && new Set(uses.map((u) => `${u.block.id}:${u.field}`)).size > 1 && uses.some((u, idx) => uses.findIndex((v) => v.block.id === u.block.id && v.field !== u.field) !== -1)
+        if (groups.length > 1 || sameBlockMultiField) {
+          const msg = groups.length > 1
+            ? `Pin ${pin} conflict: shared by ${groups.join(' & ')} — two components cannot use the same pin.`
+            : `Pin ${pin} conflict: selected multiple times on the same block.`
+          conflictMessages.push(msg)
+          for (const u of uses) {
+            if (!blockWarnings.has(u.block)) blockWarnings.set(u.block, msg)
+          }
+        }
+      }
+
+      for (const block of allBlocks) {
+        if (typeof block.setWarningText !== 'function') continue
+        const warn = blockWarnings.get(block) || null
+        if (block.getWarningText?.() !== warn) {
+          block.setWarningText(warn)
+        }
+      }
+      setPinConflicts(conflictMessages)
+    }
+
+    ws.addChangeListener((e) => {
+      if (e.isUiEvent) return
+      validatePinConflicts()
+    })
 
     if (xml) {
       // Disable events while loading initial XML so that Blockly does NOT fire
@@ -4510,6 +4572,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       try {
         const dom = parseBlocklyXml(B, xml)
         loadBlocklyXmlIntoWorkspace(B, dom, ws)
+        validatePinConflicts()
       } catch (err) {
         console.error('Failed to load initial XML:', err)
       } finally {
@@ -5589,6 +5652,33 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
 
         {/* ════ Blockly workspace ════ */}
         <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minHeight: 400, position: 'relative' }}>
+          {pinConflicts.length > 0 && (
+            <div
+              data-testid="blockly-pin-conflict-banner"
+              style={{
+                position: 'absolute',
+                top: 10,
+                left: 12,
+                right: showCode ? 'calc(55% + 12px)' : 12,
+                zIndex: 35,
+                background: 'rgba(239, 68, 68, 0.14)',
+                border: '1px solid rgba(239, 68, 68, 0.5)',
+                color: isDark ? '#fca5a5' : '#b91c1c',
+                borderRadius: 8,
+                padding: '6px 10px',
+                fontSize: 11,
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                backdropFilter: 'blur(8px)',
+                pointerEvents: 'none',
+              }}
+            >
+              <span>⚠</span>
+              <span>{pinConflicts[0]}{pinConflicts.length > 1 ? ` (+${pinConflicts.length - 1} more)` : ''}</span>
+            </div>
+          )}
           <div
             ref={wsContainerRef}
             style={{

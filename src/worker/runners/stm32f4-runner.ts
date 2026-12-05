@@ -25,7 +25,7 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
-import { GatewayLink, GATEWAY_DEFAULT_URL } from '../net/gateway-link.ts';
+import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 import {
   collectI2CSlaveAddresses,
   createI2CBridge,
@@ -2008,7 +2008,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 if (typeof (this.mcu as any)?.ethSetLink === 'function') (this.mcu as any).ethSetLink(true);
             } catch { /* link never breaks boot */ }
             const room = this.netSessionId || String(this.boardId || 'f4');
-            const link = new GatewayLink(this.netGatewayUrl || GATEWAY_DEFAULT_URL, room, {
+            const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
+            const isPrivate = String(battrs?.privateGateway || '') === 'true';
+            const gwUrl = resolveGatewayUrl(battrs?.gatewayUrl, isPrivate, this.netGatewayUrl || GATEWAY_DEFAULT_URL);
+            const link = new GatewayLink(gwUrl, room, {
                 onFrame: (frame: Uint8Array) => {
                     try {
                         const cpy = frame.slice();
@@ -2020,17 +2023,66 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     try {
                         this.netUp = !!s.up;
                         if (s.ip) this.netIp = s.ip;
-                        const key = (this.netUp ? '1' : '0') + '|' + this.netIp;
+                        const txBytes = s.txBytes || 0;
+                        const rxBytes = s.rxBytes || 0;
+                        const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
                         if (key === this.netLastPublished) return;
                         this.netLastPublished = key;
                         const inst = this.instances.get(this.boardId);
-                        try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp }); } catch { /* ignore */ }
+                        try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+                        try {
+                            (self as any).postMessage?.({
+                                type: 'NET_STATUS',
+                                boardId: this.boardId,
+                                status: {
+                                    up: this.netUp,
+                                    ip: this.netIp,
+                                    room: s.room || '',
+                                    txBytes,
+                                    rxBytes,
+                                    txPackets: s.txPackets || 0,
+                                    rxPackets: s.rxPackets || 0,
+                                },
+                            });
+                        } catch { /* ignore */ }
                     } catch { /* status never breaks the sim */ }
                 },
             });
             this.netLink = link;
             link.open();
         } catch { /* link never breaks boot */ }
+    }
+
+    private publishNetStatus(): void {
+        try {
+            const st = this.netLink?.getStats();
+            const txBytes = st?.txBytes || 0;
+            const rxBytes = st?.rxBytes || 0;
+            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
+            if (key === this.netLastPublished) return;
+            this.netLastPublished = key;
+            const inst = this.instances.get(this.boardId);
+            try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+            try {
+                (self as any).postMessage?.({
+                    type: 'NET_STATUS',
+                    boardId: this.boardId,
+                    status: {
+                        up: this.netUp,
+                        ip: this.netIp,
+                        room: st?.room || '',
+                        txBytes,
+                        rxBytes,
+                        txPackets: st?.txPackets || 0,
+                        rxPackets: st?.rxPackets || 0,
+                    },
+                });
+            } catch { /* ignore */ }
+        } catch { /* status never breaks the sim */ }
+    }
+
+    exportPcap(): Uint8Array | null {
+        return this.netLink ? this.netLink.exportPcap() : null;
     }
 
     /** Per-drain pump: TX queue → gateway, queued RX → ethInject (≤8). */
@@ -2047,6 +2099,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 const batch = this.netRx.splice(0, Math.min(8, this.netRx.length));
                 for (const f of batch) { try { mcu.ethInject(f); } catch { /* ignore */ } }
             }
+            this.publishNetStatus();
         } catch { /* pump never breaks the drain */ }
     }
 

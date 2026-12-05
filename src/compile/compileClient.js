@@ -57,17 +57,17 @@ function ensureWorker() {
     clearTimeout(entry.timer);
     pending.delete(msg.id);
     if (msg.ok) {
-      entry.resolve(msg);
       releaseWorkerIfIdle();
+      entry.resolve(msg);
       return;
     }
     const error = msg.error || {};
     const detail = [error.message, error.stderr].filter(Boolean).join('\n').trim();
+    releaseWorkerIfIdle();
     entry.reject(new BrowserCompileError(
       'E_BROWSER_COMPILE',
       detail || 'the in-browser compiler produced no artifact',
     ));
-    releaseWorkerIfIdle();
   };
   worker.onmessageerror = () => terminateWorker('compiler worker message could not be decoded');
   worker.onerror = (event) => {

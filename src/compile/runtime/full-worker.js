@@ -139,21 +139,19 @@ async function step(ctx, state, name, tool, args, out, fatal) {
   return r;
 }
 
-async function loadPacks(ctx, state, specs, xtensaAddends = false) {
-  const out = [];
-  for (const spec of specs) {
-    out.push(await ctx.getPack({
-      name: spec.name ?? spec.key ?? fqbnName(spec),
-      url: spec.url,
-      key: spec.key,
-      bytes: spec.bytes,
-      sha256: spec.sha256,
-      flagsHash: spec.flagsHash,
-      cleanPaths: false,
-      xtensaAddends,
-    }, (p) => ctx.progress(state.id, p.phase, p.detail, p.percent)));
-  }
-  return out;
+async function loadPacks(ctx, state, specs) {
+  // Core and library packs are independent immutable files. Start all fetches
+  // together so a cold build overlaps their network/decode time; `packCache`
+  // still deduplicates the same URL, and the caller mounts in manifest order.
+  return Promise.all(specs.map((spec) => ctx.getPack({
+    name: spec.name ?? spec.key ?? fqbnName(spec),
+    url: spec.url,
+    key: spec.key,
+    bytes: spec.bytes,
+    sha256: spec.sha256,
+    flagsHash: spec.flagsHash,
+    cleanPaths: false,
+  }, (p) => ctx.progress(state.id, p.phase, p.detail, p.percent))));
 }
 function fqbnName(spec) { return String(spec?.name ?? spec?.url ?? 'pack').split('/').pop(); }
 
@@ -182,26 +180,6 @@ function mount(state, pack) {
   for (const [p, bytes] of pack.files) {
     state.files.set('/' + p.replace(/^\/+/, ''), bytes);
   }
-}
-
-const CPP_ONLY_FLAGS = new Set([
-  '-fno-rtti',
-  '-frtti',
-  '-fno-exceptions',
-  '-fexceptions',
-  '-fno-threadsafe-statics',
-  '-fpermissive',
-  '-fno-use-cxa-atexit',
-  '-xc++',
-]);
-
-function adaptArgvForTu(argv, tuPath) {
-  if (!/\.c$/i.test(String(tuPath || ''))) return argv;
-  return argv.filter((tok) => {
-    if (CPP_ONLY_FLAGS.has(tok)) return false;
-    if (/^-std=(gnu\+\+|c\+\+)/i.test(tok)) return false;
-    return true;
-  });
 }
 
 /**
@@ -281,13 +259,13 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     if (state.failure) break;
     const name = cfg.tus[i];
     const safe = name.replace(/[^A-Za-z0-9_]/g, '_');
-    const path = `/build/tab${i}${/\.c$/i.test(name) ? '.c' : '.cpp'}`;
+    const path = `/build/tab${i}.cpp`;
     state.files.set(path, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
     const out = `/build/tab${i}.o`;
     const tuArgv = [...expand(compile.argv, { ...compileValues, '{{IN}}': [path], '{{OUT}}': [out] })];
     if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) tuArgv.push('-I/build');
     tuArgv.push(...(cfg.optionTokens ?? []));
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, compile.tool, adaptArgvForTu(tuArgv, path), out, true);
+    await step(ctx, state, `clang (${name}) → tab${i}.o`, compile.tool, tuArgv, out, true);
     tuObjects.push(out);
   }
 
@@ -297,7 +275,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     for (let i = 0; i < zipTus.length; i++) {
       const tu = zipTus[i];
       const out = `/build/zip${i}.o`;
-      const zipArgv = adaptArgvForTu(
+      await step(ctx, state, `clang (zip ${tu.name}) → zip${i}.o`, compile.tool,
         [...expand(compile.argv, { ...compileValues, '{{IN}}': [tu.path], '{{OUT}}': [out] }),
           // Uploaded ZIP sources are arbitrary user C++/C. The AVR board plan
           // has no C++ ABI runtime archive (no libstdc++.a), so compile ZIP TUs
@@ -305,10 +283,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
           // typeinfo/vtable references that cannot be linked here. This is a
           // real clang flag, not a harvested ABI value or an invented pack.
           ...(cfg.family === 'avr' ? ['-fno-rtti'] : []),
-          ...(cfg.optionTokens ?? [])],
-        tu.path,
-      );
-      await step(ctx, state, `clang (zip ${tu.name}) → zip${i}.o`, compile.tool, zipArgv, out, true);
+          ...(cfg.optionTokens ?? [])], out, true);
     }
   }
   const zipObjects = zipTus.map((_, i) => `/build/zip${i}.o`);
@@ -380,25 +355,33 @@ export function makeFullBuilder(ctx) {
     }
 
     try {
-      const { module, meta: moduleInfo, fromMemory } = await ctx.getModule((p) => ctx.progress(id, p.phase, p.detail, p.percent));
+      // All four cold-start inputs are independent: the compiler module, the
+      // include VFS, the core pack, the library packs, and (for ESP32) the
+      // auxiliary packs. Start them before awaiting any one of them; otherwise
+      // a cold build serialises 80 MB of wasm with a 130 MB pack and the UI
+      // sits idle between network waits. The retained set is the same at the
+      // end of the build, so this changes latency, not steady-state memory.
+      const auxPromise = cfg.mode.startsWith('esp32')
+        ? Promise.all((cfg.auxPacks ?? []).filter((spec) => spec.url).map((spec) =>
+          ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(id, p.phase, p.detail, p.percent))))
+        : Promise.resolve([]);
+      const [mod, fsResult, corePacks, libPacks, auxResults] = await Promise.all([
+        ctx.getModule((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
+        ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
+        loadPacks(ctx, state, cfg.packs),
+        cfg.libs?.length ? loadPacks(ctx, state, cfg.libs) : Promise.resolve([]),
+        auxPromise,
+      ]);
+      const { module, meta: moduleInfo, fromMemory } = mod;
       ctx.module = module;
-      const { files: vfs, meta: fsMeta } = await ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent));
+      const { files: vfs, meta: fsMeta } = fsResult;
       state.files = new Map(vfs);
-      // Xtensa packs are GCC-built: their R_XTENSA_32 addends live in the
-      // literal slot (bfd "partial_inplace"), which lld ignores. Repair them on
-      // the verified pack bytes once, before anything is mounted or linked.
-      const xtensaAddends = cfg.family === 'esp32' && /xtensa/i.test(String(cfg.triple ?? cfg.arch ?? ''));
-      const corePacks = await loadPacks(ctx, state, cfg.packs, xtensaAddends);
       // The pruned core pack is only a faster first fetch; the full core pack
       // is mounted LAST so its superset of real pico-sdk archives (e.g. the
-      // i2c objects in libpico.a) wins instead of being shadowed by the
-      // pruned copy. Both packs carry byte-identical plan.json.
+      // i2c objects in libpico.a) wins instead of being shadowed by the pruned
+      // copy. Both packs carry byte-identical plan.json.
       for (const p of [...corePacks].reverse()) mount(state, p);
-      let libPacks = [];
-      if (cfg.libs?.length) {
-        libPacks = await loadPacks(ctx, state, cfg.libs, xtensaAddends);
-        for (const p of libPacks) mount(state, p);
-      }
+      for (const p of libPacks) mount(state, p);
       // Servo's upstream header asks for avr/ServoTimers.h while the pack is flat.
       if (state.files.has('/include/Servo/ServoTimers.h')) {
         state.files.set('/include/Servo/avr/ServoTimers.h', state.files.get('/include/Servo/ServoTimers.h'));
@@ -413,7 +396,7 @@ export function makeFullBuilder(ctx) {
       } else if (cfg.mode === 'stm32') {
         await stmBuild(ctx, state, cfg, corePacks, libPacks, source);
       } else if (cfg.mode.startsWith('esp32')) {
-        await espBuild(ctx, state, cfg, corePacks, libPacks);
+        await espBuild(ctx, state, cfg, corePacks, libPacks, auxResults);
       } else {
         throw new Error(`unsupported full-UI mode: ${cfg.mode}`);
       }
@@ -562,18 +545,15 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   }
   state.plan = plan;
   const zipTus = [];
-  const zipIncludes = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
-      const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name) && !/^examples\//i.test(f.name)) {
+      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+        const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
-        state.files.set(at, new Uint8Array(f.bytes));
-        const dir = at.slice(0, at.lastIndexOf('/'));
-        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
+        state.files.set('/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, ''), new Uint8Array(f.bytes));
       }
     }
   }
@@ -581,7 +561,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     ...(plan.includes ?? []).map((d) => String(d).replace(/^-I/, '')),
     ...libPacks.flatMap((l) => l.plan.includeDirs ?? []),
     ...libIncludeDirs(libPacks),
-    ...zipIncludes,
+    ...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name),
   ])];
   const declaredObjects = [
     ...(plan.directObjects ?? []).map((p) => p === '{{SKETCH_OBJ}}' ? OBJ : p),
@@ -609,13 +589,13 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (let i = 0; i < (cfg.tus ?? []).length; i++) {
     if (state.failure) break;
     const name = cfg.tus[i];
-    const tuPath = `/build/tab${i}${/\.c$/i.test(name) ? '.c' : '.cpp'}`;
+    const tuPath = `/build/tab${i}.cpp`;
     state.files.set(tuPath, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
     const out = `/build/tab${i}.o`;
     const argv = expand(sketchStep.argv, { ...values, '{{IN}}': [tuPath], '{{OUT}}': [out] });
     if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) argv.push('-I/build');
     argv.push(...(cfg.optionTokens ?? []));
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, sketchStep.tool, adaptArgvForTu(argv, tuPath), out, true);
+    await step(ctx, state, `clang (${name}) → tab${i}.o`, sketchStep.tool, argv, out, true);
     tuObjects.push(out);
   }
   for (const planStep of plan.steps) {
@@ -637,7 +617,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     if (planStep.id === 'sketch' && sketchStep && !state.failure) {
       for (let i = 0; i < zipTus.length; i++) {
         await step(ctx, state, `clang (zip ${zipTus[i].name})`, sketchStep.tool,
-          adaptArgvForTu(expand(sketchStep.argv, { ...values, '{{IN}}': [zipTus[i].path], '{{OUT}}': [`/build/zip${i}.o`] }), zipTus[i].path),
+          expand(sketchStep.argv, { ...values, '{{IN}}': [zipTus[i].path], '{{OUT}}': [`/build/zip${i}.o`] }),
           `/build/zip${i}.o`, true);
       }
     }
@@ -660,20 +640,23 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   }
 }
 /** ESP32 S3/C6: same plan-driven path as classic/C3, with cfg-supplied packs. */
-async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
+async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPromise = null) {
   const core = corePacks[0];
   const plan = core.plan;
   const target = plan.targets?.[cfg.fqbn];
   if (!target) throw new Error(`${cfg.fqbn}: absent from pack plan.json targets[]`);
   const aux = [];
   state.auxStats = [];
-  for (const spec of cfg.auxPacks ?? []) {
-    if (spec.url) {
-      const r = await ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(state.id, p.phase, p.detail, p.percent));
-      aux.push(r);
-      state.auxStats.push(r.stats);
-      for (const [p, bytes] of r.files) state.files.set('/' + p.replace(/^\/+/, ''), bytes);
-    }
+  const auxSpecs = (cfg.auxPacks ?? []).filter((spec) => spec.url);
+  // Sysroot, lld overlay and LEDC overlay are independent immutable packs.
+  // main() already started them alongside clang/VFS/core; fall back to starting
+  // them here for callers that invoke espBuild directly.
+  const auxResults = auxResultsPromise ?? await Promise.all(auxSpecs.map((spec) =>
+    ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(state.id, p.phase, p.detail, p.percent))));
+  for (const r of auxResults) {
+    aux.push(r);
+    state.auxStats.push(r.stats);
+    for (const [p, bytes] of r.files) state.files.set('/' + p.replace(/^\/+/, ''), bytes);
   }
   const ipIdx = target.includes.indexOf('-iprefix');
   const idfPrefix = ipIdx >= 0 ? target.includes[ipIdx + 1] : null;
@@ -699,19 +682,11 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
   // Uploaded ZIP libraries: mount real headers and compile source TUs with
   // the same plan argv (exactly like planBuild/stmBuild).
   const zipTus = [];
-  const zipIncludes = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
-      const cleanName = String(f.name).replace(/^\/+/, '');
-      const at = '/inc/zip/' + zip.name + '/' + cleanName;
+      const at = '/inc/zip/' + zip.name + '/' + String(f.name).replace(/^\/+/, '');
       state.files.set(at, new Uint8Array(f.bytes));
-      if (/\.(c|cc|cpp|cxx)$/i.test(cleanName) && !/^examples\//i.test(cleanName)) {
-        zipTus.push({ name: f.name, path: at });
-      }
-      if (/\.(h|hpp|hh|hxx)$/i.test(cleanName)) {
-        const dir = at.slice(0, at.lastIndexOf('/'));
-        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
-      }
+      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
     }
   }
   const compileArgv = [...preamble];
@@ -736,7 +711,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
     }
   }
   compileArgv.push(...libIncludes.map((d) => '-I' + d));
-  compileArgv.push(...zipIncludes.map((d) => '-I' + d));
+  compileArgv.push(...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name));
   compileArgv.push(...(cfg.optionTokens ?? []));
   const c = await step(ctx, state, 'clang (ESP32 plan) → sketch.o', 'clang', compileArgv, OBJ, true);
   if (state.failure || !c.bytesBuffer) return;
@@ -746,7 +721,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
   for (let i = 0; i < (cfg.tus ?? []).length; i++) {
     if (state.failure) break;
     const name = cfg.tus[i];
-    const tuPath = `/build/tab${i}${/\.c$/i.test(name) ? '.c' : '.cpp'}`;
+    const tuPath = `/build/tab${i}.cpp`;
     state.files.set(tuPath, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
     const out = `/build/tab${i}.o`;
     const argv = [];
@@ -755,7 +730,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
       else if (tok === OBJ) argv.push(out);
       else argv.push(tok);
     }
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, 'clang', adaptArgvForTu(argv, tuPath), out, true);
+    await step(ctx, state, `clang (${name}) → tab${i}.o`, 'clang', argv, out, true);
     tuObjects.push(out);
   }
   for (let i = 0; i < zipTus.length; i++) {
@@ -767,7 +742,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
     }
     // Replace only the sketch source input with this ZIP TU.
     for (let j = 0; j < argv.length; j++) if (argv[j] === SRC) argv[j] = zipTus[i].path;
-    await step(ctx, state, `clang (zip ${zipTus[i].name}) → zip${i}.o`, 'clang', adaptArgvForTu(argv, zipTus[i].path), out, true);
+    await step(ctx, state, `clang (zip ${zipTus[i].name}) → zip${i}.o`, 'clang', argv, out, true);
   }
   if (state.failure) return;
   const DRIVER_ONLY = new Set([
@@ -800,19 +775,6 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = []) {
   // __init_array_start/__init_array_end bracket (KEEP .init_array), so clang's
   // global constructor actually runs. See web/build-classic-ctor-overlay.mjs
   // and packs/test-esp32-global-ctors.mjs (30/30, static bracket proof).
-  if (cfg.board === 'classic') {
-    for (const [ldPath, ldBytes] of state.files) {
-      if (!ldPath.startsWith('/lnk/') || !ldPath.endsWith('.ld')) continue;
-      const ldText = new TextDecoder().decode(ldBytes);
-      if (ldText.includes('__init_array_start = ABSOLUTE(.);') && !ldText.includes('.init_array)')) {
-        const patched = ldText.replace(
-          '__init_array_start = ABSOLUTE(.);',
-          '__init_array_start = ABSOLUTE(.);\n    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) .init_array .init_array.*))'
-        );
-        state.files.set(ldPath, new TextEncoder().encode(patched));
-      }
-    }
-  }
   if (cfg.board === 'c6') {
     // ESP32-C6 compatibility shim, NOT an IDF script. The real arduino-cli GNU
     // ld map (evidence: eval/pack100/esp-fini.json) shows every `.fini_array`

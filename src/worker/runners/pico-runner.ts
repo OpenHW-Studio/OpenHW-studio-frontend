@@ -29,7 +29,7 @@ import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createSPIBridge, levelPassiveNets } from '../bus-bridge.ts';
 import { pollPicoPioNeopixel } from './pico-pio-pump.ts';
-import { GatewayLink, GATEWAY_DEFAULT_URL } from '../net/gateway-link.ts';
+import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 // Folder-first engine bytes (owner `rp2350/Pico-emu`, aliased in
 // vite.config.js): glue + wasm are a matched pair from the same folder,
 // never mixed with npm bytes (see glue×wasm pairing matrix in git log).
@@ -205,6 +205,7 @@ export class PicoRunner extends ArmRunnerBase {
     private gattDb: Array<{ handle: number; uuid: number; props: number; value: Uint8Array }> = [];
     private netBle = false;
     private bleVirtual = false;
+    private onBleHciTx?: (buf: ArrayBuffer) => void;
     private bleEverOpened = false;
     private bleWs: WebSocket | null = null;
     private bleQueue: Uint8Array[] = [];
@@ -258,6 +259,7 @@ export class PicoRunner extends ArmRunnerBase {
         options: AVRRunnerOptions & { pyScript?: string; arch?: string | number; boardSpi?: string | number; tickMHz?: string | number; boardTickMHz?: string | number; sessionId?: string; gatewayUrl?: string } = {},
     ) {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
+        this.onBleHciTx = typeof (options as any)?.onBleHciTx === 'function' ? (options as any).onBleHciTx : undefined;
         this.pyScript = String((options as any)?.pyScript || '');
         this.archOpt = String((options as any)?.arch || (options as any)?.boardArch || '').toLowerCase();
         this.tickMHzOpt = String((options as any)?.tickMHz ?? (options as any)?.boardTickMHz ?? '').trim();
@@ -310,13 +312,20 @@ export class PicoRunner extends ArmRunnerBase {
                 // stay byte-for-byte unchanged when the attr is absent.
                 const bleRaw = String(battrs?.ble ?? (options as any)?.bleHci ?? '').toLowerCase();
                 this.netBle = bleRaw === 'hci' || bleRaw === '1' || bleRaw === 'true' || bleRaw === 'on';
-                this.bleVirtual = bleRaw === 'virtual' || !!(options as any)?.bleVirtual;
+                this.bleVirtual = bleRaw === 'virtual' || bleRaw === 'virtual-worker' || !!(options as any)?.bleVirtual;
                 this.boardMac = String(battrs?.macAddress ?? '').trim();
                 // Guest GATT table registration. Bare-metal guests cannot
                 // call JS exports, so the board definition supplies the same
                 // (handle/uuid/props/value) rows the guest would emit via
                 // vendor HCI 0xFCD2; the runner registers them on its behalf.
-                const rows = Array.isArray(battrs?.gattDb) ? battrs.gattDb : [];
+                let rows: any[] = [];
+                if (Array.isArray(battrs?.gattDb)) rows = battrs.gattDb;
+                else if (typeof battrs?.gattDb === 'string' && battrs.gattDb.trim()) {
+                    try {
+                        const parsed = JSON.parse(battrs.gattDb);
+                        if (Array.isArray(parsed)) rows = parsed;
+                    } catch { /* ignore */ }
+                }
                 const num = (v: any): number => {
                     if (typeof v === 'number' && Number.isFinite(v)) return v >>> 0;
                     const s = String(v ?? '').trim();
@@ -944,7 +953,10 @@ export class PicoRunner extends ArmRunnerBase {
             || typeof mod._picoemu_eth_push_rx !== 'function'
             || typeof mod._picoemu_eth_pop_tx !== 'function') return;
         const room = this.netSessionId || String(this.boardId || 'pico');
-        const link = new GatewayLink(this.netGatewayUrl || GATEWAY_DEFAULT_URL, room, {
+        const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
+        const isPrivate = String(battrs?.privateGateway || '') === 'true';
+        const gwUrl = resolveGatewayUrl(battrs?.gatewayUrl, isPrivate, this.netGatewayUrl || GATEWAY_DEFAULT_URL);
+        const link = new GatewayLink(gwUrl, room, {
             onFrame: (frame: Uint8Array) => {
                 try {
                     const m = this.mod;
@@ -985,6 +997,7 @@ export class PicoRunner extends ArmRunnerBase {
                 try { link.send(mod.HEAPU8.slice(p, p + got)); } catch { /* send never breaks the tick */ }
                 try { mod._free(p); } catch { /* ignore */ }
             }
+            this.publishNetStatus();
         } catch { /* pump never breaks the tick */ }
     }
 
@@ -1028,8 +1041,27 @@ export class PicoRunner extends ArmRunnerBase {
     /** BLE HCI gateway URL: same unified gateway, different WS route. The
      * gateway proxies raw H4 bytes to a host controller (Bumble on :9544). */
     private bleGatewayUrl(): string {
+        const battrs = this.compAttrById?.get?.(this.boardId) || {};
+        const custom = String((battrs as any)?.bleGatewayUrl || '').trim();
+        if (custom) return custom;
         const raw = this.netGatewayUrl || GATEWAY_DEFAULT_URL;
         return raw.replace(/\/api\/network-gateway(?:\?.*)?$/, '/api/ble-gateway');
+    }
+
+    /** Push an H4 packet from the in-browser virtual BLE hub into the CYW43 RX ring. */
+    public bleHciRx(data: ArrayBuffer | Uint8Array | number[]): number {
+        const mod: any = this.mod;
+        if (!mod || typeof mod._picoemu_bt_hci_push_rx !== 'function') return 1;
+        const h4 = data instanceof Uint8Array ? data
+            : data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+        if (!h4.length || h4.length > 1088) return 1;
+        const p = mod._malloc(h4.length);
+        mod.HEAPU8.set(h4, p);
+        try { mod._picoemu_bt_hci_push_rx(p, h4.length); this.bleRx += h4.length; }
+        catch { try { mod._free(p); } catch { /* ignore */ } return 1; }
+        try { mod._free(p); } catch { /* ignore */ }
+        this.publishBleStatus();
+        return 0;
     }
 
     /** Start the opt-in BLE HCI uplink (boot, post-init). Owner parity:
@@ -1106,10 +1138,13 @@ export class PicoRunner extends ArmRunnerBase {
         else if (op === 0x1002) extra = new Array(64).fill(0xff); // Supported Commands
         else if (op === 0x1003) extra = [0xff, 0xff, 0x8f, 0xfe, 0xdb, 0xff, 0x5b, 0x87]; // Local Features (LE + BR/EDR)
         else if (op === 0x1005) extra = [0xfb, 0x00, 0x40, 0x08, 0x00, 0x08, 0x00]; // Read Buffer Size
+        else if (op === 0x0c14) extra = new Array(248).fill(0x00); // Read Local Name
         else if (op === 0x1009) extra = [0x01, 0x00, 0xef, 0xbe, 0xad, 0xde]; // BD_ADDR
         else if (op === 0x2002) extra = [0xfb, 0x00, 0x08]; // LE Read Buffer Size
         else if (op === 0x2003) extra = [0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]; // LE Local Features
+        else if (op === 0x2007) extra = [0x00]; // LE Read Advertising Channel Tx Power
         else if (op === 0x200f) extra = [0x08]; // LE White List Size
+        else if (op === 0x2018) extra = Array.from({ length: 8 }, () => Math.floor(Math.random() * 256)); // LE Rand
         else if (op === 0x201c) extra = new Array(8).fill(0xff); // LE Supported States
         else if (op === 0x202f) extra = [0xfb, 0x00, 0x48, 0x08, 0xfb, 0x00, 0x48, 0x08]; // LE Max Data Len
         const evt = new Uint8Array(7 + extra.length);
@@ -1143,13 +1178,16 @@ export class PicoRunner extends ArmRunnerBase {
                 if (got <= 0) { try { mod._free(p); } catch { /* ignore */ } break; }
                 const h4 = mod.HEAPU8.slice(p, p + got);
                 try { mod._free(p); } catch { /* ignore */ }
-                if (h4[0] === 0x01) this.bleCmds++;
+                if (h4[0] === 0x01) {
+                    this.bleCmds++;
+                }
                 this.bleTx += h4.length;
                 if (ws && ws.readyState === 1) {
                     try { ws.send(h4 as any); }
                     catch { this.bleQueue.push(h4); break; }
                 } else if (this.bleVirtual) {
                     this.respondVirtualHci(h4);
+                    try { this.onBleHciTx?.(h4.slice().buffer); } catch { /* ignore */ }
                 }
             }
             this.publishBleStatus();
@@ -1181,12 +1219,34 @@ export class PicoRunner extends ArmRunnerBase {
      * live-OOP snapshot carries human-senses telemetry, not just serial). */
     private publishNetStatus(): void {
         try {
-            const key = (this.netUp ? '1' : '0') + '|' + this.netIp;
+            const st = this.netLink?.getStats();
+            const txBytes = st?.txBytes || 0;
+            const rxBytes = st?.rxBytes || 0;
+            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
             if (key === this.netLastPublished) return;
             this.netLastPublished = key;
             const inst = this.instances.get(this.boardId);
-            try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp }); } catch { /* ignore */ }
+            try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+            try {
+                (self as any).postMessage?.({
+                    type: 'NET_STATUS',
+                    boardId: this.boardId,
+                    status: {
+                        up: this.netUp,
+                        ip: this.netIp,
+                        room: st?.room || '',
+                        txBytes,
+                        rxBytes,
+                        txPackets: st?.txPackets || 0,
+                        rxPackets: st?.rxPackets || 0,
+                    },
+                });
+            } catch { /* ignore */ }
         } catch { /* status never breaks the sim */ }
+    }
+
+    exportPcap(): Uint8Array | null {
+        return this.netLink ? this.netLink.exportPcap() : null;
     }
 
     /** USB-CDC observation: the engine's simulated host enumerates the
@@ -1346,6 +1406,20 @@ export class PicoRunner extends ArmRunnerBase {
                             const buf = new Uint8Array(await res.arrayBuffer());
                             self.arch = self.resolveArch(buf);
                             self.mod._picoemu_init(self.arch);
+                            if ((self.netBle || self.bleVirtual) && typeof self.mod._picoemu_bt_hci_enable === 'function') {
+                                try { self.mod._picoemu_bt_hci_enable(1); } catch { /* ignore */ }
+                            }
+                            if (self.netBle && self.bleWs && self.bleWs.readyState === 0) {
+                                await new Promise<void>((resolve) => {
+                                    const ws = self.bleWs;
+                                    if (!ws || ws.readyState !== 0) { resolve(); return; }
+                                    const done = () => { clearTimeout(t); resolve(); };
+                                    const t = setTimeout(done, 600);
+                                    ws.addEventListener('open', done, { once: true });
+                                    ws.addEventListener('error', done, { once: true });
+                                    ws.addEventListener('close', done, { once: true });
+                                });
+                            }
                             self.applyBoardMac();
                             self.applyGattDb();
                             self.applyPicoClock();

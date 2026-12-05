@@ -2,14 +2,16 @@ import { assetUrl } from '../assets.js';
 import * as fflate from '../vendor/fflate.js';
 // Reference clang-v3 loader: compileStreaming + Cache API + in-memory VFS.
 //
-// IMPORTANT: these bytes are the hash-pinned Mokxi/espressif REFERENCE clang.wasm
-// (sha 7546c54c…) served from a permanent out-of-repo cache. They are NOT our
+// IMPORTANT: clang.wasm is the hash-pinned Espressif REFERENCE build
+// (sha 7546c54c…), served from our own hash-pinned mirror. It is NOT our
 // toolchain build, and nothing here claims an L2 engine match or family ready.
+// include.tgz carries only LLVM/clang resource headers; bundle.json is not
+// fetched or published (its headers duplicate include.tgz and its /firmware
+// payload was proprietary code).
 //
 // Runs inside the module worker only. No request-time compile server: the dev
 // server serves immutable static bytes; all compilation happens in the browser.
 import { ESP32_ASSETS as RAW_ESP32_ASSETS } from './esp32-assets.js';
-import { repairXtensaPack } from './xtensa-addends.js';
 // Static hosts publish gzip transcodes of the hash-pinned .tar.br packs. The
 // manifests keep their original brotli names for provenance; resolve them to
 // the .tar.gz route here so the same specs work on Pages and the dev server.
@@ -142,9 +144,10 @@ let modulePromise = null;
 let moduleMeta = null;
 let fsPromise = null;
 
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
 export async function sha256Hex(bytes) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  return Array.from(new Uint8Array(digest), (b) => HEX[b]).join('');
 }
 
 function cachedResponseValid(response) {
@@ -205,24 +208,12 @@ export function getModule(onProgress = () => {}) {
   modulePromise = (async () => {
     const t0 = performance.now();
     const { response, state, cacheError } = await obtainWasmResponse(onProgress);
-    const total = Number(response.headers.get('Content-Length')) || TOOLCHAIN.bytes;
-    let received = 0;
-    const [counter, body] = response.body.tee();
-    // Drain the counting branch; compileStreaming consumes the other one.
-    (async () => {
-      try {
-        for await (const chunk of counter) {
-          received += chunk.byteLength;
-          onProgress({
-            phase: 'download',
-            detail: `clang.wasm ${(received / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MiB`,
-            percent: 4 + Math.round(14 * Math.min(1, received / total)),
-          });
-        }
-      } catch { /* compileStreaming reports the real error */ }
-    })();
     const c0 = performance.now();
-    const module = await WebAssembly.compileStreaming(new Response(body, {
+    // Compile directly from the response stream. The old `response.body.tee()`
+    // plus a drain loop kept a second copy of the 80 MB wasm alive whenever
+    // compilation lagged behind the download; compileStreaming already applies
+    // backpressure, so the counter branch only cost peak memory.
+    const module = await WebAssembly.compileStreaming(new Response(response.body, {
       headers: { 'Content-Type': 'application/wasm' },
     }));
     moduleMeta = {
@@ -238,7 +229,7 @@ export function getModule(onProgress = () => {}) {
   return modulePromise.then(module => ({ module, meta: moduleMeta, fromMemory: false }));
 }
 
-// ---- in-memory VFS: bundle.json + include.tgz (resource headers) ------------
+// ---- in-memory VFS: include.tgz (clang resource headers) -------------------
 
 function parseTar(bytes) {
   const files = new Map();
@@ -254,10 +245,23 @@ function parseTar(bytes) {
     const size = parseInt(str(124, 136).replace(/\s/g, ''), 8) || 0;
     const type = String.fromCharCode(h[156]);
     if (type === '5') dirs.add(name.replace(/\/$/, ''));
-    else if (type === '0' && size) files.set(name, bytes.slice(off + 512, off + 512 + size));
+    // A view, not a copy: the VFS only reads these bytes. copy() here would
+    // duplicate the whole include archive (and peak memory) for no benefit.
+    else if (type === '0' && size) files.set(name, bytes.subarray(off + 512, off + 512 + size));
     off += 512 + Math.ceil(size / 512) * 512;
   }
   return { files, dirs };
+}
+
+/** Stream bytes without materialising a Blob: Blob([bytes]) copies the whole
+ *  compressed pack (25 MB for ESP32) before decompression even starts. */
+function bytesStream(bytes) {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    },
+  });
 }
 
 async function gunzip(bytes) {
@@ -266,7 +270,7 @@ async function gunzip(bytes) {
   // when DecompressionStream is missing or rejects the stream.
   if (typeof DecompressionStream !== 'undefined') {
     try {
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const stream = bytesStream(bytes).pipeThrough(new DecompressionStream('gzip'));
       return new Uint8Array(await new Response(stream).arrayBuffer());
     } catch { /* fall through to fflate */ }
   }
@@ -281,7 +285,7 @@ async function unbrotli(bytes) {
   const names = (DecompressionStream.supportedFormats?.('decompression') ?? []);
   if (names.length && !names.includes('br')) return null;
   try {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('br'));
+    const stream = bytesStream(bytes).pipeThrough(new DecompressionStream('br'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
   } catch { return null; }
 }
@@ -351,7 +355,9 @@ function parsePackTar(bytes) {
     if (String.fromCharCode(h[156]) === '0') {
       const member = prefix ? `${prefix}/${name}` : name;
       if (files.has(member)) throw new Error(`pack: duplicate tar member: ${member}`);
-      files.set(member, bytes.slice(off + 512, off + 512 + size));
+      // Keep a view into the verified tar. The old copy duplicated every
+      // member (122 MB for the classic ESP32 core) before the first compile.
+      files.set(member, bytes.subarray(off + 512, off + 512 + size));
     }
     off += 512 + Math.ceil(size / 512) * 512;
   }
@@ -386,6 +392,31 @@ async function rememberPack(url, bytes, sha256, name) {
   } catch { /* caching is best effort; verification still happens */ }
 }
 
+// A pack has thousands of small members. Hashing them one at a time serialises
+// WebCrypto's digest calls and leaves the CPU idle between them; a bounded pool
+// keeps the same per-file check without changing what is trusted. Eight is
+// enough to fill WebCrypto without holding many large inputs at once.
+const PACK_VERIFY_CONCURRENCY = 8;
+async function verifyPackFiles(files, expected, name) {
+  const entries = Object.entries(expected ?? {});
+  let next = 0;
+  let failure = null;
+  const worker = async () => {
+    while (!failure) {
+      const i = next++;
+      if (i >= entries.length) return;
+      const [p, hash] = entries[i];
+      const bytes = files.get(p);
+      if (!bytes || await sha256Hex(bytes) !== hash) {
+        failure = new Error(`pack file sha256 mismatch: ${name}:${p}`);
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PACK_VERIFY_CONCURRENCY, entries.length) }, worker));
+  if (failure) throw failure;
+}
+
 /**
  * Fetch and FULLY verify a real CI pack: served sha/size header, every file's
  * sha256 from meta.json, and the flagsHash over plan.abiFlags/defines. Nothing
@@ -401,12 +432,17 @@ export function getPack(spec, onProgress = () => {}) {
   const promise = (async () => {
     const t0 = performance.now();
     let response = await cachedPack(url, spec.sha256);
-    let compressed;
+    let raw = null;
+    let fetchMs = 0;
+    let decodeMs = 0;
+    let storeMs = 0;
     if (response) {
+      const tf = performance.now();
       onProgress({ phase: 'pack-cache', detail: `${spec.name ?? spec.key}: Cache API hit`, percent: 40 });
-      compressed = new Uint8Array(await response.arrayBuffer());
+      raw = new Uint8Array(await response.arrayBuffer());
+      fetchMs = performance.now() - tf;
     } else {
-      onProgress({ phase: 'fetch', detail: `Downloading ${spec.name ?? spec.key}`, percent: 32 });
+      const tf = performance.now();
       response = await fetch(url, { cache: 'force-cache' });
       if (!response.ok) {
         // A 404 here is almost always an old page/manifest cached by the
@@ -417,11 +453,8 @@ export function getPack(spec, onProgress = () => {}) {
         }
         throw new Error(`GET ${url} -> HTTP ${response.status}`);
       }
-      let raw = new Uint8Array(await response.arrayBuffer());
-      // The dev server and GitHub Pages both serve raw .tar.gz bytes here;
-      // decode before verifying the hash-pinned, decompressed pack contents.
-      raw = await decodePackBytes(raw, spec.name ?? spec.key ?? url);
-      compressed = raw;
+      raw = new Uint8Array(await response.arrayBuffer());
+      fetchMs = performance.now() - tf;
       // The dev server pins X-Pack-SHA256 to the source artifact's digest;
       // static hosts (GitHub Pages) have no header. Integrity is enforced
       // below by meta.files / plan.json sha256 on the DECOMPRESSED bytes.
@@ -429,11 +462,25 @@ export function getPack(spec, onProgress = () => {}) {
       if (headerSha && headerSha !== spec.sha256) {
         throw new Error(`pack hash header mismatch: ${spec.name ?? spec.key} — stale page/manifest; hard-reload the page and retry`);
       }
-      await rememberPack(url, compressed, spec.sha256, spec.name ?? spec.key);
+      // Remember the COMPRESSED bytes, not the decompressed tar. The classic
+      // ESP32 pack is 25 MB on the wire but 131 MB unpacked; the old cache
+      // entry stored the 131 MB, so a cache hit read and retained the whole
+      // tar from the Cache API. Decoding after a hit is slower (accepted) and
+      // leaves the same pinned per-file verification in place.
+      const ts = performance.now();
+      await rememberPack(url, raw, spec.sha256, spec.name ?? spec.key);
+      storeMs = performance.now() - ts;
     }
-    const tar = parsePackTar(compressed);
+    // A cache entry may be the compressed source (new) or an old decompressed
+    // USTAR; decodePackBytes accepts both, so existing caches keep working.
+    const td = performance.now();
+    const tarBytes = await decodePackBytes(raw, spec.name ?? spec.key ?? url);
+    decodeMs = performance.now() - td;
+    const tp = performance.now();
+    const tar = parsePackTar(tarBytes);
     const meta = JSON.parse(dec.decode(tar.get('meta.json')));
     const plan = JSON.parse(dec.decode(tar.get('plan.json')));
+    const parseMs = performance.now() - tp;
     if (spec.cleanPaths) {
       const text = JSON.stringify(plan) + JSON.stringify(meta) + [...tar.keys()].join('\n');
       for (const bad of ['/home/', '/tmp/', '.arduino15', 'wasm-worktrees']) {
@@ -446,34 +493,25 @@ export function getPack(spec, onProgress = () => {}) {
     if (meta.flagsHash !== plan.flagsHash) throw new Error(`pack flagsHash mismatch: ${spec.name ?? spec.key}`);
     const flags = await sha256Hex(enc.encode(canonicalJSON({ defines: plan.defines, flags: plan.abiFlags })));
     if (flags !== meta.flagsHash) throw new Error(`pack flagsHash recompute failed: ${spec.name ?? spec.key}`);
-    for (const [p, hash] of Object.entries(meta.files ?? {})) {
-      const bytes = tar.get(p);
-      if (!bytes || await sha256Hex(bytes) !== hash) {
-        throw new Error(`pack file sha256 mismatch: ${(spec.name ?? spec.key)}:${p}`);
-      }
-    }
-    // Integrity is checked above, on the published bytes. Only then repair the
-    // Xtensa in-place literal addends lld ignores (see xtensa-addends.js).
-    // Sizes never change, so meta.files stays true; the repair is applied once
-    // to the cached pack and is idempotent if a caller runs it again.
-    let addendFix = null;
-    if (spec.xtensaAddends) {
-      const t1 = performance.now();
-      const fixed = repairXtensaPack(tar);
-      addendFix = { ...fixed, ms: Math.round(performance.now() - t1) };
-    }
+    const tv = performance.now();
+    await verifyPackFiles(tar, meta.files, spec.name ?? spec.key);
+    const verifyMs = performance.now() - tv;
     const verified = {
       meta, plan, files: tar,
       stats: {
         name: spec.name ?? meta.name ?? spec.key.split('@')[0],
         compressedBytes: spec.bytes,
-        tarBytes: response.headers.get('Content-Length') ? spec.bytes : null,
+        tarBytes: tarBytes.byteLength,
         cacheState: response.headers.get('X-Pack-SHA256') === spec.sha256 ? 'hash-pinned' : 'static-verified',
         files: tar.size,
         bytes: [...tar.values()].reduce((n, b) => n + b.byteLength, 0),
         flagsHash: meta.flagsHash,
         ms: Math.round(performance.now() - t0),
-        xtensaAddends: addendFix,
+        fetchMs: Math.round(fetchMs),
+        decodeMs: Math.round(decodeMs),
+        storeMs: Math.round(storeMs),
+        parseMs: Math.round(parseMs),
+        verifyMs: Math.round(verifyMs),
       },
     };
     onProgress({
@@ -488,6 +526,23 @@ export function getPack(spec, onProgress = () => {}) {
 }
 
 let sysrootPromise = null;
+
+/**
+ * Drop every immutable input this worker retains after a build. The packs
+ * alone are ~150 MB of decompressed tar for an ESP32 build, and the compiled
+ * clang/lld module plus the include VFS stay resident for the whole worker
+ * lifetime. Builds are allowed to get slower: the next build re-reads these
+ * from the HTTP/Cache API and re-verifies them. The worker stays alive so the
+ * unchanged-source reuse path still answers without compiling.
+ */
+export function releaseToolchainCaches() {
+  packCache.clear();
+  auxCache.clear();
+  sysrootPromise = null;
+  fsPromise = null;
+  modulePromise = null;
+  moduleMeta = null;
+}
 /** Pinned ARM newlib/GCC headers at /usr/include (no argv flags are added). */
 export function getStm32Sysroot() {
   if (!sysrootPromise) {
@@ -532,7 +587,6 @@ export function getAuxPack(spec, onProgress = () => {}) {
       bytes = new Uint8Array(await response.arrayBuffer());
       onProgress({ phase: 'aux-cache', detail: `${url}: Cache API hit`, percent: 44 });
     } else {
-      onProgress({ phase: 'fetch', detail: `Downloading ${url.split('/').pop()}`, percent: 42 });
       response = await fetch(url, { cache: 'force-cache' });
       if (!response.ok) {
         if (response.status === 404) {
@@ -540,22 +594,15 @@ export function getAuxPack(spec, onProgress = () => {}) {
         }
         throw new Error(`GET ${url} -> HTTP ${response.status}`);
       }
-      let auxHeader = response.headers.get('X-Pack-SHA256');
-      let unpackedHeader = response.headers.get('X-Pack-Unpacked-SHA256');
-      if ((auxHeader && auxHeader !== spec.sha256) || (unpackedHeader && unpackedHeader !== spec.unpackedSha256)) {
-        response = await fetch(url, { cache: 'reload' });
-        if (!response.ok) {
-          throw new Error(`GET ${url} -> HTTP ${response.status}`);
-        }
-        auxHeader = response.headers.get('X-Pack-SHA256');
-        if (auxHeader && auxHeader !== spec.sha256) {
-          throw new Error(`aux pack hash header mismatch: ${url}`);
-        }
-      }
       bytes = new Uint8Array(await response.arrayBuffer());
-      bytes = await decodePackBytes(bytes, url);
+      const auxHeader = response.headers.get('X-Pack-SHA256');
+      if (auxHeader && auxHeader !== spec.sha256) {
+        throw new Error(`aux pack hash header mismatch: ${url}`);
+      }
+      // Store the source bytes; decode below on both miss and hit.
       await rememberPack(url, bytes, spec.sha256, url.split('/').pop());
     }
+    bytes = await decodePackBytes(bytes, url);
     const unpackedHash = response.headers.get('X-Pack-Unpacked-SHA256');
     if (unpackedHash && unpackedHash !== spec.unpackedSha256) {
       throw new Error(`aux pack unpacked hash header mismatch: ${url}`);
