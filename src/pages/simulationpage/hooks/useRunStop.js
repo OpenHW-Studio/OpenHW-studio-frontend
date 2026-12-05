@@ -173,7 +173,6 @@ export function useRunStop({
       applyLiveNeopixelData(neopixelOffPixels);
       liveOopStatesRef.current = neopixelOffStates;
       Object.keys(neopixelOffStates).forEach(notifyLiveOopStateListeners);
-      setSerialHistory([]);
       plotDataRef.current = [];
       // Perf: reset sticky plot bounds + drain serial ingress queues so a new
       // run starts clean (bounds only expand at ingest; stale backlog would

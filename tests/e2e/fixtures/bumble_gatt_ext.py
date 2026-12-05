@@ -40,10 +40,18 @@ async def main():
                 found.set_result((report.address, hx(getattr(report, 'data', b''))))
 
         device.host.on('advertising_report', on_report)
+        try:
+            await device.stop_scanning()
+        except Exception:
+            pass
         await device.start_scanning()
         try:
             address, adv = await asyncio.wait_for(found, timeout=25)
         except asyncio.TimeoutError:
+            try:
+                await device.stop_scanning()
+            except Exception:
+                pass
             print('CENTRAL_FAIL: no advertisement within 25s', flush=True)
             return 1
         await device.stop_scanning()

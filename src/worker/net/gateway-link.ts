@@ -37,12 +37,76 @@ function gatewayUrlFromEnv(): string {
 }
 
 export const GATEWAY_DEFAULT_URL =
-    gatewayUrlFromEnv() || 'ws://127.0.0.1:5030/api/network-gateway';
+    gatewayUrlFromEnv() || 'ws://127.0.0.1:5099/api/network-gateway';
+
+export const GATEWAY_PRIVATE_URL = 'ws://127.0.0.1:5099/api/network-gateway';
+
+export function resolveGatewayUrl(attrUrl?: string, isPrivate?: boolean, runnerUrl?: string): string {
+    const cleanAttr = String(attrUrl || '').trim();
+    if (cleanAttr) return cleanAttr;
+    if (isPrivate) return GATEWAY_PRIVATE_URL;
+    try {
+        const env = (import.meta.env || {}) as unknown as Record<string, string | undefined>;
+        const pub = String(env.VITE_PUBLIC_GATEWAY_URL || '').trim();
+        if (pub) return pub;
+    } catch { /* ignore */ }
+    try {
+        const loc = typeof self !== 'undefined' ? (self as any).location : undefined;
+        if (loc?.hostname && !/^(localhost|127\.0\.0\.1)$/i.test(String(loc.hostname))) {
+            const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
+            return `${proto}//${loc.host}/api/network-gateway`;
+        }
+    } catch { /* ignore */ }
+    return String(runnerUrl || '').trim() || GATEWAY_DEFAULT_URL;
+}
 
 export interface GatewayLinkStatus {
     up: boolean;
     ip: string;
     room: string;
+    portForward?: string;
+    txBytes?: number;
+    rxBytes?: number;
+    txPackets?: number;
+    rxPackets?: number;
+}
+
+export interface PcapPacketRecord {
+    timeUs: number;
+    data: Uint8Array;
+}
+
+/** Serialize Ethernet frames into a standard libpcap (LINKTYPE_ETHERNET=1) buffer. */
+export function buildPcapBytes(frames: ReadonlyArray<PcapPacketRecord>): Uint8Array {
+    let totalBytes = 24;
+    for (const f of frames) {
+        if (f?.data?.byteLength) totalBytes += 16 + f.data.byteLength;
+    }
+    const out = new Uint8Array(totalBytes);
+    const view = new DataView(out.buffer);
+    // Global header (little-endian magic 0xa1b2c3d4, v2.4, snaplen 65535, Ethernet=1)
+    view.setUint32(0, 0xa1b2c3d4, true);
+    view.setUint16(4, 2, true);
+    view.setUint16(6, 4, true);
+    view.setInt32(8, 0, true);
+    view.setUint32(12, 0, true);
+    view.setUint32(16, 65535, true);
+    view.setUint32(20, 1, true);
+    let off = 24;
+    for (const f of frames) {
+        const len = f?.data?.byteLength || 0;
+        if (!len) continue;
+        const us = Math.max(0, Math.floor(f.timeUs || 0));
+        const tsSec = Math.floor(us / 1_000_000);
+        const tsUsec = us % 1_000_000;
+        view.setUint32(off, tsSec >>> 0, true);
+        view.setUint32(off + 4, tsUsec >>> 0, true);
+        view.setUint32(off + 8, len >>> 0, true);
+        view.setUint32(off + 12, len >>> 0, true);
+        out.set(f.data, off + 16);
+        off += 16 + len;
+    }
+    return out;
 }
 
 export interface GatewayLinkCallbacks {
@@ -52,13 +116,21 @@ export interface GatewayLinkCallbacks {
 
 /** Pre-open TX backlog cap (frames); oldest dropped past it. */
 const TX_BACKLOG_CAP = 256;
+/** Bounded PCAP ring buffer cap (frames). */
+const PCAP_RING_CAP = 4096;
 
 export class GatewayLink {
     readonly room: string;
     readonly url: string;
     ip = '';
+    txBytes = 0;
+    rxBytes = 0;
+    txPackets = 0;
+    rxPackets = 0;
+    portForward = '';
     private ws: WebSocket | null = null;
     private queue: Uint8Array[] = [];
+    private pcap: PcapPacketRecord[] = [];
     private closed = false;
     private cb: GatewayLinkCallbacks;
 
@@ -88,7 +160,10 @@ export class GatewayLink {
             try {
                 while (this.queue.length > 0 && this.isOpen) {
                     const f = this.queue.shift();
-                    if (f) (this.ws as WebSocket).send(f as any);
+                    if (f) {
+                        (this.ws as WebSocket).send(f as any);
+                        this.recordPacket('tx', f);
+                    }
                 }
             } catch { /* flush never breaks the link */ }
             this.emit({ up: true, ip: this.ip, room: this.room });
@@ -100,11 +175,24 @@ export class GatewayLink {
                     const frame = new Uint8Array(data);
                     // Owner parity (cli.js): 14..1522 byte Ethernet frames.
                     if (frame.length < 14 || frame.length > 1522) return;
+                    this.recordPacket('rx', frame);
                     this.cb.onFrame(frame);
                 } else if (typeof data === 'string') {
                     if (data.startsWith('BOARD_IP:')) {
                         this.ip = data.substring(9).trim();
-                        this.emit({ up: true, ip: this.ip, room: this.room });
+                        this.emit({ up: true, ip: this.ip, room: this.room, portForward: this.portForward });
+                    } else if (data.startsWith('PORT_FORWARD:')) {
+                        this.portForward = data.substring(13).trim();
+                        this.emit({ up: true, ip: this.ip, room: this.room, portForward: this.portForward });
+                    } else if (data.startsWith('SET_ROOM:')) {
+                        const nextRoom = data.substring(9).trim();
+                        if (nextRoom && nextRoom !== this.room) {
+                            this.room = nextRoom;
+                            this.emit({ up: true, ip: this.ip, room: this.room, portForward: this.portForward });
+                            try { ws.close(); } catch { /* ignore */ }
+                            this.ws = null;
+                            this.start();
+                        }
                     }
                 }
             } catch { /* ingress never breaks the link */ }
@@ -118,12 +206,33 @@ export class GatewayLink {
         if (this.closed || !frame || frame.length === 0) return;
         try {
             if (this.isOpen && this.ws) {
-                try { this.ws.send(frame as any); return; }
+                try {
+                    this.ws.send(frame as any);
+                    this.recordPacket('tx', frame);
+                    return;
+                }
                 catch { /* fall through to backlog */ }
             }
             this.queue.push(frame);
             while (this.queue.length > TX_BACKLOG_CAP) this.queue.shift();
         } catch { /* send never breaks the sim */ }
+    }
+
+    getStats(): GatewayLinkStatus {
+        return {
+            up: this.isOpen,
+            ip: this.ip,
+            room: this.room,
+            portForward: this.portForward,
+            txBytes: this.txBytes,
+            rxBytes: this.rxBytes,
+            txPackets: this.txPackets,
+            rxPackets: this.rxPackets,
+        };
+    }
+
+    exportPcap(): Uint8Array {
+        return buildPcapBytes(this.pcap);
     }
 
     close(): void {
@@ -133,7 +242,27 @@ export class GatewayLink {
         this.ws = null;
     }
 
+    private recordPacket(dir: 'tx' | 'rx', frame: Uint8Array): void {
+        if (dir === 'tx') {
+            this.txBytes += frame.byteLength;
+            this.txPackets += 1;
+        } else {
+            this.rxBytes += frame.byteLength;
+            this.rxPackets += 1;
+        }
+        if (this.pcap.length >= PCAP_RING_CAP) this.pcap.shift();
+        this.pcap.push({ timeUs: Date.now() * 1000, data: frame.slice() });
+    }
+
     private emit(s: GatewayLinkStatus): void {
-        try { this.cb.onStatus(s); } catch { /* status never breaks the sim */ }
+        try {
+            this.cb.onStatus({
+                ...s,
+                txBytes: this.txBytes,
+                rxBytes: this.rxBytes,
+                txPackets: this.txPackets,
+                rxPackets: this.rxPackets,
+            });
+        } catch { /* status never breaks the sim */ }
     }
 }

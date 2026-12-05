@@ -102,6 +102,135 @@ let boardTypes: Map<string, string> = new Map();
 let boardWorkers: Map<string, Worker> = new Map();
 let boardWorkerTypes: Map<string, string> = new Map();
 let boardWorkerReady: Map<string, boolean> = new Map();
+
+// Lazy-loaded Virtual BLE Air Hub: zero allocation when no board enables BLE.
+let bleHubPromise: Promise<import('./net/ble-virtual-hub').BleVirtualHub> | null = null;
+let bleHubInstance: import('./net/ble-virtual-hub').BleVirtualHub | null = null;
+let bleWorkerInstance: Worker | null = null;
+const bleWorkerTargets = new Map<string, any>();
+
+function ensureBleWorker(): Worker {
+    if (!bleWorkerInstance) {
+        bleWorkerInstance = new Worker(new URL('./net/ble.worker.ts', import.meta.url), { type: 'module' });
+        bleWorkerInstance.onmessage = (ev: MessageEvent) => {
+            const msg = ev.data || {};
+            if (msg.type === 'BLE_H4_RX' && msg.data) {
+                const target = bleWorkerTargets.get(String(msg.boardId || 'default'));
+                const bytes = msg.data instanceof Uint8Array ? msg.data : new Uint8Array(msg.data);
+                try { target?.bleHciRx?.(bytes); } catch { /* ignore */ }
+            } else if (msg.type === 'BLE_HUB_STATUS') {
+                postMessage({ type: 'BLE_HUB_STATUS', boards: msg.boards || [], engine: msg.engine, directPorts: msg.directPorts, bonds: msg.bonds });
+            } else if (msg.type === 'BLE_GATT_OP_RESULT') {
+                postMessage(msg);
+            } else if (msg.type === 'BLE_PCAP_DATA') {
+                const payload = msg.data instanceof Uint8Array ? msg.data : new Uint8Array(msg.data || []);
+                postMessage({ type: 'BLE_PCAP_DATA', boardId: msg.boardId, data: payload }, payload.byteLength ? [payload.buffer] : []);
+            }
+        };
+    }
+    return bleWorkerInstance;
+}
+
+function relayBleH4Tx(boardId: string, buf: ArrayBuffer): void {
+    try {
+        if (bleWorkerInstance && bleWorkerTargets.has(boardId)) {
+            const copy = new Uint8Array(buf).slice();
+            bleWorkerInstance.postMessage({ type: 'H4_TX', boardId, data: copy.buffer }, [copy.buffer]);
+        } else {
+            bleHubInstance?.ingestH4Tx(boardId, new Uint8Array(buf));
+        }
+    } catch { /* ignore */ }
+    postMessage({ type: 'BLE_HCI_TX', boardId, data: buf }, [buf]);
+}
+
+async function ensureBleHubForBoard(boardComp: any, targetRunner: any, allComponents?: any[]): Promise<void> {
+    const bleNetComp = Array.isArray(allComponents)
+        ? allComponents.find((c) => String(c?.type || '').toLowerCase() === 'openhw-ble-network')
+        : null;
+    const netAirMode = String(bleNetComp?.attrs?.bleAirMode || '').trim().toLowerCase();
+    const netWorkerEngine = String(bleNetComp?.attrs?.bleWorkerEngine || '').trim();
+
+    const attrs = boardComp?.attrs || {};
+    const rawBle = String(attrs.ble ?? '').trim().toLowerCase();
+    let mode = rawBle === 'virtual-worker'
+        ? 'virtual-worker'
+        : (rawBle === 'virtual' || rawBle === 'hci' || rawBle === '1' || rawBle === 'true' || rawBle === 'on')
+            ? (rawBle === 'virtual' ? 'virtual' : 'hci')
+            : (Number(attrs.bleForwardMode || 0) > 0 ? 'hci' : 'off');
+    if (mode === 'off') return;
+    if (mode === 'virtual' && netAirMode === 'virtual-worker') {
+        mode = 'virtual-worker';
+    }
+    let nearbyDevices: any[] = [];
+    const parseDevList = (raw: any, fallbackX?: number, fallbackY?: number) => {
+        try {
+            const list = typeof raw === 'string' && raw.trim() ? JSON.parse(raw) : (Array.isArray(raw) ? raw : []);
+            if (!Array.isArray(list)) return [];
+            return list.map((d: any) => ({
+                ...d,
+                x: d?.x ?? fallbackX,
+                y: d?.y ?? fallbackY,
+            }));
+        } catch { return []; }
+    };
+    nearbyDevices.push(...parseDevList(attrs.bleVirtualDevices));
+    if (Array.isArray(allComponents)) {
+        for (const c of allComponents) {
+            if (String(c?.type || '').toLowerCase() === 'openhw-ble-network') {
+                nearbyDevices.push(...parseDevList(c?.attrs?.bleVirtualDevices, Number(c?.x ?? 120), Number(c?.y ?? 120)));
+            }
+        }
+    }
+
+    const boardId = String(boardComp?.id || 'default');
+    let gattDb: any[] = [];
+    try {
+        if (Array.isArray(attrs.gattDb)) gattDb = attrs.gattDb;
+        else if (typeof attrs.gattDb === 'string' && attrs.gattDb.trim()) {
+            const parsed = JSON.parse(attrs.gattDb);
+            if (Array.isArray(parsed)) gattDb = parsed;
+        }
+    } catch { /* ignore malformed JSON */ }
+
+    if (mode === 'virtual-worker') {
+        bleWorkerTargets.set(boardId, targetRunner);
+        const bw = ensureBleWorker();
+        bw.postMessage({
+            type: 'REGISTER_BOARD',
+            boardId,
+            boardType: String(boardComp?.type || ''),
+            bleWorkerEngine: String(attrs.bleWorkerEngine || netWorkerEngine || 'hub'),
+            deviceName: String(attrs.bleDeviceName || boardId || 'OpenHW-BLE'),
+            macAddress: String(attrs.macAddress || ''),
+            x: Number(boardComp?.x ?? 120),
+            y: Number(boardComp?.y ?? 120),
+            gattDb,
+            nearbyDevices,
+        });
+        return;
+    }
+
+    if (!bleHubPromise) {
+        bleHubPromise = import('./net/ble-virtual-hub').then((m) => {
+            bleHubInstance = new m.BleVirtualHub();
+            return bleHubInstance;
+        });
+    }
+    const hub = await bleHubPromise;
+    hub.registerBoard(boardId, {
+        boardType: String(boardComp?.type || ''),
+        mode,
+        deviceName: String(attrs.bleDeviceName || boardId || 'OpenHW-BLE'),
+        macAddress: String(attrs.macAddress || ''),
+        x: Number(boardComp?.x ?? 120),
+        y: Number(boardComp?.y ?? 120),
+        gattDb,
+        nearbyDevices,
+        onH4Rx: (pkt) => {
+            try { (targetRunner as any)?.bleHciRx?.(pkt); } catch { /* ignore */ }
+        },
+    });
+}
 // Async aggregation for board-worker DEBUG_SNAPSHOT / DEBUG_READ_MEM: the
 // parent collects one reply per board worker, then posts the merged message
 // once (same shape as the in-process paths). Entries expire with the run.
@@ -1221,7 +1350,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                         // when BLE forwarding is opt-in. Other boards never
                         // pay an extra message or ABI call.
                         onBleHciTx: (buf: ArrayBuffer) => {
-                            postMessage({ type: 'BLE_HCI_TX', boardId: singleBoardId || 'default', data: buf }, [buf]);
+                            relayBleH4Tx(singleBoardId || 'default', buf);
                         },
                         serialBaudRate: Number(boardBaudMap?.[singleBoardId] ?? baudRate ?? 9600),
                         debugEnabled: false,
@@ -1263,6 +1392,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     }
                 );
                 console.log(`[Worker] Runner created OK. running=${(runner as any)?.running}`);
+                if (singleBoardComp) void ensureBleHubForBoard(singleBoardComp, runner, components);
                 
                 // If this is teacher key capture, initialize capture state and baseline snapshot before starting execution
                 if (data.isTeacherKeyCapture) {
@@ -1430,7 +1560,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 speed: initialSpeed,
                 sessionId: data.networkRoomCode || '',
                 onBleHciTx: (buf: ArrayBuffer) => {
-                    postMessage({ type: 'BLE_HCI_TX', boardId: boardComp.id, data: buf }, [buf]);
+                    relayBleH4Tx(boardComp.id, buf);
                 },
                 onByteTransmit: ({ boardId, value, char, source }: any) => {
                     // Monitor channel is line-buffered (serial coherence);
@@ -1486,7 +1616,8 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 // 'ready', no uart-tx, verdict just times out).
                 bw.onerror = (evt: any) => {
                     const msg = String((evt as any)?.message || (evt as any)?.type || 'board worker error');
-                    console.error(`[Worker] board worker ${targetId} error:`, msg);
+                    console.error(`[Worker] board worker ${targetId} error:`, msg, (evt as any)?.filename || '', (evt as any)?.lineno || 0, (evt as any)?.error || '');
+                    boardWorkerReady.set(targetId, true);
                     postMessage({ type: 'error', message: `Board ${targetId}: ${msg}` });
                 };
                 bw.onmessage = (evt: MessageEvent) => {
@@ -1513,6 +1644,15 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     } else if (msg.type === 'ble-hci-tx') {
                         // H4 packet from a board-worker esp32sc runner; relay
                         // verbatim to the UI, mirroring the in-process tap.
+                        try {
+                            const bytes = msg.data instanceof ArrayBuffer ? new Uint8Array(msg.data) : new Uint8Array(msg.data || []);
+                            if (bleWorkerInstance && bleWorkerTargets.has(targetId)) {
+                                const copy = bytes.slice();
+                                bleWorkerInstance.postMessage({ type: 'H4_TX', boardId: targetId, data: copy.buffer }, [copy.buffer]);
+                            } else {
+                                bleHubInstance?.ingestH4Tx(targetId, bytes);
+                            }
+                        } catch { /* ignore */ }
                         postMessage({ type: 'BLE_HCI_TX', boardId: targetId, data: msg.data });
                     } else if (msg.type === 'uart-tx') {
                         // Legacy per-byte post (fallback for boards without
@@ -1574,9 +1714,41 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     uartSpawnIdx++;
                 }
                 boardWorkers.set(boardComp.id, bw);
+                const rawBoardBle = String((boardComp as any)?.attrs?.ble || '').trim().toLowerCase();
+                const bleNetComp = Array.isArray(components)
+                    ? components.find((c: any) => String(c?.type || '').toLowerCase() === 'openhw-ble-network')
+                    : null;
+                const netAirMode = String(bleNetComp?.attrs?.bleAirMode || '').trim().toLowerCase();
+                if (rawBoardBle && rawBoardBle !== 'off') {
+                    const workerProxy = {
+                        bleHciRx: (pkt: Uint8Array) => {
+                            try {
+                                const copy = pkt.slice();
+                                bw.postMessage({ type: 'ble-hci-rx', data: copy.buffer }, [copy.buffer]);
+                            } catch { /* ignore */ }
+                        },
+                    };
+                    void ensureBleHubForBoard(boardComp, workerProxy, components);
+                    if (rawBoardBle === 'virtual-worker' || (rawBoardBle === 'virtual' && netAirMode === 'virtual-worker')) {
+                        try {
+                            const ch = new MessageChannel();
+                            const bleW = ensureBleWorker();
+                            bleW.postMessage({ type: 'ATTACH_PORT', boardId: boardComp.id, port: ch.port1 }, [ch.port1]);
+                            bw.postMessage({ type: 'ATTACH_BLE_PORT', boardId: boardComp.id, port: ch.port2 }, [ch.port2]);
+                        } catch { /* coordinator fallback remains active */ }
+                    }
+                }
                 boardWorkerTypes.set(boardComp.id, boardType);
                 boardWorkerReady.set(boardComp.id, false);
                 boardSerialOutput.set(boardComp.id, '');
+                // Stagger worker module + WASM initialization so 3+ boards don't
+                // overload Chromium's nested module worker loader concurrently.
+                {
+                    const bootDeadline = Date.now() + 10000;
+                    while (!boardWorkerReady.get(boardComp.id) && Date.now() < bootDeadline) {
+                        await new Promise((r) => setTimeout(r, 50));
+                    }
+                }
                 multiIdx++;
                 continue;
             }
@@ -1591,6 +1763,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             );
 
             boardRunners.set(boardComp.id, boardRunner);
+            void ensureBleHubForBoard(boardComp, boardRunner, components);
             boardTypes.set(boardComp.id, String(boardComp.type || ''));
             boardSerialOutput.set(boardComp.id, '');
             multiIdx++;
@@ -1793,8 +1966,57 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 (br as any).execute();
             }
         });
+    } else if (data.type === 'DOWNLOAD_PCAP') {
+        const boardId = String(data.boardId || '').trim();
+        const targetRunner: any = (boardId ? boardRunners.get(boardId) : null) || runner;
+        Promise.resolve(targetRunner?.exportPcap?.())
+            .then((bytes: Uint8Array | null) => {
+                const payload = bytes && bytes.byteLength ? bytes : new Uint8Array(0);
+                (self as any).postMessage(
+                    { type: 'PCAP_DATA', boardId, data: payload },
+                    payload.byteLength ? [payload.buffer] : [],
+                );
+            })
+            .catch(() => {
+                (self as any).postMessage({ type: 'PCAP_DATA', boardId, data: new Uint8Array(0) });
+            });
+    } else if (data.type === 'GET_BLE_STATUS') {
+        if (bleWorkerInstance) {
+            bleWorkerInstance.postMessage({ type: 'GET_BLE_STATUS' });
+        } else {
+            postMessage({ type: 'BLE_HUB_STATUS', boards: bleHubInstance ? bleHubInstance.getSnapshot() : [] });
+        }
+    } else if (data.type === 'BLE_GATT_OP') {
+        if (bleWorkerInstance) {
+            bleWorkerInstance.postMessage(data);
+        } else if (bleHubInstance) {
+            const res = bleHubInstance.virtualPhoneGattOp(String(data.boardId || 'default'), data.op, data.args || {});
+            postMessage({ type: 'BLE_GATT_OP_RESULT', reqId: data.reqId, boardId: data.boardId, ...res });
+        } else {
+            postMessage({ type: 'BLE_GATT_OP_RESULT', reqId: data.reqId, boardId: data.boardId, ok: false, gattDb: [] });
+        }
+    } else if (data.type === 'DOWNLOAD_BLE_PCAP') {
+        if (bleWorkerInstance) {
+            bleWorkerInstance.postMessage(data);
+        } else {
+            const payload = bleHubInstance ? bleHubInstance.exportPcap() : new Uint8Array(0);
+            postMessage({ type: 'BLE_PCAP_DATA', boardId: data.boardId, data: payload }, payload.byteLength ? [payload.buffer] : []);
+        }
     } else if (data.type === 'STOP') {
+        try { bleHubInstance?.reset(); } catch { /* ignore */ }
+        bleHubInstance = null;
+        bleHubPromise = null;
+        if (bleWorkerInstance) {
+            try { bleWorkerInstance.postMessage({ type: 'RESET' }); } catch { /* ignore */ }
+            try { bleWorkerInstance.terminate(); } catch { /* ignore */ }
+            bleWorkerInstance = null;
+        }
+        bleWorkerTargets.clear();
         stopAllRunners();
+    } else if (data.type === 'UPDATE_BLE_VIRTUAL_DEVICES') {
+        const devs = Array.isArray(data.devices) ? data.devices : [];
+        try { bleHubInstance?.updateNearbyDevices(devs); } catch { /* ignore */ }
+        try { bleWorkerInstance?.postMessage({ type: 'UPDATE_NEARBY_DEVICES', devices: devs }); } catch { /* ignore */ }
     } else if (data.type === 'DEBUG_HALT') {
         // Debug control-plane (ring-first; postMessage fallback when no rings).
         // HALT freezes run loops via DebugService; runners check budgets/ticks.

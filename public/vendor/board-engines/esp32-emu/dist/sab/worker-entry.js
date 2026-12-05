@@ -7822,6 +7822,26 @@ async function runSimChunk() {
         Atomics.store(ctrl, SAB_RESP, RESP_DONE);
         Atomics.store(ctrl, SAB_CMD, CMD_NONE);
       }
+      // OPENHW MIRROR PATCH (pcap wedge fix): service CMD_GET_PCAP inline in
+      // runSimChunk while RUN=1, mirroring the processCommand case below.
+      if (Atomics.load(ctrl, SAB_CMD) === CMD_GET_PCAP) {
+        try {
+          let written = 0;
+          if (readResp && chip?._wifiBridge?.ap) {
+            try {
+              const data = chip._wifiBridge.ap.getPcapData();
+              const len = Math.min(data.length, readResp.length);
+              readResp.set(data.subarray(0, len), 0);
+              written = len;
+            } catch {
+            }
+          }
+          Atomics.store(ctrl, SAB_CMD_ARG1, written);
+        } catch {
+        }
+        Atomics.store(ctrl, SAB_RESP, RESP_DONE);
+        Atomics.store(ctrl, SAB_CMD, CMD_NONE);
+      }
       if (Atomics.load(ctrl, SAB_CMD) === CMD_PRESS_RESET) {
         try {
           chip?.pressResetButton?.();

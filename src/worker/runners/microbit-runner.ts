@@ -911,6 +911,38 @@ export class MicrobitRunner extends ArmRunnerBase {
     private bleLastConn = -1;
     /** Complete a JustWorks pairing locally and install deterministic
      *  bond keys so the host can prove the security state numerically. */
+    /** Receive H4 packets from BleVirtualHub when virtual-hub mode is active. */
+    public bleHciRx(data: ArrayBuffer | Uint8Array | number[]): number {
+        const wasm = this.mod as any;
+        if (!wasm) return 1;
+        const pkt = data instanceof Uint8Array ? data : new Uint8Array(data);
+        if (pkt[0] === 0x04 && pkt[1] === 0x3e && pkt[3] === 0x01 && pkt.length >= 15) {
+            const addr = Array.from(pkt.slice(9, 15));
+            const h = Number(wasm.ble_complete_gap_connect_ret?.(addr));
+            this.bleLastConn = Number.isFinite(h) ? h : -1;
+            this.bleOverAir = true;
+            return 0;
+        }
+        if (pkt[0] === 0x02 && pkt.length >= 10 && pkt[7] === 0x04) {
+            const handle = pkt[1] | ((pkt[2] & 0x0f) << 8);
+            const op = pkt[9];
+            if (op === 0x0b) {
+                const vals = Array.from(pkt.subarray(10));
+                wasm.ble_complete_gattc_read?.(handle, this.bleVirtualPendingHandle, 0, new Uint8Array(vals));
+                this.bleGattValue = vals;
+                this.bleOverAir = true;
+            } else if (op === 0x13) {
+                wasm.ble_complete_gattc_write?.(handle, this.bleVirtualPendingHandle, 1, new Uint8Array(this.bleWriteData));
+                this.bleWriteError = 0;
+                this.bleOverAir = true;
+            }
+            return 0;
+        }
+        return 0;
+    }
+
+    private bleVirtualPendingHandle = 0x0015;
+
     private finishBlePairing(conn: number): void {
         const wasm = this.mod as any;
         try {
@@ -1084,6 +1116,14 @@ export class MicrobitRunner extends ArmRunnerBase {
                 // Built-in virtual air peer (default, in-process).
                 if (tag === 1) {
                     const peer = Array.from(job.slice(1, 7)).map((b: any) => Number(b) & 0xff);
+                    const h4Hook = (this.options as any)?.onBleHciTx;
+                    const rawBle = String((this.compAttrById?.get?.(this.boardId) as any)?.ble || '').toLowerCase();
+                    if (typeof h4Hook === 'function' && (rawBle === 'virtual' || rawBle === 'virtual-worker')) {
+                        const cmd = new Uint8Array(29);
+                        cmd[0] = 0x01; cmd[1] = 0x0d; cmd[2] = 0x20; cmd[3] = 25;
+                        cmd.set(peer, 10);
+                        h4Hook(cmd.buffer);
+                    }
                     const h = Number(wasm.ble_complete_gap_connect_ret?.(peer));
                     this.bleLastConn = Number.isFinite(h) ? h : -1;
                     this.bleOverAir = false;

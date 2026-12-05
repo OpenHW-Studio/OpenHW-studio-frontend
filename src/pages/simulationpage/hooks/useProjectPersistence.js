@@ -242,6 +242,12 @@ export function useProjectPersistence({
       const JSZip = await getJSZip();
       const zip = new JSZip();
 
+      const owner = typeof getOwner === "function" ? getOwner() : null;
+      const authorName =
+        typeof owner === "string"
+          ? owner
+          : owner?.name || owner?.username || owner?.email || "OpenHW User";
+
       // 1. Generate full project payload (workflow.json)
       const data = buildProjectPayload({
         name: currentProjectName,
@@ -256,6 +262,8 @@ export function useProjectPersistence({
         openCodeTabs,
         activeCodeFileId,
         exportedAt: new Date().toISOString(),
+        author: authorName,
+        exportedFrom: "https://openhw-studio.fossee.in",
       });
       zip.file("workflow.json", JSON.stringify(data, null, 2));
 
@@ -266,6 +274,9 @@ export function useProjectPersistence({
       delete diagramJsonPayload.openCodeTabs;
       delete diagramJsonPayload.activeCodeFileId;
       delete diagramJsonPayload.exportedAt;
+      delete diagramJsonPayload.exportedFrom;
+      delete diagramJsonPayload.exportedNote;
+      delete diagramJsonPayload.author;
       if (diagramJsonPayload.board === "arduino_uno")
         delete diagramJsonPayload.board;
       if (

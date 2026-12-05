@@ -24,6 +24,7 @@
  * WiFi/BLE/Ethernet deferred — see info/gapEsp32.md.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
+import { resolveGatewayUrl } from '../net/gateway-link.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses, levelPassiveNets } from '../bus-bridge.ts';
 import { armEsp32I2sTx, pollEsp32I2sTx } from './esp32-i2s-pump.ts';
@@ -294,8 +295,10 @@ export class Esp32Runner extends ArmRunnerBase {
             const room = String((battrs as any)?.room || (battrs as any)?.sessionId || '')
                 .trim() || this.netSessionId;
             if (room) wifi.room = room;
-            const gw = String((battrs as any)?.gatewayUrl || '').trim() || this.netGatewayUrl;
-            if (gw) wifi.gatewayUrl = gw;
+            const isPrivate = String((battrs as any)?.privateGateway || '') === 'true';
+            const gw = resolveGatewayUrl((battrs as any)?.gatewayUrl, isPrivate, this.netGatewayUrl);
+            // esp32-emu worker-entry appends `/api/network-gateway` to wifi.gatewayUrl
+            if (gw) wifi.gatewayUrl = gw.replace(/\/api\/network-gateway\/?$/i, '');
             return { wifi };
         } catch { return { wifi: {} }; }
     }
@@ -318,16 +321,42 @@ export class Esp32Runner extends ArmRunnerBase {
                 try {
                     const ip = String(st?.ip || '');
                     const up = !!ip || Number(st?.state) === 1 || Number(st?.connectedClients) > 0;
+                    const txBytes = Number(st?.txBytes) || 0;
+                    const rxBytes = Number(st?.rxBytes) || 0;
                     if (ip) this.netIp = ip;
                     if (up !== this.netUp) this.netUp = up;
-                    const key = (this.netUp ? '1' : '0') + '|' + this.netIp;
+                    const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
                     if (key === this.netLastPublished) return;
                     this.netLastPublished = key;
                     const inst = this.instances.get(this.boardId);
-                    try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp }); } catch { /* ignore */ }
+                    try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+                    try {
+                        (self as any).postMessage?.({
+                            type: 'NET_STATUS',
+                            boardId: this.boardId,
+                            status: {
+                                up: this.netUp,
+                                ip: this.netIp,
+                                portForward: String(st?.portForward || '').trim(),
+                                txBytes,
+                                rxBytes,
+                                txPackets: Number(st?.txFrames) || 0,
+                                rxPackets: Number(st?.rxFrames) || 0,
+                            },
+                        });
+                    } catch { /* ignore */ }
                 } catch { /* stats never break the sim */ }
             }).catch(() => { /* stats never break the sim */ });
         } catch { /* stats never break the sim */ }
+    }
+
+    async exportPcap(): Promise<Uint8Array | null> {
+        try {
+            const raw = await (this.sim as any)?.getPcapData?.();
+            return raw && raw.byteLength ? new Uint8Array(raw) : null;
+        } catch {
+            return null;
+        }
     }
 
     /** Split a MicroPython script into short exec('...') payload lines

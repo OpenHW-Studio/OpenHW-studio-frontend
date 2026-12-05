@@ -1725,7 +1725,32 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     return () => { active = false; };
   }, []);
 
-  // PCAP download removed with the Network Worker (pending WiFi/IP reimplementation).
+  useEffect(() => {
+    const handleDownloadPcap = (e) => {
+      const componentId = e?.detail?.componentId;
+      if (isRunning && workerRef.current) {
+        workerRef.current.postMessage({
+          type: 'DOWNLOAD_PCAP',
+          boardId: componentId,
+        });
+      }
+    };
+    const handleUpdateBleDevices = (e) => {
+      const devices = Array.isArray(e?.detail?.devices) ? e.detail.devices : [];
+      if (isRunning && workerRef.current) {
+        workerRef.current.postMessage({
+          type: 'UPDATE_BLE_VIRTUAL_DEVICES',
+          devices,
+        });
+      }
+    };
+    window.addEventListener('network:download-pcap', handleDownloadPcap);
+    window.addEventListener('network:update-ble-devices', handleUpdateBleDevices);
+    return () => {
+      window.removeEventListener('network:download-pcap', handleDownloadPcap);
+      window.removeEventListener('network:update-ble-devices', handleUpdateBleDevices);
+    };
+  }, [isRunning]);
   const runStartGuardRef = useRef(false);
   // Serial ingress ref: created here so hooks/effects ABOVE the
   // useSerialIngress() call site can already receive the stable ref object.
@@ -2601,7 +2626,24 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     }
   }, [serialBoardFilter, serialBoardOptions]);
 
+  // Prune serial history entries for boards that were removed from the canvas,
+  // while keeping history intact across Stop/Run when boards remain present.
   useEffect(() => {
+    const validIds = new Set(serialBoardOptions.filter((id) => id !== "all"));
+    setSerialHistory((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev;
+      if (validIds.size === 0) return [];
+      const filtered = prev.filter(
+        (entry) => entry?.boardId === "__all__" || validIds.has(entry?.boardId),
+      );
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [serialBoardOptions]);
+
+  const importingProjectRef = useRef(false);
+
+  useEffect(() => {
+    if (importingProjectRef.current) return;
     // Board type switches retarget the current main file in place; collect
     // old→new ids here and retarget the open tabs / active buffer below.
     const retargetedFiles = [];
@@ -2839,13 +2881,13 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         // the edited buffer (including its content) — never regenerate a
         // default and silently drop user code.
         if (!result.some((file) => file.id === expectedMainPath) && staleMains.length > 0) {
-          const source = staleMains.find((f) => f.id === activeCodeFileId)
-            || staleMains.find((f) => f.name.startsWith(bc.id))
-            || staleMains[0];
-          replaceFilePath(source.id, expectedMainPath);
-          const renamed = result.find((f) => f.id === expectedMainPath);
-          if (renamed) renamed.language = langDef.language;
-          retargetedFiles.push({ from: source.id, to: expectedMainPath });
+          const sameExtSource = staleMains.find((f) => fileExt(f.id) === expectedExt);
+          if (sameExtSource) {
+            replaceFilePath(sameExtSource.id, expectedMainPath);
+            const renamed = result.find((f) => f.id === expectedMainPath);
+            if (renamed) renamed.language = langDef.language;
+            retargetedFiles.push({ from: sameExtSource.id, to: expectedMainPath });
+          }
         }
         const expectedFile = result.find((f) => f.id === expectedMainPath);
         if (expectedFile && expectedFile.language !== langDef.language) {
@@ -2867,10 +2909,13 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           if (!mainLikeExts.includes(fileExt(file.path))) continue;
           if (file.name === expectedMainName) continue;
           replaceFilePath(file.id, file.id + DISABLED_FILE_SUFFIX);
+          if (file.id === activeCodeFileId) {
+            retargetedFiles.push({ from: file.id, to: expectedMainPath });
+          }
         }
 
         if (!hasEnabledMainForMode) {
-          const defaultContent = createDefaultMainCode(kind, bc.id, {});
+          const defaultContent = createDefaultMainCode(kind, bc.id, { env: bc.attrs?.env });
           upsert({
             id: expectedMainPath,
             path: expectedMainPath,
@@ -2998,6 +3043,12 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     openCodeTabs,
     activeCodeFileId,
   ]);
+
+  useEffect(() => {
+    if (importingProjectRef.current) {
+      importingProjectRef.current = false;
+    }
+  }, [components]);
 
   useEffect(() => {
     if (projectFiles.length === 0) return;
@@ -3976,6 +4027,27 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         setIsRunning(true);
         setIsBooting(true);
       }
+      if (serialHistoryRef.current.length > 0) {
+        const lastEntry = serialHistoryRef.current[serialHistoryRef.current.length - 1];
+        if (lastEntry?.dir !== "divider") {
+          const nowTs = new Date().toLocaleTimeString([], {
+            hour12: false,
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          });
+          setSerialHistory((prev) => [
+            ...prev,
+            {
+              id: `run-sep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              boardId: "__all__",
+              dir: "divider",
+              ts: nowTs,
+              text: `New Run • ${nowTs}`,
+            },
+          ]);
+        }
+      }
       logSerial(
         isBackendProxy
           ? "Backend connected! Starting physics worker..."
@@ -4020,6 +4092,37 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             && resolveAgentTrace(msg)) return;
         } catch { /* agent feed never breaks ingest */ }
 
+
+        if (msg?.type === "NET_STATUS") {
+          try {
+            window.dispatchEvent(new CustomEvent("OPENHW_WIFI_STATS", {
+              detail: { boardId: msg.boardId, status: msg.status || {} },
+            }));
+          } catch { /* ignore */ }
+          return;
+        }
+
+        if (msg?.type === "PCAP_DATA") {
+          try {
+            const bytes = msg.data instanceof Uint8Array ? msg.data : new Uint8Array(msg.data || []);
+            if (bytes.byteLength > 0) {
+              const blob = new Blob([bytes], { type: "application/vnd.tcpdump.pcap" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `capture-${msg.boardId || "network"}.pcap`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } else {
+              appendConsoleEntry("warn", "[Network] No PCAP packets captured yet.", "simulator");
+            }
+          } catch (err) {
+            console.warn("[Network] PCAP download failed:", err);
+          }
+          return;
+        }
 
         if (
           msg.type === "state" ||
@@ -5036,6 +5139,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       wireStartRef,
       captureThumbnailRef,
       lastCompiledRef,
+      setSerialHistory,
+      importingProjectRef,
       canvasOnly,
       appendConsoleEntry,
     });

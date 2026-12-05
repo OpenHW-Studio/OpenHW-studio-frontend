@@ -104,6 +104,15 @@ export function useComponentPlacement({
   const addComponentInternal = useCallback(
     async (item, x, y) => {
       if (liveEditingDisabled) return;
+      if (
+        String(item?.type || "").toLowerCase() === "openhw-ble-network" &&
+        components.some((c) => String(c?.type || "").toLowerCase() === "openhw-ble-network")
+      ) {
+        if (typeof window !== "undefined" && typeof window.alert === "function") {
+          window.alert("Only one BLE Network component can be added to the canvas.");
+        }
+        return;
+      }
       // The registry warms up asynchronously on mount. Defer the first add
       // instead of making the palette click pay for module loading.
       if (!emulatorReady && typeof ensureEmulatorRegistry === 'function') {
@@ -518,23 +527,6 @@ export function useComponentPlacement({
     ],
   );
 
-  const onPaletteItemClick = useCallback(
-    async (item) => {
-      if (liveEditingDisabled) return;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const x =
-        (rect.width / 2 - canvasOffsetRef.current.x) / canvasZoomRef.current -
-        (item.w || 60) / 2;
-      const y =
-        (rect.height / 2 - canvasOffsetRef.current.y) / canvasZoomRef.current -
-        (item.h || 60) / 2;
-      await addComponentInternal(item, x, y);
-    },
-    [liveEditingDisabled, addComponentInternal],
-  );
-
   // Stable identities: history/running read via functional setState + refs,
   // so the memoized TopToolbox (which receives undo/redo as props) is not
   // invalidated on unrelated renders.
@@ -613,37 +605,68 @@ export function useComponentPlacement({
     [liveEditingDisabled, addComponentInternal],
   );
 
-  // ── Palette click to add (adds to canvas center, offset if overlapping) ──────
   const addComponentAtCenter = useCallback(
     async (item) => {
+      if (liveEditingDisabled) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
-      let cx =
+      const baseCx =
         (rect.width / 2 - canvasOffsetRef.current.x) / canvasZoomRef.current;
-      let cy =
+      const baseCy =
         (rect.height / 2 - canvasOffsetRef.current.y) / canvasZoomRef.current;
 
-      // Nudge position so new components don't stack exactly on top of existing ones
-      const OFFSET_STEP = 30; // px diagonal offset per overlap
-      const OVERLAP_THRESHOLD = 20; // px — consider "same spot" if within this range
+      const w = item.w || 60;
+      const h = item.h || 60;
+      const GAP = 24;
       const currentComps = componentsRef.current || [];
-      let attempts = 0;
-      while (attempts < 15) {
-        const overlapping = currentComps.some(c => {
-          const compCx = c.x + (c.w || 60) / 2;
-          const compCy = c.y + (c.h || 60) / 2;
-          return Math.abs(compCx - cx) < OVERLAP_THRESHOLD && Math.abs(compCy - cy) < OVERLAP_THRESHOLD;
+
+      const overlapsAny = (candCx, candCy) => {
+        const ax = candCx - w / 2;
+        const ay = candCy - h / 2;
+        return currentComps.some((c) => {
+          const cw = c.w || 60;
+          const ch = c.h || 60;
+          return (
+            ax < c.x + cw + GAP &&
+            ax + w + GAP > c.x &&
+            ay < c.y + ch + GAP &&
+            ay + h + GAP > c.y
+          );
         });
-        if (!overlapping) break;
-        cx += OFFSET_STEP;
-        cy += OFFSET_STEP;
-        attempts++;
+      };
+
+      let cx = baseCx;
+      let cy = baseCy;
+      if (overlapsAny(cx, cy)) {
+        const STEP = 48;
+        let found = false;
+        for (let ring = 1; ring <= 12 && !found; ring++) {
+          for (let dx = -ring; dx <= ring && !found; dx++) {
+            for (let dy = -ring; dy <= ring && !found; dy++) {
+              if (Math.abs(dx) !== ring && Math.abs(dy) !== ring) continue;
+              const candX = baseCx + dx * STEP;
+              const candY = baseCy + dy * STEP;
+              if (!overlapsAny(candX, candY)) {
+                cx = candX;
+                cy = candY;
+                found = true;
+              }
+            }
+          }
+        }
       }
 
       await addComponentAt(item, cx, cy);
     },
-    [addComponentAt],
+    [liveEditingDisabled, addComponentAt],
+  );
+
+  const onPaletteItemClick = useCallback(
+    async (item) => {
+      await addComponentAtCenter(item);
+    },
+    [addComponentAtCenter],
   );
 
 

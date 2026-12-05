@@ -54,7 +54,7 @@
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
-import { GatewayLink, GATEWAY_DEFAULT_URL } from '../net/gateway-link.ts';
+import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/wasm/esp32sim-bridge.wasm';
 /** Max cycles per esp32sim_run call. The worker entry uses the same 1 M slice. */
@@ -349,7 +349,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (nearby && typeof w.esp32sim_ble_nearby === 'function') {
             this.bleNearbyRc = this.withText(nearby, (p, n) => Number(w.esp32sim_ble_nearby(this.emu, p, n)) || 0) ?? -1;
         }
-        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode || 0) || 0));
+        const rawBle = String(attrs.ble ?? '').trim().toLowerCase();
+        const wantH4 = rawBle === 'virtual' || rawBle === 'virtual-worker' || rawBle === 'hci' || rawBle === '1' || rawBle === 'true' || rawBle === 'on';
+        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 ? 2 : 0)) || 0));
         if (this.bleForward && typeof w.esp32sim_ble_forward_mode === 'function') {
             this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
         }
@@ -500,9 +502,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const w = this.w;
         if (!w || !this.emu || this.netLink) return;
         const attrs: any = this.compAttrById.get(this.boardId) || {};
-        const optIn = String(attrs.gateway ?? attrs.gatewayEnabled ?? '') === '1';
-        const url = String(attrs.gatewayUrl ?? '').trim() || this.netGatewayUrl;
-        if (!optIn && !url) return;
+        const isPrivate = String(attrs.privateGateway ?? '') === 'true';
+        const optIn = String(attrs.gateway ?? attrs.gatewayEnabled ?? '') === '1' || isPrivate;
+        const url = resolveGatewayUrl(attrs.gatewayUrl, isPrivate, this.netGatewayUrl);
+        if (!optIn && !String(attrs.gatewayUrl ?? '').trim() && !this.netGatewayUrl) return;
         if (typeof w.esp32sim_ethernet_relay !== 'function'
             || typeof w.esp32sim_ethernet_take !== 'function'
             || typeof w.esp32sim_ethernet_ptr !== 'function'
@@ -534,11 +537,59 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (s.ip) this.netIp = s.ip;
                 console.log('[Esp32ScRunner] gateway status', JSON.stringify({ room: s.room, ip: s.ip, up: s.up }));
                 const inst = this.instances.get(this.boardId) as any;
-                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room }); } catch { /* status never breaks the sim */ }
+                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room, txBytes: s.txBytes || 0, rxBytes: s.rxBytes || 0 }); } catch { /* status never breaks the sim */ }
+                try {
+                    (self as any).postMessage?.({
+                        type: 'NET_STATUS',
+                        boardId: this.boardId,
+                        status: {
+                            up: this.netUp,
+                            ip: this.netIp,
+                            room: s.room || '',
+                            txBytes: s.txBytes || 0,
+                            rxBytes: s.rxBytes || 0,
+                            txPackets: s.txPackets || 0,
+                            rxPackets: s.rxPackets || 0,
+                        },
+                    });
+                } catch { /* ignore */ }
             },
         });
         this.netLink = link;
         link.open();
+    }
+
+    private netLastPublished = '';
+    private publishNetStatus(): void {
+        try {
+            const st = this.netLink?.getStats();
+            const txBytes = st?.txBytes || 0;
+            const rxBytes = st?.rxBytes || 0;
+            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
+            if (key === this.netLastPublished) return;
+            this.netLastPublished = key;
+            const inst = this.instances.get(this.boardId) as any;
+            try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: st?.room || this.netRoom, txBytes, rxBytes }); } catch { /* ignore */ }
+            try {
+                (self as any).postMessage?.({
+                    type: 'NET_STATUS',
+                    boardId: this.boardId,
+                    status: {
+                        up: this.netUp,
+                        ip: this.netIp,
+                        room: st?.room || this.netRoom || '',
+                        txBytes,
+                        rxBytes,
+                        txPackets: st?.txPackets || 0,
+                        rxPackets: st?.rxPackets || 0,
+                    },
+                });
+            } catch { /* ignore */ }
+        } catch { /* status never breaks the sim */ }
+    }
+
+    exportPcap(): Uint8Array | null {
+        return this.netLink ? this.netLink.exportPcap() : null;
     }
 
     /** TX: drain the engine's relay queue into the gateway (≤64 frames, the
@@ -569,6 +620,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 }
             } catch { /* inject never breaks the sim */ }
         }
+        this.publishNetStatus();
     }
 
     /** Close the socket and restore the built-in VirtualNet path. */

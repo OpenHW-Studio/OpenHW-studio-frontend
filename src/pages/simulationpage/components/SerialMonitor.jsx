@@ -236,6 +236,31 @@ export const SerialTabBar = ({
 };
 
 export const SerialRow = React.memo(({ entry, boardColor }) => {
+  if (entry.dir === 'divider') {
+    return (
+      <div
+        data-testid="serial-run-divider"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          padding: '3px 12px',
+          margin: '4px 0',
+          borderTop: '1px solid var(--border)',
+          borderBottom: '1px solid var(--border)',
+          background: 'rgba(128,128,128,0.06)',
+          color: 'var(--text3)',
+          fontSize: 10,
+          fontFamily: 'JetBrains Mono, monospace',
+          userSelect: 'none',
+        }}
+      >
+        <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+        <span>{entry.text || entry.ts}</span>
+        <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+      </div>
+    );
+  }
   const badgeColor = entry.dir === 'rx' ? '#2ecc71' : entry.dir === 'tx' ? '#3498db' : '#888';
   const badgeBg = entry.dir === 'rx' ? 'rgba(46,204,113,0.12)' : entry.dir === 'tx' ? 'rgba(52,152,219,0.12)' : 'rgba(128,128,128,0.12)';
   return (
@@ -262,7 +287,7 @@ const MAX_VISIBLE_ROWS = 200;
 
 export const SerialOutputPane = React.memo(({ boardId, history, outputRef, isPaused, boardColors, isRunning }) => {
   const filtered = React.useMemo(
-    () => (boardId === 'all' ? history : history.filter(e => e.boardId === boardId)),
+    () => (boardId === 'all' ? history : history.filter(e => e.dir === 'divider' || e.boardId === boardId)),
     [history, boardId],
   );
   const [frozen, setFrozen] = React.useState(filtered);

@@ -1540,7 +1540,9 @@ function TopToolboxInternal(props) {
           accept=".png,image/png,.json,application/json"
           style={{ display: "none" }}
           onChange={(e) => {
-            if (e.target.files?.[0]) importPng(e.target.files[0]);
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) importPng(file);
           }}
         />
         <input

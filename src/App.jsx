@@ -11,6 +11,7 @@ import { useIsMobile } from "./hooks/useIsMobile";
 
 import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
+import { getToken, getAdminToken } from "./services/authService.js";
 import { GamificationProvider } from "./context/GamificationContext.jsx";
 import { GamificationToasts } from "./services/gamification/Gamificationpanel.jsx";
 // Pages
@@ -139,13 +140,28 @@ const MaintenanceGuard = ({ children }) => {
         const reqUrl = error.config?.url || "";
 
         if (error.response?.status === 401 && reqUrl.includes("/api")) {
-          const isAdm = location.pathname.startsWith("/admin");
-          const message = error.response.data?.message || "";
+          const currentPath = window.location.pathname || "/";
+          const isAdm = currentPath.startsWith("/admin");
+          const isAuthPage =
+            currentPath === "/login" ||
+            currentPath === "/admin/login" ||
+            currentPath === "/signin" ||
+            currentPath === "/signup";
+          const hadAuthHeader = Boolean(
+            error.config?.headers?.Authorization ||
+            error.config?.headers?.authorization
+          );
+          const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
+          const message = String(
+            error.response.data?.message || error.response.data?.error || ""
+          ).toLowerCase();
 
           if (
-            message.toLowerCase().includes("expired") ||
-            message.toLowerCase().includes("invalid") ||
-            message.toLowerCase().includes("no token")
+            !isAuthPage &&
+            (hadAuthHeader || hasStoredToken) &&
+            (message.includes("expired") ||
+              message.includes("invalid") ||
+              message.includes("no token"))
           ) {
             if (isMounted) {
               if (isAdm) adminLogout();
@@ -159,8 +175,9 @@ const MaintenanceGuard = ({ children }) => {
               navigate(isAdm ? "/admin/login" : "/login");
             }
           }
-        } else if (!error.response || error.response.status === 503) {
-          // Only trigger maintenance mode for API requests
+        } else if (error.response?.status === 503) {
+          // Only trigger maintenance mode when the backend explicitly returns 503
+          // (not on offline/network errors where !error.response).
           if (isMounted && reqUrl.includes("/api")) {
             setMaintenance(true);
           }
