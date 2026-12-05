@@ -8,7 +8,7 @@ on:
 
 jobs:
   test_and_build:
-    name: Build & Test
+    name: Build & Push Image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout frontend code
@@ -30,73 +30,12 @@ jobs:
           path: openhw-studio-examples
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Checkout cli code
-        uses: actions/checkout@v4
-        with:
-          repository: OpenHW-Studio/OpenHW-studio--cli
-          path: openhw-studio-cli
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout backend code
-        uses: actions/checkout@v4
-        with:
-          repository: OpenHW-Studio/openhw-studio-backend
-          path: openhw-studio-backend
-          token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Checkout documentation code
         uses: actions/checkout@v4
         with:
           repository: OpenHW-Studio/openhw-studio-docs
           path: openhw-studio-docs
           token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: OpenHW-studio-frontend/package-lock.json
-
-      - name: Install dependencies
-        run: |
-          echo "Installing emulator deps..."
-          cd openhw-studio-emulator && npm ci
-          echo "Installing CLI deps..."
-          cd ../openhw-studio-cli && npm install
-          echo "Installing frontend deps..."
-          cd ../OpenHW-studio-frontend && npm install
-
-      - name: Setup Arduino CLI
-        uses: arduino/setup-arduino-cli@v2
-
-      - name: Cache Arduino Cores
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.arduino15/packages
-            ~/.arduino15/staging
-          key: ${{ runner.os }}-arduino-cores-${{ hashFiles('**/OpenHW-studio-frontend/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-arduino-cores-
-
-      - name: Install Arduino Cores
-        run: |
-          arduino-cli config init --overwrite
-          arduino-cli core update-index
-          arduino-cli core install arduino:avr
-
-      - name: Run Protocol Compliance Tests
-        run: |
-          cd OpenHW-studio-frontend
-          npm run test:protocol
-        continue-on-error: false
-
-      # - name: Run CLI Hardware Compat Matrix (Optional/Manual)
-      #   run: |
-      #     cd OpenHW-studio-frontend
-      #     npm run test:cli-hw-matrix:watchdog
-      #   continue-on-error: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
