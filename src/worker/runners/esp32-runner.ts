@@ -1808,7 +1808,10 @@ export class Esp32Runner extends ArmRunnerBase {
                             try { (inst as any).onPWM(pn, meta); } catch { /* ignore */ }
                         }
                     } else {
-                        for (const pn of ['A', 'ANODE', '+']) {
+                        const seen = new Set<string>();
+                        for (const pn of [...pins, 'A', 'ANODE', '+']) {
+                            if (seen.has(pn)) continue;
+                            seen.add(pn);
                             try { (inst as any).onPWM(pn, meta); } catch { /* ignore */ }
                         }
                     }

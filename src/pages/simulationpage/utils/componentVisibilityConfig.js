@@ -114,16 +114,22 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-esp32sc': {
-    status: 'beta',
-    summary: 'Classic ESP32 (Xtensa LX6 @ 240 MHz) on the esp32sim engine — A/B board for openhw-esp32',
-    working: ['Merged-bin boot from the esp32sim mask ROM', 'UART Serial Communication', 'Guest millis() / delay() pacing'],
-    inProgress: ['GPIO / I2C / SPI bridge on classic ESP32 (engine refuses the bridge)'],
-    limitations: [
-      'No firmware-driven GPIO output readback (no LED cell)',
-      'No host I2C / SPI / PWM / ADC / I2S component bridge',
-      'WiFi / BLE not bridged by this runner'
+    status: 'verified',
+    summary: 'Classic ESP32 (Xtensa LX6 @ 240 MHz) on the esp32sim engine',
+    working: [
+      'Merged-bin boot from the esp32sim mask ROM',
+      'UART Serial Communication & millis()/delay() pacing',
+      'Digital GPIO LED & Pushbutton, ADC, SPI, I2C (SSD1306, LCD1602)',
+      'LEDC PWM + L298N Motor Driver',
+      'Deep Sleep timer wakeup (DEEPSLEEP_RESET)',
+      'WiFi STA/DHCP/DNS/HTTP/WebServer via Unified Gateway'
     ],
-    notes: 'Runs the same Arduino merged .bin as openhw-esp32 on a different engine for A/B comparison.'
+    inProgress: ['Standard DHT.h bit-bang timing & same-board GPIO interrupt loopback'],
+    limitations: [
+      'Arduino C/C++ merged .bin only (no MicroPython)',
+      'Bit-banged 1-wire/DHT.h microsecond loops cannot cross worker boundary yet'
+    ],
+    notes: 'Primary classic ESP32 board powered by esp32sim.'
   },
 
   'openhw-esp32s3': {
@@ -154,8 +160,9 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-esp32': {
+    hide: true,
     status: 'beta',
-    summary: 'Tensilica Xtensa Dual-Core 32-bit LX6 @ 240 MHz',
+    summary: 'Legacy ESP32 (esp32-emu) — hidden in favor of openhw-esp32sc',
     working: [
       'Digital GPIO Input & Output',
       'LEDC Hardware PWM Channels',
