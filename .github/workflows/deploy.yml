@@ -135,6 +135,39 @@ jobs:
           docker image prune -af
           df -h
 
+      - name: Watch Container Logs & Stability (3 min)
+        run: |
+          cd /opt/openhw/backend
+          CID=$(docker compose -f docker-compose.prod.yml ps -q frontend)
+          if [ -z "$CID" ]; then
+            echo "frontend container not found!"
+            docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+            exit 1
+          fi
+
+          START_RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+          echo "Watching frontend ($CID) for 3 minutes (initial restarts: $START_RESTARTS)..."
+
+          for i in $(seq 1 18); do
+            sleep 10
+            STATUS=$(docker inspect -f '{{.State.Status}}' "$CID" 2>/dev/null || echo missing)
+            RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+            OOM=$(docker inspect -f '{{.State.OOMKilled}}' "$CID" 2>/dev/null || echo false)
+            echo "[check $i/18] frontend: status=$STATUS restarts=$RESTARTS oom=$OOM"
+
+            if [ "$STATUS" != "running" ] || [ "$RESTARTS" -gt "$START_RESTARTS" ] || [ "$OOM" = "true" ]; then
+              echo "::error::frontend crashed or restarted during 3-minute watch!"
+              docker inspect -f 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" || true
+              docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+              exit 1
+            fi
+          done
+
+          echo "=== Stack Status ==="
+          docker compose -f docker-compose.prod.yml ps
+          echo "=== frontend Recent Logs ==="
+          docker compose -f docker-compose.prod.yml logs --tail=50 frontend || true
+
   notify_deployed:
     name: Notify Deployed
     needs: deploy
