@@ -126,7 +126,6 @@ export const COMPONENT_STATUS_CONFIG = {
     ],
     inProgress: ['Standard DHT.h bit-bang timing & same-board GPIO interrupt loopback'],
     limitations: [
-      'Arduino C/C++ merged .bin only (no MicroPython)',
       'Bit-banged 1-wire/DHT.h microsecond loops cannot cross worker boundary yet'
     ],
     notes: 'Primary classic ESP32 board powered by esp32sim.'
@@ -160,9 +159,8 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-esp32': {
-    hide: true,
     status: 'beta',
-    summary: 'Legacy ESP32 (esp32-emu) — hidden in favor of openhw-esp32sc',
+    summary: 'Classic ESP32 (Xtensa LX6 @ 240 MHz) on esp32-emu',
     working: [
       'Digital GPIO Input & Output',
       'LEDC Hardware PWM Channels',

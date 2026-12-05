@@ -87,6 +87,8 @@ export class Esp32Runner extends ArmRunnerBase {
     private pyQueue = '';
     private pyQueuePos = 0;
     private pyPromptSeen = false;
+    private pyPendingLines: string[] = [];
+    private pyWaitingPrompt = false;
     private pyInjectAttempts = 0;
     private pyOutputSeen = false;
     private pyUartTail = '';
@@ -387,42 +389,59 @@ export class Esp32Runner extends ArmRunnerBase {
         return out.filter((s) => s.length > 0);
     }
 
-    /** Build the paced REPL queue: Ctrl-C prefix + exec() chunks sharing
-     * __main__ globals (imports/I2C state persist across them). */
+    /** Build the paced REPL line queue using base64 chunks so indentation,
+     * quotes, and newlines never corrupt, and wait for `>>> ` between lines
+     * so MicroPython's UART RX FIFO never overflows. */
     private startPythonInject(): void {
         try {
             const script = this.pyScript.replace(/\r\n/g, '\n');
-            const chunks = Esp32Runner.chunkExecLines(script, 150);
-            this.pyQueue = `\x03${chunks.map((c) => `exec('${c}')\r\n`).join('')}`;
+            const bytes = new TextEncoder().encode(script);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            const b64 = btoa(bin);
+            const lines: string[] = ['_b=b""'];
+            for (let i = 0; i < b64.length; i += 64) {
+                lines.push(`_b+=b"${b64.slice(i, i + 64)}"`);
+            }
+            lines.push('import ubinascii;exec(ubinascii.a2b_base64(_b).decode())');
+            this.pyPendingLines = lines;
+            this.pyQueue = '\x03';
             this.pyQueuePos = 0;
+            this.pyWaitingPrompt = false;
             this.pyOutputSeen = false;
         } catch { /* retry next pump */ }
     }
 
-    /** Paced MP inject, called from the wall pump (50ms cadence): arm on
-     * the `>>> ` prompt (3 attempts max), then 16 chars/pump so the REPL
-     * line buffer never overruns. No-op without a script. */
+    /** Paced MP inject, called from the wall pump (50ms cadence): waits for
+     * `>>> ` before starting each REPL line, and paces 24 chars/pump. */
     private pumpPythonInject(): void {
         try {
             if (!this.isMicroPython || !this.pyScript.trim()) return;
-            if (this.pyPromptSeen && this.pyInjectAttempts < 3 && !this.pyOutputSeen
-                && this.pyQueuePos >= this.pyQueue.length) {
+            if (this.pyPromptSeen && this.pyInjectAttempts === 0) {
                 this.startPythonInject();
-                this.pyInjectAttempts++;
+                this.pyInjectAttempts = 1;
+            }
+            if (this.pyWaitingPrompt && this.pyPromptSeen && this.pyPendingLines.length > 0) {
+                this.pyWaitingPrompt = false;
+                this.pyPromptSeen = false;
+                this.pyQueue = `${this.pyPendingLines.shift()}\r\n`;
+                this.pyQueuePos = 0;
+            } else if (!this.pyWaitingPrompt && this.pyQueuePos >= this.pyQueue.length && this.pyPendingLines.length > 0 && this.pyPromptSeen) {
+                this.pyPromptSeen = false;
+                this.pyQueue = `${this.pyPendingLines.shift()}\r\n`;
+                this.pyQueuePos = 0;
             }
             if (this.pyQueuePos < this.pyQueue.length && this.sim) {
-                // 48 chars/pump: exec() lines stay short (REPL-safe) while
-                // the ~1.1KB script drains in ~1.2s instead of ~3.5s.
-                // Uint8Array (NOT string): the proxy's string path uses
-                // node Buffer.from, which throws in the browser bundle and
-                // silently wedges the drain (caught below, pos never moves).
-                const chunk = this.pyQueue.slice(this.pyQueuePos, this.pyQueuePos + 48);
+                const chunk = this.pyQueue.slice(this.pyQueuePos, this.pyQueuePos + 24);
                 try {
                     if (typeof this.sim.sendUart === 'function') {
                         this.sim.sendUart(new TextEncoder().encode(chunk));
                     } else return;
                 } catch { return; }
                 this.pyQueuePos += chunk.length;
+                if (this.pyQueuePos >= this.pyQueue.length && this.pyQueue.endsWith('\r\n')) {
+                    this.pyWaitingPrompt = true;
+                }
             }
         } catch { /* inject never breaks the pump */ }
     }
