@@ -66,14 +66,14 @@ export const BIG_RP2040 = Object.freeze({
     {
       name: 'rp2040-pico-full',
       url: assetUrl('/packs/core/rp2040-pico-full/pack.tar.gz'),
-      bytes: 15024583,
-      sha256: '016846cd0dad482e78a8769e779f141ae86d35dcd5ddaba962acabf6559e0e20',
+      bytes: 15760329,
+      sha256: 'f7348fdfe73e788bf781e5b0803111441bfba4b6de85e9b566d0ccc4f61482db',
     },
     {
       name: 'rp2040-pico-pruned',
       url: assetUrl('/packs/core/rp2040-pico-pruned/pack.tar.gz'),
-      bytes: 2033897,
-      sha256: '7418c18ec5e04c506ee68abb7d18e0adbbaf88d09aca63c90403b2ab3f1ca72e',
+      bytes: 9956478,
+      sha256: '1defcafa8c15270b5de3106d5f444f78d16b3a90f1a0e1c0faacf66f6217c9aa',
     },
   ],
 });
@@ -93,8 +93,8 @@ export const STM32_F1 = Object.freeze({
   pack: {
     name: 'stm32-f1',
     url: assetUrl('/packs/core/stm32-f1/pack.tar.gz'),
-    bytes: 3373789,
-    sha256: '189bf4252a98e491e3a29f55c0020de6c34b4c9a963efd1ae84f4f0727bf9741',
+    bytes: 3373834,
+    sha256: '8ed7121555716d366c58aaf44d4ebe19044aa05d8814fb90438f0fc21e0a5422',
     flagsHash: '5509950b606e82383096084c534246b28c5d994fdf2d85110996ea9b3d911377',
     cleanPaths: true,
   },
@@ -116,8 +116,8 @@ export const ESP32 = Object.freeze({
     pack: {
       name: 'esp32-classic (esp32:esp32@3.3.10)',
       url: assetUrl('/packs/core/esp32-classic/pack.tar.gz'),
-      bytes: 25273382,
-      sha256: '66188874b1b39cd223777f0c3ab286509fb96efdc33152ac8d02c45603e322e5',
+      bytes: 25568431,
+      sha256: 'd50a923843df3d13a58c52bf035f13727f3f41dc73da214e605cebd54071cf27',
     },
     sysroot: ESP32_ASSETS['x32-sysroot'],
     overlay: ESP32_ASSETS['classic-overlay'],

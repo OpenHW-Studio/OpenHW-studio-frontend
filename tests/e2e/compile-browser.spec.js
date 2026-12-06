@@ -480,4 +480,74 @@ test.describe('compiler selector + in-browser compiler', () => {
     expect(backendCompileRequests).toBe(0);
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
+
+  test('browser mode compiles ESP32 (openhw-esp32sc) with SSD1306 OLED', async ({ page, context }) => {
+    test.setTimeout(300000);
+    const consoleLines = collectConsole(page);
+    let backendCompileRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <Wire.h>',
+      '#include <Adafruit_GFX.h>',
+      '#include <Adafruit_SSD1306.h>',
+      'Adafruit_SSD1306 d(128,64,&Wire,-1);',
+      'void setup(){',
+      '  Serial.begin(115200);',
+      '  if(!d.begin(SSD1306_SWITCHCAPVCC,0x3C)){Serial.println("SC_OLED_BEGIN_FAIL");for(;;);}',
+      '  d.clearDisplay(); d.setTextSize(2); d.setTextColor(SSD1306_WHITE); d.setCursor(0,0);',
+      '  d.println("Hello!"); d.display();',
+      '  Serial.println("SC_OLED_BROWSER_OK");',
+      '}',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32sc', attrs: {}, x: 100, y: 100 },
+        { id: 'oled1', type: 'openhw-ssd1306-oled', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:21', to: 'oled1:SDA' },
+        { from: 'board1:22', to: 'oled1:SCL' },
+        { from: 'board1:3V3', to: 'oled1:VCC' },
+        { from: 'board1:GND.1', to: 'oled1:GND' },
+      ],
+      code,
+    }, {
+      forMs: 25000,
+      selectTelemetry: ['oled1'],
+      serialNeedle: 'SC_OLED_BROWSER_OK',
+      telemetryMode: 'detail',
+    });
+
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    const oled = (verdict.telemetry || []).find((t) => String(t.id) === 'oled1');
+    const vramLitBytes = Array.from(oled?.details?.state?.vram || []).filter((b) => b).length;
+    console.log('ESP32_OLED_BROWSER:', JSON.stringify({
+      compileSource: result?.compileSource,
+      fallback: result?.compilerFallback,
+      backendCompileRequests,
+      vramLitBytes,
+      displayOn: oled?.details?.custom?.displayOn,
+      i2cRxBytes: oled?.details?.state?.i2cRxBytes,
+      errors: verdict.errors,
+      consoleTail: consoleLines.slice(-15),
+    }));
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+    expect(result?.compileSource).toBe('browser');
+    expect(result?.compilerFallback).toBeNull();
+    expect(backendCompileRequests).toBe(0);
+    expect(vramLitBytes).toBeGreaterThan(20);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
 });
