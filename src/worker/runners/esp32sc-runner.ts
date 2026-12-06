@@ -526,6 +526,22 @@ export class Esp32ScRunner extends ArmRunnerBase {
             || typeof w.esp32sim_wifi !== 'function') return;
         // Association still happens in the emulator: a virtual AP with the
         // gateway's SSID; DHCP/TCP come from the host behind the relay.
+        if (typeof w.esp32sim_set_mac === 'function') {
+            const macStr = String(attrs.macAddress || '').trim();
+            const parsed = macStr.split(':').map((x) => parseInt(x, 16)).filter((n) => Number.isFinite(n) && n >= 0 && n <= 255);
+            let mac: Uint8Array;
+            if (parsed.length === 6) {
+                mac = new Uint8Array(parsed);
+            } else {
+                let h = 2166136261 >>> 0;
+                for (let i = 0; i < this.boardId.length; i++) {
+                    h ^= this.boardId.charCodeAt(i);
+                    h = Math.imul(h, 16777619) >>> 0;
+                }
+                mac = new Uint8Array([0x24, 0x6f, 0x28, (h >>> 16) & 0xff, (h >>> 8) & 0xff, h & 0xff]);
+            }
+            this.withBytes(mac, (p, n) => w.esp32sim_set_mac(this.emu, p, n));
+        }
         const ssid = String(attrs.ssid || 'ESP-GUEST').trim() || 'ESP-GUEST';
         const spec = `ssid=${ssid}`;
         if (this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
@@ -622,11 +638,36 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (this.netFramesOut === 1) console.log('[Esp32ScRunner] gateway frames', JSON.stringify({ out: this.netFramesOut, in: this.netFramesIn }));
             } catch { /* send never breaks the sim */ }
         }
+        if (typeof w.esp32sim_espnow_take === 'function'
+            && typeof w.esp32sim_espnow_ptr === 'function'
+            && typeof w.esp32sim_espnow_len === 'function') {
+            const en = Number(w.esp32sim_espnow_take(this.emu)) || 0;
+            for (let i = 0; i < Math.min(en, 64); i++) {
+                const p = Number(w.esp32sim_espnow_ptr(this.emu, i)) || 0;
+                const len = Number(w.esp32sim_espnow_len(this.emu, i)) || 0;
+                if (!p || len < 28 || len > 1518) continue;
+                const raw = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len);
+                const marked = new Uint8Array(4 + len);
+                marked[0] = 0xE5; marked[1] = 0x50; marked[2] = 0x4E; marked[3] = 0x57;
+                marked.set(raw, 4);
+                try {
+                    link.send(marked);
+                    this.netFramesOut++;
+                } catch { /* send never breaks the sim */ }
+            }
+        }
         for (let i = 0; i < 8 && this.netRx.length > 0; i++) {
             const frame = this.netRx.shift();
             if (!frame) break;
             try {
-                if (this.withBytes(frame, (p, len) => w.esp32sim_ethernet_receive(this.emu, p, len)) === 0) {
+                const isEspNow = frame.length > 4
+                    && frame[0] === 0xE5 && frame[1] === 0x50 && frame[2] === 0x4E && frame[3] === 0x57;
+                if (isEspNow) {
+                    if (typeof w.esp32sim_espnow_receive === 'function'
+                        && this.withBytes(frame.subarray(4), (p, len) => w.esp32sim_espnow_receive(this.emu, p, len)) === 0) {
+                        this.netFramesIn++;
+                    }
+                } else if (this.withBytes(frame, (p, len) => w.esp32sim_ethernet_receive(this.emu, p, len)) === 0) {
                     this.netFramesIn++;
                     if (this.netFramesIn === 1) console.log('[Esp32ScRunner] gateway frames', JSON.stringify({ out: this.netFramesOut, in: this.netFramesIn }));
                 }

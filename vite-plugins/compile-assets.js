@@ -70,7 +70,9 @@ function safeJoin(root, rel) {
 }
 
 function normalizeRepoPath(value) {
-  const rel = String(value || '').replace(/\\/g, '/');
+  let rel = String(value || '').replace(/\\/g, '/');
+  const distMatch = /(?:^|\/)(dist\/.+)$/.exec(rel);
+  if (distMatch) rel = distMatch[1];
   if (!rel || rel.startsWith('/') || rel.includes('..')) return null;
   return rel;
 }
@@ -98,17 +100,18 @@ export function compileAssetsPlugin(options = {}) {
     }
     const registry = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
     for (const board of registry.fqbns || []) {
-      const core = board.corePack;
-      const coreRel = normalizeRepoPath(core?.repoPath);
-      if (coreRel) {
-        packs.set(coreRel, { bytes: core.bytes, sha256: core.sha256, name: board.fqbn });
+      for (const core of [board.corePack, board.prunedPack]) {
+        const coreRel = normalizeRepoPath(core?.repoPath || core?.path);
+        if (coreRel && core?.bytes != null && core?.sha256) {
+          packs.set(coreRel, { bytes: core.bytes, sha256: core.sha256, name: board.fqbn });
+        }
       }
       if (board.libraryManifest) {
         const manifestFile = path.join(root, board.libraryManifest);
         if (fs.existsSync(manifestFile)) {
           manifests.set(board.slug, manifestFile);
           const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
-          for (const row of manifest.libraries || manifest.rows || []) {
+          for (const row of [...(manifest.libraries || manifest.rows || []), ...(manifest.extensions || [])]) {
             if (row.status !== 'packed' || !row.pack) continue;
             const rel = normalizeRepoPath(row.pack.repoPath || row.pack.path);
             if (!rel || row.pack.bytes == null || !row.pack.sha256) continue;
@@ -117,6 +120,18 @@ export function compileAssetsPlugin(options = {}) {
               sha256: row.pack.sha256,
               name: `${row.name}@${row.pack.version ?? '?'}`,
             });
+          }
+        }
+      }
+    }
+    const runtimeFile = path.join(root, 'web/board-runtime.json');
+    if (fs.existsSync(runtimeFile)) {
+      const runtime = JSON.parse(fs.readFileSync(runtimeFile, 'utf8'));
+      for (const board of runtime.boards || []) {
+        for (const p of board.packs || []) {
+          const rel = normalizeRepoPath(p?.repoPath || p?.path);
+          if (rel && p?.bytes != null && p?.sha256 && !packs.has(rel)) {
+            packs.set(rel, { bytes: p.bytes, sha256: p.sha256, name: board.fqbn || p.key });
           }
         }
       }

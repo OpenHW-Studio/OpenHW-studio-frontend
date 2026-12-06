@@ -128,5 +128,34 @@ test.describe('Blynk IoT & ESP-NOW Mesh', () => {
     expect(verdict.serial || '').toContain('ESPNOW-RX:PING-ESPNOW');
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
+
+  test('ESP-NOW two-board broadcast A -> B via gateway hub (openhw-esp32sc)', async ({ page }) => {
+    page.on('console', (msg) => {
+      const t = msg.text();
+      if (t.includes('Esp32ScRunner') || t.includes('ESPNOW') || t.includes('Error') || t.includes('error')) {
+        console.log('[PAGE]', t);
+      }
+    });
+    await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForTimeout(7000);
+    await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 30000 });
+    await page.evaluate(() => window.OpenHWE2E.setupCircuit({
+      components: [
+        { id: 'esp1', type: 'openhw-esp32sc', x: 100, y: 100, attrs: { gateway: '1', room: 'espnow-sc-room' } },
+        { id: 'esp2', type: 'openhw-esp32sc', x: 350, y: 100, attrs: { gateway: '1', room: 'espnow-sc-room' } },
+      ],
+      wires: [],
+      code: '//dual',
+    }));
+    await page.evaluate(({ tx, rx }) => window.OpenHWE2E.setupCircuitBoards({
+      extra: { esp1: tx, esp2: rx },
+    }), { tx: ESPNOW_TX, rx: ESPNOW_RX });
+    const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+      forMs: 90000, serialNeedle: 'ESPNOW-RX:PING-ESPNOW', telemetryMode: 'detail',
+    }));
+    console.log('ESPNOW-SC serial:', JSON.stringify(verdict.serial || ''));
+    expect(verdict.serial || '').toContain('ESPNOW-RX:PING-ESPNOW');
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
 });
 

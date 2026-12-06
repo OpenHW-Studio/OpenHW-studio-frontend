@@ -183,14 +183,42 @@ function mount(state, pack) {
 }
 
 /**
+ * Classify a failed build against a pruned pack's omission manifest. Fallback
+ * to the full pack is allowed only when the pack really omitted content AND the
+ * failure names an omitted file (or is a generic missing-file/undefined-symbol
+ * failure that omissions can explain). An unrelated error (syntax error, bad
+ * flag) keeps its real failure instead of hiding behind a slow full rebuild.
+ */
+function omissionEvidence(failure, meta) {
+  const text = `${failure?.message ?? ''}\n${failure?.stderr ?? ''}`;
+  const omitted = meta?.omitted ?? {};
+  const hits = [];
+  for (const rel of [...(omitted.headers ?? []), ...(omitted.objects ?? [])]) {
+    const variants = [rel];
+    if (rel.startsWith('inc/idf/')) variants.push(rel.slice('inc/idf/'.length));
+    if (rel.startsWith('inc/qio/')) variants.push(rel.slice('inc/qio/'.length));
+    if (rel.startsWith('inc/')) variants.push(rel.slice('inc/'.length));
+    const base = rel.split('/').pop();
+    if (base) variants.push(base);
+    if (variants.some((v) => v && text.includes(v))) hits.push(rel);
+  }
+  const hasOmissions = (omitted.headerCount ?? omitted.headers?.length ?? 0)
+    + (omitted.objectCount ?? omitted.objects?.length ?? 0)
+    + (omitted.archiveMemberCount ?? omitted.archiveMembers?.length ?? 0) > 0;
+  const generic = /\b(undefined reference|file not found|no such file|cannot find|archive member|not found)\b/i.test(text);
+  return { hits, generic, hasOmissions };
+}
+
+/**
  * AVR and RP2040 boards share the same plan shape: steps[] with a sketch and
  * link action, artifacts.core/objects, includeDirs/defines. Library packs add
  * include dirs and objects. ZIP libraries add mounted headers and freshly
  * compiled objects from their unmodified source files.
  */
 async function planBuild(ctx, state, cfg, corePacks, libPacks) {
-  const pruned = cfg.packs.find((p) => p.kind === 'pruned');
-  const plan = (pruned && corePacks[1]) ? corePacks[1].plan : corePacks[0].plan;
+  // A pruned pack is a byte-identical copy of the full pack's plan.json, so the
+  // plan comes from whichever core pack this attempt loaded (pruned or full).
+  const plan = corePacks[0].plan;
   if (!Array.isArray(plan.steps) || plan.steps.length === 0) {
     throw new Error(`${cfg.fqbn}: plan has no steps[]; refusing to invent argv`);
   }
@@ -315,6 +343,7 @@ export function makeFullBuilder(ctx) {
       JSON.stringify(cfg.imageConfig ?? {}),
       cfg.fsImage?.sha256 ?? '',
       String(cfg.fsImage?.offset ?? ''),
+      `allowFullFallback:${cfg.allowFullFallback !== false}`,
     ].join('\n');
     const signature = await ctx.sha256Hex(ctx.enc.encode(sigInput));
     if (cache.signature === signature && cache.result?.ok && cache.result?.artifact
@@ -328,7 +357,6 @@ export function makeFullBuilder(ctx) {
       return;
     }
 
-    const state = { id, steps: [], failure: null, files: null, plan: null };
     const base = {
       type: 'result', id, ok: false, mode: cfg.mode, target: cfg.fqbn, fqbn: cfg.fqbn,
       board: cfg.board, family: cfg.family, artifact: null, steps: [], error: null,
@@ -354,147 +382,236 @@ export function makeFullBuilder(ctx) {
       return;
     }
 
-    try {
-      // All four cold-start inputs are independent: the compiler module, the
-      // include VFS, the core pack, the library packs, and (for ESP32) the
-      // auxiliary packs. Start them before awaiting any one of them; otherwise
-      // a cold build serialises 80 MB of wasm with a 130 MB pack and the UI
-      // sits idle between network waits. The retained set is the same at the
-      // end of the build, so this changes latency, not steady-state memory.
-      const auxPromise = cfg.mode.startsWith('esp32')
-        ? Promise.all((cfg.auxPacks ?? []).filter((spec) => spec.url).map((spec) =>
-          ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(id, p.phase, p.detail, p.percent))))
-        : Promise.resolve([]);
-      const [mod, fsResult, corePacks, libPacks, auxResults] = await Promise.all([
-        ctx.getModule((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
-        ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
-        loadPacks(ctx, state, cfg.packs),
-        cfg.libs?.length ? loadPacks(ctx, state, cfg.libs) : Promise.resolve([]),
-        auxPromise,
-      ]);
-      const { module, meta: moduleInfo, fromMemory } = mod;
-      ctx.module = module;
-      const { files: vfs, meta: fsMeta } = fsResult;
-      state.files = new Map(vfs);
-      // The pruned core pack is only a faster first fetch; the full core pack
-      // is mounted LAST so its superset of real pico-sdk archives (e.g. the
-      // i2c objects in libpico.a) wins instead of being shadowed by the pruned
-      // copy. Both packs carry byte-identical plan.json.
-      for (const p of [...corePacks].reverse()) mount(state, p);
-      for (const p of libPacks) mount(state, p);
-      // Servo's upstream header asks for avr/ServoTimers.h while the pack is flat.
-      if (state.files.has('/include/Servo/ServoTimers.h')) {
-        state.files.set('/include/Servo/avr/ServoTimers.h', state.files.get('/include/Servo/ServoTimers.h'));
-      }
-      state.files.set(SRC, ctx.enc.encode(String(source)));
-      for (const tab of cfg.tabs ?? []) {
-        if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
-      }
+    // Every family that ships a pruned core pack next to the full one loads
+    // ONLY the pruned pack first: fetching both keeps both decompressed tars
+    // resident and defeats the RAM reduction. A sketch that needs content the
+    // pruner omitted fails loudly by name; this then retries ONCE with the full
+    // pack and marks fallback:true. WASI preview1 is synchronous, so a lazy
+    // mid-compile fetch is impossible: fallback is a whole-build retry, never a
+    // silent build.
+    const allSpecs = cfg.packs;
+    const prunedSpecs = allSpecs.filter((p) => p.kind === 'pruned');
+    const fullSpecs = allSpecs.filter((p) => p.kind !== 'pruned');
+    const strictPacks = cfg.allowFullFallback === false && prunedSpecs.length > 0;
+    const attempts = strictPacks
+      ? [prunedSpecs]
+      : prunedSpecs.length ? [prunedSpecs, fullSpecs] : [allSpecs];
 
-      if (cfg.mode === 'generic-avr' || cfg.mode === 'generic-rp2040') {
-        await planBuild(ctx, state, cfg, corePacks, libPacks);
-      } else if (cfg.mode === 'stm32') {
-        await stmBuild(ctx, state, cfg, corePacks, libPacks, source);
-      } else if (cfg.mode.startsWith('esp32')) {
-        await espBuild(ctx, state, cfg, corePacks, libPacks, auxResults);
-      } else {
-        throw new Error(`unsupported full-UI mode: ${cfg.mode}`);
-      }
+    const runAttempt = async (packSpecs) => {
+      const state = { id, steps: [], failure: null, files: null, plan: null };
+      try {
+        // All four cold-start inputs are independent: the compiler module, the
+        // include VFS, the core pack, the library packs, and (for ESP32) the
+        // auxiliary packs. Start them before awaiting any one of them; otherwise
+        // a cold build serialises 80 MB of wasm with a 130 MB pack and the UI
+        // sits idle between network waits. The retained set is the same at the
+        // end of the build, so this changes latency, not steady-state memory.
+        const auxPromise = cfg.mode.startsWith('esp32')
+          ? Promise.all((cfg.auxPacks ?? []).filter((spec) => spec.url).map((spec) =>
+            ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(id, p.phase, p.detail, p.percent))))
+          : Promise.resolve([]);
+        const [mod, fsResult, corePacks, libPacks, auxResults] = await Promise.all([
+          ctx.getModule((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
+          ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
+          loadPacks(ctx, state, packSpecs),
+          cfg.libs?.length ? loadPacks(ctx, state, cfg.libs) : Promise.resolve([]),
+          auxPromise,
+        ]);
+        const { module, meta: moduleInfo, fromMemory } = mod;
+        ctx.module = module;
+        const { files: vfs, meta: fsMeta } = fsResult;
+        state.files = new Map(vfs);
+        // A pruned attempt loads only the pruned pack; a full attempt loads only
+        // the full pack. Mount library packs afterwards so their objects/headers
+        // win over the core pack, exactly like the full-pack path.
+        for (const p of corePacks) mount(state, p);
+        for (const p of libPacks) mount(state, p);
+        // Servo's upstream header asks for avr/ServoTimers.h while the pack is flat.
+        if (state.files.has('/include/Servo/ServoTimers.h')) {
+          state.files.set('/include/Servo/avr/ServoTimers.h', state.files.get('/include/Servo/ServoTimers.h'));
+        }
+        state.files.set(SRC, ctx.enc.encode(String(source)));
+        for (const tab of cfg.tabs ?? []) {
+          if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
+        }
 
-      let artifact = null;
-      let packaged = null;
-      if (!state.failure) {
-        const elf = state.files.get(ELF);
-        if (!elf?.byteLength) {
-          state.failure = {
-            step: 'ld.lld', exit: null,
-            message: 'link produced no ELF bytes; no artifact is available',
-            stderr: state.steps.find((s) => s.tool === 'ld.lld')?.stderr ?? '',
-          };
+        if (cfg.mode === 'generic-avr' || cfg.mode === 'generic-rp2040') {
+          await planBuild(ctx, state, cfg, corePacks, libPacks);
+        } else if (cfg.mode === 'stm32') {
+          await stmBuild(ctx, state, cfg, corePacks, libPacks, source);
+        } else if (cfg.mode.startsWith('esp32')) {
+          await espBuild(ctx, state, cfg, corePacks, libPacks, auxResults);
         } else {
-          let elfBytes = elf.slice();
-          if (cfg.family === 'rp2040') {
-            const t0 = performance.now();
-            const compact = compactElf32(elfBytes);
-            if (compact) {
-              state.steps.push({
-                name: 'ELF compact (LLD non-alloc offsets)', tool: 'js', exit: 0, trapped: false,
-                stderr: '', bytes: compact.bytes.byteLength, ms: Math.round(performance.now() - t0),
-                fatal: false, sha256: await ctx.sha256Hex(compact.bytes),
-              });
-              elfBytes = compact.bytes;
+          throw new Error(`unsupported full-UI mode: ${cfg.mode}`);
+        }
+
+        let artifact = null;
+        let packaged = null;
+        if (!state.failure) {
+          const elf = state.files.get(ELF);
+          if (!elf?.byteLength) {
+            state.failure = {
+              step: 'ld.lld', exit: null,
+              message: 'link produced no ELF bytes; no artifact is available',
+              stderr: state.steps.find((s) => s.tool === 'ld.lld')?.stderr ?? '',
+            };
+          } else {
+            let elfBytes = elf.slice();
+            if (cfg.family === 'rp2040') {
+              const t0 = performance.now();
+              const compact = compactElf32(elfBytes);
+              if (compact) {
+                state.steps.push({
+                  name: 'ELF compact (LLD non-alloc offsets)', tool: 'js', exit: 0, trapped: false,
+                  stderr: '', bytes: compact.bytes.byteLength, ms: Math.round(performance.now() - t0),
+                  fatal: false, sha256: await ctx.sha256Hex(compact.bytes),
+                });
+                elfBytes = compact.bytes;
+              }
             }
-          }
-          artifact = {
-            name: `${cfg.board}.elf`, size: elfBytes.byteLength,
-            sha256: await ctx.sha256Hex(elfBytes),
-            magic: Array.from(elfBytes.subarray(0, 4)).map((b) => b.toString(16).padStart(2, '0')).join(''),
-            machine: elfBytes.length > 19 ? new DataView(elfBytes.buffer, elfBytes.byteOffset, elfBytes.byteLength).getUint16(18, true) : null,
-            bytes: elfBytes.buffer,
-          };
-          if (cfg.family === 'avr' || cfg.family === 'stm32' || cfg.family === 'rp2040') {
-            const t0 = performance.now();
-            try {
-              const pkg = packageELF(elfBytes, cfg.family, {
-                boot2: state.files.get('/boot2.bin') ?? state.files.get('/lnk/boot2.bin') ?? null,
-              });
-              packaged = {
-                kind: pkg.kind, name: `${cfg.board}.${pkg.kind}`,
-                size: pkg.bytes.byteLength, sha256: await ctx.sha256Hex(pkg.bytes),
-                baseAddress: pkg.baseAddress, blocks: pkg.blocks, lines: pkg.lines,
-                bytes: pkg.bytes.buffer,
-              };
-              state.steps.push({
-                name: `js packager → ${packaged.name}`, tool: 'js', exit: 0, trapped: false,
-                stderr: '', bytes: packaged.size, ms: Math.round(performance.now() - t0), fatal: false,
-                sha256: packaged.sha256,
-              });
-            } catch (e) {
-              state.steps.push({
-                name: 'js packager (named limitation)', tool: 'js', exit: 1, trapped: false,
-                stderr: `${e.name}: ${e.message}\n${e.stack ?? ''}`, bytes: null,
-                ms: Math.round(performance.now() - t0), fatal: false,
-              });
+            artifact = {
+              name: `${cfg.board}.elf`, size: elfBytes.byteLength,
+              sha256: await ctx.sha256Hex(elfBytes),
+              magic: Array.from(elfBytes.subarray(0, 4)).map((b) => b.toString(16).padStart(2, '0')).join(''),
+              machine: elfBytes.length > 19 ? new DataView(elfBytes.buffer, elfBytes.byteOffset, elfBytes.byteLength).getUint16(18, true) : null,
+              bytes: elfBytes.buffer,
+            };
+            if (cfg.family === 'avr' || cfg.family === 'stm32' || cfg.family === 'rp2040') {
+              const t0 = performance.now();
+              try {
+                const pkg = packageELF(elfBytes, cfg.family, {
+                  boot2: state.files.get('/boot2.bin') ?? state.files.get('/lnk/boot2.bin') ?? null,
+                });
+                packaged = {
+                  kind: pkg.kind, name: `${cfg.board}.${pkg.kind}`,
+                  size: pkg.bytes.byteLength, sha256: await ctx.sha256Hex(pkg.bytes),
+                  baseAddress: pkg.baseAddress, blocks: pkg.blocks, lines: pkg.lines,
+                  bytes: pkg.bytes.buffer,
+                };
+                state.steps.push({
+                  name: `js packager → ${packaged.name}`, tool: 'js', exit: 0, trapped: false,
+                  stderr: '', bytes: packaged.size, ms: Math.round(performance.now() - t0), fatal: false,
+                  sha256: packaged.sha256,
+                });
+              } catch (e) {
+                state.steps.push({
+                  name: 'js packager (named limitation)', tool: 'js', exit: 1, trapped: false,
+                  stderr: `${e.name}: ${e.message}\n${e.stack ?? ''}`, bytes: null,
+                  ms: Math.round(performance.now() - t0), fatal: false,
+                });
+              }
             }
           }
         }
+        const packs = [...corePacks, ...libPacks].map((p) => p.stats).concat(state.auxStats ?? []);
+        const result = {
+          ...base, ok: !state.failure,
+          artifact, steps: state.steps, error: state.failure, packs, merged: state.merged ?? null, packaged,
+          targetNote: state.elfOnly ? `${base.targetNote} · ${state.elfOnly}` : base.targetNote,
+          resolvedLibs: state.resolvedLibs, libTokens: state.libTokens,
+          planSteps: state.plan ? (state.plan.steps ?? []).map((s) => `${s.id}:${s.tool}`) : [],
+        tus: cfg.tus ?? [],
+          cache: {
+            ...base.cache,
+            clang: fromMemory ? `module in worker (loaded via ${moduleInfo.cacheState})` : moduleInfo.cacheState,
+            compileSteps: state.steps.filter((s) => s.fatal && s.tool === 'clang').length,
+            reused: false,
+            moduleDownloadMs: moduleInfo.downloadMs,
+            moduleCompileMs: moduleInfo.compileMs,
+            vfsFiles: fsMeta.totalFiles, vfsMs: fsMeta.ms,
+            packs: `${packs.length} verified packs · ${packs.reduce((n, p) => n + p.files, 0)} files · ${packs.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
+          },
+          totalMs: Math.round(performance.now() - t0),
+        };
+        return { result, state, corePacks };
+      } catch (e) {
+        return {
+          result: {
+            ...base, ok: false,
+            error: { step: 'worker', exit: null, message: `${e.name}: ${e.message}`, stderr: e.stack ?? '' },
+            totalMs: Math.round(performance.now() - t0),
+          },
+          state, corePacks: [], thrown: e,
+        };
       }
-      const packs = [...corePacks, ...libPacks].map((p) => p.stats).concat(state.auxStats ?? []);
-      const result = {
-        ...base, ok: !state.failure,
-        artifact, steps: state.steps, error: state.failure, packs, merged: state.merged ?? null, packaged,
-        targetNote: state.elfOnly ? `${base.targetNote} · ${state.elfOnly}` : base.targetNote,
-        resolvedLibs: state.resolvedLibs, libTokens: state.libTokens,
-        planSteps: state.plan ? (state.plan.steps ?? []).map((s) => `${s.id}:${s.tool}`) : [],
-      tus: cfg.tus ?? [],
-        cache: {
-          ...base.cache,
-          clang: fromMemory ? `module in worker (loaded via ${moduleInfo.cacheState})` : moduleInfo.cacheState,
-          compileSteps: state.steps.filter((s) => s.fatal && s.tool === 'clang').length,
-          reused: false,
-          moduleDownloadMs: moduleInfo.downloadMs,
-          moduleCompileMs: moduleInfo.compileMs,
-          vfsFiles: fsMeta.totalFiles, vfsMs: fsMeta.ms,
-          packs: `${packs.length} verified packs · ${packs.reduce((n, p) => n + p.files, 0)} files · ${packs.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
+    };
+
+    let outcome = null;
+    let fallback = null;
+    for (let i = 0; i < attempts.length; i++) {
+      outcome = await runAttempt(attempts[i]);
+      if (i !== 0 || attempts.length < 2 || outcome.result.ok) break;
+      const pruned = outcome.corePacks.find((p) => p.meta?.prunedFromSha256);
+      const failure = outcome.state?.failure ?? outcome.result.error;
+      const evidence = omissionEvidence(failure, pruned?.meta);
+      if (!evidence.hasOmissions || !(evidence.hits.length || evidence.generic)) break;
+      fallback = {
+        from: 'pruned', to: 'full',
+        reason: failure?.message ?? 'pruned pack build failed',
+        named: evidence.hits.slice(0, 8),
+        omitted: {
+          headers: pruned?.meta?.omitted?.headerCount ?? pruned?.meta?.omitted?.headers?.length ?? 0,
+          objects: pruned?.meta?.omitted?.objectCount ?? pruned?.meta?.omitted?.objects?.length ?? 0,
+          archiveMembers: pruned?.meta?.omitted?.archiveMemberCount
+            ?? pruned?.meta?.omitted?.archiveMembers?.length ?? 0,
         },
-        totalMs: Math.round(performance.now() - t0),
+        prunedBytes: pruned?.stats?.compressedBytes ?? null,
       };
-      // Never cache a failed build: a retry must compile again, not report a stale 0 B reuse.
-      if (result.ok && result.artifact) { cache.signature = signature; cache.result = result; }
-      else { cache.signature = null; cache.result = null; }
-      ctx.progress(id, 'done', state.failure ? `FAILED: ${state.failure.message}`
-        : `${cfg.fqbn} ELF ${artifact.size} B`, 100);
-      ctx.post(result);
-    } catch (e) {
-      const result = {
-        ...base, ok: false,
-        error: { step: 'worker', exit: null, message: `${e.name}: ${e.message}`, stderr: e.stack ?? '' },
-        totalMs: Math.round(performance.now() - t0),
-      };
-      cache.signature = null; cache.result = null;
-      ctx.progress(id, 'error', `${e.name}: ${e.message}`, 100);
-      ctx.post(result);
+      ctx.progress(id, 'fallback',
+        `pruned ${cfg.family} pack omitted ${evidence.hits[0] ?? 'content'}; retrying with the full core pack`, 50);
     }
+
+    const result = outcome.result;
+    if (strictPacks) {
+      // The integration target must never fetch the full core pack. Keep the
+      // pruned-only failure exactly as the compiler reported it (loud, by name)
+      // and label the policy so a caller cannot mistake it for a transient error.
+      result.strictPacks = true;
+      const pruned = outcome.corePacks.find((p) => p.meta?.prunedFromSha256);
+      const evidence = omissionEvidence(outcome.state?.failure ?? outcome.result.error, pruned?.meta);
+      if (!result.ok && evidence.hasOmissions && (evidence.hits.length || evidence.generic)) {
+        const headers = evidence.hits.slice(0, 12);
+        const prunedName = pruned?.stats?.name ?? prunedSpecs[0]?.key ?? 'pruned core pack';
+        const full = fullSpecs[0] ?? null;
+        result.omission = {
+          code: 'E_PRUNED_OMISSION',
+          headers,
+          omitted: {
+            headers: pruned?.meta?.omitted?.headerCount ?? pruned?.meta?.omitted?.headers?.length ?? 0,
+            objects: pruned?.meta?.omitted?.objectCount ?? pruned?.meta?.omitted?.objects?.length ?? 0,
+            archiveMembers: pruned?.meta?.omitted?.archiveMemberCount
+              ?? pruned?.meta?.omitted?.archiveMembers?.length ?? 0,
+          },
+          prunedPack: prunedName,
+          prunedBytes: pruned?.stats?.compressedBytes ?? null,
+          fullCorePack: full?.key ?? null,
+          fullCoreBytes: full?.bytes ?? null,
+          message: `${prunedName} deliberately omits ${headers.join(', ') || 'content the sketch needs'}; `
+            + `allowFullFallback:false forbids fetching the full core pack${full ? ` (${full.key})` : ''}. `
+            + 'Add the named header(s) to the pruned pack, or build with the full pack where that is allowed.',
+        };
+        result.targetNote = `${result.targetNote} · strict pruned packs (allowFullFallback:false): the full core pack was NOT fetched; omitted content must be added to the pruned pack (${evidence.hits[0] ?? 'see step log'})`;
+        result.steps = [{
+          name: 'strict pruned packs: full-pack fallback disabled', tool: 'pack', exit: null,
+          trapped: false, stderr: `omitted ${evidence.hits[0] ?? 'content'}`, bytes: null, ms: 0, fatal: false,
+        }, ...(result.steps ?? [])];
+      }
+    }
+    if (fallback && result.ok) {
+      result.fallback = fallback;
+      result.steps = [{
+        name: 'pruned core pack omitted content → full-pack retry', tool: 'pack', exit: 0,
+        trapped: false, stderr: fallback.reason, bytes: null, ms: 0, fatal: false,
+      }, ...(result.steps ?? [])];
+      result.targetNote = `${result.targetNote} · pruned pack omitted content (${fallback.named[0] ?? 'see step log'}); rebuilt from the full core pack (fallback)`;
+    }
+    // Never cache a failed build: a retry must compile again, not report a stale 0 B reuse.
+    if (result.ok && result.artifact) { cache.signature = signature; cache.result = result; }
+    else { cache.signature = null; cache.result = null; }
+    ctx.progress(id, 'done', result.ok
+      ? `${cfg.fqbn} ELF ${result.artifact.size} B${fallback ? ' (full-pack fallback)' : ''}`
+      : `FAILED: ${result.error?.message}`, 100);
+    ctx.post(result);
   };
 }
 const cache = { signature: null, result: null };
