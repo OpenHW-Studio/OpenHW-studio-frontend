@@ -108,6 +108,7 @@ test.describe('compiler selector + in-browser compiler', () => {
 
   test('browser mode compiles Uno in a worker with /api/compile unreachable', async ({ page, context }) => {
     test.setTimeout(240000);
+    const consoleLines = collectConsole(page);
     let backendCompileRequests = 0;
     await context.route('**/api/compile**', (route) => {
       backendCompileRequests += 1;
@@ -130,11 +131,11 @@ test.describe('compiler selector + in-browser compiler', () => {
       serialNeedle: 'CBW_ALIVE',
       telemetryMode: 'detail',
     });
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    if (!verdict.pass) console.log('UNO_CBW_FAIL:', JSON.stringify({ compileSource: result?.compileSource, fallback: result?.compilerFallback, backendCompileRequests, consoleTail: consoleLines.slice(-10) }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
     expect(verdict.serial || '').toContain('CBW_TICK');
-
-    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
     expect(result).not.toBeNull();
     expect(result.compileSource).toBe('browser');
     expect(result.compilerFallback).toBeNull();
@@ -143,7 +144,7 @@ test.describe('compiler selector + in-browser compiler', () => {
 
     // The toolchain runs off the main thread: a module worker owns the
     // compile. Its URL is Vite's worker_file transform of compile-worker.js.
-    const compileWorkers = page.workers().filter((w) => w.url().includes('compile-worker'));
+    const compileWorkers = workerUrls.filter((u) => u.includes('compile-worker'));
     expect(compileWorkers.length, `workers: ${JSON.stringify(workerUrls)}`).toBeGreaterThan(0);
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
@@ -258,14 +259,6 @@ test.describe('compiler selector + in-browser compiler', () => {
       telemetryMode: 'detail',
     });
     const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
-    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
-      compileSource: result?.compileSource,
-      fallback: result?.compilerFallback,
-      libZipRequests,
-      backendCompileRequests,
-      errors: verdict.errors,
-      consoleTail: consoleLines.slice(-8),
-    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
     expect(result?.compileSource).toBe('browser');
@@ -311,14 +304,6 @@ test.describe('compiler selector + in-browser compiler', () => {
       telemetryMode: 'detail',
     });
     const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
-    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
-      compileSource: result?.compileSource,
-      fallback: result?.compilerFallback,
-      libZipRequests,
-      backendCompileRequests,
-      errors: verdict.errors,
-      consoleTail: consoleLines.slice(-8),
-    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
     expect(result?.compileSource).toBe('browser');
@@ -364,14 +349,6 @@ test.describe('compiler selector + in-browser compiler', () => {
       telemetryMode: 'detail',
     });
     const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
-    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
-      compileSource: result?.compileSource,
-      fallback: result?.compilerFallback,
-      libZipRequests,
-      backendCompileRequests,
-      errors: verdict.errors,
-      consoleTail: consoleLines.slice(-8),
-    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
     expect(result?.compileSource).toBe('browser');
@@ -415,14 +392,6 @@ test.describe('compiler selector + in-browser compiler', () => {
       telemetryMode: 'detail',
     });
     const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
-    console.log('MFRC522_TEST_RESULT:', JSON.stringify({
-      compileSource: result?.compileSource,
-      fallback: result?.compilerFallback,
-      libZipRequests,
-      backendCompileRequests,
-      errors: verdict.errors,
-      consoleTail: consoleLines.slice(-8),
-    }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
     expect(result?.compileSource).toBe('backend');
@@ -489,6 +458,11 @@ test.describe('compiler selector + in-browser compiler', () => {
       backendCompileRequests += 1;
       return route.abort();
     });
+    const workerUrls = [];
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
     await page.addInitScript(() => {
       window.localStorage.setItem('openhw-tour-completed', 'true');
       window.localStorage.setItem('openhw.compiler.mode', 'browser');
@@ -522,8 +496,9 @@ test.describe('compiler selector + in-browser compiler', () => {
         { from: 'board1:GND.1', to: 'oled1:GND' },
       ],
       code,
+      librariesTxt: 'Adafruit BusIO\nAdafruit GFX Library\nAdafruit SSD1306\n',
     }, {
-      forMs: 25000,
+      forMs: 60000,
       selectTelemetry: ['oled1'],
       serialNeedle: 'SC_OLED_BROWSER_OK',
       telemetryMode: 'detail',
@@ -539,6 +514,7 @@ test.describe('compiler selector + in-browser compiler', () => {
       vramLitBytes,
       displayOn: oled?.details?.custom?.displayOn,
       i2cRxBytes: oled?.details?.state?.i2cRxBytes,
+      serial: String(verdict.serial || '').slice(-300),
       errors: verdict.errors,
       consoleTail: consoleLines.slice(-15),
     }));

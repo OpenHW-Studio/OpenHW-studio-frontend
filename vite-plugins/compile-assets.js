@@ -70,7 +70,9 @@ function safeJoin(root, rel) {
 }
 
 function normalizeRepoPath(value) {
-  const rel = String(value || '').replace(/\\/g, '/');
+  let rel = String(value || '').replace(/\\/g, '/');
+  const distMatch = /(?:^|\/)(dist\/.+)$/.exec(rel);
+  if (distMatch) rel = distMatch[1];
   if (!rel || rel.startsWith('/') || rel.includes('..')) return null;
   return rel;
 }

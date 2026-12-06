@@ -88,7 +88,10 @@ export function loadCompilerRegistry() {
 }
 
 function encodePackPath(repoRel) {
-  return String(repoRel || '')
+  const raw = String(repoRel || '').replace(/\\/g, '/');
+  const distMatch = /(?:^|\/)(dist\/.+)$/.exec(raw);
+  const clean = distMatch ? distMatch[1] : raw.replace(/^\/+/, '');
+  return clean
     .split('/')
     .map((part) => encodeURIComponent(part))
     .join('/');
