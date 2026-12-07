@@ -496,7 +496,7 @@ test.describe('compiler selector + in-browser compiler', () => {
         { from: 'board1:GND.1', to: 'oled1:GND' },
       ],
       code,
-      librariesTxt: 'Adafruit BusIO\nAdafruit GFX Library\nAdafruit SSD1306\n',
+      librariesTxt: 'Adafruit GFX Library\nAdafruit SSD1306\n',
     }, {
       forMs: 60000,
       selectTelemetry: ['oled1'],

@@ -20,6 +20,7 @@ import {
   listBrowserLibraryZips,
   resolveUploadedZipsForBoard,
 } from './zipLibraries.js';
+import { computeLibraryAutofill, fetchLibraryIndex } from './libraryAutofill.js';
 
 function asBytes(entry) {
   const raw = entry?.bytes;
@@ -237,10 +238,20 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
     const inlineUploads = Array.isArray(payload?.uploads) ? payload.uploads : [];
     let mergedUploads = [...storedUploads, ...inlineUploads];
 
+    // Resolve `#include <...>` and transitive `depends=` (e.g. Adafruit GFX -> Adafruit BusIO)
+    // before checking packed manifests or fetching backend ZIPs.
+    const libIndex = await fetchLibraryIndex().catch(() => null);
+    const codeSources = [
+      String(payload?.code || ''),
+      ...(Array.isArray(payload?.files) ? payload.files.map((f) => String(f?.content ?? '')) : []),
+    ];
+    const autofilled = computeLibraryAutofill(payload?.libraries_txt || '', codeSources, libIndex);
+    const effectiveLibrariesTxt = autofilled.nextContent;
+
     // If any requested library in library.txt is not packed for this board and
     // not yet in IndexedDB, try fetching its .zip from the backend so it can
     // still compile in-browser and be cached for future builds.
-    const requested = parseLibrariesTxt(payload?.libraries_txt);
+    const requested = parseLibrariesTxt(effectiveLibrariesTxt);
     if (board && requested.length) {
       const manifest = await loadLibraryManifest(board).catch(() => null);
       const rows = manifest?.libraries || manifest?.rows || [];
@@ -265,7 +276,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
     const resolvedZips = mergedUploads.length
       ? await resolveUploadedZipsForBoard(mergedUploads, board?.family || null)
       : [];
-    cfg = await buildBrowserConfig({ ...payload, uploads: resolvedZips }, registry);
+    cfg = await buildBrowserConfig({ ...payload, libraries_txt: effectiveLibrariesTxt, uploads: resolvedZips }, registry);
   } catch (err) {
     throw err instanceof BrowserCompileError
       ? err
