@@ -349,8 +349,24 @@ export function makeFullBuilder(ctx) {
     if (cache.signature === signature && cache.result?.ok && cache.result?.artifact
         && cache.result.fqbn === cfg.fqbn && cache.result.family === cfg.family) {
       ctx.progress(id, 'reuse', `${cfg.fqbn}: source + argv unchanged: 0 compile steps`, 100);
-      const reuse = { ...cache.result, artifact: cache.result.artifact
-        ? { ...cache.result.artifact, bytes: cache.result.artifact.bytes.slice(0) } : null };
+      const reuse = {
+        ...cache.result,
+        artifact: cache.result.artifact
+          ? { ...cache.result.artifact, bytes: cache.result.artifact.bytes.slice(0) }
+          : null,
+        packaged: cache.result.packaged
+          ? { ...cache.result.packaged, bytes: cache.result.packaged.bytes?.slice(0) }
+          : null,
+        merged: cache.result.merged
+          ? {
+              ...cache.result.merged,
+              bytes: cache.result.merged.bytes?.slice(0),
+              fs: cache.result.merged.fs
+                ? { ...cache.result.merged.fs, bytesBuffer: cache.result.merged.fs.bytesBuffer?.slice(0) }
+                : null,
+            }
+          : null,
+      };
       reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
       reuse.totalMs = Math.round(performance.now() - t0);
       ctx.post({ ...reuse, type: 'result', id });
@@ -377,7 +393,6 @@ export function makeFullBuilder(ctx) {
       };
       base.targetNote = 'Firmware-supported board with NO immutable core pack in main dist/packs. No compile, no artifact, no ready claim.';
       base.totalMs = Math.round(performance.now() - t0);
-      cache.signature = signature; cache.result = base;
       ctx.post(base);
       return;
     }

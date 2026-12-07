@@ -111,7 +111,7 @@ export function useRunControls({
           try {
             const w = cmdWriterRef?.current
               || (typeof window !== "undefined" ? window.__sabCmdWriter : null);
-            if (w && typeof w.enqueueSerial === "function") {
+            if (!targetBoardId && w && typeof w.enqueueSerial === "function") {
               viaRing = !!w.enqueueSerial(payload, Date.now());
             }
             // v2: push into the TARGET board's own RX ring when known, so

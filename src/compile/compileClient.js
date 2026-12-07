@@ -8,10 +8,34 @@
 import { BrowserCompileError } from './browserSupport.js';
 
 const DEFAULT_TIMEOUT_MS = 180000;
+const IDLE_TERMINATE_MS = 5 * 60 * 1000;
 
 let worker = null;
+let idleTimer = null;
 let sequence = 0;
 const pending = new Map();
+
+function clearIdleTimer() {
+  if (idleTimer !== null) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleRelease() {
+  clearIdleTimer();
+  if (!worker || pending.size > 0) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (!worker || pending.size > 0) return;
+    try {
+      worker.terminate();
+    } catch {
+      // already gone
+    }
+    worker = null;
+  }, IDLE_TERMINATE_MS);
+}
 
 function failAll(error) {
   for (const [id, entry] of pending) {
@@ -22,6 +46,7 @@ function failAll(error) {
 }
 
 function terminateWorker(reason) {
+  clearIdleTimer();
   if (!worker) return;
   try {
     worker.terminate();
@@ -33,13 +58,9 @@ function terminateWorker(reason) {
 }
 
 function releaseWorkerIfIdle() {
-  if (!worker || pending.size > 0) return;
-  try {
-    worker.terminate();
-  } catch {
-    // already gone
-  }
-  worker = null;
+  // Keep the compiled clang.wasm module and extracted core packs warm across
+  // consecutive compiles; only release after 5 minutes of inactivity.
+  scheduleIdleRelease();
 }
 
 function ensureWorker() {
@@ -82,6 +103,7 @@ function ensureWorker() {
  * @returns {Promise<object>} the worker's `{type:'result', ok:true, ...}` message
  */
 export function compileInWorker({ source, cfg }, { onProgress = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  clearIdleTimer();
   const instance = ensureWorker();
   const id = `browser-${Date.now().toString(36)}-${(sequence += 1).toString(36)}`;
   return new Promise((resolve, reject) => {

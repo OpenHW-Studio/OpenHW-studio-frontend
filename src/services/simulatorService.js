@@ -210,9 +210,64 @@ function backendCompileErrorMessage(error) {
  * The backend is the reference compiler: POST /api/compile and map the
  * response/errors exactly as before the in-browser route existed.
  */
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Poll-based compile avoids proxy/CDN 60-100s request timeouts on slow
+ * toolchains (such as cold ESP32 builds), falling back to synchronous
+ * POST /api/compile if /compile/async is unavailable.
+ */
 async function compileOnBackend(payload) {
+    const authConfig = getUserAuthConfig();
     try {
-        const response = await axios.post(`${COMPILER_URL}/compile`, payload, getUserAuthConfig());
+        const asyncStart = await axios.post(`${COMPILER_URL}/compile/async`, payload, {
+            ...authConfig,
+            timeout: 30000,
+        });
+        const jobId = asyncStart?.data?.jobId;
+        if (jobId) {
+            const deadline = Date.now() + 5 * 60 * 1000;
+            let pollErrors = 0;
+            while (Date.now() < deadline) {
+                await sleepMs(1500);
+                try {
+                    const statusRes = await axios.get(`${COMPILER_URL}/compile/jobs/${encodeURIComponent(jobId)}`, {
+                        ...authConfig,
+                        timeout: 15000,
+                    });
+                    pollErrors = 0;
+                    const job = statusRes?.data;
+                    if (job?.status === 'done') {
+                        if (job.result && (job.result.hex || job.result.buildId)) {
+                            return job.result;
+                        }
+                        throw new Error('No hex returned from compiler');
+                    }
+                    if (job?.status === 'failed') {
+                        throw { response: { status: job.httpStatus || 400, data: job.error || {} } };
+                    }
+                } catch (pollErr) {
+                    if (pollErr?.response && pollErr.response.status !== 502 && pollErr.response.status !== 503 && pollErr.response.status !== 504) {
+                        throw pollErr;
+                    }
+                    pollErrors += 1;
+                    if (pollErrors >= 5) throw pollErr;
+                }
+            }
+            throw new Error('Compilation timed out after 5 minutes');
+        }
+    } catch (asyncErr) {
+        const status = asyncErr?.response?.status;
+        // Only fall back to synchronous POST /compile when the endpoint does not exist.
+        if (status !== 404 && status !== 405) {
+            const mapped = backendCompileErrorMessage(asyncErr);
+            if (mapped) throw new Error(mapped);
+            throw asyncErr;
+        }
+    }
+
+    try {
+        const response = await axios.post(`${COMPILER_URL}/compile`, payload, authConfig);
         if (response.data && (response.data.hex || response.data.buildId)) {
             return response.data;
         }
