@@ -55,7 +55,8 @@ export async function compileGenericBoard(args, ctx) {
             const usbCdcAttr = String((boardComp && boardComp.attrs && boardComp.attrs.usbCdc) ?? '').toLowerCase();
             const usbCdcMode = usbCdcAttr === '1' || usbCdcAttr === 'true' || usbCdcAttr === 'on' || usbCdcAttr === 'yes';
 
-            const cacheKeyBoard = `${kind}:${boardComp.id}${usbCdcMode ? ':usbcdc' : ''}:${getCompilerMode()}`;
+            const boardBuilder = String(boardComp?.attrs?.builder || '').trim();
+            const cacheKeyBoard = `${kind}:${boardComp.id}${usbCdcMode ? ':usbcdc' : ''}${boardBuilder ? `:${boardBuilder}` : ''}:${getCompilerMode()}`;
             const cacheSource = [
               compileSource,
               targetFqbn,
@@ -120,6 +121,7 @@ export async function compileGenericBoard(args, ctx) {
                   sketchName: compileUnit.sketchName,
                   fqbn: targetFqbn,
                   target: kind,
+                  builder: boardBuilder || undefined,
                   libraries_txt: librariesTxt,
                   artifacts,
                   // Board-derived language (python/assembly boards never
@@ -131,6 +133,7 @@ export async function compileGenericBoard(args, ctx) {
                   window.__openhwLastCompilePayload = compilePayload;
                 }
                 compiled = await compileCode(compilePayload, {
+                  forceBackend: boardBuilder === 'pico-sdk' || boardBuilder === 'esp-idf',
                   onProgress: (event) => {
                     if (!event) return;
                     const formatted = formatCompileProgress(event);
