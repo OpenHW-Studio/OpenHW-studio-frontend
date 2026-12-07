@@ -370,13 +370,20 @@ export function useCanvasDragInteractions({
               childUpdates,
             } = compUpdate;
 
-            // 1. Direct DOM Update for Components (Master Wrapper)
+            // 1. Direct DOM Update for Components (Master Wrapper + corner overlays)
             const updateMasterPos = (cid, x, y) => {
               const master = document.getElementById(`comp-master-${cid}`);
               if (master) {
                 master.style.left = `${x}px`;
                 master.style.top = `${y}px`;
               }
+              const overlays = document.querySelectorAll(`[data-comp-overlay="${cid}"]`);
+              overlays.forEach((el) => {
+                const ox = Number(el.getAttribute('data-comp-overlay-ox')) || 0;
+                const oy = Number(el.getAttribute('data-comp-overlay-oy')) || 0;
+                el.style.left = `${x + ox}px`;
+                el.style.top = `${y + oy}px`;
+              });
             };
 
             updateMasterPos(id, newX, newY);

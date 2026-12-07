@@ -148,17 +148,6 @@ export const ComponentContextMenu = ({
         });
       }
 
-      // Wokwi-style presets; attr rides the runner's init cpuFrequency.
-      const currentTick = resolveComponentAttrString(comp?.attrs, 'tickMHz', '160');
-      menus.push({
-        label: 'Clock',
-        icon: <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>,
-        options: [160, 80, 40, 20, 8].map((mhz) => ({
-          label: mhz === 160 ? `${mhz} MHz (Full)` : `${mhz} MHz`,
-          active: String(currentTick) === String(mhz),
-          onClick: () => updateComponentAttr?.(comp.id, 'tickMHz', String(mhz)),
-        })),
-      });
     }
 
     // STM32F4 Clock menu REMOVED (proven inert 2026-10-10): the wasm
@@ -167,24 +156,6 @@ export const ComponentContextMenu = ({
     // The runner attr path stays dormant default-off; do not re-add presets
     // without a pace-table proving effect.
 
-
-    // Pico clock preset: runner honors board attr tickMHz via
-    // _picoemu_set_clock (arch default 125 M0 / 150 M33, opt-in).
-    if (kind.includes('rp2040') || kind.includes('pico')) {
-      const t = String(comp.type || '').toLowerCase();
-      const baseMHz = (t.includes('pico-2') || t.includes('pico2')) ? 150 : 125;
-      const currentTick = resolveComponentAttrString(comp?.attrs, 'tickMHz', String(baseMHz));
-      const presets = [baseMHz, ...[100, 50, 25].filter((v) => v < baseMHz)];
-      menus.push({
-        label: 'Clock',
-        icon: <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>,
-        options: presets.map((mhz) => ({
-          label: mhz === baseMHz ? `${mhz} MHz (Full)` : `${mhz} MHz`,
-          active: String(currentTick) === String(mhz),
-          onClick: () => updateComponentAttr?.(comp.id, 'tickMHz', String(mhz)),
-        })),
-      });
-    }
 
     // ESP32 Clock menu (2026-11-04): the engine applies the CPU clock as
     // cycles per GUEST second (Wokwi/esp32sim model; APB 80 MHz and RTC

@@ -120,15 +120,6 @@ function F1MenuOverlayBase({
           >
             Download Firmware
           </Btn>
-          <Btn
-            onClick={() => {
-              openFirmwareUploadDialog?.();
-              closeMenu();
-            }}
-            style={{ width: '100%', justifyContent: 'flex-start', padding: '12px 16px' }}
-          >
-            Board Firmware Manager
-          </Btn>
 
           <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
             Component Telemetry & Diagnostics

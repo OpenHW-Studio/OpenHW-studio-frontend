@@ -168,6 +168,7 @@ import { SimulatorStatusBanners } from "./components/SimulatorStatusBanners";
 import { SimulatorRuntimePanel } from "./components/SimulatorRuntimePanel";
 import { CanvasBottomControls } from "./components/CanvasBottomControls";
 import { F1MenuOverlay } from "./components/F1MenuOverlay";
+import { BoardConfigModal } from "./components/BoardConfigModal";
 import AutofixPreviewPanel from "../../components/AutofixPreviewPanel.jsx";
 import ReportBugModal from "../../components/ReportBugModal.jsx";
 
@@ -1817,6 +1818,26 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     );
     setShowF1Menu(false);
   }, [appendConsoleEntry]);
+  const [boardConfigTargetId, setBoardConfigTargetId] = useState(null);
+  useEffect(() => {
+    const onOpen = (e) => {
+      const id = e?.detail?.compId;
+      if (id) {
+        window.dispatchEvent(new CustomEvent("openhw:close-floating-panels", { detail: { except: "board-config" } }));
+        setShowF1Menu(false);
+        setBoardConfigTargetId(id);
+      }
+    };
+    const onClosePanels = (e) => {
+      if (e?.detail?.except !== "board-config") setBoardConfigTargetId(null);
+    };
+    window.addEventListener("openhw:open-board-config", onOpen);
+    window.addEventListener("openhw:close-floating-panels", onClosePanels);
+    return () => {
+      window.removeEventListener("openhw:open-board-config", onOpen);
+      window.removeEventListener("openhw:close-floating-panels", onClosePanels);
+    };
+  }, []);
   const [releaseCompilerOnRun, setReleaseCompilerOnRun] = useState(() => {
     try {
       return localStorage.getItem('openhw.compiler.releaseOnRun') !== 'false';
@@ -5684,6 +5705,17 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             wireStart={wireStart}
           />
         </>)}
+
+        <BoardConfigModal
+          comp={boardConfigTargetId ? components.find((c) => c.id === boardConfigTargetId) || null : null}
+          isRunning={isRunning}
+          onClose={() => setBoardConfigTargetId(null)}
+          updateComponentAttr={updateComponentAttr}
+          applyUploadedFirmwareToBoard={applyUploadedFirmwareToBoard}
+          toggleBoardFirmwareSource={toggleBoardFirmwareSource}
+          handleDownloadFirmware={handleDownloadFirmware}
+          lastCompiledResult={lastCompiledRef.current?.result || null}
+        />
 
         <F1MenuOverlay
           showF1Menu={showF1Menu}
