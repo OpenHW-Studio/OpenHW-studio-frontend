@@ -54,12 +54,20 @@ const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddCompon
   // ── Listen for open events from the canvas ──────────────────────────────
   useEffect(() => {
     const open = (e) => {
+      window.dispatchEvent(new CustomEvent('openhw:close-floating-panels', { detail: { except: 'quick-add' } }));
       setQuickAdd(e.detail);
       setSearch('');
       setSelIdx(0);
     };
+    const close = (e) => {
+      if (e?.detail?.except !== 'quick-add') setQuickAdd(null);
+    };
     window.addEventListener('quick-add-open', open);
-    return () => window.removeEventListener('quick-add-open', open);
+    window.addEventListener('openhw:close-floating-panels', close);
+    return () => {
+      window.removeEventListener('quick-add-open', open);
+      window.removeEventListener('openhw:close-floating-panels', close);
+    };
   }, []);
 
   // ── Auto-focus input when panel opens ───────────────────────────────────

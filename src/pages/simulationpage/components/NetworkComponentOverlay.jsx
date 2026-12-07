@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useState, useRef, useEffect } from 'react';
+import { isProgrammableBoardType } from '../utils/hardwareUtils';
 
 const BleTabContent = lazy(() => import('./BleConfigOverlay'));
 
@@ -502,9 +503,18 @@ export const NetworkComponentOverlay = React.memo(({
     return () => window.removeEventListener('OPENHW_WIFI_STATS', handleStats);
   }, [isRunning]);
 
-  const networkCapableComps = (components || []).filter((c) => hasWifiOrEth(c.type) || hasBle(c.type));
+  useEffect(() => {
+    const onClosePanels = (e) => {
+      if (e?.detail?.except !== 'network') setActiveMenuCompId(null);
+    };
+    window.addEventListener('openhw:close-floating-panels', onClosePanels);
+    return () => window.removeEventListener('openhw:close-floating-panels', onClosePanels);
+  }, []);
 
-  if (networkCapableComps.length === 0) return null;
+  const networkCapableComps = (components || []).filter((c) => hasWifiOrEth(c.type) || hasBle(c.type));
+  const programmableComps = (components || []).filter((c) => isProgrammableBoardType(c.type));
+
+  if (networkCapableComps.length === 0 && programmableComps.length === 0) return null;
 
   const handleToggleGateway = (compId, isPrivate) => {
     updateComponentAttr?.(compId, 'privateGateway', isPrivate ? 'true' : 'false');
@@ -540,11 +550,14 @@ export const NetworkComponentOverlay = React.memo(({
         return (
           <div
             key={`wifi-overlay-${comp.id}`}
+            data-comp-overlay={comp.id}
+            data-comp-overlay-ox={(comp.w || 60) - 38}
+            data-comp-overlay-oy={-10}
             style={{
               position: 'absolute',
-              left: (comp.x || 0) + (comp.w || 60) - 10,
+              left: (comp.x || 0) + (comp.w || 60) - 38,
               top: (comp.y || 0) - 10,
-              zIndex: isMenuOpen ? 1500 : 300,
+              zIndex: isMenuOpen ? 1500 : 15,
             }}
           >
             <button
@@ -552,6 +565,9 @@ export const NetworkComponentOverlay = React.memo(({
               data-testid={`network-overlay-btn-${comp.id}`}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!isMenuOpen) {
+                  window.dispatchEvent(new CustomEvent('openhw:close-floating-panels', { detail: { except: 'network' } }));
+                }
                 setActiveMenuCompId(isMenuOpen ? null : comp.id);
               }}
               onMouseDown={(e) => e.stopPropagation()}
@@ -604,6 +620,50 @@ export const NetworkComponentOverlay = React.memo(({
           </div>
         );
       })}
+      {programmableComps.map((comp) => (
+        <div
+          key={`board-cfg-overlay-${comp.id}`}
+          data-comp-overlay={comp.id}
+          data-comp-overlay-ox={(comp.w || 60) - 10}
+          data-comp-overlay-oy={-10}
+          style={{
+            position: 'absolute',
+            left: (comp.x || 0) + (comp.w || 60) - 10,
+            top: (comp.y || 0) - 10,
+            zIndex: 15,
+          }}
+        >
+          <button
+            type="button"
+            data-testid={`board-config-btn-${comp.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              window.dispatchEvent(new CustomEvent('openhw:open-board-config', { detail: { compId: comp.id } }));
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              background: '#334155',
+              color: '#fff',
+              borderRadius: '50%',
+              width: '24px',
+              height: '24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
+              border: '2px solid var(--bg2)',
+              padding: 0,
+            }}
+            title="Board Options, Filesystem & Firmware"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+        </div>
+      ))}
     </>
   );
 });
