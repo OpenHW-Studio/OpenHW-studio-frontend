@@ -6,7 +6,7 @@
 import { WASIHost, createWasiImports, WasiExitError } from '../runtime/wasi.js';
 import {
   TOOLCHAIN, BIG_AVR, BIG_RP2040, STM32_F1, ESP32,
-  getModule, getFs, getPack, getStm32Sysroot, getAuxPack, sha256Hex,
+  getModule, getFs, getPack, getStm32Sysroot, getAuxPack, sha256Hex, releaseToolchainCaches,
 } from '../runtime/toolchain.js';
 import { makeEspImage, mergeEspImage } from '../runtime/esp32-image.js';
 import { makeFullBuilder } from '../runtime/full-worker.js';
@@ -925,5 +925,9 @@ self.onmessage = async (event) => {
       totalMs: 0,
     });
     progress(msg.id, 'error', `${e.name}: ${e.message}`, 100);
+  } finally {
+    // Drop ~150 MB of decompressed pack tar caches immediately after each build;
+    // Cache API on disk still serves subsequent compiles without keeping RAM pinned.
+    releaseToolchainCaches({ keepModule: true });
   }
 };

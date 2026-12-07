@@ -548,6 +548,9 @@ export function makeFullBuilder(ctx) {
           },
           state, corePacks: [], thrown: e,
         };
+      } finally {
+        state.files?.clear?.();
+        state.files = null;
       }
     };
 
@@ -915,7 +918,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     }
   }
   compileArgv.push(...libIncludes.map((d) => '-I' + d));
-  compileArgv.push(...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name));
+  compileArgv.push(...(cfg.zips ?? []).map((z) => '-I/inc/zip/' + z.name));
   compileArgv.push(...(cfg.optionTokens ?? []));
   const c = await step(ctx, state, 'clang (ESP32 plan) → sketch.o', 'clang', compileArgv, OBJ, true);
   if (state.failure || !c.bytesBuffer) return;
@@ -939,13 +942,23 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   }
   for (let i = 0; i < zipTus.length; i++) {
     if (state.failure) break;
+    const isC = /\.c$/i.test(zipTus[i].name);
     const out = `/build/zip${i}.o`;
     const argv = [];
-    for (const tok of compileArgv) {
-      if (tok === OBJ) argv.push(out); else argv.push(tok);
+    for (let k = 0; k < compileArgv.length; k++) {
+      const tok = compileArgv[k];
+      if (isC && (tok.startsWith('-std=gnu++') || tok.startsWith('-std=c++') || tok === '-fno-exceptions' || tok === '-fno-rtti' || tok === '-fpermissive')) {
+        continue;
+      }
+      if (isC && tok === '-x' && compileArgv[k + 1] === 'c++') {
+        argv.push('-x', 'c');
+        k += 1;
+        continue;
+      }
+      if (tok === OBJ) argv.push(out);
+      else if (tok === SRC) argv.push(zipTus[i].path);
+      else argv.push(tok);
     }
-    // Replace only the sketch source input with this ZIP TU.
-    for (let j = 0; j < argv.length; j++) if (argv[j] === SRC) argv[j] = zipTus[i].path;
     await step(ctx, state, `clang (zip ${zipTus[i].name}) → zip${i}.o`, 'clang', argv, out, true);
   }
   if (state.failure) return;
@@ -1002,7 +1015,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     // packs/test-pack100-esp-fini.mjs.
     linkArgv.push('--no-check-sections');
   }
-  if (cfg.board === 'classic') {
+  if (cfg.board === 'classic' || cfg.board === 's3') {
     const secBytes = state.files.get('/lnk/sections.ld');
     if (secBytes) {
       const secText = new TextDecoder().decode(secBytes);

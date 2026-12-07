@@ -37,6 +37,50 @@ function scheduleIdleRelease() {
   }, IDLE_TERMINATE_MS);
 }
 
+/**
+ * Terminate an idle compiler worker immediately (e.g. when simulation starts)
+ * so its clang.wasm and core packs do not compete with the board engine.
+ */
+/**
+ * Terminate an idle compiler worker immediately (e.g. when simulation starts)
+ * so its clang.wasm and core packs do not compete with the board engine.
+ * Resolves after yielding so the browser can reclaim worker memory and
+ * render any "Unloading..." status before starting the simulation worker.
+ */
+export async function releaseCompilerWorker({ force = false, settleMs = 200 } = {}) {
+  clearIdleTimer();
+  if (!worker) {
+    console.info('[Compile] releaseCompilerWorker: no active worker.');
+    return false;
+  }
+  if (pending.size > 0) {
+    if (!force) {
+      console.info('[Compile] releaseCompilerWorker: compile still pending, skipping.');
+      return false;
+    }
+    console.info('[Compile] Step 1/3: Force-terminating pending compiler worker...');
+    terminateWorker('Compilation stopped by user', 'E_BROWSER_CANCELLED');
+    return true;
+  }
+  console.info('[Compile] Step 1/3: Terminating idle compiler worker...');
+  try {
+    worker.terminate();
+  } catch {
+    // already gone
+  }
+  worker = null;
+  console.info(`[Compile] Step 2/3: Waiting ${settleMs}ms for browser to reclaim compiler worker heap...`);
+  if (settleMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+  }
+  console.info('[Compile] Step 3/3: Compiler worker unloaded (active=' + (worker !== null) + ').');
+  return true;
+}
+
+export function hasActiveCompilerWorker() {
+  return worker !== null;
+}
+
 function failAll(error) {
   for (const [id, entry] of pending) {
     clearTimeout(entry.timer);
@@ -45,7 +89,7 @@ function failAll(error) {
   }
 }
 
-function terminateWorker(reason) {
+function terminateWorker(reason, code = 'E_BROWSER_WORKER') {
   clearIdleTimer();
   if (!worker) return;
   try {
@@ -54,7 +98,7 @@ function terminateWorker(reason) {
     // already gone
   }
   worker = null;
-  failAll(new BrowserCompileError('E_BROWSER_WORKER', reason));
+  failAll(new BrowserCompileError(code, reason));
 }
 
 function releaseWorkerIfIdle() {

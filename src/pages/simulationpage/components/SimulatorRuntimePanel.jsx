@@ -1,4 +1,77 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { hasActiveCompilerWorker } from '../../../compile/compileClient.js';
+
+function formatMb(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return null;
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
+
+function useSystemLoadMonitor(enabled) {
+  const [stats, setStats] = useState({ ramLabel: '—', loadPct: 0, tip: '' });
+
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let cancelled = false;
+    let lastTick = performance.now();
+    let maxLagMs = 0;
+
+    const lagTimer = setInterval(() => {
+      const now = performance.now();
+      const lag = Math.max(0, now - lastTick - 250);
+      if (lag > maxLagMs) maxLagMs = lag;
+      lastTick = now;
+    }, 250);
+
+    const sample = async () => {
+      let totalBytes = null;
+      let sourceLabel = 'JS Heap';
+      if (typeof performance !== 'undefined') {
+        if (globalThis.crossOriginIsolated && typeof performance.measureUserAgentSpecificMemory === 'function') {
+          try {
+            const mem = await performance.measureUserAgentSpecificMemory();
+            if (Number.isFinite(mem?.bytes)) {
+              totalBytes = mem.bytes;
+              sourceLabel = 'Total (All Workers)';
+            }
+          } catch { /* fall back to performance.memory */ }
+        }
+        if (totalBytes === null && performance.memory?.usedJSHeapSize) {
+          totalBytes = performance.memory.usedJSHeapSize;
+        }
+      }
+      if (cancelled) return;
+
+      const heapUsed = performance.memory?.usedJSHeapSize;
+      const heapLimit = performance.memory?.jsHeapSizeLimit;
+      const ramLabel = formatMb(totalBytes) || 'N/A';
+      // Main-thread UI load estimate from 250ms event-loop drift (0..100%).
+      const loadPct = Math.min(100, Math.round((maxLagMs / 250) * 100));
+      const lagRounded = Math.round(maxLagMs);
+      maxLagMs = 0;
+
+      const compilerActive = hasActiveCompilerWorker();
+      const tipLines = [
+        `${sourceLabel}: ${ramLabel}`,
+        heapUsed && heapLimit ? `Main Heap: ${formatMb(heapUsed)} / ${formatMb(heapLimit)}` : null,
+        `UI Load: ${loadPct}% (${lagRounded}ms loop lag)`,
+        `Compiler Worker: ${compilerActive ? 'Active (warm)' : 'Unloaded'}`,
+      ].filter(Boolean);
+
+      setStats({ ramLabel, loadPct, tip: tipLines.join('\n') });
+    };
+
+    void sample();
+    const sampleTimer = setInterval(() => { void sample(); }, 1500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(lagTimer);
+      clearInterval(sampleTimer);
+    };
+  }, [enabled]);
+
+  return stats;
+}
 
 function SimulatorRuntimePanelBase({
   isRunning,
@@ -10,6 +83,7 @@ function SimulatorRuntimePanelBase({
   formatRunDuration,
 }) {
   const hasReadout = measuredSpeed && Array.isArray(measuredSpeed.rows) && measuredSpeed.rows.length > 0;
+  const sysStats = useSystemLoadMonitor(isRunning && !isCompiling);
   if (isCompiling || !isRunning) return null;
 
   return (
@@ -89,6 +163,42 @@ function SimulatorRuntimePanelBase({
             </span>
           )}
         </span>
+      </div>
+
+      <div style={{ width: '1px', height: '12px', background: 'var(--border)' }} />
+
+      <div
+        data-testid="runtime-sysmon-pill"
+        style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative', cursor: 'default' }}
+        onMouseEnter={(e) => {
+          try {
+            const tip = e.currentTarget.querySelector('[data-sysmon-tip]');
+            if (tip) tip.style.display = 'block';
+          } catch { /* ignore */ }
+        }}
+        onMouseLeave={(e) => {
+          try {
+            const tip = e.currentTarget.querySelector('[data-sysmon-tip]');
+            if (tip) tip.style.display = 'none';
+          } catch { /* ignore */ }
+        }}
+      >
+        <span style={{ color: 'var(--text2)', fontFamily: 'var(--font-mono, "JetBrains Mono", monospace)', fontSize: '11px', fontWeight: 600 }}>
+          RAM {sysStats.ramLabel} · CPU {sysStats.loadPct}%
+        </span>
+        {sysStats.tip && (
+          <span
+            data-sysmon-tip
+            style={{
+              display: 'none', position: 'absolute', top: 'calc(100% + 8px)', left: 0,
+              background: 'var(--bg2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '8px',
+              padding: '6px 10px', fontSize: '10px', fontWeight: 500, whiteSpace: 'pre-line', textAlign: 'left',
+              boxShadow: '0 4px 16px rgba(0,0,0,0.35)', zIndex: 200, pointerEvents: 'none', minWidth: 'max-content', maxWidth: '340px',
+            }}
+          >
+            {sysStats.tip}
+          </span>
+        )}
       </div>
 
       {isPaused && (

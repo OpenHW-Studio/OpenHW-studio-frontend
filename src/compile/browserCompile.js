@@ -246,7 +246,12 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
       ...(Array.isArray(payload?.files) ? payload.files.map((f) => String(f?.content ?? '')) : []),
     ];
     const autofilled = computeLibraryAutofill(payload?.libraries_txt || '', codeSources, libIndex);
-    const effectiveLibrariesTxt = autofilled.nextContent;
+    const userPinnedNames = new Set(
+      parseLibrariesTxt(payload?.libraries_txt || '')
+        .filter((e) => e.version)
+        .map((e) => e.name.toLowerCase()),
+    );
+    let effectiveLibrariesTxt = autofilled.nextContent;
 
     // If any requested library in library.txt is not packed for this board and
     // not yet in IndexedDB, try fetching its .zip from the backend so it can
@@ -258,6 +263,20 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
       const haveNames = new Set(mergedUploads.map((u) => String(u?.name || '').toLowerCase()).filter(Boolean));
       for (const entry of requested) {
         const lower = entry.name.toLowerCase();
+        // If autofill pinned a backend version (e.g. @1.12.6) that differs from
+        // the board's packed version (e.g. @2.0.0), prefer the packed version.
+        if (entry.version && !userPinnedNames.has(lower)) {
+          const hasAnyPacked = rows.some(
+            (r) => String(r.name).toLowerCase() === lower && r.status === 'packed' && r.pack,
+          );
+          if (hasAnyPacked) {
+            effectiveLibrariesTxt = effectiveLibrariesTxt
+              .split(/\r?\n/)
+              .map((line) => (line.trim().toLowerCase().startsWith(`${lower}@`) ? entry.name : line))
+              .join('\n');
+            continue;
+          }
+        }
         if (haveNames.has(lower)) continue;
         const isPacked = rows.some(
           (r) => String(r.name).toLowerCase() === lower && r.status === 'packed' && r.pack

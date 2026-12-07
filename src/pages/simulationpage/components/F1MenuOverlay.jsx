@@ -19,6 +19,8 @@ function F1MenuOverlayBase({
   setRespectExitSide,
   compilerMode = 'backend',
   onSelectCompiler,
+  releaseCompilerOnRun = true,
+  onToggleReleaseCompilerOnRun,
   showRpiBoards = false,
   onToggleRpiBoards,
   showDebugPanel = false,
@@ -242,6 +244,24 @@ function F1MenuOverlayBase({
             >
               {benchResult.summary}
             </div>
+          )}
+          {compilerMode === 'browser' && (
+            <Btn
+              data-testid="toggle-release-compiler-on-run"
+              aria-pressed={!!releaseCompilerOnRun}
+              onClick={() => onToggleReleaseCompilerOnRun?.()}
+              style={{
+                width: '100%',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                background: releaseCompilerOnRun ? 'var(--card)' : 'var(--bg)',
+                border: releaseCompilerOnRun ? '1px solid var(--accent)' : '1px solid var(--border)',
+                color: releaseCompilerOnRun ? 'var(--accent)' : 'var(--text2)',
+              }}
+            >
+              <span>Unload Compiler Before Run</span>
+              <span className="text-xs font-bold font-mono">{releaseCompilerOnRun ? 'ON' : 'OFF'}</span>
+            </Btn>
           )}
 
           <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
