@@ -136,12 +136,31 @@ jobs:
           df -h
 
       - name: Watch Container Logs & Stability (3 min)
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           cd /opt/openhw/backend
+          send_logs_telegram() {
+            local caption="$1"
+            local log_file="/tmp/frontend-deploy-logs-${{ github.run_id }}.txt"
+            {
+              echo "=== Stack Status ==="
+              docker compose -f docker-compose.prod.yml ps || true
+              echo "=== frontend Logs (tail 200) ==="
+              docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+            } > "$log_file" 2>&1
+            if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+              curl -sf -F "chat_id=$TELEGRAM_CHAT_ID" -F "document=@$log_file" -F "caption=$caption" \
+                "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" >/dev/null || true
+            fi
+            rm -f "$log_file"
+          }
+
           CID=$(docker compose -f docker-compose.prod.yml ps -q frontend)
           if [ -z "$CID" ]; then
-            echo "frontend container not found!"
-            docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+            echo "::error::frontend container not found! Sending logs privately to Telegram."
+            send_logs_telegram "🚨 Frontend container not found (run ${{ github.run_id }})"
             exit 1
           fi
 
@@ -156,17 +175,15 @@ jobs:
             echo "[check $i/18] frontend: status=$STATUS restarts=$RESTARTS oom=$OOM"
 
             if [ "$STATUS" != "running" ] || [ "$RESTARTS" -gt "$START_RESTARTS" ] || [ "$OOM" = "true" ]; then
-              echo "::error::frontend crashed or restarted during 3-minute watch!"
+              echo "::error::frontend crashed or restarted during 3-minute watch! Logs sent privately to Telegram."
               docker inspect -f 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" || true
-              docker compose -f docker-compose.prod.yml logs --tail=200 frontend || true
+              send_logs_telegram "🚨 Frontend crashed/restarted during 3-min watch (run ${{ github.run_id }})"
               exit 1
             fi
           done
 
-          echo "=== Stack Status ==="
-          docker compose -f docker-compose.prod.yml ps
-          echo "=== frontend Recent Logs ==="
-          docker compose -f docker-compose.prod.yml logs --tail=50 frontend || true
+          send_logs_telegram "✅ Frontend 3-min post-deploy logs (run ${{ github.run_id }})"
+          echo "3-minute watch complete — container logs sent privately to Telegram."
 
   notify_deployed:
     name: Notify Deployed

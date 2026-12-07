@@ -25,7 +25,20 @@ import {
     resolveUartRoute,
     areBoardsSoftSerialConnected,
 } from './protocol-routing.js';
-import { SabCommandReader, SabEventWriter, SabDisplayWriter } from './sab/layout.ts';
+import {
+    SabCommandReader,
+    SabEventWriter,
+    SabDisplayWriter,
+    SAB_CMD_OP_INTERACT,
+    SAB_CMD_OP_SERIAL,
+    SAB_CMD_OP_RESET,
+    SAB_CMD_OP_SET_SPEED,
+    SAB_CMD_OP_SET_TELEMETRY,
+    SAB_CMD_OP_HALT,
+    SAB_CMD_OP_RESUME,
+    SAB_CMD_OP_STEP,
+    SAB_CMD_OP_WATCH_ADD,
+} from './sab/layout.ts';
 import { barrierAckIdx, barrierCollectAcks, barrierPostStep, createBarrier } from './lockstep-barrier.ts';
 import {
   bindUartTransportRings,
@@ -54,9 +67,78 @@ let sabDebugService: DebugService | null = null;
 // full-map geometry. Slot-oriented only — pixels stay on routeDisplayFrames.
 let sabDisplayWriter: SabDisplayWriter | null = null;
 let sabDisplaySlotCursor = 0;
+let sabCmdTimer: ReturnType<typeof setInterval> | null = null;
+
+function dispatchSabSerial(text: string): void {
+    if (mode === 'single' && runner) {
+        runner.serialRx(text);
+        return;
+    }
+    boardRunners.forEach((boardRunner) => {
+        boardRunner.serialRx(text);
+    });
+    boardWorkers.forEach((bw) => {
+        try { bw.postMessage({ type: 'SERIAL_STR', data: text }); } catch { /* ignore */ }
+    });
+}
+
+function drainSabCommands(): void {
+    if (!sabCmdReader) return;
+    let cmds: ReturnType<SabCommandReader['drain']>;
+    try {
+        cmds = sabCmdReader.drain(32, Date.now());
+    } catch {
+        return;
+    }
+    for (const cmd of cmds) {
+        try {
+            if (cmd.op === SAB_CMD_OP_SERIAL) {
+                dispatchSabSerial(String(cmd.str ?? ''));
+            } else if (cmd.op === SAB_CMD_OP_HALT) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'DEBUG_HALT' } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_RESUME) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'DEBUG_RESUME' } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_STEP) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'DEBUG_STEP', cycles: cmd.arg0 || 16000, viaRing: true } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_WATCH_ADD) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'DEBUG_WATCH', pin: cmd.str, expectHigh: !!cmd.arg0 } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_RESET) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'RESET' } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_SET_SPEED) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'SET_SPEED', speed: (cmd.arg0 || 1000) / 1000 } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_SET_TELEMETRY) {
+                if (typeof self.onmessage === 'function') {
+                    self.onmessage({ data: { type: 'SET_TELEMETRY', enabled: !!cmd.arg0, mode: cmd.arg1 } } as MessageEvent);
+                }
+            } else if (cmd.op === SAB_CMD_OP_INTERACT && cmd.event && typeof self.onmessage === 'function') {
+                self.onmessage({ data: { type: 'INTERACT', event: cmd.event } } as MessageEvent);
+            }
+        } catch { /* one bad command never stalls the ring */ }
+    }
+}
+
+function stopSabCmdTimer(): void {
+    if (sabCmdTimer !== null) {
+        clearInterval(sabCmdTimer);
+        sabCmdTimer = null;
+    }
+}
 
 function attachCommandRings(data: any): void {
     try {
+        stopSabCmdTimer();
         sabCmdReader = null;
         sabEvtWriter = null;
         sabDebugService = null;
@@ -78,7 +160,11 @@ function attachCommandRings(data: any): void {
                 sabDisplayWriter = new SabDisplayWriter(sab, ddOff);
             }
         } catch { sabDisplayWriter = null; }
+        if (sabCmdReader) {
+            sabCmdTimer = setInterval(drainSabCommands, 16);
+        }
     } catch {
+        stopSabCmdTimer();
         sabCmdReader = null;
         sabEvtWriter = null;
         sabDebugService = null;
@@ -2003,6 +2089,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             postMessage({ type: 'BLE_PCAP_DATA', boardId: data.boardId, data: payload }, payload.byteLength ? [payload.buffer] : []);
         }
     } else if (data.type === 'STOP') {
+        stopSabCmdTimer();
         try { bleHubInstance?.reset(); } catch { /* ignore */ }
         bleHubInstance = null;
         bleHubPromise = null;

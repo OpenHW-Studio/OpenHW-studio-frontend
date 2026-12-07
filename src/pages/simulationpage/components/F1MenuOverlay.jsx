@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Btn } from '../Btn';
+import { runBrowserCompileBenchmark } from '../../../compile/browserBenchmark.js';
 
 function F1MenuOverlayBase({
   showF1Menu,
@@ -30,6 +31,17 @@ function F1MenuOverlayBase({
   workerRef,
   handleStartGDB,
 }) {
+  const [benchResult, setBenchResult] = useState(null);
+
+  useEffect(() => {
+    if (!showF1Menu || compilerMode !== 'browser') return;
+    let cancelled = false;
+    runBrowserCompileBenchmark().then((res) => {
+      if (!cancelled) setBenchResult(res);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [showF1Menu, compilerMode]);
+
   if (!showF1Menu) return null;
 
   const closeMenu = () => setShowF1Menu(false);
@@ -216,6 +228,21 @@ function F1MenuOverlayBase({
               ? 'Applies to the next compile/run. The WASM toolchain compiles first; unsupported boards and failures fall back to the backend with a logged reason.'
               : 'Applies to the next compile/run. Compiles on the server (default).'}
           </div>
+          {compilerMode === 'browser' && benchResult && (
+            <div
+              className="text-[10px] px-1 leading-snug"
+              data-testid="compiler-benchmark-note"
+              style={{
+                color: benchResult.tier === 'capable'
+                  ? 'var(--accent, #22c55e)'
+                  : benchResult.tier === 'limited'
+                    ? '#f59e0b'
+                    : '#ef4444',
+              }}
+            >
+              {benchResult.summary}
+            </div>
+          )}
 
           <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
             System & Emulation Controls

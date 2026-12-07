@@ -365,7 +365,27 @@ function parsePackTar(bytes) {
 }
 
 const packCache = new Map();
+const MAX_LARGE_PACKS_IN_RAM = 2;
+const LARGE_PACK_BYTES = 1024 * 1024;
 const PACK_CACHE_NAME = 'openhw-compile-packs-v1';
+
+function rememberInPackMap(url, promise, estimatedBytes = 0) {
+  if (packCache.has(url)) packCache.delete(url);
+  packCache.set(url, { promise, large: estimatedBytes >= LARGE_PACK_BYTES });
+  let largeCount = 0;
+  for (const entry of packCache.values()) {
+    if (entry.large) largeCount += 1;
+  }
+  if (largeCount > MAX_LARGE_PACKS_IN_RAM) {
+    for (const [k, entry] of packCache.entries()) {
+      if (k !== url && entry.large) {
+        packCache.delete(k);
+        largeCount -= 1;
+        if (largeCount <= MAX_LARGE_PACKS_IN_RAM) break;
+      }
+    }
+  }
+}
 
 // Cache API for packs (the toolchain already has its own hash-pinned Cache API
 // entry). A cached pack only counts if its pinned sha256 header still matches.
@@ -426,8 +446,11 @@ export function getPack(spec, onProgress = () => {}) {
   const url = packUrl(spec.url ?? (spec.key ? assetUrl(`/packs/lib/${encodeURIComponent(spec.key)}/pack.tar.gz`) : null));
   if (!url) throw new Error('pack spec has neither url nor key');
   if (packCache.has(url)) {
+    const hit = packCache.get(url);
+    packCache.delete(url);
+    packCache.set(url, hit);
     onProgress({ phase: 'pack-cache', detail: `${spec.name ?? spec.key}: already in worker`, percent: 40 });
-    return packCache.get(url);
+    return hit.promise;
   }
   const promise = (async () => {
     const t0 = performance.now();
@@ -462,13 +485,10 @@ export function getPack(spec, onProgress = () => {}) {
       if (headerSha && headerSha !== spec.sha256) {
         throw new Error(`pack hash header mismatch: ${spec.name ?? spec.key} — stale page/manifest; hard-reload the page and retry`);
       }
-      // Remember the COMPRESSED bytes, not the decompressed tar. The classic
-      // ESP32 pack is 25 MB on the wire but 131 MB unpacked; the old cache
-      // entry stored the 131 MB, so a cache hit read and retained the whole
-      // tar from the Cache API. Decoding after a hit is slower (accepted) and
-      // leaves the same pinned per-file verification in place.
+      // Remember the COMPRESSED bytes in the background so Cache API disk I/O
+      // does not stall decompression/parsing on the critical compile path.
       const ts = performance.now();
-      await rememberPack(url, raw, spec.sha256, spec.name ?? spec.key);
+      rememberPack(url, raw, spec.sha256, spec.name ?? spec.key).catch(() => {});
       storeMs = performance.now() - ts;
     }
     // A cache entry may be the compressed source (new) or an old decompressed
@@ -521,7 +541,7 @@ export function getPack(spec, onProgress = () => {}) {
     });
     return verified;
   })().catch(e => { packCache.delete(url); throw e; });
-  packCache.set(url, promise);
+  rememberInPackMap(url, promise, spec.bytes || 0);
   return promise;
 }
 
