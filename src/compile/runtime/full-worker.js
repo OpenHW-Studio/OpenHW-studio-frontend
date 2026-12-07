@@ -771,6 +771,78 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     }
   }
 }
+/**
+ * Espressif's GNU as encodes R_XTENSA_32 (type 1) addends implicitly in the
+ * target section word while leaving Elf32_Rela.r_addend = 0. LLVM ld.lld
+ * treats .rela.* strictly as explicit-addend RELA and discards the section
+ * word, zeroing struct/string member offsets (e.g. s_config + 0x38).
+ * Promote any implicit non-zero R_XTENSA_32 addend into r_addend in-place.
+ */
+function normalizeXtensaElfRela(buf, off, len) {
+  if (len < 52 || buf[off] !== 0x7f || buf[off + 1] !== 0x45 || buf[off + 2] !== 0x4c || buf[off + 3] !== 0x46) {
+    return false;
+  }
+  const dv = new DataView(buf.buffer, buf.byteOffset + off, len);
+  if (dv.getUint16(16, true) !== 1 || dv.getUint16(18, true) !== 0x5e) return false; // ET_REL, EM_XTENSA
+  const shoff = dv.getUint32(32, true);
+  const shent = dv.getUint16(46, true);
+  const shnum = dv.getUint16(48, true);
+  if (!shoff || shent < 40 || shoff + shnum * shent > len) return false;
+  let changed = false;
+  for (let i = 0; i < shnum; i++) {
+    const so = shoff + i * shent;
+    if (dv.getUint32(so + 4, true) !== 4) continue; // SHT_RELA
+    const relaOff = dv.getUint32(so + 16, true);
+    const relaSize = dv.getUint32(so + 20, true);
+    const targetIdx = dv.getUint32(so + 28, true);
+    if (targetIdx >= shnum) continue;
+    const to = shoff + targetIdx * shent;
+    if (dv.getUint32(to + 4, true) === 8) continue; // SHT_NOBITS
+    const tOff = dv.getUint32(to + 16, true);
+    const tSize = dv.getUint32(to + 20, true);
+    for (let r = relaOff; r + 12 <= relaOff + relaSize && r + 12 <= len; r += 12) {
+      if ((dv.getUint32(r + 4, true) & 0xff) !== 1) continue; // R_XTENSA_32
+      if (dv.getInt32(r + 8, true) !== 0) continue;
+      const rOff = dv.getUint32(r, true);
+      if (rOff + 4 > tSize || tOff + rOff + 4 > len) continue;
+      const implicit = dv.getInt32(tOff + rOff, true);
+      if (implicit !== 0) {
+        dv.setInt32(r + 8, implicit, true);
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+
+function normalizeXtensaInputs(files, linkArgv) {
+  const seen = new Set();
+  for (const tok of linkArgv) {
+    if (!tok || tok.startsWith('-') || seen.has(tok)) continue;
+    seen.add(tok);
+    const orig = files.get(tok);
+    if (!orig || orig.byteLength < 64) continue;
+    const copy = orig.slice();
+    let changed = false;
+    if (copy[0] === 0x21 && copy[1] === 0x3c && copy[2] === 0x61 && copy[3] === 0x72) {
+      // !<arch>\n
+      let pos = 8;
+      while (pos + 60 <= copy.length) {
+        let sizeStr = '';
+        for (let k = 48; k < 58; k++) sizeStr += String.fromCharCode(copy[pos + k]);
+        const mSize = parseInt(sizeStr.trim(), 10) || 0;
+        const mStart = pos + 60;
+        if (mStart + mSize > copy.length) break;
+        if (normalizeXtensaElfRela(copy, mStart, mSize)) changed = true;
+        pos = mStart + mSize + (mSize % 2);
+      }
+    } else {
+      changed = normalizeXtensaElfRela(copy, 0, copy.length);
+    }
+    if (changed) files.set(tok, copy);
+  }
+}
+
 /** ESP32 S3/C6: same plan-driven path as classic/C3, with cfg-supplied packs. */
 async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPromise = null) {
   const core = corePacks[0];
@@ -929,6 +1001,34 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     // This is a real lld option, not an invented ABI flag; proven in
     // packs/test-pack100-esp-fini.mjs.
     linkArgv.push('--no-check-sections');
+  }
+  if (cfg.board === 'classic') {
+    const secBytes = state.files.get('/lnk/sections.ld');
+    if (secBytes) {
+      const secText = new TextDecoder().decode(secBytes);
+      // classic-overlay places .vector_literals at 0x40080000 before
+      // .iram0.vectors (0x40080400), leaving _iram_start = 0x40080400. That
+      // causes heap_caps_init to treat 0x40080000..0x40080400 as free IRAM
+      // heap and overwrite .vector_literals. Anchor _iram_start at the start
+      // of .vector_literals (0x40080000) and keep vector offsets relative to
+      // _vector_table (0x40080400).
+      const patched = secText.replace(
+        /(\.vector_literals\s*:\s*\{)([\s\S]*?)(\.iram0\.vectors\s*:\s*\{[\s\S]*?\}\s*>\s*iram0_0_seg)/,
+        (_, litOpen, litBody, vecBlock) => {
+          const newLit = litOpen + '\n    _iram_start = ABSOLUTE(.);' + litBody;
+          const newVec = vecBlock
+            .replace(/\s*_iram_start\s*=\s*ABSOLUTE\(\.\);/, '')
+            .replace(/\b_iram_start\b/g, '_vector_table');
+          return newLit + newVec;
+        }
+      );
+      if (patched !== secText) {
+        state.files.set('/lnk/sections.ld', new TextEncoder().encode(patched));
+      }
+    }
+  }
+  if (cfg.arch === 'xtensa-esp-elf') {
+    normalizeXtensaInputs(state.files, linkArgv);
   }
   await step(ctx, state, 'ld.lld (ESP32 plan) → app.elf', 'ld.lld', linkArgv, ELF, true);
   if (state.failure) return;
