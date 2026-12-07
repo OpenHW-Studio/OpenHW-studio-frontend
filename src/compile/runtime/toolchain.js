@@ -365,7 +365,7 @@ function parsePackTar(bytes) {
 }
 
 const packCache = new Map();
-const MAX_LARGE_PACKS_IN_RAM = 2;
+const MAX_LARGE_PACKS_IN_RAM = 1;
 const LARGE_PACK_BYTES = 1024 * 1024;
 const PACK_CACHE_NAME = 'openhw-compile-packs-v1';
 
@@ -437,6 +437,32 @@ async function verifyPackFiles(files, expected, name) {
   if (failure) throw failure;
 }
 
+async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false) {
+  let response = await fetch(url, { cache: 'force-cache' });
+  const firstHeaderSha = response.headers.get('X-Pack-SHA256');
+  const staleFromCache = response.status === 404
+    || (expectedSha256 && firstHeaderSha && firstHeaderSha !== expectedSha256);
+  if (staleFromCache) {
+    response = await fetch(url, { cache: 'reload' });
+  }
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new Error(`pack route missing: ${label} — stale page or cached 404; hard-reload the page (or clear site data) and retry`);
+    }
+    throw new Error(`GET ${url} -> HTTP ${response.status}`);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const headerSha = response.headers.get('X-Pack-SHA256');
+  if (headerSha && expectedSha256 && headerSha !== expectedSha256) {
+    throw new Error(
+      isAux
+        ? `aux pack hash header mismatch: ${label}`
+        : `pack hash header mismatch: ${label} — stale page/manifest; hard-reload the page and retry`,
+    );
+  }
+  return { response, bytes };
+}
+
 /**
  * Fetch and FULLY verify a real CI pack: served sha/size header, every file's
  * sha256 from meta.json, and the flagsHash over plan.abiFlags/defines. Nothing
@@ -466,25 +492,10 @@ export function getPack(spec, onProgress = () => {}) {
       fetchMs = performance.now() - tf;
     } else {
       const tf = performance.now();
-      response = await fetch(url, { cache: 'force-cache' });
-      if (!response.ok) {
-        // A 404 here is almost always an old page/manifest cached by the
-        // browser: the pack route exists on the static host. Give a named,
-        // actionable failure instead of a bare 404; never reuse an artifact.
-        if (response.status === 404) {
-          throw new Error(`pack route missing: ${spec.name ?? spec.key} — stale page or cached 404; hard-reload the page (or clear site data) and retry`);
-        }
-        throw new Error(`GET ${url} -> HTTP ${response.status}`);
-      }
-      raw = new Uint8Array(await response.arrayBuffer());
+      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? spec.key, false);
+      response = fetched.response;
+      raw = fetched.bytes;
       fetchMs = performance.now() - tf;
-      // The dev server pins X-Pack-SHA256 to the source artifact's digest;
-      // static hosts (GitHub Pages) have no header. Integrity is enforced
-      // below by meta.files / plan.json sha256 on the DECOMPRESSED bytes.
-      const headerSha = response.headers.get('X-Pack-SHA256');
-      if (headerSha && headerSha !== spec.sha256) {
-        throw new Error(`pack hash header mismatch: ${spec.name ?? spec.key} — stale page/manifest; hard-reload the page and retry`);
-      }
       // Remember the COMPRESSED bytes in the background so Cache API disk I/O
       // does not stall decompression/parsing on the critical compile path.
       const ts = performance.now();
@@ -555,13 +566,15 @@ let sysrootPromise = null;
  * from the HTTP/Cache API and re-verifies them. The worker stays alive so the
  * unchanged-source reuse path still answers without compiling.
  */
-export function releaseToolchainCaches() {
+export function releaseToolchainCaches({ keepModule = false } = {}) {
   packCache.clear();
   auxCache.clear();
   sysrootPromise = null;
-  fsPromise = null;
-  modulePromise = null;
-  moduleMeta = null;
+  if (!keepModule) {
+    fsPromise = null;
+    modulePromise = null;
+    moduleMeta = null;
+  }
 }
 /** Pinned ARM newlib/GCC headers at /usr/include (no argv flags are added). */
 export function getStm32Sysroot() {
@@ -607,18 +620,9 @@ export function getAuxPack(spec, onProgress = () => {}) {
       bytes = new Uint8Array(await response.arrayBuffer());
       onProgress({ phase: 'aux-cache', detail: `${url}: Cache API hit`, percent: 44 });
     } else {
-      response = await fetch(url, { cache: 'force-cache' });
-      if (!response.ok) {
-        if (response.status === 404) {
-          throw new Error(`pack route missing: ${url} — stale page or cached 404; hard-reload the page (or clear site data) and retry`);
-        }
-        throw new Error(`GET ${url} -> HTTP ${response.status}`);
-      }
-      bytes = new Uint8Array(await response.arrayBuffer());
-      const auxHeader = response.headers.get('X-Pack-SHA256');
-      if (auxHeader && auxHeader !== spec.sha256) {
-        throw new Error(`aux pack hash header mismatch: ${url}`);
-      }
+      const fetched = await fetchPackWithRevalidate(url, spec.sha256, url, true);
+      response = fetched.response;
+      bytes = fetched.bytes;
       // Store the source bytes; decode below on both miss and hit.
       await rememberPack(url, bytes, spec.sha256, url.split('/').pop());
     }

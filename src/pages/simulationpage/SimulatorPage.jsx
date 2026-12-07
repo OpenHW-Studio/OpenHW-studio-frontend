@@ -1752,6 +1752,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     };
   }, [isRunning]);
   const runStartGuardRef = useRef(false);
+  const runSessionIdRef = useRef(0);
   // Serial ingress ref: created here so hooks/effects ABOVE the
   // useSerialIngress() call site can already receive the stable ref object.
   // The hook below fills .current; consumers only dereference at event time.
@@ -1816,6 +1817,20 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     );
     setShowF1Menu(false);
   }, [appendConsoleEntry]);
+  const [releaseCompilerOnRun, setReleaseCompilerOnRun] = useState(() => {
+    try {
+      return localStorage.getItem('openhw.compiler.releaseOnRun') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const handleToggleReleaseCompilerOnRun = useCallback(() => {
+    setReleaseCompilerOnRun((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('openhw.compiler.releaseOnRun', next ? 'true' : 'false'); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const [simulationSpeed, setSimulationSpeed] = useState(1.0);
   const simulationSpeedPercent = Math.max(0, Math.round(simulationSpeed * 100));
   // Measured pace per board ({label, title}), null until samples land.
@@ -3859,6 +3874,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         },
       );
       if (preflight.aborted) return;
+      const myRunId = ++runSessionIdRef.current;
+      const isRunCancelled = () => runSessionIdRef.current !== myRunId;
       const {
         selectedRunBaud,
         boardHexMap,
@@ -3887,6 +3904,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           result,
         },
       ));
+      if (isRunCancelled()) return;
 
 
       if (isBackendProxy) {
@@ -3969,6 +3987,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               },
             );
             result = genericOut.result;
+            if (isRunCancelled()) return;
             try {
               window.__openhwFirmwarePayloads = {
                 ...(window.__openhwFirmwarePayloads || {}),
@@ -4014,14 +4033,39 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           result,
         },
       ));
+      if (isRunCancelled()) return;
 
       lastCompiledRef.current = { code, board, result };
-      setIsCompiling(false);
 
       if (canvasOnly && readOnly && projectName && result?.hex) {
         const { setGuidedHex } = await import("../../services/guidedProjectHexes.js");
         setGuidedHex(projectName, result.hex);
       }
+      if (isRunCancelled()) return;
+
+      if (!isBackendProxy && releaseCompilerOnRun) {
+        try {
+          const { hasActiveCompilerWorker, releaseCompilerWorker } = await import("../../compile/compileClient.js");
+          if (hasActiveCompilerWorker()) {
+            setCompileStatus("Unloading compiler...");
+            appendConsoleEntry("info", "Unloading in-browser compiler...", "simulator");
+            console.info("[SIM] Unload Step 1: Compiler worker active, unloading before starting engine...");
+            await releaseCompilerWorker();
+            if (isRunCancelled()) return;
+            if (hasActiveCompilerWorker()) {
+              console.warn("[SIM] Unload Step 2: Compiler worker still active, retrying force unload...");
+              await releaseCompilerWorker({ force: true });
+              if (isRunCancelled()) return;
+            }
+            console.info(`[SIM] Unload Step 3: Compiler worker unloaded (active=${hasActiveCompilerWorker()}). Starting simulation engine...`);
+            appendConsoleEntry("info", "In-browser compiler unloaded. Starting engine...", "simulator");
+          } else {
+            console.info("[SIM] Compiler worker not active (cache hit or already unloaded). Starting simulation engine...");
+          }
+        } catch { /* ignore */ }
+      }
+
+      setIsCompiling(false);
 
       if (!isBackendProxy) {
         setIsRunning(true);
@@ -4350,6 +4394,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
 
       runStartGuardRef.current = false;
     } catch (err) {
+      if (runSessionIdRef.current !== myRunId || err?.code === "E_BROWSER_CANCELLED") {
+        runStartGuardRef.current = false;
+        setIsCompiling(false);
+        return;
+      }
       runStartGuardRef.current = false;
       setIsRunning(false);
       setIsCompiling(false);
@@ -4400,6 +4449,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const { handleStop } = useRunStop({
     isRunningRef,
     runStartGuardRef,
+    runSessionIdRef,
     runLagTelemetryLastStateRef,
     runLagTelemetryLastLogRef,
     runFpsTelemetryLastLogRef,
@@ -5639,6 +5689,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           showF1Menu={showF1Menu}
           setShowF1Menu={setShowF1Menu}
           compilerMode={compilerMode}
+          releaseCompilerOnRun={releaseCompilerOnRun}
+          onToggleReleaseCompilerOnRun={handleToggleReleaseCompilerOnRun}
           showRpiBoards={showRpiBoards}
           onToggleRpiBoards={() => setShowRpiBoardsState((prev) => setShowRpiBoards(!prev))}
           showDebugPanel={showDebugPanel}

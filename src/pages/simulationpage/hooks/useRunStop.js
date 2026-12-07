@@ -15,6 +15,7 @@ import { useCallback } from "react";
 export function useRunStop({
   isRunningRef,
   runStartGuardRef,
+  runSessionIdRef,
   runLagTelemetryLastStateRef,
   runLagTelemetryLastLogRef,
   runFpsTelemetryLastLogRef,
@@ -56,7 +57,11 @@ export function useRunStop({
 }) {
     const handleStop = useCallback(() => {
       const wasRunning = isRunningRef.current;
+      if (runSessionIdRef) runSessionIdRef.current += 1;
       runStartGuardRef.current = false;
+      import("../../../compile/compileClient.js")
+        .then(({ releaseCompilerWorker }) => releaseCompilerWorker({ force: true }))
+        .catch(() => {});
       runLagTelemetryLastStateRef.current.clear();
       runLagTelemetryLastLogRef.current.clear();
       runFpsTelemetryLastLogRef.current.clear();

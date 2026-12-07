@@ -385,6 +385,7 @@ export async function compileCode(input, options = {}) {
             });
             return result;
         } catch (error) {
+            if (error?.code === 'E_BROWSER_CANCELLED') throw error;
             const message = String(error?.message || '');
             const inferredCode = /HTTP \d{3}|failed to fetch|networkerror|load failed/i.test(message)
                 ? 'E_BROWSER_ASSET'

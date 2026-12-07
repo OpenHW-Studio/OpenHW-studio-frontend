@@ -50,10 +50,10 @@ export function loadCompilerRegistry() {
   if (!registryPromise) {
     registryPromise = (async () => {
       const [registryRes, overlayRes, catalogRes, policyRes] = await Promise.all([
-        fetch(assetUrl('/manifests/fqbns.json'), { cache: 'force-cache' }),
-        fetch(assetUrl('/manifests/board-runtime.json'), { cache: 'force-cache' }),
-        fetch(assetUrl('/manifests/libraries-index.json'), { cache: 'force-cache' }),
-        fetch(assetUrl('/manifests/core-libraries.json'), { cache: 'force-cache' }),
+        fetch(assetUrl('/manifests/fqbns.json'), { cache: 'no-cache' }),
+        fetch(assetUrl('/manifests/board-runtime.json'), { cache: 'no-cache' }),
+        fetch(assetUrl('/manifests/libraries-index.json'), { cache: 'no-cache' }),
+        fetch(assetUrl('/manifests/core-libraries.json'), { cache: 'no-cache' }),
       ]);
       if (!registryRes.ok || !overlayRes.ok) {
         throw new BrowserCompileError(
@@ -109,7 +109,7 @@ export function loadLibraryManifest(board) {
   if (!libraryManifestPromises.has(slug)) {
     const promise = (async () => {
       const res = await fetch(assetUrl(`/manifests/libraries/${encodeURIComponent(slug)}.json`), {
-        cache: 'force-cache',
+        cache: 'no-cache',
       });
       if (!res.ok) {
         throw new BrowserCompileError(

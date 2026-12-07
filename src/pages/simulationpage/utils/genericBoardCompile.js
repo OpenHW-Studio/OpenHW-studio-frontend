@@ -42,7 +42,8 @@ export async function compileGenericBoard(args, ctx) {
     setCompileStatus,
   } = ctx;
   let { result } = ctx;
-            const libFile = (projectFiles || []).find(f => f.path === `project/${boardComp.id}/library.txt`);
+            const libFile = (projectFiles || []).find(f => f.path === `project/${boardComp.id}/library.txt`)
+              || (projectFiles || []).find(f => f.path === 'project/library.txt' || f.name === 'library.txt');
             const librariesTxt = libFile
               ? (libFile.id === activeCodeFileId ? code : (libFile.content || ''))
               : '';
