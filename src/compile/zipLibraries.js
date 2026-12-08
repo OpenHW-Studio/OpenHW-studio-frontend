@@ -114,6 +114,7 @@ export async function resolveUploadedZipsForBoard(uploads = [], arch = null) {
       version: res.version,
       sha256: res.hash,
       files: res.files,
+      ...(res.archMismatch ? { archMismatch: res.archMismatch } : {}),
     });
   }
   return out;

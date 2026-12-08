@@ -296,6 +296,21 @@ export async function buildBrowserConfig(payload, registry) {
     bytes: core.bytes,
     sha256: core.sha256,
     flagsHash: core.flagsHash,
+    // RP2040 core packs are layered: the registry delta pack (corePack)
+    // references a family pack via `layers` that carries Arduino.h and the
+    // core headers. Omitting `layers` here silently dropped the whole
+    // family half of the core, so every RP2040 browser compile died at the
+    // sketch step with "'Arduino.h' file not found". getPack() merges
+    // layers when present (toolchain.js) — forward them verbatim.
+    ...(Array.isArray(core.layers) && core.layers.length ? {
+      layers: core.layers.map((layer) => ({
+        key: layer.key,
+        repoPath: layer.repoPath || layer.path,
+        url: packUrlFor(layer.repoPath || layer.path),
+        bytes: layer.bytes,
+        sha256: layer.sha256,
+      })),
+    } : {}),
   }];
 
   const auxPacks = (overlay.auxPacks || []).map((aux) => ({

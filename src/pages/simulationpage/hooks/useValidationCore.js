@@ -210,7 +210,7 @@ export function useValidationCore({
                   ? cachedValidation.healthScore
                   : 100,
               );
-              if ((cachedValidation.errors || []).length > 0) {
+              if ((cachedValidation.errors || []).some((e) => e.severity === "error" || e.type === "error")) {
                 setShowValidation(true);
                 setIsPanelOpen(true);
               }
@@ -226,7 +226,7 @@ export function useValidationCore({
           };
 
           // USE UNIFIED ENGINE (Locally)
-          const { safe, physicsSafe, errors, healthScore } = runUnifiedValidation(
+          const { safe, physicsSafe, errors, syncIssues, healthScore } = runUnifiedValidation(
             projectData,
             {
               profile: "balanced",
@@ -244,8 +244,13 @@ export function useValidationCore({
           );
           const allowRun = physicsSafe && !hasFatalPhysics; // Block if physics is unsafe (short circuit etc)
 
+          const hasErrorSync = (syncIssues || []).some(
+            (e) => e.severity === "error" || e.type === "error",
+          );
+          const blockingErrors = hasFatalPhysics || hasErrorSync;
+
           let nextToast = null;
-          if (!safe) {
+          if (blockingErrors) {
             if (errors.length > 0 && showAutofix) {
               triggerAutofixAnalysis(errors, targetComponents, targetWires);
             }
@@ -253,12 +258,24 @@ export function useValidationCore({
             setIsPanelOpen(true);
 
             nextToast = {
-              title: hasFatalPhysics ? `🛑 Circuit Error` : `⚠️ Circuit Warning`,
-              reasons: errors.slice(0, 3).map((e) => e.message),
+              title: `🛑 Circuit Error`,
+              reasons: [
+                ...errors.slice(0, 3).map((e) => e.message),
+                ...(hasErrorSync && !hasFatalPhysics
+                  ? (syncIssues || []).filter((e) => e.severity === "error" || e.type === "error").slice(0, 3).map((e) => e.message)
+                  : []),
+              ],
             };
             setValidationToast(nextToast);
           } else {
             setValidationToast(null);
+            if (errors.length > 0) {
+              appendConsoleEntry(
+                "warn",
+                `Validation warnings (${errors.length}, run allowed): ${errors.slice(0, 3).map((e) => e.message).join(" | ")}`,
+                "simulator",
+              );
+            }
           }
 
           validationRunCacheRef.current = {

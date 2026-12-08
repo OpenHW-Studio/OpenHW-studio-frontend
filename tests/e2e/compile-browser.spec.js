@@ -450,6 +450,68 @@ test.describe('compiler selector + in-browser compiler', () => {
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 
+  test('avr-only-arch ZIP library (LiquidCrystal I2C) compiles in-browser for Pico with a warning, not a refusal', async ({ page, context }) => {
+    test.setTimeout(360000);
+    let backendCompileRequests = 0;
+    let libZipRequests = 0;
+    await context.route('**/api/compile**', (route) => {
+      backendCompileRequests += 1;
+      return route.abort();
+    });
+    const consoleLines = collectConsole(page);
+    page.on('request', (request) => {
+      if (request.url().includes('/api/lib-zip')) libZipRequests += 1;
+    });
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+      window.localStorage.setItem('openhw.compiler.mode', 'browser');
+    });
+    await gotoSimulator(page);
+
+    const code = [
+      '#include <Wire.h>',
+      '#include <LiquidCrystal_I2C.h>',
+      'LiquidCrystal_I2C lcd(0x27, 16, 2);',
+      'void setup(){',
+      '  Serial1.begin(115200);',
+      '  delay(800);',
+      '  Serial1.println("LCD_I2C_BROWSER_OK");',
+      '  lcd.init();',
+      '  lcd.backlight();',
+      '  lcd.print("hi");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+
+    const verdict = await runCircuit(page, {
+      components: [{ id: 'pico1', type: 'openhw-pico', attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code,
+      librariesTxt: 'LiquidCrystal I2C\n',
+    }, {
+      forMs: 15000,
+      serialNeedle: 'LCD_I2C_BROWSER_OK',
+      telemetryMode: 'detail',
+    });
+    const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
+    if (!verdict.pass || result?.compileSource !== 'browser') {
+      console.log('LCD_I2C_BROWSER_FAIL:', JSON.stringify({
+        compileSource: result?.compileSource,
+        fallback: result?.compilerFallback,
+        backendCompileRequests,
+        consoleTail: consoleLines.slice(-8),
+      }));
+    }
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+    expect(result?.compileSource).toBe('browser');
+    expect(result?.artifactType).toBe('uf2');
+    expect(result?.compilerFallback).toBeNull();
+    expect(libZipRequests).toBeGreaterThan(0);
+    expect(backendCompileRequests).toBe(0);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+  });
+
   test('browser mode compiles ESP32 (openhw-esp32sc) with SSD1306 OLED', async ({ page, context }) => {
     test.setTimeout(300000);
     const consoleLines = collectConsole(page);

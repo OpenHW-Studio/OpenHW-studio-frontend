@@ -706,6 +706,58 @@ function mount(state, pack) {
   state.files.addLayer(prefixedLayer(pack.files));
 }
 
+// Pack100 library packs flatten subdirectory headers into the library root
+// (upstream OneWire/util/OneWire_direct_regtype.h ships as
+// include/OneWire/OneWire_direct_regtype.h; SD's utility/SdFat.h likewise),
+// so quoted includes that clang resolves relative to the including file's
+// directory ("util/...", "utility/...") miss. Restore those paths as
+// overlay aliases: scan packed headers under each library include root for
+// quoted includes of the form "subdir/file" whose basename exists flat in
+// that root, and alias the subdir path to the flat file. Alias-only (no
+// argv change), only where the target path does not already exist.
+const QUOTED_INCLUDE_SUBDIR_RE = /#\s*include\s*"([A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+)"/g;
+const MAX_HEADER_ALIASES = 512;
+function restoreFlattenedHeaderAliases(state, libPacks) {
+  const dec = new TextDecoder();
+  let aliases = 0;
+  for (const pack of libPacks ?? []) {
+    const roots = Array.isArray(pack.plan?.includeDirs) && pack.plan.includeDirs.length
+      ? pack.plan.includeDirs
+      : ['include/' + (pack.plan?.name || pack.meta?.name || '').replace(/\s+/g, '_')];
+    for (const root of roots) {
+      const rootPrefix = '/' + String(root).replace(/^\/+/, '').replace(/\/+$/, '') + '/';
+      const flat = new Map();
+      const headers = [];
+      for (const [p, bytes] of prefixedLayer(pack.files)) {
+        if (!p.startsWith(rootPrefix)) continue;
+        const rel = p.slice(rootPrefix.length);
+        if (!/\.(h|hpp|hh|hxx)$/i.test(rel)) continue;
+        const base = rel.split('/').pop();
+        if (!flat.has(base)) flat.set(base, p);
+        headers.push([p, bytes]);
+      }
+      if (!flat.size) continue;
+      for (const [srcPath, bytes] of headers) {
+        let text;
+        try { text = dec.decode(bytes); } catch { continue; }
+        QUOTED_INCLUDE_SUBDIR_RE.lastIndex = 0;
+        let m;
+        while ((m = QUOTED_INCLUDE_SUBDIR_RE.exec(text)) !== null) {
+          if (aliases >= MAX_HEADER_ALIASES) return;
+          const inc = m[1].replace(/^\/+/, '');
+          const aliasPath = rootPrefix + inc;
+          if (state.files.has(aliasPath)) continue;
+          const target = rootPrefix + inc.split('/').pop();
+          if (flat.has(inc.split('/').pop()) && state.files.has(target)) {
+            state.files.set(aliasPath, state.files.get(target));
+            aliases++;
+          }
+        }
+      }
+    }
+  }
+}
+
 /**
  * Classify a failed build against a pruned pack's omission manifest. Fallback
  * to the full pack is allowed only when the pack really omitted content AND the
@@ -1039,6 +1091,10 @@ export function makeFullBuilder(ctx) {
         if (state.files.has('/include/Servo/ServoTimers.h')) {
           state.files.set('/include/Servo/avr/ServoTimers.h', state.files.get('/include/Servo/ServoTimers.h'));
         }
+        // Generic form of the Servo case: packs that flatten util//utility/
+        // subdirectories (OneWire, SD, ...) get their quoted-include paths
+        // restored as aliases. See restoreFlattenedHeaderAliases.
+        restoreFlattenedHeaderAliases(state, libPacks);
         state.files.set(SRC, ctx.enc.encode(String(source)));
         for (const tab of cfg.tabs ?? []) {
           if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
@@ -1318,6 +1374,9 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (const [p, bytes] of builtins) state.files.set(p, bytes);
   for (const p of corePacks) mount(state, p);
   for (const p of libPacks) mount(state, p);
+  // Same flattened-subdir restoration as the plan-driven builders
+  // (OneWire util/, SD utility/, ...). See restoreFlattenedHeaderAliases.
+  restoreFlattenedHeaderAliases(state, libPacks);
   state.files.set(SRC, ctx.enc.encode(String(source)));
   for (const tab of cfg.tabs ?? []) {
     if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
@@ -1335,15 +1394,18 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     stripEntrypointMember(state, ['/obj/core.a'], 'main');
   }
   const zipTus = [];
+  const zipIncludes = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
+      const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
       if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
-        const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
-        state.files.set('/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, ''), new Uint8Array(f.bytes));
+        state.files.set(at, new Uint8Array(f.bytes));
+        const dir = at.slice(0, at.lastIndexOf('/'));
+        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
     }
   }
@@ -1352,6 +1414,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     ...libPacks.flatMap((l) => l.plan.includeDirs ?? []),
     ...libIncludeDirs(libPacks),
     ...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name),
+    ...zipIncludes,
   ])];
   const declaredObjects = [
     ...(plan.directObjects ?? []).map((p) => p === '{{SKETCH_OBJ}}' ? OBJ : p),
@@ -1383,13 +1446,24 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
       ...values,
       // Multi-TU tabs must be present in the REAL link step, not only in the
       // ZIP relink path above. Object compilation happens before this loop.
-      '{{OBJS}}': [...values['{{OBJS}}'], ...tuObjects],
+      // Dedupe across the merged lists: the same object path listed twice
+      // (e.g. a dep pack shipping the same .o as another pack, or a TU
+      // object also present in the declared set) links as a duplicate
+      // symbol (ld.lld: multiple definition of ...) — dedupe by path.
+      '{{OBJS}}': [...new Set([...values['{{OBJS}}'], ...tuObjects])],
       '{{IN}}': [planStep.id === 'link' ? OBJ : planStep.id === 'objcopy' ? ELF : SRC],
       '{{OUT}}': [planStep.id === 'sketch' ? OBJ : planStep.id === 'link' ? ELF : '/build/app.bin'],
     };
     const fatal = planStep.tool !== 'llvm-objcopy';
     const argv = expand(planStep.argv, v);
     if (planStep.tool === 'clang') argv.push(...(cfg.optionTokens ?? []));
+    // ZIP translation units are compiled right after the sketch step (below)
+    // and only then linked. Running the plan's fatal link step *before*
+    // them fails with undefined symbols for every symbol the ZIP provides,
+    // and the fatal failure then blocks the +ZIP relink — so when ZIP TUs
+    // exist, skip the in-loop link entirely; a single link including the
+    // ZIP objects runs after the loop (parity with planBuild).
+    if (planStep.id === 'link' && zipTus.length) continue;
     await step(ctx, state, `${planStep.id} (plan.json)`, planStep.tool,
       argv, v['{{OUT}}'][0], fatal);
     if (planStep.id === 'sketch' && sketchStep && !state.failure) {
@@ -1400,19 +1474,20 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
           `/build/zip${i}.o`, true);
       }
     }
-    if (planStep.id === 'link' && zipTus.length) {
-      // Objects were already linked above; a re-link with ZIP objects happens
-      // only when a ZIP TU actually compiled successfully.
-    }
   }
-  // If ZIP TUs were added, relink so their objects are really in the ELF.
+  // Single link once ZIP objects exist (or the plan's link when there are no
+  // ZIPs, which already ran in-loop above). Only objects that actually
+  // compiled (exist in the VFS) join the link line.
   if (zipTus.length && !state.failure) {
     const link = plan.steps.find((s) => s.id === 'link');
     if (link) {
+      const zipObjects = zipTus
+        .map((_, i) => `/build/zip${i}.o`)
+        .filter((p) => state.files.has(p));
       await step(ctx, state, 'ld.lld (plan.json, + ZIP TUs)', link.tool,
         expand(link.argv, {
           ...values,
-          '{{OBJS}}': [...values['{{OBJS}}'], ...tuObjects, ...zipTus.map((_, i) => `/build/zip${i}.o`)],
+          '{{OBJS}}': [...new Set([...values['{{OBJS}}'], ...tuObjects, ...zipObjects])],
           '{{OUT}}': [ELF],
         }), ELF, true);
     }
@@ -1751,6 +1826,17 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
         libObjects.push('/' + p);
       }
     }
+  }
+  // Same flattened-subdir restoration as the other builders. ESP32 derives
+  // include dirs from the mounted (flat) header paths above, so flat
+  // headers resolve; only quoted "subdir/file" includes need the alias.
+  {
+    const espRoots = libIncludes.map((d) => d.replace(/^\/+/, ''));
+    const espPacks = libPacks.map((pack) => ({
+      ...pack,
+      plan: { ...(pack.plan || {}), includeDirs: pack.plan?.includeDirs?.length ? pack.plan.includeDirs : espRoots },
+    }));
+    restoreFlattenedHeaderAliases(state, espPacks);
   }
   compileArgv.push(...libIncludes.map((d) => '-I' + d));
   compileArgv.push(...zipIncludes.map((d) => '-I' + d));
