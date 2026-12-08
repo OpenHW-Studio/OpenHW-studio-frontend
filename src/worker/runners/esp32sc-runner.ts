@@ -12,7 +12,7 @@
  * instantiated here from `/wasm/esp32sim-bridge.wasm` (byte-identical to
  * `src/engines/esp32sim/esp32sim-bridge.wasm` and the vendor mirror). The
  * pinned rebuilt bridge (sha256
- * c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499) adds
+ * 2614741cf08eeda0fd194dda864820d4a668b59b340c3783e5cde94d3d18c416) adds
  * controller-framed I2C/SPI transaction exports to the artifact the clone's
  * boot/component proofs use for all four chips. Each chip
  * loads its OWN mask ROM from `/firmware/<chip>_rom.elf`. When esp32sim
@@ -50,6 +50,13 @@
  *   NETWORK  optional frame-level unified-gateway relay (ethernet relay ABI),
  *           OFF unless the board config carries gatewayUrl / gateway:1. With
  *           it off there is no socket, no poll and no extra WASM call.
+ *           Board attr `wifiSta` (ssid=...,psk=...) instead joins the guest's
+ *           OWN access point as a virtual station (gateway stays DHCP client);
+ *           absent, the built-in AP path above is used.
+ *   THREAD   optional 802.15.4 relay (C6 only), OFF unless board attr
+ *           `thread:1` (or `threadGatewayUrl`). Frames pump through the
+ *           gateway's thread room as [channel][rssi i8][PSDU, no FCS] binary
+ *           messages; injection uses esp32sim_radio154_receive_ch.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
@@ -333,6 +340,20 @@ export class Esp32ScRunner extends ArmRunnerBase {
      *  `BLE_HCI_TX` to the page. Never installed for other boards. */
     private bleHciTxHook: ((data: ArrayBuffer) => void) | null = null;
 
+    /** Opt-in Thread (802.15.4) relay to the gateway thread room. Only the bare
+     *  C6 exports radio154; other chips never allocate it. Wire format per binary
+     *  message: [channel u8][rssi i8][PSDU without FCS] (gateway forwards verbatim). */
+    private threadWs: WebSocket | null = null;
+    private threadEnabled = false;
+    private threadUp = false;
+    private threadUrl = '';
+    private threadRoom = '';
+    private threadOut = 0;
+    private threadIn = 0;
+    private threadRejects = 0;
+    private threadQueue: Uint8Array[] = [];
+    private threadRx: { ch: number; rssi: number; frame: Uint8Array }[] = [];
+
     /** Opt-in virtual BLE controller. Needs a symbol-only ELF whose hook
      *  addresses match the firmware image; a different build would install
      *  hooks at wrong addresses, so the URL is explicit board config. */
@@ -507,6 +528,111 @@ export class Esp32ScRunner extends ArmRunnerBase {
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
+    /** Opt-in Thread relay: same room discipline as the network gateway, on the
+     *  gateway's thread endpoint. Derived from the network URL when no explicit
+     *  threadGatewayUrl attr is given. No exports = silently off (non-C6 chips). */
+    private startThread(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.threadWs || this.threadEnabled) return;
+        if (typeof w.esp32sim_radio154_take !== 'function'
+            || typeof w.esp32sim_radio154_receive_ch !== 'function') return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        const explicit = String(attrs.threadGatewayUrl || '').trim();
+        const optIn = String(attrs.thread ?? attrs.threadEnabled ?? '') === '1' || !!explicit;
+        if (!optIn) return;
+        let url = explicit;
+        if (!url) {
+            const netUrl = resolveGatewayUrl(attrs.gatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
+            url = netUrl.includes('/api/network-gateway')
+                ? netUrl.replace('/api/network-gateway', '/api/thread-gateway')
+                : 'ws://127.0.0.1:5099/api/thread-gateway';
+        }
+        // Distinct per-board MAC (the listen address peers filter on); idempotent
+        // with startGateway's own apply when both relays run.
+        if (typeof w.esp32sim_set_mac === 'function') {
+            const macStr = String(attrs.macAddress || '').trim();
+            const parsed = macStr.split(':').map((x) => parseInt(x, 16)).filter((n) => Number.isFinite(n) && n >= 0 && n <= 255);
+            if (parsed.length === 6) { const mac = new Uint8Array(parsed); this.withBytes(mac, (p, n) => w.esp32sim_set_mac(this.emu, p, n)); }
+        }
+        this.threadRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
+        this.threadUrl = url + '?sessionId=' + encodeURIComponent(this.threadRoom);
+        this.threadEnabled = true;
+        if (typeof WebSocket === 'undefined') return;
+        try {
+            const ws = new WebSocket(this.threadUrl);
+            ws.binaryType = 'arraybuffer';
+            this.threadWs = ws;
+            ws.onopen = () => {
+                if (this.threadWs !== ws) return;
+                this.threadUp = true;
+                const queued = this.threadQueue.splice(0);
+                for (const f of queued) { try { ws.send(f.buffer as ArrayBuffer); } catch { /* ignore */ } }
+                console.log('[Esp32ScRunner] thread relay', JSON.stringify({ url: this.threadUrl, queued: queued.length }));
+            };
+            ws.onclose = () => { if (this.threadWs === ws) { this.threadWs = null; this.threadUp = false; } };
+            ws.onerror = () => { if (this.threadWs === ws) this.threadUp = false; };
+            ws.onmessage = (e) => {
+                try {
+                    const d: any = e.data;
+                    const buf = d instanceof Uint8Array ? d.buffer : d;
+                    if (!(buf instanceof ArrayBuffer)) return;
+                    const msg = new Uint8Array(buf);
+                    if (msg.length < 5) return;
+                    if (this.threadRx.length >= 64) this.threadRx.shift();
+                    this.threadRx.push({ ch: msg[0], rssi: msg[1] < 128 ? msg[1] : msg[1] - 256, frame: msg.slice(2) });
+                } catch { /* ingress never breaks the sim */ }
+            };
+        } catch (e) {
+            this.threadWs = null;
+            console.warn('[Esp32ScRunner] thread relay failed', String(e));
+        }
+    }
+
+    /** Drain guest 802.15.4 TX (and hardware ACKs) to the thread room; inject
+     *  queued peer frames (≤8 per tick). Runs only when Thread was opted in. */
+    private pumpThread(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.threadEnabled) return;
+        try {
+            const n = Number(w.esp32sim_radio154_take?.(this.emu)) || 0;
+            const hasChan = typeof w.esp32sim_radio154_chan === 'function';
+            for (let i = 0; i < Math.min(n, 64); i++) {
+                const p = Number(w.esp32sim_radio154_ptr?.(this.emu, i)) || 0;
+                const len = Number(w.esp32sim_radio154_len?.(this.emu, i)) || 0;
+                if (!p || len < 3 || len > 125) continue;
+                const psdu = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice();
+                const ch = hasChan ? (Number(w.esp32sim_radio154_chan(this.emu, i)) || 0) : 0;
+                const msg = new Uint8Array(2 + len);
+                msg[0] = ch & 0xff; msg[1] = 0xbf; // rssi -65 dBm placeholder for guest TX
+                msg.set(psdu, 2);
+                if (this.threadWs && this.threadWs.readyState === 1) {
+                    try { this.threadWs.send(msg.buffer as ArrayBuffer); this.threadOut++; } catch { /* ignore */ }
+                } else if (this.threadQueue.length < 256) {
+                    this.threadQueue.push(msg);
+                    this.threadOut++;
+                }
+            }
+        } catch { /* thread tap never breaks the tick */ }
+        try {
+            for (let i = 0; i < 8 && this.threadRx.length > 0; i++) {
+                const m = this.threadRx.shift();
+                if (!m) break;
+                const rc = this.withBytes(m.frame, (p, len) =>
+                    Number(w.esp32sim_radio154_receive_ch(this.emu, p, len, m.rssi, 255, m.ch)));
+                if (rc === 0) this.threadIn++; else this.threadRejects++;
+            }
+        } catch { /* inject never breaks the tick */ }
+    }
+
+    private stopThread(): void {
+        try { this.threadWs?.close(); } catch { /* ignore */ }
+        this.threadWs = null;
+        this.threadEnabled = false;
+        this.threadUp = false;
+        this.threadQueue = [];
+        this.threadRx = [];
+    }
+
     /** Opt-in frame-level link to the unified gateway (:5030).
      *  Board attrs `gateway:1` / `gatewayUrl` (or runner options) turn it on;
      *  absent attrs leave the engine's internal VirtualNet path untouched. */
@@ -518,12 +644,13 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const optIn = String(attrs.gateway ?? attrs.gatewayEnabled ?? '') === '1' || isPrivate;
         const url = resolveGatewayUrl(attrs.gatewayUrl, isPrivate, this.netGatewayUrl);
         if (!optIn && !String(attrs.gatewayUrl ?? '').trim() && !this.netGatewayUrl) return;
+        const staSpec = String(attrs.wifiSta || '').trim();
         if (typeof w.esp32sim_ethernet_relay !== 'function'
             || typeof w.esp32sim_ethernet_take !== 'function'
             || typeof w.esp32sim_ethernet_ptr !== 'function'
             || typeof w.esp32sim_ethernet_len !== 'function'
             || typeof w.esp32sim_ethernet_receive !== 'function'
-            || typeof w.esp32sim_wifi !== 'function') return;
+            || (staSpec ? typeof w.esp32sim_wifi_sta !== 'function' : typeof w.esp32sim_wifi !== 'function')) return;
         // Association still happens in the emulator: a virtual AP with the
         // gateway's SSID; DHCP/TCP come from the host behind the relay.
         if (typeof w.esp32sim_set_mac === 'function') {
@@ -542,11 +669,20 @@ export class Esp32ScRunner extends ArmRunnerBase {
             }
             this.withBytes(mac, (p, n) => w.esp32sim_set_mac(this.emu, p, n));
         }
-        const ssid = String(attrs.ssid || 'ESP-GUEST').trim() || 'ESP-GUEST';
-        const spec = `ssid=${ssid}`;
-        if (this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
-            console.warn('[Esp32ScRunner] gateway AP config refused', spec);
-            return;
+        if (staSpec) {
+            // Guest's own AP: virtual station joins it over the air; the gateway
+            // behind the relay stays DHCP client (firmware AP serves DHCP).
+            if (this.withText(staSpec, (p, n) => w.esp32sim_wifi_sta(this.emu, p, n)) !== 0) {
+                console.warn('[Esp32ScRunner] guest-AP station config refused', staSpec);
+                return;
+            }
+        } else {
+            const ssid = String(attrs.ssid || 'ESP-GUEST').trim() || 'ESP-GUEST';
+            const spec = `ssid=${ssid}`;
+            if (this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
+                console.warn('[Esp32ScRunner] gateway AP config refused', spec);
+                return;
+            }
         }
         if (w.esp32sim_ethernet_relay(this.emu, 1) !== 0) {
             console.warn('[Esp32ScRunner] ethernet relay unsupported by this chip; staying internal');
@@ -1326,11 +1462,18 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 }
                 self.i2sFed = 0;
                 try { self.w.esp32sim_set_jit(self.emu, 1); } catch { /* JIT optional */ }
+                // Optional console-source choice (both default): stop ROM/USB mirror doubles.
+                try {
+                    const cAttr = String((self.compAttrById.get(self.boardId) || {}).console || '').trim();
+                    const cMode = ({ both: 0, uart0: 1, usb: 2 } as Record<string, number>)[cAttr];
+                    if (cMode !== undefined && typeof self.w.esp32sim_set_console === 'function') self.w.esp32sim_set_console(self.emu, cMode);
+                } catch { /* console choice never breaks boot */ }
                 // Attach host I2C/SPI devices before the first instruction.
                 self.wireBusBridges();
                 // Opt-in unified gateway: no socket, no poll and no extra
                 // WASM call at all when the board attrs do not request it.
                 try { self.startGateway(); } catch { /* net never breaks boot */ }
+                try { self.startThread(); } catch { /* thread never breaks boot */ }
                 // Mask ROM ELF (kind 0).
                 if (romRes.ok) {
                     const rom = new Uint8Array(await romRes.arrayBuffer());
@@ -1429,6 +1572,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // H4 packets only exist when forwarding is opt-in; the built-in
                 // controller path pays nothing here.
                 self.pumpBleHci();
+                if (self.threadEnabled) { try { self.pumpThread(); } catch { /* thread never breaks a tick */ } }
                 return ran;
             },
 
@@ -1513,6 +1657,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
             close(): void {
                 self.stopGateway();
+                self.stopThread();
                 try { self.bleHciRelay(''); } catch { /* ignore */ }
                 if (self.w && self.emu) {
                     try { self.w.esp32sim_delete(self.emu); } catch { /* ignore */ }
@@ -1523,6 +1668,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
             resetEngine(): void {
                 self.stopGateway();
+                self.stopThread();
                 // Full reset: delete + recreate the machine with the same ROM
                 // and firmware payload is handled by the worker restart path;
                 // here report honestly instead of faking a reset vector.
@@ -1554,6 +1700,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             bridge: { ...this.bridgeStats, i2c: !!this.i2cBridge, spi: !!this.spiBridge },
             gateway: { enabled: !!this.netLink, up: this.netUp, ip: this.netIp, room: this.netRoom,
                        url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn },
+            thread: { enabled: this.threadEnabled, up: this.threadUp, url: this.threadUrl, room: this.threadRoom,
+                      framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
                    forward: this.bleForward, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
