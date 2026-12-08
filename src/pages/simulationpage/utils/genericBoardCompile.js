@@ -55,7 +55,13 @@ export async function compileGenericBoard(args, ctx) {
             const usbCdcAttr = String((boardComp && boardComp.attrs && boardComp.attrs.usbCdc) ?? '').toLowerCase();
             const usbCdcMode = usbCdcAttr === '1' || usbCdcAttr === 'true' || usbCdcAttr === 'on' || usbCdcAttr === 'yes';
 
-            const boardBuilder = String(boardComp?.attrs?.builder || '').trim();
+            const rawBuilder = boardComp?.attrs?.builder;
+            const resolvedBuilder = typeof rawBuilder === 'string'
+              ? rawBuilder.trim()
+              : (rawBuilder && typeof rawBuilder === 'object'
+                ? String(rawBuilder.value ?? rawBuilder.default ?? '').trim()
+                : '');
+            const boardBuilder = resolvedBuilder === 'arduino-pico' ? 'arduino-cli' : resolvedBuilder;
             const cacheKeyBoard = `${kind}:${boardComp.id}${usbCdcMode ? ':usbcdc' : ''}${boardBuilder ? `:${boardBuilder}` : ''}:${getCompilerMode()}`;
             const cacheSource = [
               compileSource,
