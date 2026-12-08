@@ -4068,7 +4068,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         try {
           const { hasActiveCompilerWorker, releaseCompilerWorker } = await import("../../compile/compileClient.js");
           if (hasActiveCompilerWorker()) {
-            setCompileStatus("Unloading compiler...");
+            setCompileStatus({
+              label: "Unloading compiler...",
+              detail: "Unloading in-browser compiler...",
+              percent: 98,
+            });
             appendConsoleEntry("info", "Unloading in-browser compiler...", "simulator");
             console.info("[SIM] Unload Step 1: Compiler worker active, unloading before starting engine...");
             await releaseCompilerWorker();
@@ -5970,6 +5974,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             <SimulatorRuntimePanel
               isRunning={isRunning}
               isCompiling={isCompiling}
+              compileStatus={compileStatus}
               isPaused={isPaused}
               runDurationSec={runDurationSec}
               simulationSpeedPercent={simulationSpeedPercent}

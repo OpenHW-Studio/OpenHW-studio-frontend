@@ -76,6 +76,7 @@ function useSystemLoadMonitor(enabled) {
 function SimulatorRuntimePanelBase({
   isRunning,
   isCompiling,
+  compileStatus,
   isPaused,
   runDurationSec,
   simulationSpeedPercent,
@@ -84,7 +85,96 @@ function SimulatorRuntimePanelBase({
 }) {
   const hasReadout = measuredSpeed && Array.isArray(measuredSpeed.rows) && measuredSpeed.rows.length > 0;
   const sysStats = useSystemLoadMonitor(isRunning && !isCompiling);
-  if (isCompiling || !isRunning) return null;
+
+  if (isCompiling) {
+    const isObj = compileStatus && typeof compileStatus === 'object';
+    const text = isObj
+      ? (compileStatus.detail || compileStatus.label || 'Compiling...')
+      : (typeof compileStatus === 'string' && compileStatus ? compileStatus : 'Compiling...');
+    const rawPercent = isObj && Number.isFinite(compileStatus.percent)
+      ? Math.max(0, Math.min(100, Math.round(compileStatus.percent)))
+      : null;
+
+    return (
+      <div
+        data-export-ignore="true"
+        data-testid="compile-progress-pill"
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        style={{
+          position: 'absolute',
+          top: 14,
+          left: 14,
+          zIndex: 90,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '6px',
+          minWidth: '240px',
+          maxWidth: '360px',
+          background: 'color-mix(in srgb, var(--bg2) 88%, transparent)',
+          backdropFilter: 'blur(10px)',
+          WebkitBackdropFilter: 'blur(10px)',
+          border: '1px solid var(--border)',
+          borderRadius: '10px',
+          boxShadow: '0 4px 16px rgba(0,0,0,0.25)',
+          padding: '8px 12px',
+          pointerEvents: 'auto',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+          <span
+            style={{
+              color: 'var(--text)',
+              fontFamily: 'var(--font-mono, "JetBrains Mono", monospace)',
+              fontSize: '11px',
+              fontWeight: 600,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+            title={text}
+          >
+            {text}
+          </span>
+          {rawPercent !== null && (
+            <span
+              style={{
+                color: 'var(--text2, var(--text3))',
+                fontFamily: 'var(--font-mono, "JetBrains Mono", monospace)',
+                fontSize: '11px',
+                fontWeight: 600,
+                flexShrink: 0,
+              }}
+            >
+              {rawPercent}%
+            </span>
+          )}
+        </div>
+        <div
+          style={{
+            width: '100%',
+            height: '5px',
+            borderRadius: '999px',
+            background: 'color-mix(in srgb, var(--border) 75%, transparent)',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              height: '100%',
+              width: rawPercent !== null ? `${rawPercent}%` : '40%',
+              borderRadius: '999px',
+              background: 'var(--accent, #3b82f6)',
+              transition: 'width 180ms ease-out',
+              opacity: rawPercent !== null ? 1 : 0.75,
+            }}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (!isRunning) return null;
 
   return (
     <div

@@ -209,11 +209,28 @@ export function getModule(onProgress = () => {}) {
     const t0 = performance.now();
     const { response, state, cacheError } = await obtainWasmResponse(onProgress);
     const c0 = performance.now();
-    // Compile directly from the response stream. The old `response.body.tee()`
-    // plus a drain loop kept a second copy of the 80 MB wasm alive whenever
-    // compilation lagged behind the download; compileStreaming already applies
-    // backpressure, so the counter branch only cost peak memory.
-    const module = await WebAssembly.compileStreaming(new Response(response.body, {
+    const totalBytes = Number(response.headers.get('Content-Length')) || TOOLCHAIN.bytes;
+    let body = response.body;
+    if (state === 'cache-miss' && body && typeof TransformStream === 'function') {
+      let received = 0;
+      let lastReport = 0;
+      body = body.pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          received += chunk.byteLength ?? chunk.length ?? 0;
+          if (received - lastReport >= 524288 || received >= totalBytes) {
+            lastReport = received;
+            const frac = Math.min(1, received / totalBytes);
+            onProgress({
+              phase: 'fetch',
+              detail: `clang.wasm: ${(received / 1e6).toFixed(1)} / ${(totalBytes / 1e6).toFixed(1)} MB`,
+              percent: 4 + Math.round(frac * 18),
+            });
+          }
+          controller.enqueue(chunk);
+        },
+      }));
+    }
+    const module = await WebAssembly.compileStreaming(new Response(body, {
       headers: { 'Content-Type': 'application/wasm' },
     }));
     moduleMeta = {
@@ -437,7 +454,42 @@ async function verifyPackFiles(files, expected, name) {
   if (failure) throw failure;
 }
 
-async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false) {
+async function readResponseWithProgress(response, label, expectedBytes, onProgress, basePercent = 25, spanPercent = 16) {
+  const total = Number(response.headers.get('Content-Length')) || expectedBytes || 0;
+  if (!response.body || typeof response.body.getReader !== 'function' || !onProgress) {
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+  let lastReport = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength) {
+      chunks.push(value);
+      received += value.byteLength;
+      if (total > 0 && (received - lastReport >= 262144 || received >= total)) {
+        lastReport = received;
+        const frac = Math.min(1, received / total);
+        onProgress({
+          phase: 'fetch',
+          detail: `${label}: ${(received / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB`,
+          percent: basePercent + Math.round(frac * spanPercent),
+        });
+      }
+    }
+  }
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false, expectedBytes = 0, onProgress = null) {
   let response = await fetch(url, { cache: 'force-cache' });
   const firstHeaderSha = response.headers.get('X-Pack-SHA256');
   const staleFromCache = response.status === 404
@@ -451,7 +503,6 @@ async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false
     }
     throw new Error(`GET ${url} -> HTTP ${response.status}`);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
   const headerSha = response.headers.get('X-Pack-SHA256');
   if (headerSha && expectedSha256 && headerSha !== expectedSha256) {
     throw new Error(
@@ -460,6 +511,7 @@ async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false
         : `pack hash header mismatch: ${label} — stale page/manifest; hard-reload the page and retry`,
     );
   }
+  const bytes = await readResponseWithProgress(response, label, expectedBytes, onProgress);
   return { response, bytes };
 }
 
@@ -492,7 +544,7 @@ export function getPack(spec, onProgress = () => {}) {
       fetchMs = performance.now() - tf;
     } else {
       const tf = performance.now();
-      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? spec.key, false);
+      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? spec.key, false, spec.bytes || 0, onProgress);
       response = fetched.response;
       raw = fetched.bytes;
       fetchMs = performance.now() - tf;
@@ -504,6 +556,7 @@ export function getPack(spec, onProgress = () => {}) {
     }
     // A cache entry may be the compressed source (new) or an old decompressed
     // USTAR; decodePackBytes accepts both, so existing caches keep working.
+    onProgress({ phase: 'unpack', detail: `Unpacking ${spec.name ?? spec.key ?? 'pack'}…`, percent: 44 });
     const td = performance.now();
     const tarBytes = await decodePackBytes(raw, spec.name ?? spec.key ?? url);
     decodeMs = performance.now() - td;
@@ -620,12 +673,13 @@ export function getAuxPack(spec, onProgress = () => {}) {
       bytes = new Uint8Array(await response.arrayBuffer());
       onProgress({ phase: 'aux-cache', detail: `${url}: Cache API hit`, percent: 44 });
     } else {
-      const fetched = await fetchPackWithRevalidate(url, spec.sha256, url, true);
+      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? url.split('/').pop(), true, spec.bytes || 0, onProgress);
       response = fetched.response;
       bytes = fetched.bytes;
       // Store the source bytes; decode below on both miss and hit.
       await rememberPack(url, bytes, spec.sha256, url.split('/').pop());
     }
+    onProgress({ phase: 'unpack', detail: `Unpacking ${spec.name ?? url.split('/').pop()}…`, percent: 44 });
     bytes = await decodePackBytes(bytes, url);
     const unpackedHash = response.headers.get('X-Pack-Unpacked-SHA256');
     if (unpackedHash && unpackedHash !== spec.unpackedSha256) {

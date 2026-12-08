@@ -767,7 +767,7 @@ export async function fetchMaintenanceStatus() {
     } catch (e) {
         // Do not lock the simulator into maintenance mode when offline or backend is unreachable.
         // Only an explicit HTTP 503 with maintenance enabled should trigger maintenance mode.
-        return e?.response?.status === 503;
+        return e?.response?.status === 503 && (e?.response?.data?.enabled === true || e?.response?.data?.maintenance === true);
     }
 }
 
