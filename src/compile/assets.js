@@ -33,4 +33,8 @@ export function assetUrl(p) {
   return `${BASE}/${mapped}`;
 }
 
+export function localAssetUrl(p) {
+  return assetUrl(p);
+}
+
 export const COMPILE_ASSET_BASE = BASE;

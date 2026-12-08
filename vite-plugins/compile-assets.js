@@ -105,6 +105,12 @@ export function compileAssetsPlugin(options = {}) {
         if (coreRel && core?.bytes != null && core?.sha256) {
           packs.set(coreRel, { bytes: core.bytes, sha256: core.sha256, name: board.fqbn });
         }
+        for (const layer of core?.layers || []) {
+          const layerRel = normalizeRepoPath(layer?.repoPath || layer?.path);
+          if (layerRel && layer?.bytes != null && layer?.sha256) {
+            packs.set(layerRel, { bytes: layer.bytes, sha256: layer.sha256, name: layer.key || board.fqbn });
+          }
+        }
       }
       if (board.libraryManifest) {
         const manifestFile = path.join(root, board.libraryManifest);

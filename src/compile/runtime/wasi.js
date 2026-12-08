@@ -51,9 +51,11 @@ export class WASIHost {
   constructor(opts = {}) {
     this.args = (opts.args ?? ['clang']).map(String);
     this.env = opts.env ?? {};
-    // A Map lets clang -> ld.lld -> llvm-objcopy share one FS within a build.
-    this.files = opts.files instanceof Map
-      ? opts.files // shared across the tools of one build; step writes persist
+    // A Map (or Map-like layered VFS with get/set/has/keys) lets clang ->
+    // ld.lld -> llvm-objcopy share one FS within a build; step writes persist.
+    this.files = (opts.files && typeof opts.files.get === 'function'
+      && typeof opts.files.set === 'function' && typeof opts.files.keys === 'function')
+      ? opts.files
       : new Map(Object.entries(opts.files ?? {}).map(([k, v]) => [k, this._bytes(v)])); // path -> Uint8Array
     this.stdin = this._bytes(opts.stdin ?? []);
     this.stdout = [];

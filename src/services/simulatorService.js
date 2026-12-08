@@ -231,8 +231,11 @@ async function compileOnBackend(payload) {
             console.info('[BackendCompile] Polling job:', jobId);
             const deadline = Date.now() + 5 * 60 * 1000;
             let pollErrors = 0;
+            let pollAttempt = 0;
             while (Date.now() < deadline) {
-                await sleepMs(1500);
+                const delayMs = pollAttempt < 5 ? 400 : (pollAttempt < 15 ? 800 : 1200);
+                pollAttempt += 1;
+                await sleepMs(delayMs);
                 try {
                     const statusRes = await axios.get(`${COMPILER_URL}/compile/jobs/${encodeURIComponent(jobId)}`, {
                         ...authConfig,
