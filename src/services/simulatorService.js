@@ -291,7 +291,11 @@ async function compileOnBackend(payload) {
 
 function normalizeFailureReason(error) {
     const message = String(error?.message || error || 'unknown browser compile failure');
-    const oneLine = message.replace(/\s+/g, ' ').trim();
+    const lines = message.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const errLine = lines.find((l) => /\b(fatal )?error:/i.test(l));
+    const head = lines[0] || '';
+    const focused = errLine && errLine !== head ? `${head} | ${errLine}` : message;
+    const oneLine = focused.replace(/\s+/g, ' ').trim();
     return oneLine.length > 400 ? `${oneLine.slice(0, 400)}…` : oneLine;
 }
 
