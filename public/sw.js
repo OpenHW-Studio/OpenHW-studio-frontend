@@ -80,12 +80,11 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Bypass non-GET requests, development modules, dynamic API, version checks, and page navigations
+  // Bypass cross-origin requests, non-GET requests, development modules, dynamic API, and version checks
   if (
+    url.origin !== self.location.origin ||
     req.method !== 'GET' ||
-    req.mode === 'navigate' ||
     url.pathname === '/version.json' ||
-    url.pathname === '/index.html' ||
     url.hostname === 'localhost' ||
     url.hostname === '127.0.0.1' ||
     url.pathname.startsWith('/api') ||
@@ -96,6 +95,25 @@ self.addEventListener('fetch', (event) => {
     url.protocol === 'ws:' ||
     url.protocol === 'wss:'
   ) {
+    return;
+  }
+
+  // Network-First for page navigations so offline reloads fall back to cached index.html
+  if (req.mode === 'navigate' || url.pathname === '/index.html') {
+    event.respondWith(
+      fetch(req)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+            const copy = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+          }
+          return networkResponse;
+        })
+        .catch(async () => {
+          const cachedHtml = (await caches.match('/index.html')) || (await caches.match('/'));
+          return cachedHtml || Response.error();
+        })
+    );
     return;
   }
 
@@ -124,18 +142,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE_NAME).then((cache) => cache.put(req, responseToCache));
           return networkResponse;
         })
-        .catch(async () => {
-          // If offline and requesting navigation (HTML page), return cached index.html
-          if (req.mode === 'navigate') {
-            const cachedHtml = (await caches.match('/index.html')) || (await caches.match('/'));
-            if (cachedHtml) return cachedHtml;
-          }
-          return new Response('Network error occurred', {
-            status: 503,
-            statusText: 'Service Unavailable',
-            headers: { 'Content-Type': 'text/plain' },
-          });
-        });
+        .catch(() => Response.error());
     })
   );
 });

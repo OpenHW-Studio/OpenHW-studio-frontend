@@ -762,7 +762,7 @@ export async function fetchPublicSystemStatus() {
 
 export async function fetchMaintenanceStatus() {
     try {
-        const response = await axios.get(`${COMPILER_URL}/public/maintenance-status`);
+        const response = await axios.get(`${COMPILER_URL}/public/maintenance-status`, { timeout: 5000 });
         return response.data?.enabled === true;
     } catch (e) {
         // Do not lock the simulator into maintenance mode when offline or backend is unreachable.

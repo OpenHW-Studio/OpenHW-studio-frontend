@@ -86,6 +86,7 @@ const CertificationsPage = React.lazy(() => import("./pages/CertificationsPage.j
 import VisitorTracker from "./components/VisitorTracker.jsx";
 import BetaBanner from "./components/BetaBanner.jsx";
 import VersionWatcher from "./components/VersionWatcher.jsx";
+import NetworkStatusBanner from "./components/NetworkStatusBanner.jsx";
 import ThemeToggleSlider from "./components/ThemeToggleSlider.jsx";
 
 import { fetchMaintenanceStatus } from "./services/simulatorService.js";
@@ -124,6 +125,13 @@ const MaintenanceGuard = ({ children }) => {
   React.useEffect(() => {
     let isMounted = true;
     const check = async () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        if (isMounted) {
+          setMaintenance(false);
+          setChecking(false);
+        }
+        return;
+      }
       const isMaint = await fetchMaintenanceStatus();
       if (isMounted) {
         setMaintenance(isMaint);
@@ -176,9 +184,12 @@ const MaintenanceGuard = ({ children }) => {
             }
           }
         } else if (error.response?.status === 503) {
-          // Only trigger maintenance mode when the backend explicitly returns 503
-          // (not on offline/network errors where !error.response).
-          if (isMounted && reqUrl.includes("/api")) {
+          // Only trigger maintenance mode when the backend explicitly returns
+          // a maintenance payload (never on slow network / gateway 503 / offline).
+          const isExplicitMaintenance =
+            error.response?.data?.enabled === true ||
+            error.response?.data?.maintenance === true;
+          if (isMounted && reqUrl.includes("/api") && isExplicitMaintenance) {
             setMaintenance(true);
           }
         }
@@ -607,6 +618,7 @@ export default function App() {
                 </Routes>
               </React.Suspense>
             </MaintenanceGuard>
+            <NetworkStatusBanner />
           </GamificationProvider>
         </AuthProvider>
       </VisitorTracker>
