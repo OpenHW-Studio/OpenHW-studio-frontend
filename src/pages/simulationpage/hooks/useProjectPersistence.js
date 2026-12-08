@@ -69,6 +69,7 @@ export function useProjectPersistence({
   setFavouriteProjectIds,
   setShowProjectsSidebar,
   currentProjectName,
+  projectDescription = "",
   captureThumbnailRef,
   refreshProjectList,
 }) {
@@ -251,6 +252,7 @@ export function useProjectPersistence({
       // 1. Generate full project payload (workflow.json)
       const data = buildProjectPayload({
         name: currentProjectName,
+        description: projectDescription || "",
         board,
         components,
         wires,
@@ -277,6 +279,7 @@ export function useProjectPersistence({
       delete diagramJsonPayload.exportedFrom;
       delete diagramJsonPayload.exportedNote;
       delete diagramJsonPayload.author;
+      delete diagramJsonPayload.description;
       if (diagramJsonPayload.board === "arduino_uno")
         delete diagramJsonPayload.board;
       if (
