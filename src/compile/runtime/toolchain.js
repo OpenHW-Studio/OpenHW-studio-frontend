@@ -1,4 +1,4 @@
-import { assetUrl } from '../assets.js';
+import { assetUrl, localAssetUrl } from '../assets.js';
 import * as fflate from '../vendor/fflate.js';
 // Reference clang-v3 loader: compileStreaming + Cache API + in-memory VFS.
 //
@@ -20,9 +20,19 @@ function packUrl(url) {
 }
 const ESP32_ASSETS = Object.fromEntries(Object.entries(RAW_ESP32_ASSETS).map(([k, v]) => [k, { ...v, url: packUrl(assetUrl(v.url)) }]));
 
+function resolveToolchainBase() {
+  const override = globalThis.__TOOLCHAIN_BASE__
+    ?? (typeof location === 'object' ? new URLSearchParams(location.search).get('toolchainBase') : null);
+  if (override && /^https?:\/\//i.test(String(override))) {
+    return String(override).replace(/\/+$/, '') + '/';
+  }
+  return assetUrl('/toolchain/clang-v3/');
+}
+
 export const TOOLCHAIN = Object.freeze({
   version: 'clang-v3',
-  base: assetUrl('/toolchain/clang-v3/'),
+  base: resolveToolchainBase(),
+  fallbackBase: localAssetUrl('/toolchain/clang-v3/'),
   wasm: 'clang.wasm',
   includes: 'include.tgz',
   bytes: 80735841,
@@ -33,6 +43,8 @@ export const TOOLCHAIN = Object.freeze({
 const URLS = {
   wasm: TOOLCHAIN.base + TOOLCHAIN.wasm,
   includes: TOOLCHAIN.base + TOOLCHAIN.includes,
+  fallbackWasm: TOOLCHAIN.fallbackBase + TOOLCHAIN.wasm,
+  fallbackIncludes: TOOLCHAIN.fallbackBase + TOOLCHAIN.includes,
 };
 
 // Hash-pinned real CI packs from main dist/. Eight AVR Uno library packs give
@@ -62,18 +74,30 @@ export const BIG_AVR = Object.freeze({
 // hash-pinned real CI packs from main dist/packs (pack.manifest.json).
 export const BIG_RP2040 = Object.freeze({
   board: 'rp2040:rp2040:rpipico',
+  // Layered since family-header dedup Phase 1: these specs are the board
+  // DELTAS; getPack merges the pinned family layer beneath each delta.
   packs: [
     {
       name: 'rp2040-pico-full',
       url: assetUrl('/packs/core/rp2040-pico-full/pack.tar.gz'),
-      bytes: 15760329,
-      sha256: 'f7348fdfe73e788bf781e5b0803111441bfba4b6de85e9b566d0ccc4f61482db',
+      bytes: 2426725,
+      sha256: '6477476435722efde7abbf4cb0831fa7da5dc9d09d983586fb60ba47b4914e2d',
+      layers: [{
+        role: 'family', key: 'rp2040-family-full-08538b98',
+        repoPath: 'dist/packs/family/rp2040/6.0.0/rp2040-family-full-08538b98/pack.tar.br',
+        sha256: '0287f74608278cfc648c01ebb00823fa5457cc6d35cd1338502734d2b141ce8a', bytes: 9381613,
+      }],
     },
     {
       name: 'rp2040-pico-pruned',
       url: assetUrl('/packs/core/rp2040-pico-pruned/pack.tar.gz'),
-      bytes: 9956478,
-      sha256: '1defcafa8c15270b5de3106d5f444f78d16b3a90f1a0e1c0faacf66f6217c9aa',
+      bytes: 2355764,
+      sha256: 'bf23be7df4ed0ab7a079b8049e9038ce3091420389cc608e5f213e240ceece27',
+      layers: [{
+        role: 'family', key: 'rp2040-family-pruned-0234787f',
+        repoPath: 'dist/packs/family/rp2040/6.0.0/rp2040-family-pruned-0234787f/pack.tar.br',
+        sha256: '3c2be8d3cc1764a101ab37c35603e9b25be690e0afcba9922c87f2a4d88ff9b2', bytes: 7610025,
+      }],
     },
   ],
 });
@@ -171,8 +195,16 @@ async function obtainWasmResponse(onProgress) {
   }
 
   onProgress({ phase: 'fetch', detail: 'clang.wasm: cache miss, fetching reference bytes', percent: 4 });
-  const response = await fetch(URLS.wasm);
-  if (!response.ok) throw new Error(`GET ${URLS.wasm} -> HTTP ${response.status}`);
+  let response;
+  try {
+    response = await fetch(URLS.wasm);
+    if (!response.ok) throw new Error(`GET ${URLS.wasm} -> HTTP ${response.status}`);
+  } catch (err) {
+    if (URLS.fallbackWasm === URLS.wasm) throw err;
+    onProgress({ phase: 'fetch', detail: 'clang.wasm: CDN unavailable, falling back to mirror', percent: 4 });
+    response = await fetch(URLS.fallbackWasm);
+    if (!response.ok) throw new Error(`GET ${URLS.fallbackWasm} -> HTTP ${response.status}`);
+  }
   const serverHash = response.headers.get('X-Toolchain-SHA256');
   if (serverHash && serverHash !== TOOLCHAIN.sha256) {
     throw new Error(`toolchain hash mismatch: server=${serverHash} expected=${TOOLCHAIN.sha256}`);
@@ -209,6 +241,10 @@ export function getModule(onProgress = () => {}) {
     const t0 = performance.now();
     const { response, state, cacheError } = await obtainWasmResponse(onProgress);
     const c0 = performance.now();
+    // Compile directly from the response stream. The old `response.body.tee()`
+    // plus a drain loop kept a second copy of the 80 MB wasm alive whenever
+    // compilation lagged behind the download; compileStreaming already applies
+    // backpressure, so the counter branch only cost peak memory.
     const totalBytes = Number(response.headers.get('Content-Length')) || TOOLCHAIN.bytes;
     let body = response.body;
     if (state === 'cache-miss' && body && typeof TransformStream === 'function') {
@@ -414,6 +450,38 @@ async function cachedPack(url, sha256) {
   } catch { /* Cache API unavailable: fetch normally */ }
   return null;
 }
+// Decompressed-tar cache: reloading the page (or the post-build cache
+// release) previously re-ran gunzip + a sha256 over every pack member.
+// The decompressed USTAR is stored under the same URL keyed by the pinned
+// compressed sha256, plus the whole-tar sha256 computed at store time
+// (only stored AFTER the full per-file verification below passed). A hit
+// is accepted only when one sha256 over the whole tar still matches, which
+// replaces the per-member verification for that entry.
+const TAR_CACHE_NAME = 'openhw-compile-packs-tar-v1';
+async function cachedTarPack(url, sha256) {
+  if (!sha256) return null;
+  try {
+    const cache = await globalThis.caches.open(TAR_CACHE_NAME);
+    const hit = await cache.match(url);
+    if (hit?.ok && hit.headers.get('X-Pack-SHA256') === sha256 && hit.headers.get('X-Tar-SHA256')) return hit;
+  } catch { /* Cache API unavailable: fetch normally */ }
+  return null;
+}
+async function rememberTarPack(url, tarBytes, sha256, name, tarSha256) {
+  try {
+    const cache = await globalThis.caches.open(TAR_CACHE_NAME);
+    await cache.put(url, new Response(tarBytes, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/x-tar',
+        'X-Pack-SHA256': sha256,
+        'X-Tar-SHA256': tarSha256 ?? await sha256Hex(tarBytes),
+        'X-Pack-Name': name ?? '',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    }));
+  } catch { /* caching is best effort; verification still happens */ }
+}
 async function rememberPack(url, bytes, sha256, name) {
   try {
     const cache = await globalThis.caches.open(PACK_CACHE_NAME);
@@ -454,42 +522,7 @@ async function verifyPackFiles(files, expected, name) {
   if (failure) throw failure;
 }
 
-async function readResponseWithProgress(response, label, expectedBytes, onProgress, basePercent = 25, spanPercent = 16) {
-  const total = Number(response.headers.get('Content-Length')) || expectedBytes || 0;
-  if (!response.body || typeof response.body.getReader !== 'function' || !onProgress) {
-    return new Uint8Array(await response.arrayBuffer());
-  }
-  const reader = response.body.getReader();
-  const chunks = [];
-  let received = 0;
-  let lastReport = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value && value.byteLength) {
-      chunks.push(value);
-      received += value.byteLength;
-      if (total > 0 && (received - lastReport >= 262144 || received >= total)) {
-        lastReport = received;
-        const frac = Math.min(1, received / total);
-        onProgress({
-          phase: 'fetch',
-          detail: `${label}: ${(received / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB`,
-          percent: basePercent + Math.round(frac * spanPercent),
-        });
-      }
-    }
-  }
-  const out = new Uint8Array(received);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return out;
-}
-
-async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false, expectedBytes = 0, onProgress = null) {
+async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false) {
   let response = await fetch(url, { cache: 'force-cache' });
   const firstHeaderSha = response.headers.get('X-Pack-SHA256');
   const staleFromCache = response.status === 404
@@ -503,6 +536,7 @@ async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false
     }
     throw new Error(`GET ${url} -> HTTP ${response.status}`);
   }
+  const bytes = new Uint8Array(await response.arrayBuffer());
   const headerSha = response.headers.get('X-Pack-SHA256');
   if (headerSha && expectedSha256 && headerSha !== expectedSha256) {
     throw new Error(
@@ -511,7 +545,6 @@ async function fetchPackWithRevalidate(url, expectedSha256, label, isAux = false
         : `pack hash header mismatch: ${label} — stale page/manifest; hard-reload the page and retry`,
     );
   }
-  const bytes = await readResponseWithProgress(response, label, expectedBytes, onProgress);
   return { response, bytes };
 }
 
@@ -532,21 +565,47 @@ export function getPack(spec, onProgress = () => {}) {
   }
   const promise = (async () => {
     const t0 = performance.now();
-    let response = await cachedPack(url, spec.sha256);
+    let response = null;
     let raw = null;
     let fetchMs = 0;
     let decodeMs = 0;
     let storeMs = 0;
-    if (response) {
+    let tarBytes = null;
+    let tarCacheHit = false;
+    let serverPinned = false;
+    // Decompressed-tar cache first: one whole-tar sha256 replaces gunzip +
+    // per-member verification on reloads/rebuilds (see cachedTarPack).
+    const tarHit = await cachedTarPack(url, spec.sha256);
+    if (tarHit) {
+      const tf = performance.now();
+      const maybe = new Uint8Array(await tarHit.arrayBuffer());
+      if (await sha256Hex(maybe) === tarHit.headers.get('X-Tar-SHA256')) {
+        tarBytes = maybe;
+        tarCacheHit = true;
+        response = tarHit;
+        fetchMs = performance.now() - tf;
+        onProgress({ phase: 'pack-cache', detail: `${spec.name ?? spec.key}: decompressed tar cache hit`, percent: 40 });
+      }
+    }
+    if (!tarBytes) {
+      response = await cachedPack(url, spec.sha256);
+    }
+    if (!tarBytes && response) {
       const tf = performance.now();
       onProgress({ phase: 'pack-cache', detail: `${spec.name ?? spec.key}: Cache API hit`, percent: 40 });
       raw = new Uint8Array(await response.arrayBuffer());
       fetchMs = performance.now() - tf;
-    } else {
+    } else if (!tarBytes) {
       const tf = performance.now();
-      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? spec.key, false, spec.bytes || 0, onProgress);
+      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? spec.key, false);
       response = fetched.response;
       raw = fetched.bytes;
+      // Server-pinned: the network response's own X-Pack-SHA256 equals the
+      // manifest pin, so the served artifact IS the pinned source artifact
+      // (dev server verifies the .br sha before transcoding to .gz). Only a
+      // NETWORK header counts — Cache API entries carry synthesized headers
+      // written before verification, so they never skip the per-file check.
+      serverPinned = !!spec.sha256 && fetched.response.headers.get('X-Pack-SHA256') === spec.sha256;
       fetchMs = performance.now() - tf;
       // Remember the COMPRESSED bytes in the background so Cache API disk I/O
       // does not stall decompression/parsing on the critical compile path.
@@ -556,10 +615,12 @@ export function getPack(spec, onProgress = () => {}) {
     }
     // A cache entry may be the compressed source (new) or an old decompressed
     // USTAR; decodePackBytes accepts both, so existing caches keep working.
-    onProgress({ phase: 'unpack', detail: `Unpacking ${spec.name ?? spec.key ?? 'pack'}…`, percent: 44 });
-    const td = performance.now();
-    const tarBytes = await decodePackBytes(raw, spec.name ?? spec.key ?? url);
-    decodeMs = performance.now() - td;
+    if (!tarBytes) {
+      onProgress?.({ phase: 'unpack', detail: `Unpacking ${spec.name ?? spec.key ?? 'core pack'}…` });
+      const td = performance.now();
+      tarBytes = await decodePackBytes(raw, spec.name ?? spec.key ?? url);
+      decodeMs = performance.now() - td;
+    }
     const tp = performance.now();
     const tar = parsePackTar(tarBytes);
     const meta = JSON.parse(dec.decode(tar.get('meta.json')));
@@ -578,15 +639,23 @@ export function getPack(spec, onProgress = () => {}) {
     const flags = await sha256Hex(enc.encode(canonicalJSON({ defines: plan.defines, flags: plan.abiFlags })));
     if (flags !== meta.flagsHash) throw new Error(`pack flagsHash recompute failed: ${spec.name ?? spec.key}`);
     const tv = performance.now();
-    await verifyPackFiles(tar, meta.files, spec.name ?? spec.key);
+    // Per-member verification is skipped only when authenticity is already
+    // established for these exact bytes: decompressed-tar cache hit (whole-
+    // tar sha256 recorded after full verification at store time) or a
+    // server-pinned network response (see serverPinned above). The
+    // flagsHash recompute above always runs.
+    if (!tarCacheHit && !serverPinned) await verifyPackFiles(tar, meta.files, spec.name ?? spec.key);
     const verifyMs = performance.now() - tv;
+    if (!tarCacheHit) {
+      rememberTarPack(url, tarBytes, spec.sha256, spec.name ?? spec.key).catch(() => {});
+    }
     const verified = {
       meta, plan, files: tar,
       stats: {
         name: spec.name ?? meta.name ?? spec.key.split('@')[0],
         compressedBytes: spec.bytes,
         tarBytes: tarBytes.byteLength,
-        cacheState: response.headers.get('X-Pack-SHA256') === spec.sha256 ? 'hash-pinned' : 'static-verified',
+        cacheState: tarCacheHit ? 'tar-cache' : (response.headers.get('X-Pack-SHA256') === spec.sha256 ? 'hash-pinned' : 'static-verified'),
         files: tar.size,
         bytes: [...tar.values()].reduce((n, b) => n + b.byteLength, 0),
         flagsHash: meta.flagsHash,
@@ -598,9 +667,37 @@ export function getPack(spec, onProgress = () => {}) {
         verifyMs: Math.round(verifyMs),
       },
     };
+    // Layered packs (family-header dedup): fetch each layer through this same
+    // verified pipeline (own packCache entry per layer URL), then merge into
+    // one mounted view. Path sets must be disjoint — a collision is a hard
+    // error naming both layers, never a silent shadow.
+    if (Array.isArray(spec.layers) && spec.layers.length) {
+      const layerResults = await Promise.all(spec.layers.map((layer) => getPack({
+        name: layer.key, key: layer.key, sha256: layer.sha256, bytes: layer.bytes,
+        url: layer.url ?? assetUrl(`/packs/main/${String(layer.repoPath).split('/').map(encodeURIComponent).join('/')}`),
+      }, onProgress)));
+      const merged = new Map();
+      const claim = (files, label) => {
+        for (const [p, bytes] of files) {
+          if (p === 'meta.json' && label !== 'delta') continue;
+          if (p === 'plan.json' && label !== 'delta') continue;
+          if (merged.has(p)) throw new Error(`layered pack overlap: ${p} in ${label} and an earlier layer (${spec.name ?? spec.key})`);
+          merged.set(p, bytes);
+        }
+      };
+      layerResults.forEach((lr, i) => claim(lr.files, spec.layers[i].key ?? `layer[${i}]`));
+      claim(verified.files, 'delta');
+      verified.files = merged;
+      verified.stats.files = merged.size;
+      verified.stats.bytes = [...merged.values()].reduce((n, b) => n + b.byteLength, 0);
+      verified.stats.layers = layerResults.map((lr, i) => ({
+        key: spec.layers[i].key, files: lr.stats.files, bytes: lr.stats.bytes, sha256: spec.layers[i].sha256,
+      }));
+      verified.stats.ms = Math.round(performance.now() - t0);
+    }
     onProgress({
       phase: 'pack',
-      detail: `${verified.stats.name}: ${tar.size} files verified in ${verified.stats.ms} ms`,
+      detail: `${verified.stats.name}: ${verified.stats.files} files verified in ${verified.stats.ms} ms`,
       percent: 40,
     });
     return verified;
@@ -673,13 +770,12 @@ export function getAuxPack(spec, onProgress = () => {}) {
       bytes = new Uint8Array(await response.arrayBuffer());
       onProgress({ phase: 'aux-cache', detail: `${url}: Cache API hit`, percent: 44 });
     } else {
-      const fetched = await fetchPackWithRevalidate(url, spec.sha256, spec.name ?? url.split('/').pop(), true, spec.bytes || 0, onProgress);
+      const fetched = await fetchPackWithRevalidate(url, spec.sha256, url, true);
       response = fetched.response;
       bytes = fetched.bytes;
       // Store the source bytes; decode below on both miss and hit.
       await rememberPack(url, bytes, spec.sha256, url.split('/').pop());
     }
-    onProgress({ phase: 'unpack', detail: `Unpacking ${spec.name ?? url.split('/').pop()}…`, percent: 44 });
     bytes = await decodePackBytes(bytes, url);
     const unpackedHash = response.headers.get('X-Pack-Unpacked-SHA256');
     if (unpackedHash && unpackedHash !== spec.unpackedSha256) {

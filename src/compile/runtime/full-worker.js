@@ -1,4 +1,8 @@
-import { packageELF } from './elf-package.js';
+import { packageELF, parseELF } from './elf-package.js';
+import { uf2ImageWithFs } from './elf-analysis.js';
+import { LayeredVfs } from './vfs.js';
+import { parseDiagnostics } from './diagnostics.js';
+import { checkAvrAssemblyTabs } from './asm-check.js';
 
 const SHT_NOBITS = 8;
 const SHF_ALLOC = 2;
@@ -118,6 +122,513 @@ function shaOrNull(bytes, sha256Hex) {
   return bytes ? sha256Hex(bytes) : null;
 }
 
+const OBJECT_CACHE_MAX = 64;
+const OBJECT_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const USER_OBJ_CACHE = 'openhw-user-obj-v1';
+const objectCache = new Map();
+let objectCacheBytes = 0;
+
+function cacheObject(key, entry) {
+  const prev = objectCache.get(key);
+  if (prev) objectCacheBytes -= prev.bytes.byteLength;
+  if (prev) objectCache.delete(key);
+  objectCache.set(key, entry);
+  objectCacheBytes += entry.bytes.byteLength;
+  // Evict oldest until both caps hold (ESP32 objects can be megabytes each;
+  // a count-only cap could still retain ~100 MB in this worker).
+  while (objectCache.size > OBJECT_CACHE_MAX || objectCacheBytes > OBJECT_CACHE_MAX_BYTES) {
+    const oldestKey = objectCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    objectCacheBytes -= objectCache.get(oldestKey).bytes.byteLength;
+    objectCache.delete(oldestKey);
+  }
+}
+
+function tabIncludeFlags(cfg) {
+  const dirs = new Set();
+  for (const t of cfg.tabs ?? []) {
+    if (!/\.h$/i.test(t.name)) continue;
+    dirs.add('/build');
+    const parts = String(t.name).split('/');
+    for (let i = 1; i < parts.length; i++) {
+      dirs.add('/build/' + parts.slice(0, i).join('/'));
+    }
+  }
+  return [...dirs].map((d) => `-I${d}`);
+}
+
+async function readPersistentObj(key) {
+  try {
+    if (!globalThis.caches) return null;
+    const c = await globalThis.caches.open(USER_OBJ_CACHE);
+    const resp = await c.match(`/user-obj/${key}`);
+    if (!resp) return null;
+    const bytes = new Uint8Array(await resp.arrayBuffer());
+    const sha256 = resp.headers.get('X-Obj-SHA256') ?? '';
+    const stderr = decodeURIComponent(resp.headers.get('X-Obj-Stderr') ?? '');
+    return { bytes, sha256, stderr };
+  } catch { return null; }
+}
+
+async function writePersistentObj(key, entry) {
+  try {
+    if (!globalThis.caches) return;
+    const c = await globalThis.caches.open(USER_OBJ_CACHE);
+    await c.put(`/user-obj/${key}`, new Response(entry.bytes, {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Obj-SHA256': entry.sha256,
+        'X-Obj-Stderr': encodeURIComponent((entry.stderr ?? '').slice(0, 2048)),
+      },
+    }));
+  } catch { /* ignore quota / private mode */ }
+}
+
+function headerSigFor(cfg) {
+  const hdrs = (cfg.tabs ?? [])
+    .filter((t) => /\.h$/i.test(t.name))
+    .map((t) => `${t.name}:${t.source ?? ''}`)
+    .sort();
+  return hdrs.join('\u0000');
+}
+
+/** Cache-key prefix binding an object to the exact pack set it was compiled
+ *  against. argv alone is not enough: pruned and full packs share include
+ *  path strings but differ in header CONTENT (e.g. an omitted header), so a
+ *  full-pack object must never satisfy a strict pruned-pack build. The
+ *  ATTEMPT's specs are used (state.packSpecs), not cfg.packs: cfg always
+ *  lists every board pack, while an attempt mounts only its own subset. */
+function packKeyPrefix(state, cfg) {
+  return [
+    cfg?.fqbn ?? '',
+    ...(state?.packSpecs ?? []).map((p) => p.sha256 ?? p.key ?? ''),
+    ...(cfg?.libs ?? []).map((l) => l.key ?? l.name ?? ''),
+    ...(cfg?.zips ?? []).map((z) => z.sha256 ?? ''),
+  ].join('|');
+}
+
+async function cachedCompileStep(ctx, state, name, tool, args, srcPath, outPath, headerSig, fatal, keyPrefix = '') {
+  const srcBytes = state.files.get(srcPath);
+  if (srcBytes) {
+    const keyBytes = ctx.enc.encode(`${keyPrefix}\u0000${tool}\u0000${headerSig}\u0000${args.join('\u0000')}\u0000`);
+    const combined = new Uint8Array(keyBytes.length + srcBytes.length);
+    combined.set(keyBytes, 0);
+    combined.set(srcBytes, keyBytes.length);
+    const key = await ctx.sha256Hex(combined);
+    let hit = objectCache.get(key);
+    if (!hit) {
+      hit = await readPersistentObj(key);
+      if (hit) cacheObject(key, hit);
+    }
+    if (hit) {
+      const copy = hit.bytes.slice(0);
+      state.files.set(outPath, copy);
+      state.steps.push({
+        name: `${name} (cached)`, tool, argv: [...args], exit: 0, trapped: false, thrown: null,
+        stdout: '', stderr: hit.stderr, bytes: copy.length, sha256: hit.sha256, ms: 0, fatal, cached: true,
+      });
+      ctx.progress(state.id, 'step', `${name}: cached (0 ms)`, 52 + state.steps.length * 12);
+      return { exit: 0, trapped: false, thrown: null, stdout: '', stderr: hit.stderr, bytes: copy.length, bytesBuffer: copy.buffer };
+    }
+    const r = await step(ctx, state, name, tool, args, outPath, fatal);
+    if (r.exit === 0 && !r.trapped && r.bytesBuffer) {
+      const bytes = new Uint8Array(r.bytesBuffer.slice(0));
+      const sha256 = await ctx.sha256Hex(bytes);
+      const entry = { bytes, stderr: r.stderr, sha256 };
+      cacheObject(key, entry);
+      await writePersistentObj(key, entry);
+    }
+    return r;
+  }
+  return step(ctx, state, name, tool, args, outPath, fatal);
+}
+
+function asmFlagsFromCompileArgv(compileArgv, srcTok, outTok) {
+  const out = [];
+  for (let i = 0; i < compileArgv.length; i++) {
+    const a = compileArgv[i];
+    if (a === srcTok || a === outTok || a === '-c' || a === '-x') {
+      if (a === '-x') i++;
+      continue;
+    }
+    if (/^-std=|^-(?:fno-rtti|fno-exceptions|fpermissive|fexceptions|fuse-cxa-atexit)$/.test(a)) continue;
+    out.push(a);
+  }
+  return out;
+}
+
+/**
+ * Adapt a harvested C++ sketch argv for a plain C translation unit. clang
+ * rejects `-std=gnu++*` for C inputs ("invalid argument '-std=gnu++23' not
+ * allowed with 'C'"), so map the C++ dialect to a C dialect (gnu++11 -> gnu11,
+ * newer -> gnu17, matching the families' harvested c_flags) and force `-x c`.
+ * All other tokens (target, defines, includes, warnings) pass through verbatim.
+ */
+export function cTuArgv(argv, srcPath) {
+  const out = [];
+  let hasX = false;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-x' && i + 1 < argv.length) {
+      hasX = true;
+      out.push('-x', 'c');
+      i++;
+      continue;
+    }
+    if (/^-std=/.test(a) && a.includes('++')) {
+      out.push(a.includes('++11') ? a.replace('++11', '11') : a.replace(/\+\+.*$/, '17'));
+      continue;
+    }
+    if (a === srcPath && !hasX) out.push('-x', 'c');
+    out.push(a);
+  }
+  return out;
+}
+
+const isCTab = (name) => /\.c$/i.test(String(name));
+
+// ---- optional precompiled Arduino.h (cfg.usePch, default off) --------------
+// Measured with the pinned clang.wasm (Node WASI spike): sketch TU ~3.5x
+// faster steady-state, emitted code identical, DWARF smaller/different — so
+// PCH artifacts are NOT byte-identical to a non-PCH host reference. Opt-in
+// only; the PCH is built with the exact plan argv (source swapped to the
+// pack's Arduino.h) and cached in Cache API under a key covering the full
+// argv + attempt pack specs, so any flag/define/header change invalidates.
+const PCH_CACHE = 'openhw-pch-v1';
+const PCH_PATH = '/build/Arduino.h.pch';
+
+function withPchArgv(argv, srcPath) {
+  const out = [];
+  let inserted = false;
+  for (const tok of argv) {
+    if (tok === srcPath && !inserted) { out.push('-include-pch', PCH_PATH); inserted = true; }
+    out.push(tok);
+  }
+  return inserted ? out : argv;
+}
+
+async function ensurePch(ctx, state, cfg, compileArgv) {
+  try {
+    if ((cfg.tabs ?? []).some((t) => /(?:^|\/)Arduino\.h$/i.test(t.name))) return null;
+    const keyTokens = compileArgv.filter((t) => t !== SRC && t !== OBJ && t !== ELF);
+    const key = await ctx.sha256Hex(ctx.enc.encode(
+      ['pch-v1', packKeyPrefix(state, cfg), ...keyTokens].join('\u0000')));
+    try {
+      const cache = await globalThis.caches?.open(PCH_CACHE);
+      const hit = cache ? await cache.match(`/pch/${key}`) : null;
+      if (hit) {
+        const bytes = new Uint8Array(await hit.arrayBuffer());
+        if (bytes.byteLength && await ctx.sha256Hex(bytes) === hit.headers.get('X-Pch-Sha256')) {
+          state.files.set(PCH_PATH, bytes);
+          state.steps.push({
+            name: 'pch (Arduino.h) cache hit', tool: 'clang', argv: [], exit: 0,
+            trapped: false, thrown: null, stdout: '', stderr: '',
+            bytes: bytes.byteLength, ms: 0, fatal: false,
+            sha256: await ctx.sha256Hex(bytes), cached: true,
+          });
+          return PCH_PATH;
+        }
+      }
+    } catch { /* cache unavailable: build below */ }
+
+    const candidates = [...state.files.keys()]
+      .filter((p) => p.endsWith('/Arduino.h'))
+      .sort((a, b) => a.length - b.length || a.localeCompare(b));
+    if (!candidates.length) return null;
+    const arduinoH = candidates[0];
+
+    const argv = [];
+    let sawSource = false;
+    for (let i = 0; i < compileArgv.length; i++) {
+      const t = compileArgv[i];
+      if (t === SRC) { argv.push('-x', 'c++-header', arduinoH); sawSource = true; continue; }
+      if (t === OBJ || t === ELF || t === '-o') continue;
+      if (t === '-MMD' || t === '-MD') continue;
+      if (t === '-MF' || t === '-MT' || t === '-MQ') { i++; continue; }
+      if (t === '-x' && i + 1 < compileArgv.length) { argv.push('-x', 'c++-header'); i++; continue; }
+      argv.push(t);
+    }
+    if (!sawSource) return null;
+    argv.push('-emit-ast', '-o', PCH_PATH);
+    const r = await step(ctx, state, 'pch (Arduino.h) build', 'clang', argv, PCH_PATH, false);
+    if (r.exit !== 0 || r.trapped) return null;
+    const bytes = state.files.get(PCH_PATH);
+    if (!bytes?.byteLength) return null;
+    try {
+      const cache = await globalThis.caches.open(PCH_CACHE);
+      await cache.put(`/pch/${key}`, new Response(bytes, {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Pch-Sha256': await ctx.sha256Hex(bytes),
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
+      }));
+    } catch { /* best effort */ }
+    return PCH_PATH;
+  } catch {
+    return null;
+  }
+}
+
+// ---- multi-worker TU pool -------------------------------------------------
+// Extra .cpp/.c tabs are independent objects. On machines with enough RAM
+// (navigator.deviceMemory >= 8, never the deciding factor alone) and a
+// multi-file build (>= TU_POOL_MIN uncached tabs), compile them in parallel
+// Web Workers. Each pool worker receives the ALREADY-COMPILED module (shared
+// compiled code via structured clone) and re-derives the immutable VFS from
+// the tar cache. Any pool error falls back to the sequential path, so the
+// feature can only change latency, never the produced bytes.
+const TU_POOL_MIN = 5;
+const TU_POOL_MAX = 3;
+
+function tuPoolSize(cfg) {
+  try {
+    const forced = cfg.tuPool ?? globalThis.__tuPoolSize;
+    const hwCap = Math.max(0, (globalThis.navigator?.hardwareConcurrency ?? 4) - 1);
+    if (forced !== undefined) return Math.max(0, Math.min(TU_POOL_MAX, hwCap, Number(forced) || 0));
+    if (!globalThis.Worker) return 0;
+    const mem = globalThis.navigator?.deviceMemory;
+    if (mem !== undefined && mem < 8) return 0;
+    const familyCap = cfg.family === 'esp32' ? 2 : TU_POOL_MAX;
+    return Math.min(familyCap, hwCap);
+  } catch {
+    return 0;
+  }
+}
+
+function notePoolFallback(state, detail) {
+  state.poolFallback = true;
+  state.steps.push({
+    name: `TU pool unavailable (${detail}) — sequential fallback`, tool: 'pool', argv: [],
+    exit: 0, trapped: false, thrown: null, stdout: '', stderr: detail,
+    bytes: null, ms: 0, fatal: false,
+  });
+}
+
+export async function compileTabsInPool(ctx, state, cfg, items) {
+  // §9 risk guard: one oversized TU (e.g. a generated parser table) makes
+  // even a 2-worker pool a RAM hazard on small devices — stay sequential.
+  const maxSrc = items.reduce((m, it) => Math.max(m, state.files?.get(it.tuPath)?.byteLength ?? 0), 0);
+  if (maxSrc > 512 * 1024) return null;
+  const poolSize = Math.min(tuPoolSize(cfg), items.length);
+  if (!ctx.module || poolSize < 2) return null;
+  const workers = [];
+  const pending = new Map();
+  const results = new Map();
+  let nextId = 0;
+  try {
+    for (let i = 0; i < poolSize; i++) workers.push(new Worker(new URL('./tu-worker.js', import.meta.url), { type: 'module' }));
+  } catch {
+    for (const w of workers) w.terminate();
+    notePoolFallback(state, 'worker construction failed');
+    return null;
+  }
+  const terminateAll = () => { for (const w of workers) w.terminate(); };
+  if (cfg.tuPoolKill) {
+    terminateAll();
+    notePoolFallback(state, 'pool killed by test hook tuPoolKill');
+    return null;
+  }
+  // Init payload: specs only (workers fetch+verify themselves from the tar
+  // cache the main worker just warmed), plus the VFS extras a TU compile
+  // needs beyond core+lib packs: ESP32 aux packs, STM32 sysroot (+ clang
+  // builtin headers overlay), header tabs, and the PCH when enabled.
+  const initBuiltins = [];
+  if (cfg.family === 'stm32') {
+    for (const p of state.files.keys()) {
+      if (p.startsWith('/usr/include/__') || /^\/usr\/include\/arm_(acle|neon)/.test(p)) {
+        const b = state.files.get(p);
+        if (b) initBuiltins.push({ path: p, bytes: b.slice().buffer });
+      }
+    }
+  }
+  const initPch = state.pchPath ? state.files.get(PCH_PATH) : null;
+  const initPayload = {
+    type: 'tu-init',
+    module: ctx.module,
+    packs: state.packSpecs ?? [],
+    auxPacks: (cfg.auxPacks ?? []).filter((a) => a?.url).map((a) => ({ ...a, name: a.key })),
+    sysroot: cfg.family === 'stm32',
+    builtins: initBuiltins,
+    headerTabs: (cfg.tabs ?? []).filter((t) => /\.h$/i.test(t.name))
+      .map((t) => ({ path: `/build/${t.name}`, text: String(t.source ?? '') })),
+    extraFiles: cfg.zipFiles ?? [],
+    pchBytes: initPch ? initPch.slice().buffer : null,
+  };
+  const initPromise = Promise.all(workers.map((w, i) => new Promise((resolve, reject) => {
+    const id = `init-${i}`;
+    const timer = setTimeout(() => reject(new Error('TU pool init timeout')), 120000);
+    w.onmessage = (ev) => {
+      const m = ev.data ?? {};
+      if (m.type === 'tu-ready' && m.id === id) {
+        clearTimeout(timer);
+        (state.poolTelemetry ??= []).push({ worker: i, initMs: m.initMs ?? null, heapAfterInitMB: m.heapMB ?? null });
+        resolve();
+      } else if (m.type === 'tu-init-error' && m.id === id) {
+        clearTimeout(timer); reject(new Error(m.error));
+      }
+    };
+    w.onerror = (ev) => { clearTimeout(timer); reject(new Error(String(ev?.message ?? 'TU worker error'))); };
+    w.postMessage({ ...initPayload, id });
+  })));
+  try {
+    await initPromise;
+  } catch (e) {
+    terminateAll();
+    notePoolFallback(state, String(e?.message ?? e).slice(0, 160));
+    return null;
+  }
+  for (const w of workers) {
+    w.onmessage = (ev) => {
+      const m = ev.data ?? {};
+      if (m.type !== 'tu-result') return;
+      const entry = pending.get(m.id);
+      if (!entry) return;
+      pending.delete(m.id);
+      entry.resolve(m);
+    };
+    w.onerror = (ev) => {
+      for (const [, entry] of pending) entry.reject(new Error(String(ev?.message ?? 'TU worker error')));
+      pending.clear();
+    };
+  }
+  const jobs = items.map((item, idx) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject });
+    const source = state.files.get(item.tuPath);
+    const copy = source.slice();
+    workers[idx % poolSize].postMessage({
+      type: 'tu-job', id, argv: item.argv, srcPath: item.tuPath, outPath: item.out,
+      srcBytes: copy.buffer,
+    }, [copy.buffer]);
+  }));
+  try {
+    const settled = await Promise.allSettled(jobs);
+    settled.forEach((s2, i) => {
+      if (s2.status === 'fulfilled') {
+        results.set(items[i].out, s2.value);
+        if (s2.value.heapMB != null) (state.poolTelemetry ??= []).push({ job: items[i].out, heapAfterJobMB: s2.value.heapMB });
+      } else {
+        results.set(items[i].out, { poolError: s2.reason });
+      }
+    });
+  } finally {
+    terminateAll();
+  }
+  return results;
+}
+
+async function compileUserTabs(ctx, state, cfg, compileArgv, srcTok, outTok, headerSig) {
+  const tuObjects = [];
+  const tabs = cfg.tus ?? [];
+  const prepared = tabs.map((name, i) => {
+    const tuPath = `/build/${name}`;
+    const out = `/build/tab${i}.o`;
+    let argv = compileArgv.map((tok) => (tok === srcTok ? tuPath : tok === outTok ? out : tok));
+    if (isCTab(name)) argv = cTuArgv(argv, tuPath);
+    else if (cfg.usePch && state.pchPath) argv = withPchArgv(argv, tuPath);
+    return { i, name, tuPath, out, argv };
+  });
+  for (const item of prepared) {
+    state.files.set(item.tuPath,
+      ctx.enc.encode(`#line 1 "${item.name}"\n${String(cfg.tabs?.find((t) => t.name === item.name)?.source ?? '')}`));
+  }
+  // Same key recipe as cachedCompileStep: sha256(prefix|tool|headerSig|argv + source).
+  const uncached = [];
+  for (const item of prepared) {
+    const src = state.files.get(item.tuPath);
+    const keyBytes = ctx.enc.encode(`${packKeyPrefix(state, cfg)}\u0000clang\u0000${headerSig}\u0000${item.argv.join('\u0000')}\u0000`);
+    const combined = new Uint8Array(keyBytes.length + src.length);
+    combined.set(keyBytes, 0);
+    combined.set(src, keyBytes.length);
+    if (!objectCache.has(await ctx.sha256Hex(combined))) uncached.push(item);
+  }
+  const uncachedBytes = uncached.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
+  let pooled = null;
+  if (uncached.length >= TU_POOL_MIN && uncachedBytes >= 64 * 1024) {
+    pooled = await compileTabsInPool(ctx, state, cfg, uncached);
+  }
+  for (const item of prepared) {
+    const r = pooled?.get(item.out);
+    if (r && !r.poolError) {
+      state.steps.push({
+        name: `clang (${item.name}) → tab${item.i}.o`, tool: 'clang', argv: r.argv ?? ['clang', ...item.argv],
+        exit: r.exit, trapped: r.trapped, thrown: r.thrown, stdout: r.stdout ?? '',
+        stderr: r.stderr ?? '', bytes: r.bytes ?? null, ms: r.ms ?? 0, fatal: true, sha256: r.sha256 ?? undefined,
+        pool: true,
+      });
+      if (r.object) state.files.set(item.out, new Uint8Array(r.object));
+      // Pooled objects enter the same object cache as sequential compiles
+      // (same key recipe), so an identical rebuild is a cache hit and
+      // spawns no pool (docs/multiworker-tu-plan.md §8 fixture 3).
+      if (r.exit === 0 && !r.trapped && r.object) {
+        const srcBytes = state.files.get(item.tuPath);
+        if (srcBytes) {
+          const keyBytes = ctx.enc.encode(`${packKeyPrefix(state, cfg)}\u0000clang\u0000${headerSig}\u0000${item.argv.join('\u0000')}\u0000`);
+          const combined = new Uint8Array(keyBytes.length + srcBytes.length);
+          combined.set(keyBytes, 0);
+          combined.set(srcBytes, keyBytes.length);
+          const key = await ctx.sha256Hex(combined);
+          const entry = {
+            bytes: new Uint8Array(r.object.slice(0)), stderr: r.stderr ?? '',
+            sha256: r.sha256 ?? await ctx.sha256Hex(new Uint8Array(r.object)),
+          };
+          cacheObject(key, entry);
+          await writePersistentObj(key, entry);
+        }
+      }
+      if ((r.exit !== 0 || r.trapped) && !state.failure) {
+        state.failure = {
+          step: `clang (${item.name}) → tab${item.i}.o`, exit: r.exit,
+          message: r.trapped ? `compiler trapped: ${r.thrown}` : `clang exited ${r.exit}`,
+          stderr: r.stderr ?? '',
+        };
+      }
+      tuObjects.push(item.out);
+      continue;
+    }
+    if (state.failure) break;
+    await cachedCompileStep(ctx, state, `clang (${item.name}) → tab${item.i}.o`, 'clang', item.argv, item.tuPath, item.out, headerSig, true, packKeyPrefix(state, cfg));
+    tuObjects.push(item.out);
+  }
+  if (pooled?.size) ctx.progress(state.id, 'step', `TU pool: ${uncached.length} tabs compiled on ${Math.min(tuPoolSize(cfg), uncached.length)} workers`, 60);
+  const asmTus = cfg.asmTus ?? [];
+  if (!state.failure && asmTus.length) {
+    if (cfg.family === 'avr') {
+      const chk = checkAvrAssemblyTabs(cfg.tabs);
+      if (!chk.ok) {
+        state.steps.push({
+          name: 'asm-check (AVR operands)', tool: 'asm-check', argv: [], exit: 1,
+          trapped: false, thrown: null, stdout: '', stderr: chk.stderr, bytes: null, ms: 0, fatal: true,
+        });
+        state.failure = { step: 'asm-check', exit: 1, message: 'AVR assembly operand check failed', stderr: chk.stderr };
+        return tuObjects;
+      }
+    }
+    const baseAsmFlags = asmFlagsFromCompileArgv(compileArgv, srcTok, outTok);
+    for (let i = 0; i < asmTus.length; i++) {
+      if (state.failure) break;
+      const name = asmTus[i];
+      const src = String(cfg.tabs?.find((t) => t.name === name)?.source ?? '');
+      const rawPath = `/build/asm${i}.${name.endsWith('.S') ? 'S' : 's'}`;
+      state.files.set(rawPath, ctx.enc.encode(src));
+      const out = `/build/asm${i}.o`;
+      let asmInput = rawPath;
+      if (name.endsWith('.S')) {
+        const ppPath = `/build/asm${i}.pp.s`;
+        const ppArgv = [...baseAsmFlags, '-E', '-x', 'assembler-with-cpp', rawPath, '-o', ppPath];
+        await step(ctx, state, `clang -E (${name})`, 'clang', ppArgv, ppPath, true);
+        if (state.failure) break;
+        asmInput = ppPath;
+      }
+      const asArgv = [...baseAsmFlags, '-c', '-x', 'assembler', '-g', '-gdwarf-4', asmInput, '-o', out];
+      await cachedCompileStep(ctx, state, `clang -as (${name}) → asm${i}.o`, 'clang', asArgv, asmInput, out, headerSig, true, packKeyPrefix(state, cfg));
+      tuObjects.push(out);
+    }
+  }
+  return tuObjects;
+}
+
 /** Shared step runner: keeps exact argv, exit, ms and verbatim stderr. */
 async function step(ctx, state, name, tool, args, out, fatal) {
   ctx.progress(state.id, 'step', `${name}: running`, 52 + state.steps.length * 12);
@@ -150,6 +661,7 @@ async function loadPacks(ctx, state, specs) {
     bytes: spec.bytes,
     sha256: spec.sha256,
     flagsHash: spec.flagsHash,
+    layers: spec.layers,
     cleanPaths: false,
   }, (p) => ctx.progress(state.id, p.phase, p.detail, p.percent))));
 }
@@ -176,10 +688,22 @@ function libIncludeDirs(libPacks) {
   return dirs;
 }
 
-function mount(state, pack) {
-  for (const [p, bytes] of pack.files) {
-    state.files.set('/' + p.replace(/^\/+/, ''), bytes);
+// Pack files maps are immutable after getPack verification, so the
+// '/'-prefixed layer for a pack is built once and reused across builds
+// (WeakMap keyed by the pack's own Map). Mount order = layer order.
+const prefixedLayers = new WeakMap();
+function prefixedLayer(files) {
+  let layer = prefixedLayers.get(files);
+  if (!layer) {
+    layer = new Map();
+    for (const [p, bytes] of files) layer.set('/' + p.replace(/^\/+/, ''), bytes);
+    prefixedLayers.set(files, layer);
   }
+  return layer;
+}
+
+function mount(state, pack) {
+  state.files.addLayer(prefixedLayer(pack.files));
 }
 
 /**
@@ -255,6 +779,9 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   const script = isRp
     ? '/link/memmap_default.ld'
     : '/' + String(plan.artifacts?.script ?? plan.linkerScript ?? '').replace(/^\/+/, '');
+  // NOTE: RP2040 core.a's main() is WEAK, so a bare-SDK user main() wins
+  // without duplicate-symbol errors and core.a stays on the link line in
+  // both modes (it also provides _exit and other runtime symbols).
   const libs = (isRp ? plan.libraries : plan.artifacts?.libs ?? []).map((p) => '/' + String(p).replace(/^\/+/, ''));
   const compileValues = {
     '{{INCLUDES}}': includeTokens,
@@ -275,58 +802,124 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   const link = plan.steps.find((s) => s.id === 'link' || s.tool === 'ld.lld');
   if (!compile || !link) throw new Error(`${cfg.fqbn}: plan has no sketch/link step`);
   const compileArgv = [...expand(compile.argv, compileValues)];
-  if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) compileArgv.push('-I/build');
-  compileArgv.push(...(cfg.optionTokens ?? []));
-  const c = await step(ctx, state, 'clang (plan.json) → sketch.o', compile.tool,
-    compileArgv, OBJ, true);
+  compileArgv.push(...tabIncludeFlags(cfg), ...(cfg.optionTokens ?? []));
+  const headerSig = headerSigFor(cfg);
+  const hasSketch = !!String(state.files.get(SRC) ? new TextDecoder().decode(state.files.get(SRC)) : '').trim();
+  if (cfg.usePch) state.pchPath = await ensurePch(ctx, state, cfg, compileArgv);
+  const sketchArgv = state.pchPath ? withPchArgv(compileArgv, SRC) : compileArgv;
+  const c = hasSketch
+    ? await cachedCompileStep(ctx, state, 'clang (plan.json) → sketch.o', compile.tool, sketchArgv, SRC, OBJ, headerSig, true, packKeyPrefix(state, cfg))
+    : { exit: 0, bytesBuffer: true };
 
-  // Extra .cpp/.c tabs are independent translation units. Headers are mounted
+  // Extra .cpp/.c/.S/.s tabs are independent translation units. Headers are mounted
   // in the VFS by full-ui.js so #include "name.h" resolves without a fake pack.
-  const tuObjects = [];
-  for (let i = 0; i < (cfg.tus ?? []).length; i++) {
-    if (state.failure) break;
-    const name = cfg.tus[i];
-    const safe = name.replace(/[^A-Za-z0-9_]/g, '_');
-    const path = `/build/tab${i}.cpp`;
-    state.files.set(path, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
-    const out = `/build/tab${i}.o`;
-    const tuArgv = [...expand(compile.argv, { ...compileValues, '{{IN}}': [path], '{{OUT}}': [out] })];
-    if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) tuArgv.push('-I/build');
-    tuArgv.push(...(cfg.optionTokens ?? []));
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, compile.tool, tuArgv, out, true);
-    tuObjects.push(out);
+  const tuObjects = await compileUserTabs(ctx, state, cfg, compileArgv, SRC, OBJ, headerSig);
+
+  // Bare-SDK RP2040: Arduino's pico core replaces pico-sdk stdio, so
+  // stdio_init_all() is not in any archive. Provide a documented compat shim
+  // that routes it to Arduino Serial (what the Arduino core's own main does)
+  // only when the project references it and does not define it itself.
+  if (cfg.framework === 'sdk' && cfg.family === 'rp2040') {
+    const allSrc = (cfg.tabs ?? []).map((t) => String(t.source ?? '')).join('\n');
+    if (/\bstdio_init_all\s*\(/.test(allSrc) && !/\bvoid\s+stdio_init_all\s*\(/.test(allSrc)) {
+      const shimPath = '/build/sdk_stdio_compat.cpp';
+      const shimOut = '/build/sdk_stdio_compat.o';
+      state.files.set(shimPath, ctx.enc.encode(
+        '// Compat shim: pico-sdk-style stdio_init_all() in an Arduino-pico project.\n'
+        + '// arduino-pico deliberately #defines stdio_init_all to a static_assert\n'
+        + '// (issue #1433); this shim overrides that and routes stdio init to the\n'
+        + '// Arduino Serial port, which is what the core uses instead of pico stdio.\n'
+        + '#include <Arduino.h>\n#undef stdio_init_all\n'
+        + '// pico-sdk declares bool stdio_init_all(void) — match it exactly.\n'
+        + 'extern "C" bool stdio_init_all(void) { Serial.begin(115200); return true; }\n'));
+      const shimArgv = compileArgv.map((t) => (t === SRC ? shimPath : t === OBJ ? shimOut : t));
+      await cachedCompileStep(ctx, state, 'clang (stdio compat shim) → sdk_stdio_compat.o',
+        'clang', shimArgv, shimPath, shimOut, headerSig, true, packKeyPrefix(state, cfg));
+      if (!state.failure) tuObjects.push(shimOut);
+    }
   }
 
   // ZIP libraries contribute unmodified source TUs. Each is compiled with the
   // SAME plan argv (only {{IN}}/{{OUT}} change) and linked as a real object.
-  if (!state.failure) {
-    for (let i = 0; i < zipTus.length; i++) {
-      const tu = zipTus[i];
+  if (!state.failure && zipTus.length) {
+    // Uploaded ZIP sources are arbitrary user C++/C. The AVR board plan
+    // has no C++ ABI runtime archive (no libstdc++.a), so compile ZIP TUs
+    // without RTTI — the standard embedded choice — to avoid emitting
+    // typeinfo/vtable references that cannot be linked here. This is a
+    // real clang flag, not a harvested ABI value or an invented pack.
+    const zipItems = zipTus.map((tu, i) => {
       const out = `/build/zip${i}.o`;
-      await step(ctx, state, `clang (zip ${tu.name}) → zip${i}.o`, compile.tool,
-        [...expand(compile.argv, { ...compileValues, '{{IN}}': [tu.path], '{{OUT}}': [out] }),
-          // Uploaded ZIP sources are arbitrary user C++/C. The AVR board plan
-          // has no C++ ABI runtime archive (no libstdc++.a), so compile ZIP TUs
-          // without RTTI — the standard embedded choice — to avoid emitting
-          // typeinfo/vtable references that cannot be linked here. This is a
-          // real clang flag, not a harvested ABI value or an invented pack.
+      let zipArgv = [...expand(compile.argv, { ...compileValues, '{{IN}}': [tu.path], '{{OUT}}': [out] })];
+      if (isCTab(tu.name)) zipArgv = cTuArgv(zipArgv, tu.path);
+      return {
+        i, name: tu.name, tuPath: tu.path, out,
+        argv: [...zipArgv,
           ...(cfg.family === 'avr' ? ['-fno-rtti'] : []),
-          ...(cfg.optionTokens ?? [])], out, true);
+          ...(cfg.optionTokens ?? [])],
+      };
+    });
+    const zipBytesTotal = zipItems.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
+    const zipPooled = zipItems.length >= TU_POOL_MIN && zipBytesTotal >= 64 * 1024
+      ? await compileTabsInPool(ctx, state, cfg, zipItems)
+      : null;
+    for (const item of zipItems) {
+      const r = zipPooled?.get(item.out);
+      if (r && !r.poolError) {
+        state.steps.push({
+          name: `clang (zip ${item.name}) → zip${item.i}.o`, tool: compile.tool,
+          argv: r.argv ?? ['clang', ...item.argv], exit: r.exit, trapped: r.trapped,
+          thrown: r.thrown, stdout: r.stdout ?? '', stderr: r.stderr ?? '',
+          bytes: r.bytes ?? null, ms: r.ms ?? 0, fatal: true, sha256: r.sha256 ?? undefined, pool: true,
+        });
+        if (r.object) state.files.set(item.out, new Uint8Array(r.object));
+        if ((r.exit !== 0 || r.trapped) && !state.failure) {
+          state.failure = {
+            step: `clang (zip ${item.name}) → zip${item.i}.o`, exit: r.exit,
+            message: r.trapped ? `compiler trapped: ${r.thrown}` : `clang exited ${r.exit}`,
+            stderr: r.stderr ?? '',
+          };
+        }
+        continue;
+      }
+      if (state.failure) break;
+      await step(ctx, state, `clang (zip ${item.name}) → zip${item.i}.o`, compile.tool, item.argv, item.out, true);
     }
   }
   const zipObjects = zipTus.map((_, i) => `/build/zip${i}.o`);
-  if (!state.failure && c.bytesBuffer) {
+  const baseObjects = objects.filter((o) => {
+    if (!hasSketch && o === OBJ) return false;
+    if (cfg.framework === 'sdk' && /(?:^|\/)main\.cpp\.o$/.test(o)) return false;
+    return true;
+  });
+  if (!state.failure && (c.bytesBuffer || tuObjects.length)) {
     await step(ctx, state, 'ld.lld (plan.json) → app.elf', link.tool,
-      expand(link.argv, { ...linkValues, '{{OBJS}}': [...objects, ...tuObjects, ...zipObjects] }), ELF, true);
+      expand(link.argv, { ...linkValues, '{{OBJS}}': [...baseObjects, ...tuObjects, ...zipObjects] }), ELF, true);
   }
 }
 
 export function makeFullBuilder(ctx) {
   return async function buildFqbn(id, source, cfg) {
     const t0 = performance.now();
-    // Arduino-core families require the sketch entrypoints. A freestanding C function such as
-    // `int add()` is only valid in the minimal smoke-test mode, never in an FQBN build.
-    if (!/\bvoid\s+setup\s*\(/.test(source) || !/\bvoid\s+loop\s*\(/.test(source)) {
+    const hasInoTab = !(cfg.tabs?.length) || cfg.tabs.some((t) => /\.ino$/i.test(t.name));
+    // An explicit framework from preprocess() wins: PlatformIO Arduino
+    // projects (src/main.cpp, no .ino) must not be forced into SDK mode by
+    // the no-.ino heuristic. The heuristic only applies when cfg has none.
+    const isSdkMode = cfg.framework ? cfg.framework === 'sdk'
+      : (!hasInoTab && (cfg.tabs ?? []).some((t) => /\.(c|cpp)$/i.test(t.name)));
+    const allCode = [source, ...(cfg.tabs ?? []).map((t) => t.source ?? '')].join('\n');
+    if (isSdkMode) {
+      const hasEntry = cfg.family === 'esp32'
+        ? /\bapp_main\s*\(/.test(allCode)
+        : /\bmain\s*\(/.test(allCode);
+      if (!hasEntry) {
+        const expected = cfg.family === 'esp32' ? 'void app_main(void)' : 'int main(void)';
+        const message = `E_MISSING_SDK_ENTRYPOINT: ${cfg.family} SDK build needs ${expected} in a .c/.cpp tab.`;
+        ctx.progress(id, 'error', message, 100);
+        ctx.post({ type: 'result', id, ok: false, mode: cfg.mode, target: cfg.fqbn, fqbn: cfg.fqbn,
+          artifact: null, steps: [], error: { step: 'preflight', exit: null, message }, totalMs: 0 });
+        return;
+      }
+    } else if (!/\bvoid\s+setup\s*\(/.test(source) || !/\bvoid\s+loop\s*\(/.test(source)) {
       const message = 'E_MISSING_ARDUINO_ENTRYPOINTS: this board firmware needs void setup() and void loop() in the sketch. Use an example, or add both functions (a freestanding C function is only valid in the minimal compiler-bench mode).';
       ctx.progress(id, 'error', message, 100);
       ctx.post({ type: 'result', id, ok: false, mode: cfg.mode, target: cfg.fqbn, fqbn: cfg.fqbn,
@@ -344,6 +937,7 @@ export function makeFullBuilder(ctx) {
       cfg.fsImage?.sha256 ?? '',
       String(cfg.fsImage?.offset ?? ''),
       `allowFullFallback:${cfg.allowFullFallback !== false}`,
+      `usePch:${cfg.usePch === true}`,
     ].join('\n');
     const signature = await ctx.sha256Hex(ctx.enc.encode(sigInput));
     if (cache.signature === signature && cache.result?.ok && cache.result?.artifact
@@ -413,7 +1007,7 @@ export function makeFullBuilder(ctx) {
       : prunedSpecs.length ? [prunedSpecs, fullSpecs] : [allSpecs];
 
     const runAttempt = async (packSpecs) => {
-      const state = { id, steps: [], failure: null, files: null, plan: null };
+      const state = { id, steps: [], failure: null, files: null, plan: null, packSpecs };
       try {
         // All four cold-start inputs are independent: the compiler module, the
         // include VFS, the core pack, the library packs, and (for ESP32) the
@@ -435,7 +1029,7 @@ export function makeFullBuilder(ctx) {
         const { module, meta: moduleInfo, fromMemory } = mod;
         ctx.module = module;
         const { files: vfs, meta: fsMeta } = fsResult;
-        state.files = new Map(vfs);
+        state.files = new LayeredVfs([vfs]);
         // A pruned attempt loads only the pruned pack; a full attempt loads only
         // the full pack. Mount library packs afterwards so their objects/headers
         // win over the core pack, exactly like the full-pack path.
@@ -448,6 +1042,13 @@ export function makeFullBuilder(ctx) {
         state.files.set(SRC, ctx.enc.encode(String(source)));
         for (const tab of cfg.tabs ?? []) {
           if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
+        }
+        // Provide minimal default config shims only when user selects config-heavy
+        // libraries (e.g. lvgl) and has not supplied their own header tab.
+        const libNames = new Set((cfg.libs ?? []).map((l) => String(l.name ?? '').toLowerCase()));
+        const hasTab = (name) => (cfg.tabs ?? []).some((t) => String(t.name).toLowerCase() === name.toLowerCase());
+        if ((libNames.has('lvgl') || /#\s*include\s*[<"]lvgl\.h[>"]/i.test(source)) && !hasTab('lv_conf.h') && !state.files.has('/build/lv_conf.h')) {
+          state.files.set('/build/lv_conf.h', ctx.enc.encode('#ifndef LV_CONF_H\n#define LV_CONF_H\n#define LV_COLOR_DEPTH 16\n#define LV_USE_LOG 0\n#endif\n'));
         }
 
         if (cfg.mode === 'generic-avr' || cfg.mode === 'generic-rp2040') {
@@ -494,13 +1095,43 @@ export function makeFullBuilder(ctx) {
             if (cfg.family === 'avr' || cfg.family === 'stm32' || cfg.family === 'rp2040') {
               const t0 = performance.now();
               try {
-                const pkg = packageELF(elfBytes, cfg.family, {
-                  boot2: state.files.get('/boot2.bin') ?? state.files.get('/lnk/boot2.bin') ?? null,
-                });
+                let pkg;
+                if (cfg.family === 'rp2040' && cfg.fsImage?.imageBytes) {
+                  // RP2040 LittleFS: append the FS image to the UF2 right
+                  // after the firmware span (4 KiB aligned). The chosen
+                  // address is reported in the result — firmware must mount
+                  // LittleFS at exactly that offset.
+                  const fsBytes = new Uint8Array(cfg.fsImage.imageBytes);
+                  if (await ctx.sha256Hex(fsBytes) !== cfg.fsImage.sha256) {
+                    throw new Error('E_FS_IMAGE_HASH_MISMATCH: RP2040 LittleFS image hash mismatch');
+                  }
+                  const elf = parseELF(elfBytes);
+                  let fwEnd = 0x10000000;
+                  for (const seg of elf.segments) {
+                    if (seg.type === 1 && seg.filesz && seg.paddr >= 0x10000000 && seg.paddr < 0x20000000) {
+                      fwEnd = Math.max(fwEnd, seg.paddr + seg.filesz);
+                    }
+                  }
+                  const fsAddress = Math.ceil(fwEnd / 4096) * 4096;
+                  const flashLimit = Number(cfg.limits?.maximum_size ?? 0x400000);
+                  if (fsAddress + fsBytes.length > 0x10000000 + flashLimit) {
+                    throw new Error(`E_FS_TOO_LARGE: LittleFS image (${fsBytes.length} B at 0x${fsAddress.toString(16)}) exceeds the board flash limit (${flashLimit} B)`);
+                  }
+                  pkg = uf2ImageWithFs(elfBytes, {
+                    fsBytes, fsAddress,
+                    boot2: state.files.get('/boot2.bin') ?? state.files.get('/lnk/boot2.bin') ?? null,
+                  });
+                  pkg.kind = 'uf2';
+                } else {
+                  pkg = packageELF(elfBytes, cfg.family, {
+                    boot2: state.files.get('/boot2.bin') ?? state.files.get('/lnk/boot2.bin') ?? null,
+                  });
+                }
                 packaged = {
                   kind: pkg.kind, name: `${cfg.board}.${pkg.kind}`,
                   size: pkg.bytes.byteLength, sha256: await ctx.sha256Hex(pkg.bytes),
                   baseAddress: pkg.baseAddress, blocks: pkg.blocks, lines: pkg.lines,
+                  fsAddress: pkg.fsAddress ?? null, fsBlocks: pkg.fsBlocks ?? 0,
                   bytes: pkg.bytes.buffer,
                 };
                 state.steps.push({
@@ -524,11 +1155,13 @@ export function makeFullBuilder(ctx) {
           artifact, steps: state.steps, error: state.failure, packs, merged: state.merged ?? null, packaged,
           targetNote: state.elfOnly ? `${base.targetNote} · ${state.elfOnly}` : base.targetNote,
           resolvedLibs: state.resolvedLibs, libTokens: state.libTokens,
+          poolFallback: state.poolFallback ?? false,
           planSteps: state.plan ? (state.plan.steps ?? []).map((s) => `${s.id}:${s.tool}`) : [],
         tus: cfg.tus ?? [],
           cache: {
             ...base.cache,
             clang: fromMemory ? `module in worker (loaded via ${moduleInfo.cacheState})` : moduleInfo.cacheState,
+            tuPool: state.poolTelemetry ?? null,
             compileSteps: state.steps.filter((s) => s.fatal && s.tool === 'clang').length,
             reused: false,
             moduleDownloadMs: moduleInfo.downloadMs,
@@ -538,8 +1171,16 @@ export function makeFullBuilder(ctx) {
           },
           totalMs: Math.round(performance.now() - t0),
         };
+        // VFS GC: artifact/packaged/merged bytes are already copied out of
+        // the build VFS into the result, so drop every mounted file now
+        // instead of holding the whole core+library trees until the worker
+        // releases its toolchain caches after posting. Peak RAM after link
+        // drops immediately on low-memory machines.
+        if (state.files) state.files.clear();
+        result.cache.vfsCleared = true;
         return { result, state, corePacks };
       } catch (e) {
+        try { state.files?.clear(); } catch { /* already gone */ }
         return {
           result: {
             ...base, ok: false,
@@ -548,9 +1189,6 @@ export function makeFullBuilder(ctx) {
           },
           state, corePacks: [], thrown: e,
         };
-      } finally {
-        state.files?.clear?.();
-        state.files = null;
       }
     };
 
@@ -577,6 +1215,11 @@ export function makeFullBuilder(ctx) {
       };
       ctx.progress(id, 'fallback',
         `pruned ${cfg.family} pack omitted ${evidence.hits[0] ?? 'content'}; retrying with the full core pack`, 50);
+      // Free the pruned attempt's pack tar buffers BEFORE the full pack
+      // loads — holding both decompressed trees at once doubles peak RAM
+      // on ESP32 (122 MB tar). fallback/evidence values are already copied.
+      outcome.corePacks = [];
+      outcome.state = null;
     }
 
     const result = outcome.result;
@@ -624,6 +1267,12 @@ export function makeFullBuilder(ctx) {
       result.targetNote = `${result.targetNote} · pruned pack omitted content (${fallback.named[0] ?? 'see step log'}); rebuilt from the full core pack (fallback)`;
     }
     // Never cache a failed build: a retry must compile again, not report a stale 0 B reuse.
+    const tabNames = (cfg.tabs ?? []).map((t) => t.name);
+    const allStderr = [
+      ...(result.steps ?? []).map((s) => s.stderr ?? ''),
+      result.error?.stderr ?? '',
+    ].filter(Boolean).join('\n');
+    result.diagnostics = parseDiagnostics(allStderr, tabNames);
     if (result.ok && result.artifact) { cache.signature = signature; cache.result = result; }
     else { cache.signature = null; cache.result = null; }
     ctx.progress(id, 'done', result.ok
@@ -665,7 +1314,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   const builtins = new Map([...state.files].filter(([p]) => p.startsWith('/usr/include/__')
     || /^\/usr\/include\/arm_(acle|neon)/.test(p)));
   const sysroot = await ctx.getStm32Sysroot();
-  for (const [p, bytes] of sysroot.files) state.files.set(p, bytes);
+  state.files.addLayer(sysroot.files);
   for (const [p, bytes] of builtins) state.files.set(p, bytes);
   for (const p of corePacks) mount(state, p);
   for (const p of libPacks) mount(state, p);
@@ -679,6 +1328,12 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     throw new Error(`${cfg.fqbn}: STM32 pack plan has no steps[]; refusing to invent argv`);
   }
   state.plan = plan;
+  if (cfg.framework === 'sdk') {
+    // Bare STM32 SDK (STM32Cube): the user's main() must be the only
+    // definition; the Arduino core archive's main.cpp.o is stripped while the
+    // rest of core.a (runtime, newlib glue) stays linkable.
+    stripEntrypointMember(state, ['/obj/core.a'], 'main');
+  }
   const zipTus = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
@@ -717,22 +1372,10 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     '{{LIBS}}': plan.libraries ?? [],
   };
   const sketchStep = plan.steps.find((s) => s.id === 'sketch');
-  // Extra .cpp/.c tabs are independent translation units. The plan's sketch
-  // argv is reused verbatim; only {{IN}}/{{OUT}} change, which is exactly how
-  // planBuild() handles the AVR/RP2040 families.
-  const tuObjects = [];
-  for (let i = 0; i < (cfg.tus ?? []).length; i++) {
-    if (state.failure) break;
-    const name = cfg.tus[i];
-    const tuPath = `/build/tab${i}.cpp`;
-    state.files.set(tuPath, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
-    const out = `/build/tab${i}.o`;
-    const argv = expand(sketchStep.argv, { ...values, '{{IN}}': [tuPath], '{{OUT}}': [out] });
-    if (cfg.tabs?.some((t) => /\.h$/i.test(t.name))) argv.push('-I/build');
-    argv.push(...(cfg.optionTokens ?? []));
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, sketchStep.tool, argv, out, true);
-    tuObjects.push(out);
-  }
+  const headerSig = headerSigFor(cfg);
+  const baseSketchArgv = expand(sketchStep.argv, { ...values, '{{IN}}': [SRC], '{{OUT}}': [OBJ] });
+  baseSketchArgv.push(...tabIncludeFlags(cfg), ...(cfg.optionTokens ?? []));
+  const tuObjects = await compileUserTabs(ctx, state, cfg, baseSketchArgv, SRC, OBJ, headerSig);
   for (const planStep of plan.steps) {
     if (state.failure) break;
     if (planStep.tool === 'llvm-objcopy') continue; // replaced by web/elf-package.js
@@ -751,8 +1394,9 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
       argv, v['{{OUT}}'][0], fatal);
     if (planStep.id === 'sketch' && sketchStep && !state.failure) {
       for (let i = 0; i < zipTus.length; i++) {
-        await step(ctx, state, `clang (zip ${zipTus[i].name})`, sketchStep.tool,
-          expand(sketchStep.argv, { ...values, '{{IN}}': [zipTus[i].path], '{{OUT}}': [`/build/zip${i}.o`] }),
+        let zargv = expand(sketchStep.argv, { ...values, '{{IN}}': [zipTus[i].path], '{{OUT}}': [`/build/zip${i}.o`] });
+        if (isCTab(zipTus[i].name)) zargv = cTuArgv(zargv, zipTus[i].path);
+        await step(ctx, state, `clang (zip ${zipTus[i].name})`, sketchStep.tool, zargv,
           `/build/zip${i}.o`, true);
       }
     }
@@ -828,7 +1472,6 @@ function normalizeXtensaInputs(files, linkArgv) {
     const copy = orig.slice();
     let changed = false;
     if (copy[0] === 0x21 && copy[1] === 0x3c && copy[2] === 0x61 && copy[3] === 0x72) {
-      // !<arch>\n
       let pos = 8;
       while (pos + 60 <= copy.length) {
         let sizeStr = '';
@@ -843,6 +1486,193 @@ function normalizeXtensaInputs(files, linkArgv) {
       changed = normalizeXtensaElfRela(copy, 0, copy.length);
     }
     if (changed) files.set(tok, copy);
+  }
+}
+
+/** Defined global/weak symbol names of an ELF object (for ar index rebuild). */
+function elfDefinedSymbols(bytes) {
+  const out = new Set();
+  try {
+    if (bytes.length < 52 || bytes[0] !== 0x7f || bytes[1] !== 0x45) return out;
+    const is64 = bytes[4] === 2;
+    const little = bytes[5] !== 2;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const u16 = (o) => dv.getUint16(o, little);
+    const u32 = (o) => dv.getUint32(o, little);
+    const u64 = (o) => Number(dv.getBigUint64(o, little));
+    const shoff = is64 ? u64(40) : u32(32);
+    const shentsize = is64 ? u16(58) : u16(46);
+    let shnum = is64 ? u16(60) : u16(48);
+    if (!shoff || !shentsize) return out;
+    const sec = (i) => {
+      const o = shoff + i * shentsize;
+      return is64
+        ? { type: u32(o + 4), link: u32(o + 40), off: u64(o + 24), size: u64(o + 32), entsize: u64(o + 56) }
+        : { type: u32(o + 4), link: u32(o + 24), off: u32(o + 16), size: u32(o + 20), entsize: u32(o + 36) };
+    };
+    if (!shnum) shnum = sec(0).size;
+    for (let i = 0; i < shnum; i++) {
+      const s = sec(i);
+      if ((s.type !== 2 && s.type !== 11) || !s.entsize) continue; // SHT_SYMTAB / SHT_DYNSYM
+      const str = sec(s.link);
+      const count = Math.floor(s.size / s.entsize);
+      for (let j = 0; j < count; j++) {
+        const o = s.off + j * s.entsize;
+        const nameOff = u32(o);
+        const info = is64 ? bytes[o + 4] : bytes[o + 12];
+        const shndx = is64 ? u16(o + 6) : u16(o + 14);
+        if (shndx === 0 || (info >> 4) === 0 || !nameOff) continue; // undefined or LOCAL
+        const strOff = str.off + nameOff;
+        let end = strOff;
+        while (end < str.off + str.size && bytes[end] !== 0) end++;
+        out.add(new TextDecoder().decode(bytes.subarray(strOff, end)));
+      }
+    }
+  } catch { /* not an ELF object: no symbols */ }
+  return out;
+}
+
+/** Parse a regular GNU/BSD ar archive. Returns [{name, data}] or null. */
+function parseAr(bytes) {
+  const dec = new TextDecoder('latin1');
+  const head = dec.decode(bytes.subarray(0, 8));
+  if (head !== '!<arch>\n') return null; // thin archives unsupported
+  const members = [];
+  let longTable = null;
+  let off = 8;
+  while (off + 60 <= bytes.length) {
+    const hdr = bytes.subarray(off, off + 60);
+    const rawName = dec.decode(hdr.subarray(0, 16));
+    const size = parseInt(dec.decode(hdr.subarray(48, 58)).trim(), 10) || 0;
+    const dataStart = off + 60;
+    if (dataStart + size > bytes.length) return null;
+    let data = bytes.subarray(dataStart, dataStart + size);
+    const name = rawName.trim();
+    if (name === '/') {
+      // symbol index: regenerated on rebuild
+    } else if (name === '/SYM64/') {
+      // 64-bit index: regenerated on rebuild
+    } else if (name === '//') {
+      longTable = data;
+    } else if (name.startsWith('#1/')) {
+      const nlen = parseInt(name.slice(3), 10) || 0;
+      members.push({ name: dec.decode(data.subarray(0, nlen)), data: data.subarray(nlen) });
+    } else if (name.startsWith('/') && longTable) {
+      const start = parseInt(name.slice(1), 10) || 0;
+      let end = start;
+      while (end < longTable.length && longTable[end] !== 0x2f && longTable[end] !== 0x0a) end++;
+      members.push({ name: dec.decode(longTable.subarray(start, end)), data });
+    } else {
+      members.push({ name: name.endsWith('/') ? name.slice(0, -1) : name, data });
+    }
+    off = dataStart + size + (size & 1);
+  }
+  return members;
+}
+
+/**
+ * Rewrite an ar archive without the members `shouldDrop(name, data, definedSymbols)`
+ * rejects, regenerating the GNU symbol index. Returns the original bytes
+ * unchanged when nothing was dropped or the archive cannot be parsed.
+ * Used in ESP32 SDK mode to remove Arduino's app_main-defining member from
+ * libcore.a/obj/core.a while keeping every other symbol (e.g. the panic
+ * handler wrapper) linkable.
+ */
+export function stripArchiveMembers(bytes, shouldDrop) {
+  const members = parseAr(bytes);
+  if (!members) return bytes;
+  const kept = [];
+  let dropped = false;
+  for (const m of members) {
+    const syms = elfDefinedSymbols(m.data);
+    if (shouldDrop(m.name, m.data, syms)) { dropped = true; continue; }
+    kept.push({ name: m.name, data: m.data, symbols: [...syms] });
+  }
+  if (!dropped) return bytes;
+
+  const enc = new TextEncoder();
+  const header = (nameField, size) => {
+    const h = new Uint8Array(60).fill(0x20);
+    h.set(enc.encode(nameField.slice(0, 16)), 0);
+    h.set(enc.encode('0'), 16);
+    h.set(enc.encode('0'), 24);
+    h.set(enc.encode('0'), 30);
+    h.set(enc.encode('100644'), 36);
+    h.set(enc.encode(String(size)), 48);
+    h.set([0x60, 0x0a], 58);
+    return h;
+  };
+  const memberBytes = (nameField, data) => {
+    const parts = [header(nameField, data.length), data];
+    if (data.length & 1) parts.push(new Uint8Array([0x0a]));
+    return parts;
+  };
+
+  // Long-name table for names that do not fit the 16-byte field (with '/').
+  let longTable = new Uint8Array(0);
+  const nameFieldFor = (name) => {
+    if (name.length <= 15 && !name.includes(' ')) return name + '/';
+    const off = longTable.length;
+    const entry = enc.encode(name + '/\n');
+    const merged = new Uint8Array(off + entry.length);
+    merged.set(longTable, 0);
+    merged.set(entry, off);
+    longTable = merged;
+    return '/' + off;
+  };
+  const memberFields = kept.map((m) => nameFieldFor(m.name));
+
+  // GNU symbol index: BE32 count, BE32 member offsets, NUL-terminated names.
+  // Member offsets depend on the index+table sizes, so lay out first.
+  const indexSymbols = [];
+  const seenSyms = new Set();
+  for (const m of kept) {
+    for (const s of m.symbols) {
+      if (!seenSyms.has(s)) { seenSyms.add(s); indexSymbols.push(s); }
+    }
+  }
+  const indexDataLen = 4 + indexSymbols.length * 4 + indexSymbols.reduce((n, s) => n + enc.encode(s).length + 1, 0);
+  const indexTotal = 60 + indexDataLen + (indexDataLen & 1);
+  const tableTotal = longTable.length ? 60 + longTable.length + (longTable.length & 1) : 0;
+  let cursor = 8 + indexTotal + tableTotal;
+  const memberOffsets = new Map();
+  kept.forEach((m, i) => {
+    memberOffsets.set(i, cursor);
+    cursor += 60 + m.data.length + (m.data.length & 1);
+  });
+  const symbolOwnerOffset = new Map();
+  kept.forEach((m, i) => {
+    for (const s of m.symbols) if (!symbolOwnerOffset.has(s)) symbolOwnerOffset.set(s, memberOffsets.get(i));
+  });
+  const indexData = new Uint8Array(indexDataLen);
+  const idv = new DataView(indexData.buffer);
+  idv.setUint32(0, indexSymbols.length, false);
+  indexSymbols.forEach((s, i) => idv.setUint32(4 + i * 4, symbolOwnerOffset.get(s), false));
+  let strOff = 4 + indexSymbols.length * 4;
+  for (const s of indexSymbols) {
+    indexData.set(enc.encode(s), strOff);
+    strOff += enc.encode(s).length + 1;
+  }
+
+  const parts = [enc.encode('!<arch>\n'), ...memberBytes('/', indexData)];
+  if (longTable.length) parts.push(...memberBytes('//', longTable));
+  kept.forEach((m, i) => parts.push(...memberBytes(memberFields[i], m.data)));
+  const out = new Uint8Array(cursor);
+  let pos = 0;
+  for (const part of parts) { out.set(part, pos); pos += part.length; }
+  return out;
+}
+
+/** Remove every archive member that DEFINES `symbol` from the mounted
+ *  archive at each path (in place, via the VFS overlay). Used in bare-SDK
+ *  builds so the user's entrypoint (app_main/main) is the only definition,
+ *  while all other archive members stay linkable. */
+function stripEntrypointMember(state, paths, symbol) {
+  for (const p of paths) {
+    const orig = state.files.get(p);
+    if (!orig) continue;
+    const stripped = stripArchiveMembers(orig, (name, data, syms) => syms.has(symbol));
+    if (stripped !== orig) state.files.set(p, stripped);
   }
 }
 
@@ -863,7 +1693,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   for (const r of auxResults) {
     aux.push(r);
     state.auxStats.push(r.stats);
-    for (const [p, bytes] of r.files) state.files.set('/' + p.replace(/^\/+/, ''), bytes);
+    state.files.addLayer(prefixedLayer(r.files));
   }
   const ipIdx = target.includes.indexOf('-iprefix');
   const idfPrefix = ipIdx >= 0 ? target.includes[ipIdx + 1] : null;
@@ -889,10 +1719,15 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   // Uploaded ZIP libraries: mount real headers and compile source TUs with
   // the same plan argv (exactly like planBuild/stmBuild).
   const zipTus = [];
+  const zipIncludes = [];
   for (const zip of cfg.zips ?? []) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + String(f.name).replace(/^\/+/, '');
       state.files.set(at, new Uint8Array(f.bytes));
+      if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
+        const dir = at.slice(0, at.lastIndexOf('/'));
+        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
+      }
       if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
     }
   }
@@ -918,48 +1753,54 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     }
   }
   compileArgv.push(...libIncludes.map((d) => '-I' + d));
-  compileArgv.push(...(cfg.zips ?? []).map((z) => '-I/inc/zip/' + z.name));
+  compileArgv.push(...zipIncludes.map((d) => '-I' + d));
   compileArgv.push(...(cfg.optionTokens ?? []));
-  const c = await step(ctx, state, 'clang (ESP32 plan) → sketch.o', 'clang', compileArgv, OBJ, true);
-  if (state.failure || !c.bytesBuffer) return;
-  // Extra .cpp/.c tabs are independent translation units (same harvested
-  // compile argv, only {{IN}}/{{OUT}} substituted) and must be linked too.
-  const tuObjects = [];
-  for (let i = 0; i < (cfg.tus ?? []).length; i++) {
-    if (state.failure) break;
-    const name = cfg.tus[i];
-    const tuPath = `/build/tab${i}.cpp`;
-    state.files.set(tuPath, ctx.enc.encode(`#line 1 "${name}"\n${String(cfg.tabs?.find((t) => t.name === name)?.source ?? '')}`));
-    const out = `/build/tab${i}.o`;
-    const argv = [];
-    for (const tok of compileArgv) {
-      if (tok === SRC) argv.push(tuPath);
-      else if (tok === OBJ) argv.push(out);
-      else argv.push(tok);
-    }
-    await step(ctx, state, `clang (${name}) → tab${i}.o`, 'clang', argv, out, true);
-    tuObjects.push(out);
-  }
-  for (let i = 0; i < zipTus.length; i++) {
-    if (state.failure) break;
-    const isC = /\.c$/i.test(zipTus[i].name);
-    const out = `/build/zip${i}.o`;
-    const argv = [];
-    for (let k = 0; k < compileArgv.length; k++) {
-      const tok = compileArgv[k];
-      if (isC && (tok.startsWith('-std=gnu++') || tok.startsWith('-std=c++') || tok === '-fno-exceptions' || tok === '-fno-rtti' || tok === '-fpermissive')) {
+  const headerSig = headerSigFor(cfg);
+  const hasSketch = !!String(state.files.get(SRC) ? new TextDecoder().decode(state.files.get(SRC)) : '').trim();
+  if (cfg.usePch) state.pchPath = await ensurePch(ctx, state, cfg, compileArgv);
+  const espSketchArgv = state.pchPath ? withPchArgv(compileArgv, SRC) : compileArgv;
+  const c = hasSketch
+    ? await cachedCompileStep(ctx, state, 'clang (ESP32 plan) → sketch.o', 'clang', espSketchArgv, SRC, OBJ, headerSig, true, packKeyPrefix(state, cfg))
+    : { exit: 0, bytesBuffer: true };
+  if (state.failure || (!c.bytesBuffer && !cfg.tus?.length)) return;
+  const tuObjects = await compileUserTabs(ctx, state, cfg, compileArgv, SRC, OBJ, headerSig);
+  if (zipTus.length && !state.failure) {
+    const zipItems = zipTus.map((tu, i) => {
+      const out = `/build/zip${i}.o`;
+      const argv = [];
+      for (const tok of compileArgv) {
+        if (tok === OBJ) argv.push(out); else argv.push(tok);
+      }
+      // Replace only the sketch source input with this ZIP TU.
+      for (let j = 0; j < argv.length; j++) if (argv[j] === SRC) argv[j] = tu.path;
+      return { i, name: tu.name, tuPath: tu.path, out, argv: isCTab(tu.name) ? cTuArgv(argv, tu.path) : argv };
+    });
+    const zipBytesTotal = zipItems.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
+    const zipPooled = zipItems.length >= TU_POOL_MIN && zipBytesTotal >= 64 * 1024
+      ? await compileTabsInPool(ctx, state, cfg, zipItems)
+      : null;
+    for (const item of zipItems) {
+      const r = zipPooled?.get(item.out);
+      if (r && !r.poolError) {
+        state.steps.push({
+          name: `clang (zip ${item.name}) → zip${item.i}.o`, tool: 'clang',
+          argv: r.argv ?? ['clang', ...item.argv], exit: r.exit, trapped: r.trapped,
+          thrown: r.thrown, stdout: r.stdout ?? '', stderr: r.stderr ?? '',
+          bytes: r.bytes ?? null, ms: r.ms ?? 0, fatal: true, sha256: r.sha256 ?? undefined, pool: true,
+        });
+        if (r.object) state.files.set(item.out, new Uint8Array(r.object));
+        if ((r.exit !== 0 || r.trapped) && !state.failure) {
+          state.failure = {
+            step: `clang (zip ${item.name}) → zip${item.i}.o`, exit: r.exit,
+            message: r.trapped ? `compiler trapped: ${r.thrown}` : `clang exited ${r.exit}`,
+            stderr: r.stderr ?? '',
+          };
+        }
         continue;
       }
-      if (isC && tok === '-x' && compileArgv[k + 1] === 'c++') {
-        argv.push('-x', 'c');
-        k += 1;
-        continue;
-      }
-      if (tok === OBJ) argv.push(out);
-      else if (tok === SRC) argv.push(zipTus[i].path);
-      else argv.push(tok);
+      if (state.failure) break;
+      await step(ctx, state, `clang (zip ${item.name}) → zip${item.i}.o`, 'clang', item.argv, item.out, true);
     }
-    await step(ctx, state, `clang (zip ${zipTus[i].name}) → zip${i}.o`, 'clang', argv, out, true);
   }
   if (state.failure) return;
   const DRIVER_ONLY = new Set([
@@ -971,6 +1812,12 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   const libs = target.libs.map((t) => `/lnk/lib${t.slice(2)}.a`).filter((p) => state.files.has(p));
   state.resolvedLibs = libs.length;
   state.libTokens = target.libs.length;
+  if (cfg.framework === 'sdk') {
+    // Bare ESP-IDF: the user's app_main must be the only definition. Strip
+    // the app_main-defining member from both Arduino core archives in the
+    // overlay (other members/symbols, e.g. __wrap_esp_panic_handler, stay).
+    stripEntrypointMember(state, ['/obj/core.a', '/lnk/libcore.a'], 'app_main');
+  }
   const la = target.link.argv;
   const linkArgv = [];
   for (let i = 0; i < la.length; i++) {
@@ -982,7 +1829,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     if (DRIVER_ONLY.has(tok) || tok.startsWith('-fno-builtin-') || tok.startsWith('-L')
       || tok === '-o' || tok.startsWith('-march=')) continue;
     if (tok === '-T') { linkArgv.push('-T', '/lnk/' + la[++i]); continue; }
-    if (tok === '{{OBJS}}') { linkArgv.push(OBJ, '/obj/core.a', ...libObjects, ...tuObjects, ...zipTus.map((_, i) => `/build/zip${i}.o`)); continue; }
+    if (tok === '{{OBJS}}') { linkArgv.push(...(hasSketch ? [OBJ] : []), ...tuObjects, '/obj/core.a', ...libObjects, ...zipTus.map((_, i) => `/build/zip${i}.o`)); continue; }
     if (tok === '{{LIBS}}') { linkArgv.push(...libs); continue; }
     if (tok === '{{OUT}}') { linkArgv.push('-o', ELF); continue; }
     linkArgv.push(tok);
@@ -1034,10 +1881,16 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
             .replace(/\b_iram_start\b/g, '_vector_table');
           return newLit + newVec;
         }
+      ).replace(
+        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array))',
+        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array SORT(.init_array.*)))',
       );
       if (patched !== secText) {
         state.files.set('/lnk/sections.ld', new TextEncoder().encode(patched));
       }
+      const finiDiscard = new TextEncoder().encode('SECTIONS { /DISCARD/ : { *(.fini_array .fini_array.*) } }\n');
+      state.files.set('/lnk/classic-fini-discard.ld', finiDiscard);
+      linkArgv.push('-T', '/lnk/classic-fini-discard.ld');
     }
   }
   if (cfg.arch === 'xtensa-esp-elf') {
@@ -1081,9 +1934,14 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   const extra = [];
   let fsInfo = null;
   if (cfg.fsImage) {
-    const resp = await fetch(cfg.fsImage.url);
-    if (!resp.ok) throw new Error(`E_NO_FS_WRITER: FS image fetch failed HTTP ${resp.status}`);
-    const fsBytes = new Uint8Array(await resp.arrayBuffer());
+    let fsBytes;
+    if (cfg.fsImage.imageBytes) {
+      fsBytes = new Uint8Array(cfg.fsImage.imageBytes);
+    } else {
+      const resp = await fetch(cfg.fsImage.url);
+      if (!resp.ok) throw new Error(`E_NO_FS_WRITER: FS image fetch failed HTTP ${resp.status}`);
+      fsBytes = new Uint8Array(await resp.arrayBuffer());
+    }
     if (await ctx.sha256Hex(fsBytes) !== cfg.fsImage.sha256 || fsBytes.length !== cfg.fsImage.bytes) {
       throw new Error('E_NO_FS_WRITER: harvested FS image hash/size mismatch');
     }

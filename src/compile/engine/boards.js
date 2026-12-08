@@ -41,6 +41,18 @@ function bytesOrNull(value, label) {
   return value;
 }
 
+function normaliseLayers(raw, label) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new BoardError('E_BOARD_INVALID', `${label}: layers must be an array`);
+  return raw.map((l, i) => ({
+    role: l.role ?? 'family',
+    key: l.key ?? null,
+    repoPath: l.repoPath ?? l.path ?? null,
+    bytes: bytesOrNull(l.bytes, `${label} layers[${i}].bytes`),
+    sha256: sha256OrNull(l.sha256, `${label} layers[${i}].sha256`),
+  }));
+}
+
 function normaliseCorePack(entry, label) {
   const core = entry.corePack;
   if (!core) return null;
@@ -58,6 +70,9 @@ function normaliseCorePack(entry, label) {
     sha256: sha256OrNull(core.sha256, `${label} corePack.sha256`),
     flagsHash: core.flagsHash ?? entry.libraryFlagsHash ?? null,
     coreVersion: core.coreVersion ?? entry.coreVersion ?? null,
+    // Family-header dedup: shared layers this delta mounts beneath itself.
+    // Absent/empty on unlayered packs; toolchain.getPack merges when present.
+    layers: normaliseLayers(core.layers, label),
   };
 }
 
@@ -74,6 +89,7 @@ function normalisePrunedPacks(overlay, label) {
       repoPath: pack.repoPath ?? path,
       bytes: bytesOrNull(pack.bytes, `${label} pruned ${pack.key}.bytes`),
       sha256: sha256OrNull(pack.sha256, `${label} pruned ${pack.key}.sha256`),
+      layers: normaliseLayers(pack.layers, `${label} pruned ${pack.key}`),
     });
   }
   return out;

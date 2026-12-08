@@ -37,6 +37,12 @@ jobs:
           path: openhw-studio-docs
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Checkout wasm-compiler assets
+        uses: actions/checkout@v4
+        with:
+          repository: danish9661/arduino-compiler-wasm
+          path: wasm-compiler
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -61,6 +67,7 @@ jobs:
             VITE_GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
             VITE_ADMIN_EMAILS=${{ secrets.VITE_ADMIN_EMAILS }}
             VITE_DOCS_URL=https://openhw-studio.fossee.in/docs/
+            VITE_COMPILE_ASSET_BASE=/compile-assets
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
