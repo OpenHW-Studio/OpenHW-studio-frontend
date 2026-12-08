@@ -169,6 +169,7 @@ import { SimulatorRuntimePanel } from "./components/SimulatorRuntimePanel";
 import { CanvasBottomControls } from "./components/CanvasBottomControls";
 import { F1MenuOverlay } from "./components/F1MenuOverlay";
 import { BoardConfigModal } from "./components/BoardConfigModal";
+import PublishCommunityModal from "./components/PublishCommunityModal";
 import AutofixPreviewPanel from "../../components/AutofixPreviewPanel.jsx";
 import ReportBugModal from "../../components/ReportBugModal.jsx";
 
@@ -957,6 +958,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   }, []);
   const [isCompiling, setIsCompiling] = useState(false);
   const [compileStatus, setCompileStatus] = useState(null);
+  const [projectDescription, setProjectDescription] = useState("");
+  const [showPublishCommunityModal, setShowPublishCommunityModal] = useState(false);
   useEffect(() => {
     if (!isCompiling) setCompileStatus(null);
   }, [isCompiling]);
@@ -3518,6 +3521,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     handleDownloadFirmware,
   } = useFirmwareArtifacts({
     currentProjectName,
+    projectDescription,
+    projectAuthor: activeUser?.name || activeUser?.username || activeUser?.email || "OpenHW User",
     board,
     components,
     wires,
@@ -3580,6 +3585,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     setSaveDialogName,
     setShowSaveDialog,
     currentProjectNameRef,
+    projectDescription,
     currentProjectIdRef,
     setCurrentProjectId,
     autoSaveTimerRef,
@@ -3673,6 +3679,51 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     projectFiles,
     wires,
   });
+
+  // Load community example when navigated with loadProjectId or ?community=<id>
+  useEffect(() => {
+    const loadId = location.state?.loadProjectId;
+    const communityId = new URLSearchParams(location.search).get("community");
+    if (loadId) {
+      handleLoadProject(loadId);
+      return;
+    }
+    if (!communityId) return;
+    let cancelled = false;
+    const apiBase = import.meta.env.VITE_API_BASE_URL || "/api";
+    fetch(`${apiBase}/community/project/${communityId}`)
+      .then((r) => r.json())
+      .then(async (data) => {
+        if (cancelled || !data?.success || !data?.project) return;
+        const proj = data.project;
+        const localId = `community_${proj._id}`;
+        await saveProject({
+          id: localId,
+          name: proj.name,
+          description: proj.description || "",
+          board: proj.board || "arduino_uno",
+          components: proj.components || [],
+          connections: proj.connections || [],
+          wires: proj.connections || [],
+          code: proj.code || "",
+          blocklyXml: "",
+          blocklyGeneratedCode: "",
+          useBlocklyCode: false,
+          projectFiles: Array.isArray(proj.projectFiles) ? proj.projectFiles : [],
+          openCodeTabs: Array.isArray(proj.openCodeTabs) ? proj.openCodeTabs : [],
+          activeCodeFileId: proj.activeCodeFileId || "",
+          thumbnail: proj.thumbnail || "",
+          owner: activeUser?.email || "guest",
+          savedAt: Date.now(),
+        });
+        if (!cancelled) {
+          setProjectDescription(proj.description || "");
+          handleLoadProject(localId);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [location.state?.loadProjectId, location.search]);
 
 
   // ── Share dialog (snapshot/live links) ────────────────────────────────────
@@ -5528,6 +5579,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             handleLoadProject={handleLoadProject}
             handleDeleteProject={handleDeleteProject}
             handleBackupWorkflow={handleBackupWorkflow}
+            onOpenPublishCommunity={() => setShowPublishCommunityModal(true)}
             backupRestoreInputRef={backupRestoreInputRef}
             wokwiImportInputRef={wokwiImportInputRef}
             handleImportWokwiZip={handleImportWokwiZip}
@@ -6333,6 +6385,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 autoSaveEnabled={autoSaveEnabled}
                 setAutoSaveEnabled={setAutoSaveEnabled}
                 handleBackupWorkflow={handleBackupWorkflow}
+            onOpenPublishCommunity={() => setShowPublishCommunityModal(true)}
                 backupRestoreInputRef={backupRestoreInputRef}
                 wokwiImportInputRef={wokwiImportInputRef}
                 handleSyncToCloud={handleSyncToCloud}
@@ -6357,6 +6410,26 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                   gamProjectComponents={gamProjectComponents}
                   navigate={navigate}
                   handleGamificationSubmit={handleGamificationSubmit}
+                />
+              )}
+
+              {showPublishCommunityModal && (
+                <PublishCommunityModal
+                  isOpen={showPublishCommunityModal}
+                  onClose={() => setShowPublishCommunityModal(false)}
+                  currentProjectName={currentProjectName}
+                  projectDescription={projectDescription}
+                  setProjectDescription={setProjectDescription}
+                  board={board}
+                  components={components}
+                  wires={wires}
+                  code={code}
+                  projectFiles={projectFiles}
+                  openCodeTabs={openCodeTabs}
+                  activeCodeFileId={activeCodeFileId}
+                  captureThumbnailRef={captureThumbnailRef}
+                  user={activeUser}
+                  onOpenCommunity={() => navigate('/explore')}
                 />
               )}
 

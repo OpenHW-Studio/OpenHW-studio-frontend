@@ -375,6 +375,7 @@ function TopToolboxInternal(props) {
     handleLoadProject,
     handleDeleteProject,
     handleBackupWorkflow,
+    onOpenPublishCommunity,
     backupRestoreInputRef,
     wokwiImportInputRef,
     handleImportWokwiZip,
@@ -553,8 +554,10 @@ function TopToolboxInternal(props) {
     { label: "Make a copy", onClick: () => handleSave() }, // Placeholder for copy
     { type: "separator" },
     { label: "Save Local Copy (ZIP)", onClick: handleBackupWorkflow },
+    onOpenPublishCommunity && { label: "Publish to Community...", onClick: onOpenPublishCommunity },
     { type: "separator" },
     { label: "📂 Examples Gallery", onClick: () => navigate("/examples") },
+    { label: "🌐 Community Examples", onClick: () => navigate("/explore") },
   ].filter(Boolean);
 
   const toolMenuItems = [
@@ -1569,6 +1572,16 @@ function TopToolboxInternal(props) {
             }
           }}
         />
+
+        {onOpenPublishCommunity && (
+          <Btn
+            color="var(--accent, #3b82f6)"
+            onClick={onOpenPublishCommunity}
+            title="Publish to Community & share as a link or JSON file"
+          >
+            Share
+          </Btn>
+        )}
 
         {user?.role && user.role !== "student" && (
           <Btn

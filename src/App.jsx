@@ -439,6 +439,7 @@ export default function App() {
                   />
 
                   <Route path="/explore" element={<ExploreCommunity />} />
+                  <Route path="/community/:id" element={<ExploreCommunity />} />
 
                   <Route
                     path="/:projectName/demo"

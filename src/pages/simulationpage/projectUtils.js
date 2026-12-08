@@ -729,6 +729,7 @@ export function buildProjectPayload({
   activeCodeFileId = '',
   exportedAt = '',
   author = '',
+  description = '',
   exportedFrom = '',
 } = {}) {
   const componentsArray = Array.isArray(components) ? components : [];
@@ -797,11 +798,13 @@ export function buildProjectPayload({
   }
 
   if (name) payload.name = String(name);
+  if (description) payload.description = String(description);
   if (exportedAt) {
     payload.exportedAt = String(exportedAt);
     payload.exportedFrom = String(exportedFrom || 'https://openhw-studio.fossee.in');
     payload.exportedNote = 'Exported from OpenHW Studio';
     if (author) payload.author = String(author);
+    if (!payload.description) payload.description = '';
   }
 
   const bleBoards = componentsArray

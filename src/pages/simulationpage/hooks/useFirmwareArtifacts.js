@@ -20,6 +20,8 @@ import { UF2_PAYLOAD_PREFIX } from "../constants/simulatorConstants";
  */
 export function useFirmwareArtifacts({
   currentProjectName,
+  projectDescription = "",
+  projectAuthor = "",
   board,
   components,
   wires,
@@ -62,6 +64,8 @@ export function useFirmwareArtifacts({
     const buildSimulationJsonPayload = useCallback(() => {
       return buildProjectPayload({
         name: currentProjectName,
+        description: projectDescription,
+        author: projectAuthor,
         board,
         components,
         wires,
@@ -76,6 +80,8 @@ export function useFirmwareArtifacts({
       });
     }, [
       currentProjectName,
+      projectDescription,
+      projectAuthor,
       board,
       components,
       wires,

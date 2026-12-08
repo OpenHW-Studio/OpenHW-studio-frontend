@@ -849,8 +849,10 @@ export function usePngExport({
       } else {
         await saveProject({ id, thumbnail: dataUrl });
       }
+      return dataUrl;
     } catch (err) {
       console.warn("[Thumbnail] capture failed:", err);
+      return "";
     }
   }, [components, wires, board, currentProjectIdRef]);
   captureThumbnailRef.current = captureThumbnail;
