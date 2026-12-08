@@ -3893,6 +3893,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   // backend ctx) that captures it directly goes stale and compiles empty
   // firmware. Always go through window.__openhwRunRef (refreshed below).
   const handleRun = async (options = {}) => {
+    let myRunId = null;
     try {
       // Perf: gate Run behind emulator readiness. The emulator chunk loads in
       // the background on mount (usually warm by the time the user hits Run);
@@ -3946,7 +3947,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         },
       );
       if (preflight.aborted) return;
-      const myRunId = ++runSessionIdRef.current;
+      myRunId = ++runSessionIdRef.current;
       const isRunCancelled = () => runSessionIdRef.current !== myRunId;
       const {
         selectedRunBaud,
@@ -4470,7 +4471,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
 
       runStartGuardRef.current = false;
     } catch (err) {
-      if (runSessionIdRef.current !== myRunId || err?.code === "E_BROWSER_CANCELLED") {
+      if ((myRunId !== null && runSessionIdRef.current !== myRunId) || err?.code === "E_BROWSER_CANCELLED") {
         runStartGuardRef.current = false;
         setIsCompiling(false);
         return;
