@@ -219,6 +219,8 @@ const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 async function compileOnBackend(payload) {
     const authConfig = getUserAuthConfig();
+    const tClientStart = Date.now();
+    console.info('[BackendCompile] Request:', { board: payload?.board, fqbn: payload?.fqbn, compilerUrl: COMPILER_URL });
     try {
         const asyncStart = await axios.post(`${COMPILER_URL}/compile/async`, payload, {
             ...authConfig,
@@ -226,6 +228,7 @@ async function compileOnBackend(payload) {
         });
         const jobId = asyncStart?.data?.jobId;
         if (jobId) {
+            console.info('[BackendCompile] Polling job:', jobId);
             const deadline = Date.now() + 5 * 60 * 1000;
             let pollErrors = 0;
             while (Date.now() < deadline) {
@@ -239,11 +242,13 @@ async function compileOnBackend(payload) {
                     const job = statusRes?.data;
                     if (job?.status === 'done') {
                         if (job.result && (job.result.hex || job.result.buildId)) {
+                            console.info('[BackendCompile] Done in', `${Date.now() - tClientStart}ms`, { cache: job.result.cache, timing: job.result.timing || null });
                             return job.result;
                         }
                         throw new Error('No hex returned from compiler');
                     }
                     if (job?.status === 'failed') {
+                        console.warn('[BackendCompile] Failed in', `${Date.now() - tClientStart}ms`, job.error?.timing || job.error || {});
                         throw { response: { status: job.httpStatus || 400, data: job.error || {} } };
                     }
                 } catch (pollErr) {
@@ -269,10 +274,12 @@ async function compileOnBackend(payload) {
     try {
         const response = await axios.post(`${COMPILER_URL}/compile`, payload, authConfig);
         if (response.data && (response.data.hex || response.data.buildId)) {
+            console.info('[BackendCompile] Sync done in', `${Date.now() - tClientStart}ms`, { cache: response.data.cache, timing: response.data.timing || null });
             return response.data;
         }
         throw new Error('No hex returned from compiler');
     } catch (error) {
+        console.warn('[BackendCompile] Sync failed in', `${Date.now() - tClientStart}ms`, error?.response?.data?.timing || error?.message);
         const mapped = backendCompileErrorMessage(error);
         if (mapped) throw new Error(mapped);
         throw error;
