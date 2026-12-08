@@ -65,12 +65,30 @@ export function useValidationCore({
 
     const logCompileSummary = useCallback(
       (compiledResult, boardComp, boardKind) => {
+        const boardLabel = boardCompToDisplayName(boardComp, boardKind);
+        if (compiledResult?.timing) {
+          const t = compiledResult.timing;
+          console.info(`[CompileTiming][${boardLabel}]`, { cache: compiledResult.cache, ...t });
+          appendConsoleEntry(
+            "info",
+            `[${boardLabel}] Compile timing: total=${t.totalMs ?? 0}ms (libs=${t.libsMs ?? 0}ms, queue=${t.queueMs ?? 0}ms, exec=${t.execMs ?? 0}ms, jobs=${t.jobs ?? '?'}/${t.cpus ?? '?'}, buildDirBefore=${t.buildDirFilesBefore ?? '?'}, coreCache=${t.coreCacheFiles ?? '?'}, cache=${compiledResult.cache || 'miss'})`,
+            "simulator",
+          );
+          if (t.ccache || t.resources) {
+            const cc = t.ccache || {};
+            const rs = t.resources || {};
+            appendConsoleEntry(
+              "info",
+              `[${boardLabel}] ccache=${cc.available ? `hits+${cc.hitsDelta ?? '?'} / miss+${cc.missesDelta ?? '?'} (size=${cc.size || '?'})` : (cc.error || 'off')} | mem=${rs.rssMB ?? '?'}MB free=${rs.sysFreeMB ?? '?'}/${rs.sysTotalMB ?? '?'}MB load1m=${rs.load1m ?? '?'}`,
+              "simulator",
+            );
+          }
+        }
         const summaryLines = extractCompileSummaryLines(
           compiledResult?.stdout || "",
         );
         if (summaryLines.length === 0) return;
 
-        const boardLabel = boardCompToDisplayName(boardComp, boardKind);
         summaryLines.forEach((line) => {
           appendConsoleEntry("info", `[${boardLabel}] ${line}`, "simulator");
         });
