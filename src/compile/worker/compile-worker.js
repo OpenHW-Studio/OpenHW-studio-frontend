@@ -7,6 +7,8 @@ import { WASIHost, createWasiImports, WasiExitError } from '../runtime/wasi.js';
 import {
   TOOLCHAIN, BIG_AVR, BIG_RP2040, STM32_F1, ESP32,
   getModule, getFs, getPack, getStm32Sysroot, getAuxPack, sha256Hex, releaseToolchainCaches,
+  workerHeapMB, COMPILE_KEEP_MODULE,
+  storeReuseBytes, loadReuseBytes, slimReuseResult, retainedReuseBytes, toolchainCacheStats,
 } from '../runtime/toolchain.js';
 import { makeEspImage, mergeEspImage } from '../runtime/esp32-image.js';
 import { makeFullBuilder } from '../runtime/full-worker.js';
@@ -45,7 +47,9 @@ const lastEspResult = new Map();
 let clangInvocations = 0;
 
 function progress(id, phase, detail, percent) {
-  self.postMessage({ type: 'progress', id, phase, detail, percent });
+  const d = phase === 'done' && typeof detail === 'string'
+    ? `${detail} · workerHeap ${workerHeapMB()}MB` : detail;
+  self.postMessage({ type: 'progress', id, phase, detail: d, percent });
 }
 
 function targetFlags(name) {
@@ -107,15 +111,19 @@ async function build(id, source, target) {
   const t0 = performance.now();
   const signature = await sha256Hex(enc.encode(`${TOOLCHAIN.version}\n${TOOLCHAIN.sha256}\n${target}\n${source}`));
   if (lastSignature === signature && lastResult) {
-    progress(id, 'reuse', 'source + target unchanged: 0 compile steps', 100);
-    const reuse = { ...lastResult, artifact: lastResult.artifact ? {
-      ...lastResult.artifact,
-      bytes: lastResult.artifact.bytes.slice(0),
-    } : null };
-    reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-    reuse.totalMs = Math.round(performance.now() - t0);
-    self.postMessage({ ...reuse, type: 'result', id });
-    return;
+    const parts = await loadReuseBytes(signature, lastResult);
+    if (parts) {
+      progress(id, 'reuse', 'source + target unchanged: 0 compile steps', 100);
+      const reuse = { ...lastResult, artifact: lastResult.artifact ? {
+        ...lastResult.artifact,
+        bytes: parts.artifact ?? null,
+      } : null };
+      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+      reuse.totalMs = Math.round(performance.now() - t0);
+      self.postMessage({ ...reuse, type: 'result', id });
+      return;
+    }
+    // Slim record's bytes evicted/unavailable: fall through to a real compile.
   }
 
   let moduleInfo;
@@ -213,12 +221,18 @@ async function build(id, source, target) {
       vfsFiles: fsMeta.totalFiles,
       vfsMs: fsMeta.ms,
       imports: `fresh Instance per step; preopens ${PREOPENS.join(', ')}`,
+      workerHeapMB: workerHeapMB(),
+      reuseRetainedMB: +(((artifact?.bytes?.byteLength ?? 0)) / 1048576).toFixed(2),
+      modulePinned: COMPILE_KEEP_MODULE,
     },
     stats: { clangInvocations, moduleFetchRequests: fromMemory ? 0 : moduleInfo.requests },
     totalMs: Math.round(performance.now() - t0),
   };
   lastSignature = signature;
-  lastResult = result;
+  lastResult = (await storeReuseBytes(signature, result)) ? slimReuseResult(result) : result;
+  result.cache.reuseRetainedMB = +(retainedReuseBytes(lastResult) / 1048576).toFixed(2);
+  releaseToolchainCaches({ keepModule: COMPILE_KEEP_MODULE });
+  result.cache.toolchain = toolchainCacheStats();
   progress(id, 'done', failure ? `FAILED: ${failure.message}` : `ELF ${artifact.size} B, sha256 ${artifact.sha256.slice(0, 12)}…`, 100);
   self.postMessage(result);
 }
@@ -234,14 +248,17 @@ async function buildBig(id, source) {
     `big\n${TOOLCHAIN.sha256}\n${BIG_AVR.core.sha256}\n${BIG_AVR.libs.map(l => l.sha256).join(',')}\n${source}`,
   ));
   if (lastBigSignature === signature && lastBigResult) {
-    progress(id, 'reuse', 'big firmware source + packs unchanged: 0 compile steps', 100);
-    const reuse = { ...lastBigResult, artifact: lastBigResult.artifact ? {
-      ...lastBigResult.artifact, bytes: lastBigResult.artifact.bytes.slice(0),
-    } : null };
-    reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-    reuse.totalMs = Math.round(performance.now() - t0);
-    self.postMessage({ ...reuse, type: 'result', id });
-    return;
+    const parts = await loadReuseBytes(signature, lastBigResult);
+    if (parts) {
+      progress(id, 'reuse', 'big firmware source + packs unchanged: 0 compile steps', 100);
+      const reuse = { ...lastBigResult, artifact: lastBigResult.artifact ? {
+        ...lastBigResult.artifact, bytes: parts.artifact ?? null,
+      } : null };
+      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+      reuse.totalMs = Math.round(performance.now() - t0);
+      self.postMessage({ ...reuse, type: 'result', id });
+      return;
+    }
   }
 
   const { module, meta: moduleInfo, fromMemory } = await getModule((p) => progress(id, p.phase, p.detail, p.percent));
@@ -357,6 +374,9 @@ async function buildBig(id, source) {
       vfsMs: fsMeta.ms,
       packs: `${packStats.length} verified packs · ${packStats.reduce((n, p) => n + p.files, 0)} files · ${packStats.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
       imports: `fresh Instance per step; preopens ${PREOPENS.join(', ')}`,
+      workerHeapMB: workerHeapMB(),
+      reuseRetainedMB: +(((artifact?.bytes?.byteLength ?? 0)) / 1048576).toFixed(2),
+      modulePinned: COMPILE_KEEP_MODULE,
     },
     stats: {
       clangInvocations,
@@ -366,7 +386,10 @@ async function buildBig(id, source) {
     totalMs: Math.round(performance.now() - t0),
   };
   lastBigSignature = signature;
-  lastBigResult = result;
+  lastBigResult = (await storeReuseBytes(signature, result)) ? slimReuseResult(result) : result;
+  result.cache.reuseRetainedMB = +(retainedReuseBytes(lastBigResult) / 1048576).toFixed(2);
+  releaseToolchainCaches({ keepModule: COMPILE_KEEP_MODULE });
+  result.cache.toolchain = toolchainCacheStats();
   progress(id, 'done', failure ? `FAILED: ${failure.message}`
     : `big firmware ELF ${artifact.size} B, sha256 ${artifact.sha256.slice(0, 12)}…`, 100);
   self.postMessage(result);
@@ -379,14 +402,17 @@ async function buildRp2040(id, source) {
     `rp2040\n${TOOLCHAIN.sha256}\n${BIG_RP2040.packs.map(p => p.sha256).join(',')}\n${source}`,
   ));
   if (lastRpSignature === signature && lastRpResult) {
-    progress(id, 'reuse', 'RP2040 source + packs unchanged: 0 compile steps', 100);
-    const reuse = { ...lastRpResult, artifact: lastRpResult.artifact ? {
-      ...lastRpResult.artifact, bytes: lastRpResult.artifact.bytes.slice(0),
-    } : null };
-    reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-    reuse.totalMs = Math.round(performance.now() - t0);
-    self.postMessage({ ...reuse, type: 'result', id });
-    return;
+    const parts = await loadReuseBytes(signature, lastRpResult);
+    if (parts) {
+      progress(id, 'reuse', 'RP2040 source + packs unchanged: 0 compile steps', 100);
+      const reuse = { ...lastRpResult, artifact: lastRpResult.artifact ? {
+        ...lastRpResult.artifact, bytes: parts.artifact ?? null,
+      } : null };
+      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+      reuse.totalMs = Math.round(performance.now() - t0);
+      self.postMessage({ ...reuse, type: 'result', id });
+      return;
+    }
   }
 
   const { module, meta: moduleInfo, fromMemory } = await getModule((p) => progress(id, p.phase, p.detail, p.percent));
@@ -474,6 +500,9 @@ async function buildRp2040(id, source) {
       vfsMs: fsMeta.ms,
       packs: `${packStats.length} verified packs · ${packStats.reduce((n, p) => n + p.files, 0)} files · ${packStats.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
       imports: `fresh Instance per step; preopens ${PREOPENS.join(', ')}`,
+      workerHeapMB: workerHeapMB(),
+      reuseRetainedMB: +(((artifact?.bytes?.byteLength ?? 0)) / 1048576).toFixed(2),
+      modulePinned: COMPILE_KEEP_MODULE,
     },
     stats: {
       clangInvocations,
@@ -483,7 +512,10 @@ async function buildRp2040(id, source) {
     totalMs: Math.round(performance.now() - t0),
   };
   lastRpSignature = signature;
-  lastRpResult = result;
+  lastRpResult = (await storeReuseBytes(signature, result)) ? slimReuseResult(result) : result;
+  result.cache.reuseRetainedMB = +(retainedReuseBytes(lastRpResult) / 1048576).toFixed(2);
+  releaseToolchainCaches({ keepModule: COMPILE_KEEP_MODULE });
+  result.cache.toolchain = toolchainCacheStats();
   progress(id, 'done', failure ? `FAILED: ${failure.message}`
     : `RP2040 ELF ${artifact.size} B, sha256 ${artifact.sha256.slice(0, 12)}…`, 100);
   self.postMessage(result);
@@ -499,14 +531,17 @@ async function buildStm32(id, source) {
     `stm32-f1\n${TOOLCHAIN.sha256}\n${STM32_F1.pack.sha256}\n${source}`,
   ));
   if (lastStmSignature === signature && lastStmResult) {
-    progress(id, 'reuse', 'STM32F1 source + pack unchanged: 0 compile steps', 100);
-    const reuse = { ...lastStmResult, artifact: lastStmResult.artifact ? {
-      ...lastStmResult.artifact, bytes: lastStmResult.artifact.bytes.slice(0),
-    } : null };
-    reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-    reuse.totalMs = Math.round(performance.now() - t0);
-    self.postMessage({ ...reuse, type: 'result', id });
-    return;
+    const parts = await loadReuseBytes(signature, lastStmResult);
+    if (parts) {
+      progress(id, 'reuse', 'STM32F1 source + pack unchanged: 0 compile steps', 100);
+      const reuse = { ...lastStmResult, artifact: lastStmResult.artifact ? {
+        ...lastStmResult.artifact, bytes: parts.artifact ?? null,
+      } : null };
+      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+      reuse.totalMs = Math.round(performance.now() - t0);
+      self.postMessage({ ...reuse, type: 'result', id });
+      return;
+    }
   }
 
   const { module, meta: moduleInfo, fromMemory } = await getModule((p) => progress(id, p.phase, p.detail, p.percent));
@@ -625,6 +660,9 @@ async function buildStm32(id, source) {
       packs: `${pack.stats.files} verified pack files · ${pack.stats.bytes} B unpacked · flagsHash ${pack.stats.flagsHash.slice(0, 12)}…`,
       sysroot: `${sysroot.stats.files} pinned GCC/newlib headers at /usr/include`,
       imports: `fresh Instance per step; preopens ${PREOPENS.join(', ')}`,
+      workerHeapMB: workerHeapMB(),
+      reuseRetainedMB: +(((artifact?.bytes?.byteLength ?? 0)) / 1048576).toFixed(2),
+      modulePinned: COMPILE_KEEP_MODULE,
     },
     stats: {
       clangInvocations,
@@ -635,7 +673,10 @@ async function buildStm32(id, source) {
     totalMs: Math.round(performance.now() - t0),
   };
   lastStmSignature = signature;
-  lastStmResult = result;
+  lastStmResult = (await storeReuseBytes(signature, result)) ? slimReuseResult(result) : result;
+  result.cache.reuseRetainedMB = +(retainedReuseBytes(lastStmResult) / 1048576).toFixed(2);
+  releaseToolchainCaches({ keepModule: COMPILE_KEEP_MODULE });
+  result.cache.toolchain = toolchainCacheStats();
   progress(id, 'done', failure ? `FAILED: ${failure.message}`
     : `STM32F1 ELF ${artifact.size} B, sha256 ${artifact.sha256.slice(0, 12)}…`, 100);
   self.postMessage(result);
@@ -657,15 +698,20 @@ async function buildEsp32(id, source, boardName) {
     `esp32\n${boardName}\n${TOOLCHAIN.sha256}\n${cfg.pack.sha256}\n${cfg.sysroot.sha256}\n${cfg.overlay.sha256}\n${source}`,
   ));
   if (lastEspSignature.get(boardName) === signature && lastEspResult.has(boardName)) {
-    progress(id, 'reuse', `${boardName}: source + packs unchanged: 0 compile steps`, 100);
-    const reuse = { ...lastEspResult.get(boardName), artifact: lastEspResult.get(boardName).artifact ? {
-      ...lastEspResult.get(boardName).artifact,
-      bytes: lastEspResult.get(boardName).artifact.bytes.slice(0),
-    } : null };
-    reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-    reuse.totalMs = Math.round(performance.now() - t0);
-    self.postMessage({ ...reuse, type: 'result', id });
-    return;
+    const stored = lastEspResult.get(boardName);
+    const parts = await loadReuseBytes(signature, stored);
+    if (parts) {
+      progress(id, 'reuse', `${boardName}: source + packs unchanged: 0 compile steps`, 100);
+      const reuse = {
+        ...stored,
+        artifact: stored.artifact ? { ...stored.artifact, bytes: parts.artifact ?? null } : null,
+        merged: stored.merged ? { ...stored.merged, bytes: parts.merged ?? null } : null,
+      };
+      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+      reuse.totalMs = Math.round(performance.now() - t0);
+      self.postMessage({ ...reuse, type: 'result', id });
+      return;
+    }
   }
 
   const { module, meta: moduleInfo, fromMemory } = await getModule(
@@ -846,6 +892,9 @@ async function buildEsp32(id, source, boardName) {
       vfsMs: fsMeta.ms,
       packs: `${packStats.length} verified packs · ${packStats.reduce((n, p) => n + p.files, 0)} files · ${packStats.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
       imports: `fresh Instance per step; preopens ${PREOPENS.join(', ')}`,
+      workerHeapMB: workerHeapMB(),
+      reuseRetainedMB: +((((artifact?.bytes?.byteLength ?? 0) + (merged?.bytes?.byteLength ?? 0))) / 1048576).toFixed(2),
+      modulePinned: COMPILE_KEEP_MODULE,
     },
     stats: {
       clangInvocations,
@@ -855,7 +904,10 @@ async function buildEsp32(id, source, boardName) {
     totalMs: Math.round(performance.now() - t0),
   };
   lastEspSignature.set(boardName, signature);
-  lastEspResult.set(boardName, result);
+  lastEspResult.set(boardName, (await storeReuseBytes(signature, result)) ? slimReuseResult(result) : result);
+  result.cache.reuseRetainedMB = +(retainedReuseBytes(lastEspResult.get(boardName)) / 1048576).toFixed(2);
+  releaseToolchainCaches({ keepModule: COMPILE_KEEP_MODULE });
+  result.cache.toolchain = toolchainCacheStats();
   progress(id, 'done', failure ? `FAILED: ${failure.message}`
     : `ESP32 ELF ${artifact.size} B / merged ${merged?.size ?? 0} B, sha256 ${artifact.sha256.slice(0, 12)}…, machine ${artifact.machine}`, 100);
   self.postMessage(result);
@@ -867,6 +919,8 @@ const fullBuild = makeFullBuilder({
   getModule, getFs, getPack, getAuxPack, getStm32Sysroot, sha256Hex,
   makeEspImage, mergeEspImage,
   runTool, progress,
+  storeReuseBytes, loadReuseBytes, slimReuseResult, retainedReuseBytes,
+  releaseToolchainCaches, toolchainCacheStats, keepModule: COMPILE_KEEP_MODULE,
   post: (result) => self.postMessage(result),
 });
 
@@ -928,6 +982,8 @@ self.onmessage = async (event) => {
   } finally {
     // Drop ~150 MB of decompressed pack tar caches immediately after each build;
     // Cache API on disk still serves subsequent compiles without keeping RAM pinned.
-    releaseToolchainCaches({ keepModule: true });
+    // keepModule follows COMPILE_KEEP_MODULE (default true = warm module+VFS;
+    // `VITE_COMPILE_KEEP_MODULE=0` releases the ~80 MB module too — see toolchain.js).
+    releaseToolchainCaches({ keepModule: COMPILE_KEEP_MODULE });
   }
 };

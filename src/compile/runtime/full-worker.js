@@ -3,6 +3,7 @@ import { uf2ImageWithFs } from './elf-analysis.js';
 import { LayeredVfs } from './vfs.js';
 import { parseDiagnostics } from './diagnostics.js';
 import { checkAvrAssemblyTabs } from './asm-check.js';
+import { COMPILE_KEEP_MODULE, workerHeapMB } from './toolchain.js';
 
 const SHT_NOBITS = 8;
 const SHF_ALLOC = 2;
@@ -1173,29 +1174,47 @@ export function makeFullBuilder(ctx) {
     const signature = await ctx.sha256Hex(ctx.enc.encode(sigInput));
     if (cache.signature === signature && cache.result?.ok && cache.result?.artifact
         && cache.result.fqbn === cfg.fqbn && cache.result.family === cfg.family) {
-      ctx.progress(id, 'reuse', `${cfg.fqbn}: source + argv unchanged: 0 compile steps`, 100);
-      const reuse = {
-        ...cache.result,
-        artifact: cache.result.artifact
-          ? { ...cache.result.artifact, bytes: cache.result.artifact.bytes.slice(0) }
-          : null,
-        packaged: cache.result.packaged
-          ? { ...cache.result.packaged, bytes: cache.result.packaged.bytes?.slice(0) }
-          : null,
-        merged: cache.result.merged
-          ? {
-              ...cache.result.merged,
-              bytes: cache.result.merged.bytes?.slice(0),
-              fs: cache.result.merged.fs
-                ? { ...cache.result.merged.fs, bytesBuffer: cache.result.merged.fs.bytesBuffer?.slice(0) }
-                : null,
-            }
-          : null,
-      };
-      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-      reuse.totalMs = Math.round(performance.now() - t0);
-      ctx.post({ ...reuse, type: 'result', id });
-      return;
+      // Retained record is slim (buffers in the reuse Cache API). Rehydrate on
+      // hit WITHOUT loading the module (signature checked before getModule);
+      // a missing/evicted part falls through to a real compile below.
+      let parts = null;
+      if (cache.result.reuseBytesStripped) {
+        parts = ctx.loadReuseBytes ? await ctx.loadReuseBytes(signature, cache.result) : null;
+      } else {
+        parts = {
+          artifact: cache.result.artifact?.bytes?.slice(0) ?? null,
+          packaged: cache.result.packaged?.bytes?.slice(0) ?? null,
+          merged: cache.result.merged?.bytes?.slice(0) ?? null,
+          mergedFs: cache.result.merged?.fs?.bytesBuffer?.slice(0) ?? null,
+        };
+      }
+      if (parts) {
+        ctx.progress(id, 'reuse', `${cfg.fqbn}: source + argv unchanged: 0 compile steps`, 100);
+        const reuse = {
+          ...cache.result,
+          artifact: cache.result.artifact
+            ? { ...cache.result.artifact, bytes: parts.artifact }
+            : null,
+          packaged: cache.result.packaged
+            ? { ...cache.result.packaged, bytes: parts.packaged }
+            : null,
+          merged: cache.result.merged
+            ? {
+                ...cache.result.merged,
+                bytes: parts.merged,
+                fs: cache.result.merged.fs
+                  ? { ...cache.result.merged.fs, bytesBuffer: parts.mergedFs }
+                  : null,
+              }
+            : null,
+        };
+        reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+        reuse.totalMs = Math.round(performance.now() - t0);
+        ctx.post({ ...reuse, type: 'result', id });
+        return;
+      }
+      cache.signature = null;
+      cache.result = null;
     }
 
     const base = {
@@ -1403,6 +1422,13 @@ export function makeFullBuilder(ctx) {
             moduleCompileMs: moduleInfo.compileMs,
             vfsFiles: fsMeta.totalFiles, vfsMs: fsMeta.ms,
             packs: `${packs.length} verified packs · ${packs.reduce((n, p) => n + p.files, 0)} files · ${packs.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
+            workerHeapMB: workerHeapMB(),
+            reuseRetainedMB: +(((
+              (artifact?.bytes?.byteLength ?? 0)
+              + (packaged?.bytes?.byteLength ?? 0)
+              + (state.merged?.bytes?.byteLength ?? 0)
+            )) / 1048576).toFixed(2),
+            modulePinned: COMPILE_KEEP_MODULE,
           },
           totalMs: Math.round(performance.now() - t0),
         };
@@ -1508,8 +1534,27 @@ export function makeFullBuilder(ctx) {
       result.error?.stderr ?? '',
     ].filter(Boolean).join('\n');
     result.diagnostics = parseDiagnostics(allStderr, tabNames);
-    if (result.ok && result.artifact) { cache.signature = signature; cache.result = result; }
+    if (result.ok && result.artifact) {
+      // Retain a SLIM reuse record (signature + metadata); raw buffers go to
+      // the reuse Cache API (disk) and are rehydrated on the next tier-0 hit.
+      // If the disk store fails, keep the full result (tier-0 still works,
+      // RAM cost only in that degraded case).
+      const stored = ctx.storeReuseBytes ? await ctx.storeReuseBytes(signature, result) : false;
+      cache.signature = signature;
+      cache.result = stored && ctx.slimReuseResult ? ctx.slimReuseResult(result) : result;
+      if (ctx.retainedReuseBytes) {
+        result.cache.reuseRetainedMB = +(ctx.retainedReuseBytes(cache.result) / 1048576).toFixed(2);
+      }
+    }
     else { cache.signature = null; cache.result = null; }
+    // Release decompressed pack tars BEFORE posting so the stats below (and
+    // the idle worker) reflect post-build retention; the compile-worker's
+    // finally-release is then a no-op for packs. Object/VFS/module retention
+    // follows COMPILE_KEEP_MODULE (ctx.keepModule, default true).
+    if (ctx.releaseToolchainCaches) {
+      ctx.releaseToolchainCaches({ keepModule: ctx.keepModule !== false });
+    }
+    if (ctx.toolchainCacheStats) result.cache.toolchain = ctx.toolchainCacheStats();
     ctx.progress(id, 'done', result.ok
       ? `${cfg.fqbn} ELF ${result.artifact.size} B${fallback ? ' (full-pack fallback)' : ''}`
       : `FAILED: ${result.error?.message}`, 100);

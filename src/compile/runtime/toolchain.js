@@ -716,6 +716,151 @@ let sysrootPromise = null;
  * from the HTTP/Cache API and re-verifies them. The worker stays alive so the
  * unchanged-source reuse path still answers without compiling.
  */
+// ---- reuse-result byte store -------------------------------------------------
+// Whole-result reuse records used to pin artifact/packaged/merged buffers in
+// worker RAM for the worker's lifetime (several MB per mode/board). Records
+// are now stored SLIM (signature + metadata only); the raw buffers live in
+// the Cache API (disk) keyed by the reuse signature and are rehydrated on a
+// tier-0 hit. A missing/evicted entry falls through to a real compile —
+// never a stripped result. Disk side is pruned to the newest signatures.
+const REUSE_CACHE_NAME = 'openhw-compile-reuse-v1';
+const REUSE_CACHE_MAX_SIGNATURES = 8;
+
+function asArrayBuffer(x) {
+  if (!x) return null;
+  if (x instanceof ArrayBuffer) return x;
+  if (ArrayBuffer.isView(x)) return x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength);
+  return null;
+}
+
+/** Raw buffers a result would pin if retained verbatim. */
+export function reuseParts(result) {
+  return {
+    artifact: asArrayBuffer(result?.artifact?.bytes),
+    packaged: asArrayBuffer(result?.packaged?.bytes),
+    merged: asArrayBuffer(result?.merged?.bytes),
+    mergedFs: asArrayBuffer(result?.merged?.fs?.bytesBuffer),
+  };
+}
+
+export function retainedReuseBytes(result) {
+  const p = reuseParts(result);
+  return Object.values(p).reduce((n, b) => n + (b?.byteLength ?? 0), 0);
+}
+
+/** Copy of `result` with every raw buffer stripped (metadata kept). */
+export function slimReuseResult(result) {
+  if (!result || typeof result !== 'object') return result;
+  const slim = { ...result };
+  if (slim.artifact) slim.artifact = { ...slim.artifact, bytes: null };
+  if (slim.packaged) slim.packaged = { ...slim.packaged, bytes: null };
+  if (slim.merged) {
+    slim.merged = {
+      ...slim.merged, bytes: null,
+      fs: slim.merged.fs ? { ...slim.merged.fs, bytesBuffer: null } : slim.merged.fs,
+    };
+  }
+  slim.reuseBytesStripped = true;
+  return slim;
+}
+
+async function pruneReuseCache(cache) {
+  try {
+    const keys = await cache.keys();
+    const sigs = [];
+    for (const req of keys) {
+      const m = /\/reuse\/([^/]+)\//.exec(req.url);
+      if (m && !sigs.includes(m[1])) sigs.push(m[1]);
+    }
+    for (const sig of sigs.slice(0, Math.max(0, sigs.length - REUSE_CACHE_MAX_SIGNATURES))) {
+      for (const req of keys) {
+        if (req.url.includes(`/reuse/${sig}/`)) await cache.delete(req);
+      }
+    }
+  } catch { /* pruning is best effort */ }
+}
+
+/** Persist a result's raw buffers under its reuse signature. True when the
+ *  slim record is safe to retain (incl. nothing-to-store failure results). */
+export async function storeReuseBytes(key, result) {
+  const parts = reuseParts(result);
+  const entries = Object.entries(parts).filter(([, b]) => b);
+  if (!entries.length) return true;
+  try {
+    const cache = await globalThis.caches.open(REUSE_CACHE_NAME);
+    await Promise.all(entries.map(async ([name, b]) => {
+      await cache.put(`/reuse/${key}/${name}`, new Response(b.slice(0), {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Reuse-Sha256': await sha256Hex(new Uint8Array(b)),
+        },
+      }));
+    }));
+    await pruneReuseCache(cache);
+    return true;
+  } catch { return false; }
+}
+
+/** Rehydrate buffers for a slim record. Null when any required part is
+ *  missing or fails its size/sha256 check — caller must recompile. */
+export async function loadReuseBytes(key, result) {
+  const required = [];
+  if (result?.artifact) required.push(['artifact', result.artifact.size, result.artifact.sha256]);
+  if (result?.packaged) required.push(['packaged', result.packaged.size, result.packaged.sha256]);
+  if (result?.merged) required.push(['merged', result.merged.size, result.merged.sha256]);
+  if (result?.merged?.fs) required.push(['mergedFs', result.merged.fs.size ?? null, result.merged.fs.sha256 ?? null]);
+  if (!required.length) return {};
+  try {
+    const cache = await globalThis.caches.open(REUSE_CACHE_NAME);
+    const out = {};
+    for (const [name, size, sha] of required) {
+      const resp = await cache.match(`/reuse/${key}/${name}`);
+      if (!resp?.ok) return null;
+      const buf = await resp.arrayBuffer();
+      if (size != null && buf.byteLength !== size) return null;
+      if (sha && resp.headers.get('X-Reuse-Sha256') !== sha) return null;
+      out[name] = buf;
+    }
+    return out;
+  } catch { return null; }
+}
+
+/** Retained toolchain caches at this instant (post-build RAM accounting). */
+export function toolchainCacheStats() {
+  return {
+    packCache: packCache.size,
+    auxCache: auxCache.size,
+    modulePinned: !!modulePromise,
+    fsPinned: !!fsPromise,
+    sysrootPinned: !!sysrootPromise,
+    keepModule: COMPILE_KEEP_MODULE,
+  };
+}
+
+/** Worker JS heap snapshot (Chrome `performance.memory`); null elsewhere. */
+export function workerHeapMB() {
+  try {
+    const m = globalThis.performance?.memory;
+    return m ? +(m.usedJSHeapSize / 1048576).toFixed(1) : null;
+  } catch { return null; }
+}
+
+/**
+ * Whether the compiled ~80 MB clang.wasm module (and include VFS) stays
+ * resident between compiles. Default true (warm path: ~0 ms module load on
+ * the next build; tier-0 reuse never loads it anyway). Set
+ * `VITE_COMPILE_KEEP_MODULE=0` at build time or
+ * `globalThis.__COMPILE_KEEP_MODULE__ = false` before the worker starts to
+ * release it after every build (next build re-reads wasm from Cache API and
+ * re-compiles the module: seconds slower, ~80 MB less worker heap pinned).
+ */
+export const COMPILE_KEEP_MODULE = (() => {
+  const g = globalThis.__COMPILE_KEEP_MODULE__;
+  if (g !== undefined) return g !== false && g !== '0' && g !== 0;
+  const e = import.meta.env?.VITE_COMPILE_KEEP_MODULE;
+  return e !== '0' && e !== 'false';
+})();
+
 export function releaseToolchainCaches({ keepModule = false } = {}) {
   packCache.clear();
   auxCache.clear();
