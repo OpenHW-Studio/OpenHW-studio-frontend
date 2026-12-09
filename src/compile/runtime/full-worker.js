@@ -2072,6 +2072,12 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     if (tok.includes('/qio_qspi/include')) return '-I/inc/qio';
     if (tok.includes('/cores/esp32')) return '-I/inc/core';
     if (tok.includes('/variants/')) return '-I/inc/variant';
+    // Harvested defines carry shell-escaped quotes
+    // (-DMBEDTLS_CONFIG_FILE=\"mbedtls/esp_config.h\"). The gcc driver
+    // strips one escape level; clang -cc1 receives the literal backslash
+    // and #include MBEDTLS_CONFIG_FILE then expands to \"...\" which is
+    // not a valid FILENAME. Unescape \" in -D tokens (only).
+    if (tok.startsWith('-D') && tok.includes('\\"')) return tok.replace(/\\"/g, '"');
     return tok;
   };
   const arch = cfg.arch;
