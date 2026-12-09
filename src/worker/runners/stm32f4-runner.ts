@@ -570,14 +570,15 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // +64 covers the strict `delta > period` with room for
                     // short slices; a short slice (WFI/fault) only shifts
                     // phase — the deficit accumulates and fires next slice.
-                    // Two periods per slice (bench-verified: guest millis
-                    // unchanged) halves the execute()/servicing calls vs
-                    // one period; min() with total/7 keeps the call count
-                    // at ~7 even when the guest runs a slow SysTick (fewer
-                    // fires then, correctly — the guest asked for them).
-                    const want = ((load & 0xffffff) + 64) * 2;
+                    // min() with total/7 keeps the call count at ~7 even
+                    // when the guest runs a slow SysTick (fewer fires then,
+                    // correctly — the guest asked for them). One period per
+                    // slice is load-bearing: two-period slices lost SysTick
+                    // time whenever execution fell back to the interpreter
+                    // (measured: guest millis halved with tb=off).
+                    const want = (load & 0xffffff) + 64;
                     const even = Math.ceil(total / 7);
-                    slice = Math.min(524288, Math.max(8192, Math.min(want, even)));
+                    slice = Math.min(262144, Math.max(8192, Math.min(want, even)));
                 }
             }
         } catch { /* default slice stands */ }
