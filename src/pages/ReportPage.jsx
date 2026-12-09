@@ -37,6 +37,7 @@ function stamp() {
 export default function ReportPage() {
   const [entries, setEntries] = React.useState(() => getEntries());
   const [filter, setFilter] = React.useState("all");
+  const [sevFilter, setSevFilter] = React.useState("all");
   const [expanded, setExpanded] = React.useState(() => new Set());
 
   React.useEffect(() => {
@@ -53,7 +54,9 @@ export default function ReportPage() {
     return m;
   }, [entries]);
 
-  const visible = filter === "all" ? entries : entries.filter((e) => e.source === filter);
+  const visible = entries.filter((e) =>
+    (filter === "all" || e.source === filter) &&
+    (sevFilter === "all" || e.severity === sevFilter));
 
   const toggle = (id) => setExpanded((prev) => {
     const next = new Set(prev);
@@ -90,6 +93,21 @@ export default function ReportPage() {
             {ERROR_SOURCES.map((s) => (
               <option key={s} value={s}>{s} ({counts[s] || 0})</option>
             ))}
+          </select>
+        </label>
+        <label>
+          Severity{" "}
+          <select
+            data-testid="report-severity-filter"
+            aria-label="Filter by severity"
+            value={sevFilter}
+            onChange={(e) => setSevFilter(e.target.value)}
+            style={{ padding: "6px 8px" }}
+          >
+            <option value="all">All severities</option>
+            <option value="error">Errors only</option>
+            <option value="warn">Warnings only</option>
+            <option value="info">Info only</option>
           </select>
         </label>
         <button

@@ -20,7 +20,7 @@ export const ERROR_SOURCES = Object.freeze([
   'worker',
 ]);
 
-export const MAX_ERROR_ENTRIES = 300;
+export const MAX_ERROR_ENTRIES = 1000;
 
 const DB_NAME = 'openhw-error-report';
 const DB_VERSION = 1;
@@ -247,6 +247,13 @@ export function captureError(input = {}) {
     enforceCap();
     idbPut(entry);
     notify();
+    if (entry.severity === 'error') {
+      try {
+        globalThis.dispatchEvent?.(new CustomEvent('openhw:error-captured', {
+          detail: { id: entry.id, source: entry.source, message: entry.message },
+        }));
+      } catch { /* ignore */ }
+    }
     return entry;
   } catch {
     return null;
@@ -266,6 +273,19 @@ export function captureCompileResult(result) {
       severity: 'warn',
       message: `${fallback.code || 'E_BROWSER'}: ${fallback.reason || 'in-browser compile unavailable'}`,
       detail: { code: fallback.code || null, reason: fallback.reason || null },
+      board: result.boardId ?? null,
+      fqbn: result.fqbn ?? null,
+    });
+  }
+  if (result.success === true) {
+    // Info-level lifecycle record: captures that a compile ran, via which
+    // compiler, and how long — so a report shows the full session story,
+    // not only failures. Deduped by (fqbn, compileSource, artifactType).
+    return captureError({
+      source: result.compileSource === 'browser' ? 'browser-compile' : 'backend-compile',
+      severity: 'info',
+      message: `compile ok: ${result.fqbn || 'unknown'} via ${result.compileSource || 'backend'}${result.artifactType ? ` (${result.artifactType})` : ''}${result.totalMs != null ? ` in ${result.totalMs}ms` : ''}`,
+      detail: { success: true, totalMs: result.totalMs ?? null, artifactType: result.artifactType ?? null },
       board: result.boardId ?? null,
       fqbn: result.fqbn ?? null,
     });
@@ -435,18 +455,20 @@ export function installErrorCollector() {
   };
   off(win, 'openhw:compiler-fallback', onFallback);
 
-  // Console wrapping: preserve originals, capture warn/error only.
+  // Console wrapping: preserve originals, capture warn/error/info.
+  // info is deduped+capped like the rest, so a chatty session stays bounded.
   const cons = globalThis.console;
   if (cons && !cons.__openhwWrapped) {
     const origWarn = cons.warn?.bind(cons);
     const origError = cons.error?.bind(cons);
+    const origInfo = cons.info?.bind(cons);
     const wrap = (level, original) => (...args) => {
       try {
         const text = args.map(formatArg).join(' ');
         if (text && !/openhw-error-report/i.test(text)) {
           captureError({
             source: classifyConsole(text, level),
-            severity: level === 'error' ? 'error' : 'warn',
+            severity: level === 'error' ? 'error' : level === 'info' ? 'info' : 'warn',
             message: text.slice(0, 2000),
             detail: args.length > 1 ? args : (args[0] instanceof Error ? null : args[0] ?? null),
             stack: args.map(errorStack).find(Boolean) || null,
@@ -458,11 +480,13 @@ export function installErrorCollector() {
     };
     if (origWarn) cons.warn = wrap('warn', origWarn);
     if (origError) cons.error = wrap('error', origError);
+    if (origInfo) cons.info = wrap('info', origInfo);
     try { cons.__openhwWrapped = true; } catch { /* frozen console: flag best-effort */ }
-    if (origWarn || origError) {
+    if (origWarn || origError || origInfo) {
       uninstallers.push(() => {
         if (origWarn) cons.warn = origWarn;
         if (origError) cons.error = origError;
+        if (origInfo) cons.info = origInfo;
         try { delete cons.__openhwWrapped; } catch { /* ignore */ }
       });
     }
