@@ -815,6 +815,103 @@ function omissionEvidence(failure, meta) {
 }
 
 /**
+ * ZIPs to actually mount/compile: only those the sketch (or another
+ * referenced ZIP's headers) includes. Autofill pulls the full transitive
+ * dep closure (e.g. STMPE610 + TSC2007 via ILI9341), and compiling every
+ * ZIP TU unconditionally links genuine upstream collisions (both define
+ * TS_Point) that arduino-cli never sees because it only links referenced
+ * libraries. Referenced = a header basename from the ZIP appears in an
+ * #include ("..." or <...>) anywhere in the sketch tabs, or in an already
+ * selected ZIP's headers (transitive). When nothing is referenced (empty
+ * sketch / no includes) fall back to all ZIPs — today's behavior.
+ */
+function selectReferencedZips(cfg, state, libPacks = null) {
+  const zips = cfg.zips ?? [];
+  if (zips.length <= 1) return zips;
+  const dec = new TextDecoder();
+  const includeRe = /#\s*include\s*[<"]([^>"]+)[>"]/g;
+  const collectIncludes = (text, into) => {
+    includeRe.lastIndex = 0;
+    let m;
+    while ((m = includeRe.exec(text)) !== null) into.add(m[1].split('/').pop().toLowerCase());
+  };
+  const wanted = new Set();
+  for (const tab of cfg.tabs ?? []) collectIncludes(String(tab.source ?? ''), wanted);
+  // Also seed from PACKED-lib headers the sketch already pulls in: a ZIP
+  // dep is often referenced only transitively through a packed header
+  // (e.g. ILI9341.h -> Adafruit_GFX.h), never directly by the sketch.
+  // Walk packed headers whose basename is already wanted, transitively.
+  if (Array.isArray(libPacks) && libPacks.length) {
+    const packedHeaders = new Map();
+    for (const pack of libPacks) {
+      for (const [p] of pack.files) {
+        if (!/\.(h|hpp|hh|hxx)$/i.test(p)) continue;
+        const base = p.split('/').pop().toLowerCase();
+        if (!packedHeaders.has(base)) packedHeaders.set(base, []);
+        packedHeaders.get(base).push([p, pack.files.get(p)]);
+      }
+    }
+    let grewPack = true;
+    while (grewPack) {
+      grewPack = false;
+      for (const base of [...wanted]) {
+        for (const [, bytes] of packedHeaders.get(base) ?? []) {
+          const before = wanted.size;
+          try { collectIncludes(dec.decode(bytes), wanted); } catch { /* binary */ }
+          if (wanted.size > before) grewPack = true;
+        }
+      }
+    }
+  }
+  const byBasename = new Map();
+  for (const zip of zips) {
+    const bases = new Set();
+    for (const f of zip.files ?? []) {
+      if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) bases.add(f.name.split('/').pop().toLowerCase());
+    }
+    byBasename.set(zip, bases);
+  }
+  const selected = new Set();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const zip of zips) {
+      if (selected.has(zip)) continue;
+      if (![...byBasename.get(zip)].some((b) => wanted.has(b))) continue;
+      selected.add(zip);
+      grew = true;
+      for (const f of zip.files ?? []) {
+        if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
+          try { collectIncludes(dec.decode(f.bytes), wanted); } catch { /* bytes may be binary */ }
+        }
+      }
+    }
+  }
+  // Sketch includes are authoritative: if nothing referenced any ZIP
+  // header (directly or transitively through packed/ZIP headers), no ZIP
+  // is needed. Returning all (the old fallback) relinked the very
+  // collisions this filter exists to prevent.
+  if (!selected.size) {
+    state.steps.push({
+      name: `zip deps skipped (unreferenced): ${zips.map((z) => z.name).join(', ')}`, tool: 'js',
+      argv: [], exit: 0, trapped: false, thrown: null, stdout: '', stderr: '',
+      bytes: null, ms: 0, fatal: false,
+    });
+    return [];
+  }
+  const kept = zips.filter((z) => selected.has(z));
+  const dropped = zips.filter((z) => !selected.has(z)).map((z) => z.name);
+  if (dropped.length) {
+    state.steps.push({
+      name: `zip deps skipped (unreferenced): ${dropped.join(', ')}`, tool: 'js',
+      argv: [], exit: 0, trapped: false, thrown: null, stdout: '', stderr: '',
+      bytes: null, ms: 0, fatal: false,
+    });
+  }
+  return kept;
+}
+
+/**
  * AVR and RP2040 boards share the same plan shape: steps[] with a sketch and
  * link action, artifacts.core/objects, includeDirs/defines. Library packs add
  * include dirs and objects. ZIP libraries add mounted headers and freshly
@@ -830,7 +927,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   state.plan = plan;
   const zipIncludes = [];
   const zipTus = [];
-  for (const zip of cfg.zips ?? []) {
+  for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
         const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
@@ -1445,7 +1542,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   }
   const zipTus = [];
   const zipIncludes = [];
-  for (const zip of cfg.zips ?? []) {
+  for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
       if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
@@ -1845,7 +1942,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   // the same plan argv (exactly like planBuild/stmBuild).
   const zipTus = [];
   const zipIncludes = [];
-  for (const zip of cfg.zips ?? []) {
+  for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + String(f.name).replace(/^\/+/, '');
       state.files.set(at, new Uint8Array(f.bytes));
