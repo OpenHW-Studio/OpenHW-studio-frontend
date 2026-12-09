@@ -291,7 +291,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
         // a packed row exists. Uploads shadow packs in resolve.
         const CORE_BUNDLED = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
         if ((board.family === 'esp32' || board.family === 'rp2040') && CORE_BUNDLED.has(lower)) {
-          const coreFetched = await fetchAndCacheBackendLibraryZip(entry.name).catch(() => null);
+          const coreFetched = await fetchAndCacheBackendLibraryZip(entry.name, board?.family || payload?.fqbn || '').catch(() => null);
           if (coreFetched) {
             haveNames.add(lower);
             // Core-bundled siblings: ESP32 3.x WiFi includes <Network.h>
@@ -299,7 +299,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
             const SIBLINGS = { wifi: ['Network'], network: [], ble: [], httpclient: ['Network'] };
             for (const sib of SIBLINGS[lower] ?? []) {
               if (!haveNames.has(sib.toLowerCase())) {
-                const sibFetched = await fetchAndCacheBackendLibraryZip(sib).catch(() => null);
+                const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);
                 if (sibFetched) haveNames.add(sib.toLowerCase());
               }
             }
