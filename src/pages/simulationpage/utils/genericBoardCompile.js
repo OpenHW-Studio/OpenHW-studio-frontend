@@ -153,6 +153,22 @@ export async function compileGenericBoard(args, ctx) {
                 });
                 setCachedHex(cacheSource, cacheKeyBoard, compiled);
               } catch (compileErr) {
+                if (typeof window !== 'undefined') {
+                  // Failure side-channel for the /report error collector
+                  // (success path below only fires when an artifact exists).
+                  window.__openhwLastCompileResult = {
+                    success: false,
+                    fqbn: targetFqbn,
+                    boardId: boardComp.id,
+                    compileSource: 'failed',
+                    compilerFallback: compileErr?.compilerFallback || null,
+                    errorCode: compileErr?.code || null,
+                    error: String(compileErr?.message || compileErr || 'Compile failed'),
+                    diagnostics: compileErr?.diagnostics || null,
+                    browserCompile: compileErr?.browserCompile || null,
+                    finishedAt: Date.now(),
+                  };
+                }
                 throw compileErr;
               }
             }
@@ -173,12 +189,23 @@ export async function compileGenericBoard(args, ctx) {
               // Debug side-channel for e2e: which compiler produced the
               // artifact, and why a browser attempt fell back.
               window.__openhwLastCompileResult = {
+                success: true,
                 fqbn: targetFqbn,
                 boardId: boardComp.id,
                 compileSource: compiled.compileSource || 'backend',
                 compilerFallback: compiled.compilerFallback || null,
                 artifactType: compiled.artifactType || null,
                 cache: compiled.cache || null,
+                browserCompile: compiled.browserCompile
+                  ? {
+                      family: compiled.browserCompile.family || null,
+                      packs: compiled.browserCompile.packs || null,
+                      steps: (compiled.browserCompile.steps || []).map((s) => ({
+                        name: s.name, tool: s.tool, exit: s.exit, ms: s.ms, fatal: !!s.fatal,
+                      })),
+                    }
+                  : null,
+                diagnostics: compiled.diagnostics || null,
                 finishedAt: Date.now(),
               };
             }

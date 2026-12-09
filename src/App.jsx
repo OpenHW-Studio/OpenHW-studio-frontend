@@ -75,6 +75,7 @@ const MobileSimulatorPage = React.lazy(
 const ComponentLab = React.lazy(() => import("./pages/simulationpage/ComponentLab.jsx"));
 const GradingPage = React.lazy(() => import("./pages/GradingPage.jsx"));
 const MaintenancePage = React.lazy(() => import("./pages/MaintenancePage.jsx"));
+const ReportPage = React.lazy(() => import("./pages/ReportPage.jsx"));
 const AboutUsNew = React.lazy(() => import("./pages/AboutUsNewPage.jsx"));
 const ContributorsPage = React.lazy(() => import("./pages/ContributorsPage.jsx"));
 const AnalyticsPage = React.lazy(() => import("./pages/AnalyticsPage.jsx"));
@@ -306,6 +307,7 @@ export default function App() {
                   <Route path="/reviews" element={<Navigate to="/feedback" replace />} />
                   <Route path="/examples" element={<ExamplesPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
+                  <Route path="/report" element={<ReportPage />} />
                   <Route path="/login" element={<UserLoginPage />} />
                   <Route path="/signup" element={<UserSignupPage />} />
                   <Route path="/user/signup" element={<UserSignupPage />} />

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getAdminToken, getToken } from './authService.js';
 import { BROWSER_COMPILE_CACHE_REVISION, COMPILER_MODES, getCompilerMode } from '../compile/compilePreference.js';
+import { captureError, summarizeCompileError } from './errorReport.js';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ? `${import.meta.env.VITE_API_BASE_URL}` : '/api';
 const COMPILER_URL = API_BASE_URL;
@@ -412,6 +413,15 @@ export async function compileCode(input, options = {}) {
                     : (error?.code || inferredCode));
             const reason = normalizeFailureReason(error);
             fallback = { code, reason };
+            captureError({
+                source: 'browser-compile',
+                severity: 'error',
+                message: `${code}: ${reason}`,
+                detail: { code, reason, ...(summarizeCompileError(error) || {}) },
+                fqbn: targetFqbn || payload.fqbn || null,
+                board: payload.board || null,
+                stack: error?.stack || null,
+            });
             console.warn(`[Compile] in-browser unavailable (${code}): ${reason}`);
             emitCompileProgress(onProgress, {
                 phase: 'fallback',
@@ -453,7 +463,25 @@ export async function compileCode(input, options = {}) {
         }
     }
 
-    const result = await compileOnBackend(payload);
+    let result;
+    try {
+        result = await compileOnBackend(payload);
+    } catch (backendError) {
+        captureError({
+            source: 'backend-compile',
+            severity: 'error',
+            message: String(backendError?.message || backendError || 'Backend compile failed'),
+            detail: {
+                ...(summarizeCompileError(backendError) || {}),
+                responseData: backendError?.response?.data ?? null,
+                fallback: fallback || null,
+            },
+            fqbn: targetFqbn || payload.fqbn || null,
+            board: payload.board || null,
+            stack: backendError?.stack || null,
+        });
+        throw backendError;
+    }
     const response = {
         ...result,
         compileSource: COMPILER_MODES.BACKEND,
