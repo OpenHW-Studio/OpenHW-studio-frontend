@@ -12,10 +12,13 @@ const CORE_OR_STD_HEADERS = new Set([
   'avr/interrupt.h', 'avr/sleep.h', 'avr/wdt.h', 'pgmspace.h',
   'stdint.h', 'stddef.h', 'stdbool.h', 'stdio.h', 'stdlib.h', 'string.h',
   'math.h', 'ctype.h', 'limits.h', 'float.h', 'inttypes.h', 'time.h',
-  'wire.h', 'spi.h', 'eeprom.h', 'softwareserial.h', 'wifi.h', 'wificlient.h',
-  'webserver.h', 'httpupdate.h', 'httpclient.h', 'esp8266wifi.h', 'fs.h',
-  'littlefs.h', 'spiffs.h', 'sd.h', 'sd_mmc.h', 'bledevice.h', 'bleutils.h',
+  'wire.h', 'spi.h', 'eeprom.h', 'softwareserial.h', 'wificlient.h',
+  'webserver.h', 'httpupdate.h', 'esp8266wifi.h',
+  'littlefs.h', 'spiffs.h', 'sd.h', 'sd_mmc.h', 'bleutils.h',
   'blescan.h', 'bleadvertiseddevice.h', 'btstacklib.h', 'pico/stdlib.h',
+  // NOTE: wifi.h/httpclient.h/bledevice.h/fs.h deliberately NOT here any
+  // more — they are core-bundled libraries the browser packs don't ship;
+  // the scan below seeds them via the backend index when known.
   'hardware/gpio.h', 'hardware/pwm.h', 'hardware/i2c.h', 'hardware/spi.h',
   'hardware/uart.h', 'hardware/adc.h', 'vector', 'string', 'algorithm',
   'memory', 'map', 'set', 'array', 'cmath', 'cstdio', 'cstdlib', 'cstring',
@@ -188,8 +191,17 @@ export function computeLibraryAutofill(libraryTxtContent, codeSources, index) {
   for (const inc of extractAngleIncludes(combinedSource)) {
     const incLower = inc.toLowerCase();
     const baseLower = incLower.split('/').pop();
-    if (CORE_OR_STD_HEADERS.has(incLower) || CORE_OR_STD_HEADERS.has(baseLower)) continue;
     const matched = headersMap[inc] || headersLower.get(incLower) || headersLower.get(baseLower);
+    // Core/stdlib headers (Arduino.h, stdint.h, Wire.h, ...) stay skipped —
+    // the core pack always provides them. But headers like WiFi.h /
+    // HTTPClient.h / BLEDevice.h / Preferences.h / FS.h are CORE-BUNDLED
+    // LIBRARIES: arduino-cli resolves them from the core tree, while the
+    // browser core packs ship only inc/core. When the backend index knows
+    // such a header (core roots are indexed now), seed it so the ZIP
+    // fallback fetches the real core library instead of dying
+    // 'file not found' (or worse, linking a same-named wrong-arch pack).
+    const isCoreLibHeader = matched && CORE_OR_STD_HEADERS.has(baseLower);
+    if (!isCoreLibHeader && (CORE_OR_STD_HEADERS.has(incLower) || CORE_OR_STD_HEADERS.has(baseLower))) continue;
     if (matched) seedLibNames.push(matched);
   }
 

@@ -831,6 +831,15 @@ function omissionEvidence(failure, meta) {
  * selected ZIP's headers (transitive). When nothing is referenced (empty
  * sketch / no includes) fall back to all ZIPs — today's behavior.
  */
+// Host-only / non-target ZIP directories that must never be compiled as
+// TUs for an embedded target (RF24 ships pyRF24 boost bindings,
+// examples_linux Raspberry Pi apps, utility/<host-platform> backends...).
+// Segment-based (not anchored) because f.name is root-stripped.
+const ZIP_TU_EXCLUDE_RE = /(?:^|\/)(?:examples?[^/]*|extras|tests?|py[^/]*|tools?|bindings?|utility\/(?:rpi|pigpio|wiringpi|spidev|mraa|atxmega[^/]*|linux[^/]*)|linux[^/]*)(?:\/|$)/i;
+function isExcludedZipTu(name) {
+  return ZIP_TU_EXCLUDE_RE.test(String(name || ''));
+}
+
 function selectReferencedZips(cfg, state, libPacks = null) {
   const zips = cfg.zips ?? [];
   if (zips.length <= 1) return zips;
@@ -940,7 +949,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
         state.files.set(at, new Uint8Array(f.bytes));
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
-      } else if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      } else if (!isExcludedZipTu(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
@@ -986,6 +995,11 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   const link = plan.steps.find((s) => s.id === 'link' || s.tool === 'ld.lld');
   if (!compile || !link) throw new Error(`${cfg.fqbn}: plan has no sketch/link step`);
   const compileArgv = [...expand(compile.argv, compileValues)];
+  // AVR sketch TU: <stdint.h> limit macros (UINT8_MAX &co) are gated behind
+  // __STDC_LIMIT_MACROS in C++ mode (avr-libc exposes them unconditionally
+  // for gcc). Sketches including MFRC522.h etc. died on the sketch step
+  // before any ZIP TU compiled. Same define the ZIP-TU argv already gets.
+  if (cfg.family === 'avr') compileArgv.push('-D__STDC_LIMIT_MACROS');
   compileArgv.push(...tabIncludeFlags(cfg), ...(cfg.optionTokens ?? []));
   const headerSig = headerSigFor(cfg);
   const hasSketch = !!String(state.files.get(SRC) ? new TextDecoder().decode(state.files.get(SRC)) : '').trim();
@@ -1023,12 +1037,13 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     }
   }
 
-  // AVR ZIP TUs reference libm symbols (floorf &co, pulled transitively —
-  // e.g. Motor Shield's PWMServoDriver) that packed GCC objects already
-  // resolved differently. The plan link line has no -lm; append it ONLY
-  // when ZIP TUs exist on AVR (harmless when unused, standard embedded
-  // practice, mirrors arduino-cli's --fqbn link which links libm).
-  const avrZipLinkExtra = (cfg.family === 'avr' && zipTus.length) ? ['-lm'] : [];
+  // NOTE: do NOT append -lm here — the AVR sysroot has no libm.a
+  // (avr-libc folds math into libc), so ld.lld fails 'unable to find
+  // library -lm' on every AVR ZIP build (regressed LiquidCrystal I2C).
+  // Transitive floorf-class references resolve via libc.a functions that
+  // the plan link already pulls; genuine missing-math errors surface as
+  // honest undefined-symbol failures instead.
+  const avrZipLinkExtra = [];
 
   // ZIP libraries contribute unmodified source TUs. Each is compiled with the
   // SAME plan argv (only {{IN}}/{{OUT}} change) and linked as a real object.
@@ -1562,7 +1577,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
-      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      if (!isExcludedZipTu(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
@@ -1967,7 +1982,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
-      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
+      if (!isExcludedZipTu(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
     }
   }
   const compileArgv = [...preamble];
