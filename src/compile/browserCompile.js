@@ -177,6 +177,10 @@ function adaptResult(result, cfg) {
     ms: step.ms,
     bytes: step.bytes,
     fatal: !!step.fatal,
+    // Tier evidence (Tier 1 per-TU object cache): was dropped here, making
+    // cached-vs-fresh steps indistinguishable to callers/audits.
+    cached: !!step.cached,
+    sha256: step.sha256 || null,
   }));
   const fatal = firstFatalStep(result.steps);
   const diagnostics = fatal
@@ -217,6 +221,8 @@ function adaptResult(result, cfg) {
       mode: cfg.mode,
       board: cfg.board,
       packs: (result.packs || []).map((pack) => pack.name || pack.key || null).filter(Boolean),
+      // Tier 0 evidence: {source:'unchanged', reused:true, compileSteps:0} on a whole-result hit.
+      cache: result.cache || null,
       steps,
       targetNote: result.targetNote || null,
     },
