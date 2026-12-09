@@ -570,12 +570,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // +64 covers the strict `delta > period` with room for
                     // short slices; a short slice (WFI/fault) only shifts
                     // phase — the deficit accumulates and fires next slice.
-                    // min() with total/7 keeps the call count at ~7 even
-                    // when the guest runs a slow SysTick (fewer fires then,
-                    // correctly — the guest asked for them).
-                    const want = (load & 0xffffff) + 64;
+                    // Two periods per slice (bench-verified: guest millis
+                    // unchanged) halves the execute()/servicing calls vs
+                    // one period; min() with total/7 keeps the call count
+                    // at ~7 even when the guest runs a slow SysTick (fewer
+                    // fires then, correctly — the guest asked for them).
+                    const want = ((load & 0xffffff) + 64) * 2;
                     const even = Math.ceil(total / 7);
-                    slice = Math.min(262144, Math.max(8192, Math.min(want, even)));
+                    slice = Math.min(524288, Math.max(8192, Math.min(want, even)));
                 }
             }
         } catch { /* default slice stands */ }
@@ -2173,24 +2175,34 @@ export class Stm32f4Runner extends ArmRunnerBase {
             errMs = 0;
         }
         // Steady 500K/ms retains the measured headroom; the error term
-        // catches up after a CPU stall and brakes when the guest leads,
-        // so the base governor rarely has to skip a whole tick. F4 uses
-        // half gain and a larger cap (measured stable); F1 uses full
-        // gain. Neither changes guest time semantics or the governor.
-        // Keep the proven 500K/ms steady headroom (1x guest time needs
-        // only ~168K/72K instr/ms; a 3x request lets the engine recover
-        // from short CPU stalls), then modulate with the pace error.
+        // catches up after a CPU stall and brakes when the guest leads.
+        // F4 gain is deliberately low (0.1): at 0.5 the correction zeroed
+        // the budget by ~60ms of lead, so short loop windows finished
+        // paused at/below 1.0x; at 0.1 the base governor's 300ms lead cap
+        // (paceLeadCapMs) is the brake that matters and sustained pace
+        // still converges to speed×wall. Keep the proven 500K/ms steady
+        // headroom (1x guest time needs only ~168K/72K instr/ms; a 3x
+        // request lets the engine recover from short CPU stalls), then
+        // modulate with the pace error.
         const steady = Math.max(0, deltaMs) * 500000 * speed;
-        const correction = errMs * instrPerGuestMs * 0.5;
+        const correction = errMs * instrPerGuestMs * 0.1;
         return Math.floor(Math.max(0, steady + correction));
     }
 
     protected override tickIntervalMs(): number {
-        // 4ms (not the 8ms base): the 8ms sleep was ~40% of every tick
+        // 2ms (not the 8ms base): the 8ms sleep was ~40% of every tick
         // wall with zero guest-time value (guest time advances only via
-        // execute calls). The runner lives in a worker thread; 4ms keeps
+        // execute calls). The runner lives in a worker thread; 2ms keeps
         // message/UI breath while returning the wall to the engine.
-        return 4;
+        return 2;
+    }
+
+    protected override paceLeadCapMs(): number {
+        // The F4 engine bursts well ahead of wall on loop workloads
+        // (translated blocks); a 120ms lead cap spends much of a short
+        // bench window paused. 300ms keeps sustained pace at speed×wall
+        // (the cap still brakes) while letting bursts finish.
+        return 300;
     }
 
     protected maxBudgetPerTick(): number {
