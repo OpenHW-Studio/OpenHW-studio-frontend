@@ -2105,6 +2105,15 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     }
   }
   const compileArgv = [...preamble];
+  // TinyUSB: the harvested plan carries ARDUINO_USB_MODE but not
+  // CONFIG_TINYUSB_ENABLED (arduino-cli injects it from boards.txt
+  // build.tinyusb/sdkconfig per variant). Without it, core USB.h
+  // declares nothing and USB.begin() sketches die 'undeclared USB'.
+  // Mirror the injection when the plan opts into USB mode.
+  if ((target.compile.argv || []).some((t) => /^-DARDUINO_USB_MODE=/.test(t))
+      && !(target.compile.argv || []).some((t) => /TINYUSB_ENABLED/.test(t))) {
+    compileArgv.push('-DCONFIG_TINYUSB_ENABLED=1');
+  }
   for (const tok of target.compile.argv) {
     if (tok === '{{IN}}') compileArgv.push(SRC);
     else if (tok === '{{OUT}}') compileArgv.push(OBJ);
@@ -2157,6 +2166,11 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
       }
       // Replace only the sketch source input with this ZIP TU.
       for (let j = 0; j < argv.length; j++) if (argv[j] === SRC) argv[j] = tu.path;
+      // ESP32 ZIP TUs: gcc accepts narrowing in initializer lists that
+      // clang++ rejects as errors (USBHID.cpp TUD_HID_INOUT_DESCRIPTOR).
+      // Downgrade to warning for ZIP TUs only — packed objects and the
+      // sketch keep the plan's exact warning posture.
+      argv.push('-Wno-c++11-narrowing');
       return { i, name: tu.name, tuPath: tu.path, out, argv: isCTab(tu.name) ? cTuArgv(argv, tu.path) : argv };
     });
     const zipBytesTotal = zipItems.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);

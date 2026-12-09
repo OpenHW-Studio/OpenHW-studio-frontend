@@ -142,10 +142,15 @@ export async function fetchLibraryIndex({ force = false } = {}) {
 export function extractAngleIncludes(sourceText) {
   const found = [];
   const seen = new Set();
-  const re = /^\s*#\s*include\s*<([^>\r\n]+)>/gm;
+  // Both <...> and "..." forms: quoted includes of LIBRARY headers are
+  // common (e.g. #include "USBHIDKeyboard.h") and must seed autofill the
+  // same way. Local tab headers ("MyHeader.h" shipped as a tab) resolve
+  // through the tab mechanism below, not here — the seed walk only adds
+  // names the backend index knows, so tab headers simply won't match.
+  const re = /^\s*#\s*include\s*<(?:([^>\r\n]+))>|^\s*#\s*include\s*"([^"\r\n]+)"/gm;
   let m;
   while ((m = re.exec(String(sourceText || ''))) !== null) {
-    const raw = m[1].trim();
+    const raw = (m[1] || m[2] || '').trim();
     if (!raw || seen.has(raw)) continue;
     seen.add(raw);
     found.push(raw);
