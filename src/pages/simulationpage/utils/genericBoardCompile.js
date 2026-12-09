@@ -179,6 +179,8 @@ export async function compileGenericBoard(args, ctx) {
                 compilerFallback: compiled.compilerFallback || null,
                 artifactType: compiled.artifactType || null,
                 cache: compiled.cache || null,
+                totalMs: compiled.totalMs || null,
+                browserCompile: compiled.browserCompile || null,
                 finishedAt: Date.now(),
               };
             }

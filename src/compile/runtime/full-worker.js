@@ -192,19 +192,48 @@ function headerSigFor(cfg) {
   return hdrs.join('\u0000');
 }
 
+/** Compile tiers (no invented flags; every tier keeps the same planBuild
+ *  argv/link, so artifacts are byte-identical for the same input — PCH stays
+ *  opt-in via cfg.usePch because its DWARF differs):
+ *  Tier 0 (reuse): whole-result signature hit in makeFullBuilder — identical
+ *    source+packs+libs+zips+tabs hit `cache.signature` and return in ~0 ms
+ *    with `cache.reused=true, compileSteps=0`.
+ *  Tier 1 (incremental): per-TU object cache (memory + Cache API
+ *    USER_OBJ_CACHE). An edited sketch recompiles only the TUs whose
+ *    source bytes changed; unchanged tabs/ZIP TUs hit `cachedCompileStep`
+ *    (step entry `cached:true, ms:0`). Link always re-runs.
+ *  Tier 2 (full): current planBuild path, every TU compiled fresh.
+ */
 /** Cache-key prefix binding an object to the exact pack set it was compiled
  *  against. argv alone is not enough: pruned and full packs share include
  *  path strings but differ in header CONTENT (e.g. an omitted header), so a
  *  full-pack object must never satisfy a strict pruned-pack build. The
  *  ATTEMPT's specs are used (state.packSpecs), not cfg.packs: cfg always
- *  lists every board pack, while an attempt mounts only its own subset. */
+ *  lists every board pack, while an attempt mounts only its own subset.
+ *  BUGFIX (tier audit): the prefix must also cover RP2040 pack `layers`
+ *  (family pack carrying Arduino.h), ESP32 `auxPacks`, and library pack
+ *  sha256/flagsHash — previously a layer/lib bytes change with the same
+ *  fqbn/key could satisfy a stale cached object. */
 function packKeyPrefix(state, cfg) {
+  const specSig = (p) => (typeof p === 'string' ? p : [
+    p?.sha256 ?? '', p?.key ?? p?.name ?? '', p?.flagsHash ?? '',
+    ...((p?.layers ?? []).map((l) => `${l?.sha256 ?? ''}:${l?.key ?? ''}`)),
+  ].join(':'));
   return [
     cfg?.fqbn ?? '',
-    ...(state?.packSpecs ?? []).map((p) => p.sha256 ?? p.key ?? ''),
-    ...(cfg?.libs ?? []).map((l) => l.key ?? l.name ?? ''),
-    ...(cfg?.zips ?? []).map((z) => z.sha256 ?? ''),
+    ...(state?.packSpecs ?? []).map(specSig),
+    ...(cfg?.libs ?? []).map(specSig),
+    ...(cfg?.zips ?? []).map((z) => z?.sha256 ?? z?.name ?? ''),
+    ...(cfg?.auxPacks ?? []).map((a) => `${a?.sha256 ?? ''}:${a?.key ?? a?.name ?? ''}:${a?.url ?? ''}`),
   ].join('|');
+}
+
+async function objectCacheKey(ctx, tool, headerSig, argv, srcBytes, keyPrefix) {
+  const keyBytes = ctx.enc.encode(`${keyPrefix}\u0000${tool}\u0000${headerSig}\u0000${argv.join('\u0000')}\u0000`);
+  const combined = new Uint8Array(keyBytes.length + srcBytes.length);
+  combined.set(keyBytes, 0);
+  combined.set(srcBytes, keyBytes.length);
+  return ctx.sha256Hex(combined);
 }
 
 async function cachedCompileStep(ctx, state, name, tool, args, srcPath, outPath, headerSig, fatal, keyPrefix = '') {
@@ -910,9 +939,19 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
           ...(cfg.optionTokens ?? [])],
       };
     });
-    const zipBytesTotal = zipItems.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
-    const zipPooled = zipItems.length >= TU_POOL_MIN && zipBytesTotal >= 64 * 1024
-      ? await compileTabsInPool(ctx, state, cfg, zipItems)
+    // Tier 1: ZIP TUs use the same per-TU object cache as sketch/tabs
+    // (previously plain `step` recompiled them on every edit). Pooled
+    // compiles below write back to the cache; hits skip the pool entirely.
+    const zipKeyPrefix = packKeyPrefix(state, cfg);
+    const zipUncached = [];
+    for (const item of zipItems) {
+      const src = state.files.get(item.tuPath);
+      item._key = src ? await objectCacheKey(ctx, compile.tool, headerSig, item.argv, src, zipKeyPrefix) : null;
+      if (!item._key || (!objectCache.has(item._key) && !(await readPersistentObj(item._key)))) zipUncached.push(item);
+    }
+    const zipBytesTotal = zipUncached.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
+    const zipPooled = zipUncached.length >= TU_POOL_MIN && zipBytesTotal >= 64 * 1024
+      ? await compileTabsInPool(ctx, state, cfg, zipUncached)
       : null;
     for (const item of zipItems) {
       const r = zipPooled?.get(item.out);
@@ -924,6 +963,14 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
           bytes: r.bytes ?? null, ms: r.ms ?? 0, fatal: true, sha256: r.sha256 ?? undefined, pool: true,
         });
         if (r.object) state.files.set(item.out, new Uint8Array(r.object));
+        if (r.exit === 0 && !r.trapped && r.object && item._key) {
+          const entry = {
+            bytes: new Uint8Array(r.object.slice(0)), stderr: r.stderr ?? '',
+            sha256: r.sha256 ?? await ctx.sha256Hex(new Uint8Array(r.object)),
+          };
+          cacheObject(item._key, entry);
+          await writePersistentObj(item._key, entry);
+        }
         if ((r.exit !== 0 || r.trapped) && !state.failure) {
           state.failure = {
             step: `clang (zip ${item.name}) → zip${item.i}.o`, exit: r.exit,
@@ -934,7 +981,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
         continue;
       }
       if (state.failure) break;
-      await step(ctx, state, `clang (zip ${item.name}) → zip${item.i}.o`, compile.tool, item.argv, item.out, true);
+      await cachedCompileStep(ctx, state, `clang (zip ${item.name}) → zip${item.i}.o`, compile.tool, item.argv, item.tuPath, item.out, headerSig, true, zipKeyPrefix);
     }
   }
   const zipObjects = zipTus.map((_, i) => `/build/zip${i}.o`);
@@ -980,9 +1027,12 @@ export function makeFullBuilder(ctx) {
     }
     const sigInput = [
       'full-v1', cfg.fqbn, source,
-      ...(cfg.packs ?? []).map((p) => p.sha256),
-      ...(cfg.libs ?? []).map((p) => p.key),
+      // Tier-0 signature must bind the same bytes as packKeyPrefix: core pack
+      // layers (RP2040 family pack), lib sha256/flagsHash, aux packs.
+      ...(cfg.packs ?? []).map((p) => `${p.sha256 ?? ''}:${(p.layers ?? []).map((l) => l.sha256 ?? '').join(',')}`),
+      ...(cfg.libs ?? []).map((p) => `${p.sha256 ?? p.key ?? p.name ?? ''}:${p.flagsHash ?? ''}`),
       ...(cfg.zips ?? []).map((p) => p.sha256),
+      ...(cfg.auxPacks ?? []).map((p) => `${p.sha256 ?? p.key ?? p.name ?? ''}:${p.url ?? ''}`),
       ...(cfg.tabs ?? []).map((t) => `${t.name}:${t.source}`),
       ...(cfg.options ?? []).map((o) => `${o.id}=${o.value}`),
       JSON.stringify(cfg.imageConfig ?? {}),
