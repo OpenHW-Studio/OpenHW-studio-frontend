@@ -103,6 +103,15 @@ function packUrlFor(repoRel) {
 
 const libraryManifestPromises = new Map();
 
+function normalizeLibName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ')
+    .trim()
+    .replace(/\s+(library)$/i, '')
+    .trim();
+}
+
 export function loadLibraryManifest(board) {
   const slug = board?.slug;
   if (!slug) throw new BrowserCompileError('E_BROWSER_ASSET', `${board?.fqbn || 'board'} has no library manifest slug`);
@@ -177,7 +186,7 @@ async function resolvePackedLibraries(board, payload, engine) {
       continue;
     }
     const candidates = rows.filter(
-      (row) => String(row.name).toLowerCase() === entry.name.toLowerCase() && row.status === 'packed' && row.pack,
+      (row) => normalizeLibName(row.name) === normalizeLibName(entry.name) && row.status === 'packed' && row.pack,
     );
     let row = null;
     if (entry.version) {
@@ -296,6 +305,21 @@ export async function buildBrowserConfig(payload, registry) {
     bytes: core.bytes,
     sha256: core.sha256,
     flagsHash: core.flagsHash,
+    // RP2040 core packs are layered: the registry delta pack (corePack)
+    // references a family pack via `layers` that carries Arduino.h and the
+    // core headers. Omitting `layers` here silently dropped the whole
+    // family half of the core, so every RP2040 browser compile died at the
+    // sketch step with "'Arduino.h' file not found". getPack() merges
+    // layers when present (toolchain.js) — forward them verbatim.
+    ...(Array.isArray(core.layers) && core.layers.length ? {
+      layers: core.layers.map((layer) => ({
+        key: layer.key,
+        repoPath: layer.repoPath || layer.path,
+        url: packUrlFor(layer.repoPath || layer.path),
+        bytes: layer.bytes,
+        sha256: layer.sha256,
+      })),
+    } : {}),
   }];
 
   const auxPacks = (overlay.auxPacks || []).map((aux) => ({

@@ -192,19 +192,48 @@ function headerSigFor(cfg) {
   return hdrs.join('\u0000');
 }
 
+/** Compile tiers (no invented flags; every tier keeps the same planBuild
+ *  argv/link, so artifacts are byte-identical for the same input — PCH stays
+ *  opt-in via cfg.usePch because its DWARF differs):
+ *  Tier 0 (reuse): whole-result signature hit in makeFullBuilder — identical
+ *    source+packs+libs+zips+tabs hit `cache.signature` and return in ~0 ms
+ *    with `cache.reused=true, compileSteps=0`.
+ *  Tier 1 (incremental): per-TU object cache (memory + Cache API
+ *    USER_OBJ_CACHE). An edited sketch recompiles only the TUs whose
+ *    source bytes changed; unchanged tabs/ZIP TUs hit `cachedCompileStep`
+ *    (step entry `cached:true, ms:0`). Link always re-runs.
+ *  Tier 2 (full): current planBuild path, every TU compiled fresh.
+ */
 /** Cache-key prefix binding an object to the exact pack set it was compiled
  *  against. argv alone is not enough: pruned and full packs share include
  *  path strings but differ in header CONTENT (e.g. an omitted header), so a
  *  full-pack object must never satisfy a strict pruned-pack build. The
  *  ATTEMPT's specs are used (state.packSpecs), not cfg.packs: cfg always
- *  lists every board pack, while an attempt mounts only its own subset. */
+ *  lists every board pack, while an attempt mounts only its own subset.
+ *  BUGFIX (tier audit): the prefix must also cover RP2040 pack `layers`
+ *  (family pack carrying Arduino.h), ESP32 `auxPacks`, and library pack
+ *  sha256/flagsHash — previously a layer/lib bytes change with the same
+ *  fqbn/key could satisfy a stale cached object. */
 function packKeyPrefix(state, cfg) {
+  const specSig = (p) => (typeof p === 'string' ? p : [
+    p?.sha256 ?? '', p?.key ?? p?.name ?? '', p?.flagsHash ?? '',
+    ...((p?.layers ?? []).map((l) => `${l?.sha256 ?? ''}:${l?.key ?? ''}`)),
+  ].join(':'));
   return [
     cfg?.fqbn ?? '',
-    ...(state?.packSpecs ?? []).map((p) => p.sha256 ?? p.key ?? ''),
-    ...(cfg?.libs ?? []).map((l) => l.key ?? l.name ?? ''),
-    ...(cfg?.zips ?? []).map((z) => z.sha256 ?? ''),
+    ...(state?.packSpecs ?? []).map(specSig),
+    ...(cfg?.libs ?? []).map(specSig),
+    ...(cfg?.zips ?? []).map((z) => z?.sha256 ?? z?.name ?? ''),
+    ...(cfg?.auxPacks ?? []).map((a) => `${a?.sha256 ?? ''}:${a?.key ?? a?.name ?? ''}:${a?.url ?? ''}`),
   ].join('|');
+}
+
+async function objectCacheKey(ctx, tool, headerSig, argv, srcBytes, keyPrefix) {
+  const keyBytes = ctx.enc.encode(`${keyPrefix}\u0000${tool}\u0000${headerSig}\u0000${argv.join('\u0000')}\u0000`);
+  const combined = new Uint8Array(keyBytes.length + srcBytes.length);
+  combined.set(keyBytes, 0);
+  combined.set(srcBytes, keyBytes.length);
+  return ctx.sha256Hex(combined);
 }
 
 async function cachedCompileStep(ctx, state, name, tool, args, srcPath, outPath, headerSig, fatal, keyPrefix = '') {
@@ -452,7 +481,13 @@ export async function compileTabsInPool(ctx, state, cfg, items) {
     builtins: initBuiltins,
     headerTabs: (cfg.tabs ?? []).filter((t) => /\.h$/i.test(t.name))
       .map((t) => ({ path: `/build/${t.name}`, text: String(t.source ?? '') })),
-    extraFiles: cfg.zipFiles ?? [],
+    // ZIP library files live only in the main worker's VFS overlay
+    // (/inc/zip/...); pool workers re-derive packs but never see them
+    // unless shipped here. Ship every mounted ZIP file (bounded count).
+    extraFiles: [...state.files.keys()]
+      .filter((p) => p.startsWith('/inc/zip/'))
+      .slice(0, 512)
+      .map((p) => ({ path: p, bytes: state.files.get(p).slice().buffer })),
     pchBytes: initPch ? initPch.slice().buffer : null,
   };
   const initPromise = Promise.all(workers.map((w, i) => new Promise((resolve, reject) => {
@@ -706,6 +741,58 @@ function mount(state, pack) {
   state.files.addLayer(prefixedLayer(pack.files));
 }
 
+// Pack100 library packs flatten subdirectory headers into the library root
+// (upstream OneWire/util/OneWire_direct_regtype.h ships as
+// include/OneWire/OneWire_direct_regtype.h; SD's utility/SdFat.h likewise),
+// so quoted includes that clang resolves relative to the including file's
+// directory ("util/...", "utility/...") miss. Restore those paths as
+// overlay aliases: scan packed headers under each library include root for
+// quoted includes of the form "subdir/file" whose basename exists flat in
+// that root, and alias the subdir path to the flat file. Alias-only (no
+// argv change), only where the target path does not already exist.
+const QUOTED_INCLUDE_SUBDIR_RE = /#\s*include\s*"([A-Za-z0-9_.-]+\/[A-Za-z0-9_.\/-]+)"/g;
+const MAX_HEADER_ALIASES = 512;
+function restoreFlattenedHeaderAliases(state, libPacks) {
+  const dec = new TextDecoder();
+  let aliases = 0;
+  for (const pack of libPacks ?? []) {
+    const roots = Array.isArray(pack.plan?.includeDirs) && pack.plan.includeDirs.length
+      ? pack.plan.includeDirs
+      : ['include/' + (pack.plan?.name || pack.meta?.name || '').replace(/\s+/g, '_')];
+    for (const root of roots) {
+      const rootPrefix = '/' + String(root).replace(/^\/+/, '').replace(/\/+$/, '') + '/';
+      const flat = new Map();
+      const headers = [];
+      for (const [p, bytes] of prefixedLayer(pack.files)) {
+        if (!p.startsWith(rootPrefix)) continue;
+        const rel = p.slice(rootPrefix.length);
+        if (!/\.(h|hpp|hh|hxx)$/i.test(rel)) continue;
+        const base = rel.split('/').pop();
+        if (!flat.has(base)) flat.set(base, p);
+        headers.push([p, bytes]);
+      }
+      if (!flat.size) continue;
+      for (const [srcPath, bytes] of headers) {
+        let text;
+        try { text = dec.decode(bytes); } catch { continue; }
+        QUOTED_INCLUDE_SUBDIR_RE.lastIndex = 0;
+        let m;
+        while ((m = QUOTED_INCLUDE_SUBDIR_RE.exec(text)) !== null) {
+          if (aliases >= MAX_HEADER_ALIASES) return;
+          const inc = m[1].replace(/^\/+/, '');
+          const aliasPath = rootPrefix + inc;
+          if (state.files.has(aliasPath)) continue;
+          const target = rootPrefix + inc.split('/').pop();
+          if (flat.has(inc.split('/').pop()) && state.files.has(target)) {
+            state.files.set(aliasPath, state.files.get(target));
+            aliases++;
+          }
+        }
+      }
+    }
+  }
+}
+
 /**
  * Classify a failed build against a pruned pack's omission manifest. Fallback
  * to the full pack is allowed only when the pack really omitted content AND the
@@ -734,6 +821,103 @@ function omissionEvidence(failure, meta) {
 }
 
 /**
+ * ZIPs to actually mount/compile: only those the sketch (or another
+ * referenced ZIP's headers) includes. Autofill pulls the full transitive
+ * dep closure (e.g. STMPE610 + TSC2007 via ILI9341), and compiling every
+ * ZIP TU unconditionally links genuine upstream collisions (both define
+ * TS_Point) that arduino-cli never sees because it only links referenced
+ * libraries. Referenced = a header basename from the ZIP appears in an
+ * #include ("..." or <...>) anywhere in the sketch tabs, or in an already
+ * selected ZIP's headers (transitive). When nothing is referenced (empty
+ * sketch / no includes) fall back to all ZIPs — today's behavior.
+ */
+function selectReferencedZips(cfg, state, libPacks = null) {
+  const zips = cfg.zips ?? [];
+  if (zips.length <= 1) return zips;
+  const dec = new TextDecoder();
+  const includeRe = /#\s*include\s*[<"]([^>"]+)[>"]/g;
+  const collectIncludes = (text, into) => {
+    includeRe.lastIndex = 0;
+    let m;
+    while ((m = includeRe.exec(text)) !== null) into.add(m[1].split('/').pop().toLowerCase());
+  };
+  const wanted = new Set();
+  for (const tab of cfg.tabs ?? []) collectIncludes(String(tab.source ?? ''), wanted);
+  // Also seed from PACKED-lib headers the sketch already pulls in: a ZIP
+  // dep is often referenced only transitively through a packed header
+  // (e.g. ILI9341.h -> Adafruit_GFX.h), never directly by the sketch.
+  // Walk packed headers whose basename is already wanted, transitively.
+  if (Array.isArray(libPacks) && libPacks.length) {
+    const packedHeaders = new Map();
+    for (const pack of libPacks) {
+      for (const [p] of pack.files) {
+        if (!/\.(h|hpp|hh|hxx)$/i.test(p)) continue;
+        const base = p.split('/').pop().toLowerCase();
+        if (!packedHeaders.has(base)) packedHeaders.set(base, []);
+        packedHeaders.get(base).push([p, pack.files.get(p)]);
+      }
+    }
+    let grewPack = true;
+    while (grewPack) {
+      grewPack = false;
+      for (const base of [...wanted]) {
+        for (const [, bytes] of packedHeaders.get(base) ?? []) {
+          const before = wanted.size;
+          try { collectIncludes(dec.decode(bytes), wanted); } catch { /* binary */ }
+          if (wanted.size > before) grewPack = true;
+        }
+      }
+    }
+  }
+  const byBasename = new Map();
+  for (const zip of zips) {
+    const bases = new Set();
+    for (const f of zip.files ?? []) {
+      if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) bases.add(f.name.split('/').pop().toLowerCase());
+    }
+    byBasename.set(zip, bases);
+  }
+  const selected = new Set();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const zip of zips) {
+      if (selected.has(zip)) continue;
+      if (![...byBasename.get(zip)].some((b) => wanted.has(b))) continue;
+      selected.add(zip);
+      grew = true;
+      for (const f of zip.files ?? []) {
+        if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
+          try { collectIncludes(dec.decode(f.bytes), wanted); } catch { /* bytes may be binary */ }
+        }
+      }
+    }
+  }
+  // Sketch includes are authoritative: if nothing referenced any ZIP
+  // header (directly or transitively through packed/ZIP headers), no ZIP
+  // is needed. Returning all (the old fallback) relinked the very
+  // collisions this filter exists to prevent.
+  if (!selected.size) {
+    state.steps.push({
+      name: `zip deps skipped (unreferenced): ${zips.map((z) => z.name).join(', ')}`, tool: 'js',
+      argv: [], exit: 0, trapped: false, thrown: null, stdout: '', stderr: '',
+      bytes: null, ms: 0, fatal: false,
+    });
+    return [];
+  }
+  const kept = zips.filter((z) => selected.has(z));
+  const dropped = zips.filter((z) => !selected.has(z)).map((z) => z.name);
+  if (dropped.length) {
+    state.steps.push({
+      name: `zip deps skipped (unreferenced): ${dropped.join(', ')}`, tool: 'js',
+      argv: [], exit: 0, trapped: false, thrown: null, stdout: '', stderr: '',
+      bytes: null, ms: 0, fatal: false,
+    });
+  }
+  return kept;
+}
+
+/**
  * AVR and RP2040 boards share the same plan shape: steps[] with a sketch and
  * link action, artifacts.core/objects, includeDirs/defines. Library packs add
  * include dirs and objects. ZIP libraries add mounted headers and freshly
@@ -749,14 +933,14 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   state.plan = plan;
   const zipIncludes = [];
   const zipTus = [];
-  for (const zip of cfg.zips ?? []) {
+  for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
         const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
-      } else if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      } else if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
@@ -839,6 +1023,13 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     }
   }
 
+  // AVR ZIP TUs reference libm symbols (floorf &co, pulled transitively —
+  // e.g. Motor Shield's PWMServoDriver) that packed GCC objects already
+  // resolved differently. The plan link line has no -lm; append it ONLY
+  // when ZIP TUs exist on AVR (harmless when unused, standard embedded
+  // practice, mirrors arduino-cli's --fqbn link which links libm).
+  const avrZipLinkExtra = (cfg.family === 'avr' && zipTus.length) ? ['-lm'] : [];
+
   // ZIP libraries contribute unmodified source TUs. Each is compiled with the
   // SAME plan argv (only {{IN}}/{{OUT}} change) and linked as a real object.
   if (!state.failure && zipTus.length) {
@@ -854,13 +1045,27 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
       return {
         i, name: tu.name, tuPath: tu.path, out,
         argv: [...zipArgv,
-          ...(cfg.family === 'avr' ? ['-fno-rtti'] : []),
+          // AVR ZIP TUs: no libstdc++ runtime (RTTI off, as before) and
+          // __STDC_LIMIT_MACROS so <stdint.h> exposes UINT8_MAX etc. in C++
+          // the way avr-libc headers do for gcc (packed objects were
+          // gcc-built and never hit this).
+          ...(cfg.family === 'avr' ? ['-fno-rtti', '-D__STDC_LIMIT_MACROS'] : []),
           ...(cfg.optionTokens ?? [])],
       };
     });
-    const zipBytesTotal = zipItems.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
-    const zipPooled = zipItems.length >= TU_POOL_MIN && zipBytesTotal >= 64 * 1024
-      ? await compileTabsInPool(ctx, state, cfg, zipItems)
+    // Tier 1: ZIP TUs use the same per-TU object cache as sketch/tabs
+    // (previously plain `step` recompiled them on every edit). Pooled
+    // compiles below write back to the cache; hits skip the pool entirely.
+    const zipKeyPrefix = packKeyPrefix(state, cfg);
+    const zipUncached = [];
+    for (const item of zipItems) {
+      const src = state.files.get(item.tuPath);
+      item._key = src ? await objectCacheKey(ctx, compile.tool, headerSig, item.argv, src, zipKeyPrefix) : null;
+      if (!item._key || (!objectCache.has(item._key) && !(await readPersistentObj(item._key)))) zipUncached.push(item);
+    }
+    const zipBytesTotal = zipUncached.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);
+    const zipPooled = zipUncached.length >= TU_POOL_MIN && zipBytesTotal >= 64 * 1024
+      ? await compileTabsInPool(ctx, state, cfg, zipUncached)
       : null;
     for (const item of zipItems) {
       const r = zipPooled?.get(item.out);
@@ -872,6 +1077,14 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
           bytes: r.bytes ?? null, ms: r.ms ?? 0, fatal: true, sha256: r.sha256 ?? undefined, pool: true,
         });
         if (r.object) state.files.set(item.out, new Uint8Array(r.object));
+        if (r.exit === 0 && !r.trapped && r.object && item._key) {
+          const entry = {
+            bytes: new Uint8Array(r.object.slice(0)), stderr: r.stderr ?? '',
+            sha256: r.sha256 ?? await ctx.sha256Hex(new Uint8Array(r.object)),
+          };
+          cacheObject(item._key, entry);
+          await writePersistentObj(item._key, entry);
+        }
         if ((r.exit !== 0 || r.trapped) && !state.failure) {
           state.failure = {
             step: `clang (zip ${item.name}) → zip${item.i}.o`, exit: r.exit,
@@ -882,7 +1095,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
         continue;
       }
       if (state.failure) break;
-      await step(ctx, state, `clang (zip ${item.name}) → zip${item.i}.o`, compile.tool, item.argv, item.out, true);
+      await cachedCompileStep(ctx, state, `clang (zip ${item.name}) → zip${item.i}.o`, compile.tool, item.argv, item.tuPath, item.out, headerSig, true, zipKeyPrefix);
     }
   }
   const zipObjects = zipTus.map((_, i) => `/build/zip${i}.o`);
@@ -893,7 +1106,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   });
   if (!state.failure && (c.bytesBuffer || tuObjects.length)) {
     await step(ctx, state, 'ld.lld (plan.json) → app.elf', link.tool,
-      expand(link.argv, { ...linkValues, '{{OBJS}}': [...baseObjects, ...tuObjects, ...zipObjects] }), ELF, true);
+      [...expand(link.argv, { ...linkValues, '{{OBJS}}': [...baseObjects, ...tuObjects, ...zipObjects] }), ...avrZipLinkExtra], ELF, true);
   }
 }
 
@@ -928,9 +1141,12 @@ export function makeFullBuilder(ctx) {
     }
     const sigInput = [
       'full-v1', cfg.fqbn, source,
-      ...(cfg.packs ?? []).map((p) => p.sha256),
-      ...(cfg.libs ?? []).map((p) => p.key),
+      // Tier-0 signature must bind the same bytes as packKeyPrefix: core pack
+      // layers (RP2040 family pack), lib sha256/flagsHash, aux packs.
+      ...(cfg.packs ?? []).map((p) => `${p.sha256 ?? ''}:${(p.layers ?? []).map((l) => l.sha256 ?? '').join(',')}`),
+      ...(cfg.libs ?? []).map((p) => `${p.sha256 ?? p.key ?? p.name ?? ''}:${p.flagsHash ?? ''}`),
       ...(cfg.zips ?? []).map((p) => p.sha256),
+      ...(cfg.auxPacks ?? []).map((p) => `${p.sha256 ?? p.key ?? p.name ?? ''}:${p.url ?? ''}`),
       ...(cfg.tabs ?? []).map((t) => `${t.name}:${t.source}`),
       ...(cfg.options ?? []).map((o) => `${o.id}=${o.value}`),
       JSON.stringify(cfg.imageConfig ?? {}),
@@ -1039,6 +1255,10 @@ export function makeFullBuilder(ctx) {
         if (state.files.has('/include/Servo/ServoTimers.h')) {
           state.files.set('/include/Servo/avr/ServoTimers.h', state.files.get('/include/Servo/ServoTimers.h'));
         }
+        // Generic form of the Servo case: packs that flatten util//utility/
+        // subdirectories (OneWire, SD, ...) get their quoted-include paths
+        // restored as aliases. See restoreFlattenedHeaderAliases.
+        restoreFlattenedHeaderAliases(state, libPacks);
         state.files.set(SRC, ctx.enc.encode(String(source)));
         for (const tab of cfg.tabs ?? []) {
           if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
@@ -1318,6 +1538,9 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (const [p, bytes] of builtins) state.files.set(p, bytes);
   for (const p of corePacks) mount(state, p);
   for (const p of libPacks) mount(state, p);
+  // Same flattened-subdir restoration as the plan-driven builders
+  // (OneWire util/, SD utility/, ...). See restoreFlattenedHeaderAliases.
+  restoreFlattenedHeaderAliases(state, libPacks);
   state.files.set(SRC, ctx.enc.encode(String(source)));
   for (const tab of cfg.tabs ?? []) {
     if (/\.h$/i.test(tab.name)) state.files.set(`/build/${tab.name}`, ctx.enc.encode(String(tab.source ?? '')));
@@ -1335,15 +1558,18 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     stripEntrypointMember(state, ['/obj/core.a'], 'main');
   }
   const zipTus = [];
-  for (const zip of cfg.zips ?? []) {
+  const zipIncludes = [];
+  for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
-        const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
+      const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
+      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
-        state.files.set('/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, ''), new Uint8Array(f.bytes));
+        state.files.set(at, new Uint8Array(f.bytes));
+        const dir = at.slice(0, at.lastIndexOf('/'));
+        if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
     }
   }
@@ -1352,6 +1578,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
     ...libPacks.flatMap((l) => l.plan.includeDirs ?? []),
     ...libIncludeDirs(libPacks),
     ...(cfg.zips ?? []).map((z) => '/inc/zip/' + z.name),
+    ...zipIncludes,
   ])];
   const declaredObjects = [
     ...(plan.directObjects ?? []).map((p) => p === '{{SKETCH_OBJ}}' ? OBJ : p),
@@ -1383,13 +1610,24 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
       ...values,
       // Multi-TU tabs must be present in the REAL link step, not only in the
       // ZIP relink path above. Object compilation happens before this loop.
-      '{{OBJS}}': [...values['{{OBJS}}'], ...tuObjects],
+      // Dedupe across the merged lists: the same object path listed twice
+      // (e.g. a dep pack shipping the same .o as another pack, or a TU
+      // object also present in the declared set) links as a duplicate
+      // symbol (ld.lld: multiple definition of ...) — dedupe by path.
+      '{{OBJS}}': [...new Set([...values['{{OBJS}}'], ...tuObjects])],
       '{{IN}}': [planStep.id === 'link' ? OBJ : planStep.id === 'objcopy' ? ELF : SRC],
       '{{OUT}}': [planStep.id === 'sketch' ? OBJ : planStep.id === 'link' ? ELF : '/build/app.bin'],
     };
     const fatal = planStep.tool !== 'llvm-objcopy';
     const argv = expand(planStep.argv, v);
     if (planStep.tool === 'clang') argv.push(...(cfg.optionTokens ?? []));
+    // ZIP translation units are compiled right after the sketch step (below)
+    // and only then linked. Running the plan's fatal link step *before*
+    // them fails with undefined symbols for every symbol the ZIP provides,
+    // and the fatal failure then blocks the +ZIP relink — so when ZIP TUs
+    // exist, skip the in-loop link entirely; a single link including the
+    // ZIP objects runs after the loop (parity with planBuild).
+    if (planStep.id === 'link' && zipTus.length) continue;
     await step(ctx, state, `${planStep.id} (plan.json)`, planStep.tool,
       argv, v['{{OUT}}'][0], fatal);
     if (planStep.id === 'sketch' && sketchStep && !state.failure) {
@@ -1400,19 +1638,20 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
           `/build/zip${i}.o`, true);
       }
     }
-    if (planStep.id === 'link' && zipTus.length) {
-      // Objects were already linked above; a re-link with ZIP objects happens
-      // only when a ZIP TU actually compiled successfully.
-    }
   }
-  // If ZIP TUs were added, relink so their objects are really in the ELF.
+  // Single link once ZIP objects exist (or the plan's link when there are no
+  // ZIPs, which already ran in-loop above). Only objects that actually
+  // compiled (exist in the VFS) join the link line.
   if (zipTus.length && !state.failure) {
     const link = plan.steps.find((s) => s.id === 'link');
     if (link) {
+      const zipObjects = zipTus
+        .map((_, i) => `/build/zip${i}.o`)
+        .filter((p) => state.files.has(p));
       await step(ctx, state, 'ld.lld (plan.json, + ZIP TUs)', link.tool,
         expand(link.argv, {
           ...values,
-          '{{OBJS}}': [...values['{{OBJS}}'], ...tuObjects, ...zipTus.map((_, i) => `/build/zip${i}.o`)],
+          '{{OBJS}}': [...new Set([...values['{{OBJS}}'], ...tuObjects, ...zipObjects])],
           '{{OUT}}': [ELF],
         }), ELF, true);
     }
@@ -1720,7 +1959,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
   // the same plan argv (exactly like planBuild/stmBuild).
   const zipTus = [];
   const zipIncludes = [];
-  for (const zip of cfg.zips ?? []) {
+  for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + String(f.name).replace(/^\/+/, '');
       state.files.set(at, new Uint8Array(f.bytes));
@@ -1728,7 +1967,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
+      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
     }
   }
   const compileArgv = [...preamble];
@@ -1751,6 +1990,17 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
         libObjects.push('/' + p);
       }
     }
+  }
+  // Same flattened-subdir restoration as the other builders. ESP32 derives
+  // include dirs from the mounted (flat) header paths above, so flat
+  // headers resolve; only quoted "subdir/file" includes need the alias.
+  {
+    const espRoots = libIncludes.map((d) => d.replace(/^\/+/, ''));
+    const espPacks = libPacks.map((pack) => ({
+      ...pack,
+      plan: { ...(pack.plan || {}), includeDirs: pack.plan?.includeDirs?.length ? pack.plan.includeDirs : espRoots },
+    }));
+    restoreFlattenedHeaderAliases(state, espPacks);
   }
   compileArgv.push(...libIncludes.map((d) => '-I' + d));
   compileArgv.push(...zipIncludes.map((d) => '-I' + d));

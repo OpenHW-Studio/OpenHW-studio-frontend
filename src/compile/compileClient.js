@@ -129,10 +129,21 @@ function ensureWorker() {
     const error = msg.error || {};
     const detail = [error.message, error.stderr].filter(Boolean).join('\n').trim();
     releaseWorkerIfIdle();
-    entry.reject(new BrowserCompileError(
+    // Forward the failing step summary so failure paths keep the exact
+    // clang/ld evidence (previously dropped, leaving only a bare message).
+    const err = new BrowserCompileError(
       'E_BROWSER_COMPILE',
       detail || 'the in-browser compiler produced no artifact',
-    ));
+    );
+    err.browserCompile = {
+      steps: (msg.steps || []).map((st) => ({
+        name: st.name, tool: st.tool, exit: st.exit, ms: st.ms, fatal: !!st.fatal,
+        stderr: st.stderr || '', stdout: st.stdout || '',
+      })),
+      totalMs: msg.totalMs ?? null,
+    };
+    err.diagnostics = msg.error?.diagnostics || null;
+    entry.reject(err);
   };
   worker.onmessageerror = () => terminateWorker('compiler worker message could not be decoded');
   worker.onerror = (event) => {

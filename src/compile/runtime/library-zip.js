@@ -371,11 +371,20 @@ export async function resolveZipLibrary(opts) {
   }
   const propsPath = propsPaths[0];
   const props = parseProperties(new TextDecoder().decode(files.get(propsPath)));
+  // `architectures=` is advisory metadata (the author's tested targets),
+  // not a capability proof: e.g. LiquidCrystal I2C declares
+  // `architectures=avr` in library.properties, yet its Wire-only code
+  // compiles cleanly for RP2040. Mirror arduino-cli (and our backend
+  // compiler): warn loudly and attempt the compile — a genuinely
+  // incompatible library then fails honestly at clang with the exact
+  // compiler error instead of a metadata refusal before any attempt.
+  let archMismatch = null;
   if (opts.arch) {
     const archs = (props.architectures ?? '*').split(',').map(s => s.trim());
     if (!archs.includes('*') && !archs.includes(opts.arch)) {
-      fail(ERROR.ARCH_MISMATCH, `library ${props.name}@${props.version} does not support arch ${opts.arch}`,
-        { architectures: archs, arch: opts.arch });
+      archMismatch = { code: ERROR.ARCH_MISMATCH, architectures: archs, arch: opts.arch,
+        message: `library ${props.name}@${props.version} claims to run on ${archs.join(', ')} architecture(s) and may fail compilation for arch ${opts.arch}` };
+      console.warn(`[library-zip] WARNING: ${archMismatch.message} — attempting compile anyway.`);
     }
   }
   const root = propsPath.slice(0, propsPath.lastIndexOf('/') + 1);
@@ -394,6 +403,7 @@ export async function resolveZipLibrary(opts) {
     spec: zipLines[0].raw, hash: actual, properties: props, root,
     files: sourceFiles, fileCount: sourceFiles.length, totalBytes,
     architectures: (props.architectures ?? '*').split(',').map(s => s.trim()),
+    archMismatch,
     depends: (props.depends ?? '').split(',').map(s => s.trim()).filter(Boolean),
   };
 }

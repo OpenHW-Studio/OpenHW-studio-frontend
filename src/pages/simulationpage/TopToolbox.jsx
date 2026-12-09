@@ -1579,7 +1579,7 @@ function TopToolboxInternal(props) {
             onClick={onOpenPublishCommunity}
             title="Publish to Community & share as a link or JSON file"
           >
-            Share
+            Publish
           </Btn>
         )}
 
