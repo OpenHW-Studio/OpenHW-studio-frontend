@@ -8,6 +8,7 @@
  */
 import { createEngine } from 'arduino-compiler-wasm';
 import { assetUrl } from './assets.js';
+import { fetchAndCacheBackendLibraryZip } from './zipLibraries.js';
 
 export const BROWSER_COMPILE_FQBNS = Object.freeze([
   'arduino:avr:uno',
@@ -192,6 +193,12 @@ async function resolvePackedLibraries(board, payload, engine) {
     if (entry.version) {
       row = candidates.find((candidate) => String(candidate.pack.version ?? '') === entry.version) || null;
       if (!row) {
+        const fetchedZip = await fetchAndCacheBackendLibraryZip(entry.name).catch(() => null);
+        if (fetchedZip) {
+          uploadedZips.push(fetchedZip);
+          uploadByName.set(entry.name.toLowerCase(), fetchedZip);
+          continue;
+        }
         const available = candidates.map((candidate) => candidate.pack.version).filter(Boolean).join(', ');
         throw new BrowserCompileError(
           'E_BROWSER_UNSUPPORTED_LIBRARY',
@@ -202,6 +209,17 @@ async function resolvePackedLibraries(board, payload, engine) {
       row = candidates[0] || null;
     }
     if (!row) {
+      // No packed row (typical for core-bundled ESP32 libs: HTTPClient, FS,
+      // BLE, Preferences...). The backend ZIP fallback serves the real
+      // library from the core tree; fetch + cache it as an upload rather
+      // than rejecting the whole compile. Packed-row preference above is
+      // unchanged when a row exists.
+      const fetchedZip = await fetchAndCacheBackendLibraryZip(entry.name).catch(() => null);
+      if (fetchedZip) {
+        uploadedZips.push(fetchedZip);
+        uploadByName.set(entry.name.toLowerCase(), fetchedZip);
+        continue;
+      }
       throw new BrowserCompileError(
         'E_BROWSER_UNSUPPORTED_LIBRARY',
         `${entry.name} is not packed for ${board.fqbn}`,

@@ -763,10 +763,12 @@ function restoreFlattenedHeaderAliases(state, libPacks) {
     for (const root of roots) {
       const rootPrefix = '/' + String(root).replace(/^\/+/, '').replace(/\/+$/, '') + '/';
       const flat = new Map();
+      const present = new Set();
       const headers = [];
       for (const [p, bytes] of prefixedLayer(pack.files)) {
         if (!p.startsWith(rootPrefix)) continue;
         const rel = p.slice(rootPrefix.length);
+        present.add(rel);
         if (!/\.(h|hpp|hh|hxx)$/i.test(rel)) continue;
         const base = rel.split('/').pop();
         if (!flat.has(base)) flat.set(base, p);
@@ -784,7 +786,15 @@ function restoreFlattenedHeaderAliases(state, libPacks) {
           const aliasPath = rootPrefix + inc;
           if (state.files.has(aliasPath)) continue;
           const target = rootPrefix + inc.split('/').pop();
-          if (flat.has(inc.split('/').pop()) && state.files.has(target)) {
+          // Only restore when the subpath is genuinely ABSENT from the
+          // pack. When both flat and subpath copies ship (ArduinoJson AVR
+          // pack has include/ArduinoJson/<X>.hpp AND .../Variant/<X>.hpp,
+          // with includeDirs [include, include/ArduinoJson]), an alias at
+          // rootPrefix+inc would ALSO be reachable as include/<inc> from
+          // the parent include root — double-mounting the same header
+          // under two paths and breaking its include guards
+          // (redefinition errors). The pack's own layout already resolves.
+          if (flat.has(inc.split('/').pop()) && state.files.has(target) && !present.has(inc)) {
             state.files.set(aliasPath, state.files.get(target));
             aliases++;
           }
@@ -1269,7 +1279,7 @@ export function makeFullBuilder(ctx) {
           ? Promise.all((cfg.auxPacks ?? []).filter((spec) => spec.url).map((spec) =>
             ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(id, p.phase, p.detail, p.percent))))
           : Promise.resolve([]);
-        const [mod, fsResult, corePacks, libPacks, auxResults] = await Promise.all([
+        const [mod, fsResult, corePacks, libPacksRaw, auxResults] = await Promise.all([
           ctx.getModule((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
           ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
           loadPacks(ctx, state, packSpecs),
@@ -1279,6 +1289,38 @@ export function makeFullBuilder(ctx) {
         const { module, meta: moduleInfo, fromMemory } = mod;
         ctx.module = module;
         const { files: vfs, meta: fsMeta } = fsResult;
+        let libPacks = libPacksRaw;
+        // Impostor-pack guard: the registry's ESP32/RP2040 "WiFi 1.2.7"
+        // rows pack the WiFiNINA SPI-shield driver (same library.properties
+        // name), whose WiFiClass has getSocket()/firmwareVersion() but no
+        // mode()/WIFI_STA — sketches then die 'no member named mode'.
+        // Signature-check every lib pack's WiFi.h after verification and
+        // drop impostors with a named step; the backend core ZIP (real
+        // core WiFi) is selected instead via selectReferencedZips/upload
+        // shadowing in resolvePackedLibraries. ZIPS are unaffected (they
+        // mount from cfg.zips, not libPacks).
+        {
+          const keptLibs = [];
+          for (const pack of libPacks) {
+            let impostor = false;
+            for (const [path, bytes] of pack.files) {
+              if (!path.endsWith('WiFi.h')) continue;
+              let text = '';
+              try { text = new TextDecoder().decode(bytes); } catch { continue; }
+              if (/\bgetSocket\s*\(/.test(text) && !/\bWIFI_STA\b/.test(text) && !/\bmode\s*\(/.test(text)) impostor = true;
+              break;
+            }
+            if (impostor) {
+              state.steps.push({
+                name: `lib pack skipped (wrong-library impostor): ${pack.plan?.name || 'WiFi'}`, tool: 'js',
+                argv: [], exit: 0, trapped: false, thrown: null, stdout: '',
+                stderr: 'WiFi.h carries the WiFiNINA driver signature (getSocket, no WIFI_STA/mode) — not the ESP32/RP2040 core WiFi library',
+                bytes: null, ms: 0, fatal: false,
+              });
+            } else keptLibs.push(pack);
+          }
+          libPacks = keptLibs;
+        }
         state.files = new LayeredVfs([vfs]);
         // A pruned attempt loads only the pruned pack; a full attempt loads only
         // the full pack. Mount library packs afterwards so their objects/headers
