@@ -161,7 +161,12 @@ export async function compileGenericBoard(args, ctx) {
                     fqbn: targetFqbn,
                     boardId: boardComp.id,
                     compileSource: 'failed',
+                    // Browser-attempt reason must survive the backend
+                    // retry masking it (see compileCode fallback record).
                     compilerFallback: compileErr?.compilerFallback || null,
+                    browserError: compileErr?.code === 'E_BROWSER_COMPILE'
+                      ? { code: compileErr.code, message: String(compileErr.message || '') }
+                      : null,
                     errorCode: compileErr?.code || null,
                     error: String(compileErr?.message || compileErr || 'Compile failed'),
                     diagnostics: compileErr?.diagnostics || null,

@@ -103,6 +103,15 @@ function packUrlFor(repoRel) {
 
 const libraryManifestPromises = new Map();
 
+function normalizeLibName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, ' ')
+    .trim()
+    .replace(/\s+(library)$/i, '')
+    .trim();
+}
+
 export function loadLibraryManifest(board) {
   const slug = board?.slug;
   if (!slug) throw new BrowserCompileError('E_BROWSER_ASSET', `${board?.fqbn || 'board'} has no library manifest slug`);
@@ -177,7 +186,7 @@ async function resolvePackedLibraries(board, payload, engine) {
       continue;
     }
     const candidates = rows.filter(
-      (row) => String(row.name).toLowerCase() === entry.name.toLowerCase() && row.status === 'packed' && row.pack,
+      (row) => normalizeLibName(row.name) === normalizeLibName(entry.name) && row.status === 'packed' && row.pack,
     );
     let row = null;
     if (entry.version) {

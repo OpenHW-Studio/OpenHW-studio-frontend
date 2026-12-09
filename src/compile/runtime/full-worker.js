@@ -481,7 +481,13 @@ export async function compileTabsInPool(ctx, state, cfg, items) {
     builtins: initBuiltins,
     headerTabs: (cfg.tabs ?? []).filter((t) => /\.h$/i.test(t.name))
       .map((t) => ({ path: `/build/${t.name}`, text: String(t.source ?? '') })),
-    extraFiles: cfg.zipFiles ?? [],
+    // ZIP library files live only in the main worker's VFS overlay
+    // (/inc/zip/...); pool workers re-derive packs but never see them
+    // unless shipped here. Ship every mounted ZIP file (bounded count).
+    extraFiles: [...state.files.keys()]
+      .filter((p) => p.startsWith('/inc/zip/'))
+      .slice(0, 512)
+      .map((p) => ({ path: p, bytes: state.files.get(p).slice().buffer })),
     pchBytes: initPch ? initPch.slice().buffer : null,
   };
   const initPromise = Promise.all(workers.map((w, i) => new Promise((resolve, reject) => {
@@ -934,7 +940,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
         state.files.set(at, new Uint8Array(f.bytes));
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
-      } else if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      } else if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
@@ -1017,6 +1023,13 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     }
   }
 
+  // AVR ZIP TUs reference libm symbols (floorf &co, pulled transitively —
+  // e.g. Motor Shield's PWMServoDriver) that packed GCC objects already
+  // resolved differently. The plan link line has no -lm; append it ONLY
+  // when ZIP TUs exist on AVR (harmless when unused, standard embedded
+  // practice, mirrors arduino-cli's --fqbn link which links libm).
+  const avrZipLinkExtra = (cfg.family === 'avr' && zipTus.length) ? ['-lm'] : [];
+
   // ZIP libraries contribute unmodified source TUs. Each is compiled with the
   // SAME plan argv (only {{IN}}/{{OUT}} change) and linked as a real object.
   if (!state.failure && zipTus.length) {
@@ -1032,7 +1045,11 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
       return {
         i, name: tu.name, tuPath: tu.path, out,
         argv: [...zipArgv,
-          ...(cfg.family === 'avr' ? ['-fno-rtti'] : []),
+          // AVR ZIP TUs: no libstdc++ runtime (RTTI off, as before) and
+          // __STDC_LIMIT_MACROS so <stdint.h> exposes UINT8_MAX etc. in C++
+          // the way avr-libc headers do for gcc (packed objects were
+          // gcc-built and never hit this).
+          ...(cfg.family === 'avr' ? ['-fno-rtti', '-D__STDC_LIMIT_MACROS'] : []),
           ...(cfg.optionTokens ?? [])],
       };
     });
@@ -1089,7 +1106,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   });
   if (!state.failure && (c.bytesBuffer || tuObjects.length)) {
     await step(ctx, state, 'ld.lld (plan.json) → app.elf', link.tool,
-      expand(link.argv, { ...linkValues, '{{OBJS}}': [...baseObjects, ...tuObjects, ...zipObjects] }), ELF, true);
+      [...expand(link.argv, { ...linkValues, '{{OBJS}}': [...baseObjects, ...tuObjects, ...zipObjects] }), ...avrZipLinkExtra], ELF, true);
   }
 }
 
@@ -1545,7 +1562,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
@@ -1950,7 +1967,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
-      if (/\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
+      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
     }
   }
   const compileArgv = [...preamble];
