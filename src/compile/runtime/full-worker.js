@@ -846,7 +846,7 @@ function omissionEvidence(failure, meta) {
 // TUs for an embedded target (RF24 ships pyRF24 boost bindings,
 // examples_linux Raspberry Pi apps, utility/<host-platform> backends...).
 // Segment-based (not anchored) because f.name is root-stripped.
-const ZIP_TU_EXCLUDE_RE = /(?:^|\/)(?:examples?[^/]*|extras|tests?|py[^/]*|tools?|bindings?|utility\/(?:rpi|pigpio|wiringpi|spidev|mraa|atxmega[^/]*|linux[^/]*)|linux[^/]*)(?:\/|$)/i;
+const ZIP_TU_EXCLUDE_RE = /(?:^|\/)(?:examples?[^/]*|extras|tests?|py[^/]*|tools?|bindings?|utility\/(?:rpi|pigpio|wiringpi|spidev|mraa|atxmega[^/]*|linux[^/]*|rp2[^/]*|esp[^/]*|stm32[^/]*)|linux[^/]*)(?:\/|$)/i;
 function isExcludedZipTu(name) {
   return ZIP_TU_EXCLUDE_RE.test(String(name || ''));
 }
@@ -953,6 +953,32 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   state.plan = plan;
   const zipIncludes = [];
   const zipTus = [];
+  // AVR PROGMEM shim (ZIP builds only): the sysroot pgmspace.h maps
+  // PROGMEM to __attribute__((address_space(1))), and clang++ rejects
+  // assigning such arrays to plain pointers (MFRC522 firmware tables:
+  // 'const byte*' from 'const __attribute__((address_space(1))) byte[]').
+  // avr-gcc accepts the same spelling with plain decay. Overlay a shim
+  // header that includes the real one then undefines/redefines PROGMEM
+  // empty for TU compiles in this build. Placement semantics differ
+  // (RAM instead of flash) — compile-audit level honesty: this only
+  // affects ZIP-library TUs on AVR, packed objects are untouched.
+  if (cfg.family === 'avr' && (cfg.zips ?? []).length) {
+    const shim = [
+      '#pragma once',
+      '#include_next <avr/pgmspace.h>',
+      '#undef PROGMEM',
+      '#define PROGMEM',
+      '#undef __ATTR_PROGMEM__',
+      '#define __ATTR_PROGMEM__',
+      '',
+    ].join('\n');
+    state.files.set('/include/system/avr/pgmspace.h', ctx.enc.encode(shim));
+    state.steps.push({
+      name: 'avr PROGMEM shim overlay (ZIP builds)', tool: 'js', argv: [], exit: 0,
+      trapped: false, thrown: null, stdout: '', stderr: '',
+      bytes: null, ms: 0, fatal: false,
+    });
+  }
   for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
