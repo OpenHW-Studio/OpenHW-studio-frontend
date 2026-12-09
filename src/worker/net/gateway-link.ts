@@ -129,7 +129,9 @@ export class GatewayLink {
     rxPackets = 0;
     portForward = '';
     private ws: WebSocket | null = null;
-    private queue: Uint8Array[] = [];
+    // Ordered pre-open backlog: binary Ethernet frames and text control
+    // frames share one queue so their relative send order is preserved.
+    private queue: Array<Uint8Array | string> = [];
     private pcap: PcapPacketRecord[] = [];
     private closed = false;
     private cb: GatewayLinkCallbacks;
@@ -160,7 +162,9 @@ export class GatewayLink {
             try {
                 while (this.queue.length > 0 && this.isOpen) {
                     const f = this.queue.shift();
-                    if (f) {
+                    if (typeof f === 'string') {
+                        (this.ws as WebSocket).send(f);
+                    } else if (f) {
                         (this.ws as WebSocket).send(f as any);
                         this.recordPacket('tx', f);
                     }
@@ -214,6 +218,25 @@ export class GatewayLink {
                 catch { /* fall through to backlog */ }
             }
             this.queue.push(frame);
+            while (this.queue.length > TX_BACKLOG_CAP) this.queue.shift();
+        } catch { /* send never breaks the sim */ }
+    }
+
+    /** Send one text control frame (gateway text channel, e.g. `RESET` /
+     *  `AP_OWNER`). Same pre-open queue discipline as `send`: queued in
+     *  order while the socket is CONNECTING, dropped past the backlog cap,
+     *  never recorded as a packet. An empty text is a no-op. */
+    sendText(text: string): void {
+        if (this.closed || !text) return;
+        try {
+            if (this.isOpen && this.ws) {
+                try {
+                    this.ws.send(text);
+                    return;
+                }
+                catch { /* fall through to backlog */ }
+            }
+            this.queue.push(text);
             while (this.queue.length > TX_BACKLOG_CAP) this.queue.shift();
         } catch { /* send never breaks the sim */ }
     }

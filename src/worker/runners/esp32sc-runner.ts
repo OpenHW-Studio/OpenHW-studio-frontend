@@ -52,11 +52,24 @@
  *           it off there is no socket, no poll and no extra WASM call.
  *           Board attr `wifiSta` (ssid=...,psk=...) instead joins the guest's
  *           OWN access point as a virtual station (gateway stays DHCP client);
- *           absent, the built-in AP path above is used.
+ *           absent, the built-in AP path above is used. With `wifiSta` set,
+ *           startGateway also sends the exact text token `AP_OWNER` on the
+ *           gateway socket (queued pre-open via GatewayLink.sendText); the
+ *           unified gateway accepts that exact string (hub.go) and yields
+ *           DHCP/VN feed for the claimed guest AP before the guest's first
+ *           ARP. Its ARP-snoop claim from 192.168.4.1 remains the fallback.
  *   THREAD   optional 802.15.4 relay (C6 only), OFF unless board attr
  *           `thread:1` (or `threadGatewayUrl`). Frames pump through the
  *           gateway's thread room as [channel][rssi i8][PSDU, no FCS] binary
- *           messages; injection uses esp32sim_radio154_receive_ch.
+ *           messages; injection uses esp32sim_radio154_receive_ch. The dumb
+ *           Go thread room (ble_thread.go) forwards binary frames only and
+ *           has no pending/control convention, so frame-pending is NOT a
+ *           wire message: use the public `threadSetPending(shortAddr,
+ *           pending)` method (esp32sim_radio154_set_pending, explicit calls
+ *           only — pumpThread never calls it per frame), or the board attr
+ *           `threadPending` (comma list of short addrs, `0x..` hex or
+ *           decimal) applied once in startThread after socket setup.
+ *           Default (attr unset/empty) = no ABI call, current behaviour.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
@@ -118,6 +131,22 @@ function resolveChip(options: any): Esp32ChipKey {
   if (raw.includes('esp32c3') || raw === 'c3') return 'esp32c3';
   if (raw.includes('esp32c6') || raw === 'c6') return 'esp32c6';
   return 'esp32';
+}
+
+/** Board attr `threadPending`: comma-separated short addresses (`0x..` hex
+ *  or plain decimal) that have data pending at boot. Syntactically valid
+ *  numbers are returned as-is (even >0xffff, so `threadSetPending` can
+ *  report them as rc 2); empty/garbage tokens are ignored. */
+export function parseThreadPendingAttr(raw: unknown): number[] {
+    if (raw == null) return [];
+    const out: number[] = [];
+    for (const tok of String(raw).split(',')) {
+        const t = tok.trim();
+        if (!t) continue;
+        if (/^0x[0-9a-fA-F]+$/i.test(t)) out.push(parseInt(t, 16));
+        else if (/^\d+$/.test(t)) out.push(parseInt(t, 10));
+    }
+    return out;
 }
 
 function b64ToU8(b64: string): Uint8Array {
@@ -353,6 +382,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private threadRejects = 0;
     private threadQueue: Uint8Array[] = [];
     private threadRx: { ch: number; rssi: number; frame: Uint8Array }[] = [];
+    /** Frame-pending telemetry for explicit `threadSetPending` calls only. */
+    private threadPendingSet = 0;
+    private threadPendingClear = 0;
+    private threadPendingRejects = 0;
+    private threadPendingLastRc = -1;
+    private threadPendingLastAddr: number | null = null;
+    private threadPendingLastPending: boolean | null = null;
+    private threadPendingApplied = false;
+    /** Text claim token sent for guest-AP (`wifiSta`) mode, '' when not sent. */
+    private netApClaimToken = '';
 
     /** Opt-in virtual BLE controller. Needs a symbol-only ELF whose hook
      *  addresses match the firmware image; a different build would install
@@ -557,8 +596,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         this.threadRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
         this.threadUrl = url + '?sessionId=' + encodeURIComponent(this.threadRoom);
         this.threadEnabled = true;
-        if (typeof WebSocket === 'undefined') return;
-        try {
+        if (typeof WebSocket !== 'undefined') try {
             const ws = new WebSocket(this.threadUrl);
             ws.binaryType = 'arraybuffer';
             this.threadWs = ws;
@@ -586,10 +624,89 @@ export class Esp32ScRunner extends ArmRunnerBase {
             this.threadWs = null;
             console.warn('[Esp32ScRunner] thread relay failed', String(e));
         }
+        // Frame-pending is engine state, not a wire message: apply the
+        // `threadPending` attr once here (after socket setup, before boot).
+        // Unset/empty = zero ABI calls, exactly the previous behaviour.
+        this.applyThreadPendingAttr(attrs);
+    }
+
+    /** Apply board attr `threadPending` once: each listed short address has
+     *  data pending at boot (`threadSetPending(addr, true)`). */
+    private applyThreadPendingAttr(attrs: any): void {
+        if (this.threadPendingApplied) return;
+        this.threadPendingApplied = true;
+        for (const addr of parseThreadPendingAttr(attrs?.threadPending)) {
+            this.threadSetPending(addr, true);
+        }
+    }
+
+    /** Record that a short-addressed Thread peer does (`pending=true`) or no
+     *  longer (`pending=false`) has data pending, via
+     *  `esp32sim_radio154_set_pending` (C6 only): the frame-pending bit of
+     *  the synthesised enhanced ACK. Explicit calls only — `pumpThread`
+     *  never calls this per frame. Mirrors the ABI rc order (bad args
+     *  outrank no-radio): returns 2 for a non-integer/out-of-range address
+     *  or a non-boolean `pending`, 1 when there is no radio (non-C6 chip,
+     *  no emulator/export yet), otherwise the ABI rc (0 recorded).
+     *  Counters/last result are published on the thread telemetry object. */
+    public threadSetPending(shortAddr: number, pending: boolean): number {
+        const addr = Number(shortAddr);
+        const validAddr = Number.isInteger(addr) && addr >= 0 && addr <= 0xffff;
+        const validPending = pending === true || pending === false;
+        if (!validAddr || !validPending) {
+            this.threadPendingLastRc = 2;
+            this.threadPendingRejects++;
+            if (Number.isFinite(addr)) this.threadPendingLastAddr = addr;
+            if (validPending) this.threadPendingLastPending = pending;
+            this.publishThreadState();
+            return 2;
+        }
+        const w = this.w;
+        if (this.chip !== 'esp32c6' || !w || !this.emu
+            || typeof w.esp32sim_radio154_set_pending !== 'function') {
+            this.threadPendingLastRc = 1;
+            this.threadPendingRejects++;
+            this.threadPendingLastAddr = addr;
+            this.threadPendingLastPending = pending;
+            this.publishThreadState();
+            return 1;
+        }
+        let rc = 1;
+        try {
+            rc = Number(w.esp32sim_radio154_set_pending(this.emu, addr, pending ? 1 : 0));
+            if (!Number.isFinite(rc)) rc = 1;
+        } catch { rc = 1; }
+        this.threadPendingLastRc = rc;
+        this.threadPendingLastAddr = addr;
+        this.threadPendingLastPending = pending;
+        if (rc === 0) {
+            if (pending) this.threadPendingSet++; else this.threadPendingClear++;
+        } else {
+            this.threadPendingRejects++;
+        }
+        this.publishThreadState();
+        return rc;
+    }
+
+    /** Thread state + frame-pending counters, published like BLE state. */
+    private publishThreadState(): void {
+        const state = { thread: {
+            enabled: this.threadEnabled, up: this.threadUp,
+            url: this.threadUrl, room: this.threadRoom,
+            framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects,
+            pendingSet: this.threadPendingSet, pendingClear: this.threadPendingClear,
+            pendingRejects: this.threadPendingRejects,
+            pendingLastRc: this.threadPendingLastRc,
+            pendingLastAddr: this.threadPendingLastAddr,
+            pendingLastPending: this.threadPendingLastPending,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
     /** Drain guest 802.15.4 TX (and hardware ACKs) to the thread room; inject
-     *  queued peer frames (≤8 per tick). Runs only when Thread was opted in. */
+     *  queued peer frames (≤8 per tick). Runs only when Thread was opted in.
+     *  Never calls `esp32sim_radio154_set_pending` per frame — frame-pending
+     *  changes only via explicit `threadSetPending` / `threadPending` calls. */
     private pumpThread(): void {
         const w = this.w;
         if (!w || !this.emu || !this.threadEnabled) return;
@@ -721,6 +838,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
         });
         this.netLink = link;
         link.open();
+        if (staSpec) {
+            // Guest-AP claim: this board's firmware owns the AP address
+            // (typically 192.168.4.1). Send the exact text token `AP_OWNER`
+            // on the gateway socket (GatewayLink queues it pre-open, in
+            // order); the unified gateway accepts that exact string
+            // (hub.go, alongside `RESET`) and yields DHCP/VN before the
+            // guest's first ARP. Its ARP-snoop claim remains the fallback
+            // either way. Never sent without `wifiSta`.
+            this.netApClaimToken = 'AP_OWNER';
+            try { link.sendText('AP_OWNER'); } catch { /* claim never breaks boot */ }
+        }
     }
 
     private netLastPublished = '';
@@ -1699,9 +1827,15 @@ export class Esp32ScRunner extends ArmRunnerBase {
             jit: { ...this.jit.stats },
             bridge: { ...this.bridgeStats, i2c: !!this.i2cBridge, spi: !!this.spiBridge },
             gateway: { enabled: !!this.netLink, up: this.netUp, ip: this.netIp, room: this.netRoom,
-                       url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn },
+                       url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn,
+                       apClaim: this.netApClaimToken },
             thread: { enabled: this.threadEnabled, up: this.threadUp, url: this.threadUrl, room: this.threadRoom,
-                      framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects },
+                      framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects,
+                      pendingSet: this.threadPendingSet, pendingClear: this.threadPendingClear,
+                      pendingRejects: this.threadPendingRejects,
+                      pendingLastRc: this.threadPendingLastRc,
+                      pendingLastAddr: this.threadPendingLastAddr,
+                      pendingLastPending: this.threadPendingLastPending },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
                    forward: this.bleForward, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
