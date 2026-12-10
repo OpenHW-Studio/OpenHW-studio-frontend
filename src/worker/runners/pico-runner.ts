@@ -1987,6 +1987,12 @@ export class PicoRunner extends ArmRunnerBase {
     }
 
     protected maxBudgetPerTick(): number {
-        return 2_500_000;
+        // Speed-aware cap: a flat 2.5M bound the 8ms tick at 2x on M0
+        // (budget 8ms*200MHz*2 = 3.2M > 2.5M), silently capping pace at
+        // 1.5625x (measured delay trueRate ~1.55 at the 2x setting).
+        // Scale with the tick budget; the pace governor still bounds
+        // sustained guest time to speed x wall.
+        const tickBudget = this.budgetForDelta(this.tickIntervalMs());
+        return Math.max(2_500_000, Math.min(12_000_000, Math.floor(tickBudget * 1.25)));
     }
 }
