@@ -55,7 +55,11 @@ export function assertSafeDynamicModule(code, label) {
     .replace(/'(?:[^'\\]|\\.)*'/g, "")
     .replace(/"(?:[^"\\]|\\.)*"/g, "")
     .replace(/`(?:[^`\\]|\\.)*`/g, "");
-  if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode)) {
+  if (
+    UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode) ||
+    UNSAFE_FUNCTION_CTOR_PATTERN.test(cleanCode) ||
+    UNSAFE_NEW_FUNCTION_PATTERN.test(cleanCode)
+  ) {
     throw new Error(`${label} uses blocked browser APIs in sandbox mode`);
   }
   // Banned names smuggled as bracket strings: window['fetch'], globalThis['localStorage']

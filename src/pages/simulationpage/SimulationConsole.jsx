@@ -141,7 +141,9 @@ export function useSimulationConsole() {
   const [consoleHeight, setConsoleHeight] = useState(() => {
     try {
       const v = Number(localStorage.getItem(CONSOLE_HEIGHT_KEY));
-      if (Number.isFinite(v)) return Math.max(140, Math.min(540, v));
+      // Number(null) === 0 on first run (no stored key) — must fall through
+      // to the 220 default instead of clamping 0 up to the 140 minimum.
+      if (Number.isFinite(v) && v > 0) return Math.max(140, Math.min(540, v));
       return 220;
     } catch (e) {
       return 220;

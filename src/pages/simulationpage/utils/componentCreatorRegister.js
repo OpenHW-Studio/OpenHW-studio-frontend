@@ -110,6 +110,25 @@ export async function registerComponentFromFiles(collected) {
   const manifest = parseCollectedManifest(collected);
   const { uiStr, logicStr, validationStr, indexStr, docHtml } = collected;
 
+  // Type-collision guard: never overwrite a built-in (or the starter tile),
+  // and never hijack another creator folder's registered type. Without this,
+  // renaming manifest.type to e.g. "openhw-led" silently replaces the
+  // built-in registry entry for the session. Checked before transpile so
+  // the failure is a readable message, not a downstream surprise.
+  if (BUILTIN_COMPONENT_TYPES.has(manifest.type) || manifest.type === CREATE_COMPONENT_TYPE) {
+    throw new Error(
+      `Component type "${manifest.type}" collides with a built-in component. ` +
+      `Rename the type in manifest.json (e.g. "${manifest.type}-custom") and Apply again.`,
+    );
+  }
+  const ownerFolder = manifest.type ? COMPONENT_REGISTRY[manifest.type]?.creatorFolder : null;
+  if (ownerFolder && collected.folderType && ownerFolder !== collected.folderType) {
+    throw new Error(
+      `Component type "${manifest.type}" is already registered by creator folder ` +
+      `"${ownerFolder}". Rename the type in manifest.json or delete that component first.`,
+    );
+  }
+
   const Babel = await getBabel();
   const transpileUI = Babel.transform(uiStr, {
     filename: 'ui.tsx',

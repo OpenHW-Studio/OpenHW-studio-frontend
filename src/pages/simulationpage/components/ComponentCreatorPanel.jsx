@@ -85,6 +85,7 @@ function evalTranspiledReactModule(transformedCode) {
   };
   const reactModule = { __esModule: true, default: React, ...React };
   const refreshSig = () => () => {};
+  const refreshReg = () => {};
   const stableS = () => {};
   const evalFn = new Function(
     'exports', 'require', 'React',

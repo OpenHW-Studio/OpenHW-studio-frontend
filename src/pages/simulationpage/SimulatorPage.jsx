@@ -2095,7 +2095,16 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     } catch (e) {
       return { ok: false, message: `manifest.json is not valid JSON: ${e.message}` };
     }
-    const { registered } = await registerComponentFromFiles(collected);
+    let registered;
+    try {
+      ({ registered } = await registerComponentFromFiles(collected));
+    } catch (e) {
+      // Transpile/safety/collision failures must surface readably on BOTH
+      // paths (designer button shows the returned message; the Explorer
+      // folder menu has no message area, so also log to the console).
+      appendConsoleEntry("error", `Component Creator apply failed: ${e.message}`, "creator");
+      return { ok: false, message: `Apply failed: ${e.message}` };
+    }
     if (!registered) {
       return { ok: false, message: "ui.tsx does not export a component." };
     }
