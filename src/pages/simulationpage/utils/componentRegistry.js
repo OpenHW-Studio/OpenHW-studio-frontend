@@ -10,6 +10,7 @@
 // Pure helper functions (sortCatalog, buildCatalog, inject*, build*Source)
 // are defined here and take explicit args — same behavior, no hidden imports.
 import React from 'react';
+import { assertSafeDynamicModule } from './dynamicModuleGuard';
 import { toPascalCase, extractFunctionSource, resolveUiExport } from './simulatorUtils';
 import { GROUP_MAPPING } from '../constants/simulatorConstants';
 import {
@@ -80,6 +81,11 @@ export function injectComponentsIntoRegistry(comps) {
 
     if (builtinTypes.has(manifest.type)) continue;
     try {
+      // SECURITY: every other dynamic-component eval path runs the guard;
+      // the IDB-cache path reaches this function directly, so enforce it
+      // here at the single eval choke point (covers all callers).
+      assertSafeDynamicModule(transpiledUI, 'ui.tsx');
+      if (transpiledLogic) assertSafeDynamicModule(transpiledLogic, 'logic.ts');
       const exportsUI = {};
       const evalUI = new Function('exports', 'require', 'React', transpiledUI);
       evalUI(exportsUI, (mod) => {

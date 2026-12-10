@@ -18,9 +18,17 @@ import {
   COMPONENT_REGISTRY,
   LOCAL_CATALOG,
   LOCAL_PIN_DEFS,
+  BUILTIN_COMPONENT_TYPES,
   sortCatalog,
+  removeComponentFromRegistry,
 } from './componentRegistry';
-import { COMPONENTS_ROOT, parseComponentFolderPath } from './componentCreatorStarter';
+import {
+  COMPONENTS_ROOT,
+  CREATE_COMPONENT_TYPE,
+  STARTER_W,
+  STARTER_H,
+  parseComponentFolderPath,
+} from './componentCreatorStarter';
 
 // Harvest one component folder out of projectFiles.
 // Returns { folderType, manifestStr, uiStr, logicStr, validationStr,
@@ -134,11 +142,45 @@ export async function registerComponentFromFiles(collected) {
   const contextMenu =
     exportsUI[Object.keys(exportsUI).find((k) => k.toLowerCase().includes('contextmenu'))];
 
+  const folderType = collected.folderType || null;
+
   const newCatItem = { ...manifest };
   delete newCatItem.pins;
   delete newCatItem.group;
+  if (folderType) {
+    // Creator-folder components (in-simulator designer) carry their folder
+    // so palette placement, Apply-swap and delete-everywhere can find them.
+    newCatItem.creatorFolder = folderType;
+    newCatItem.isCreatorComponent = true;
+  }
 
   const groupName = GROUP_MAPPING[manifest.group] || manifest.group || 'Misc';
+
+  if (folderType) {
+    // Manifest type was renamed since the last Apply (or since the
+    // placeholder entry was created): drop stale same-folder registrations
+    // under the old type so the palette/registry keep exactly one entry
+    // per folder. Builtins are never unregistered.
+    for (const staleType of Object.keys(COMPONENT_REGISTRY)) {
+      if (
+        staleType !== manifest.type &&
+        COMPONENT_REGISTRY[staleType]?.creatorFolder === folderType &&
+        !BUILTIN_COMPONENT_TYPES.has(staleType)
+      ) {
+        removeComponentFromRegistry(staleType);
+      }
+    }
+    for (const g of LOCAL_CATALOG) {
+      g.items = g.items.filter(
+        (i) =>
+          !(
+            i?.creatorFolder === folderType &&
+            (i.type !== manifest.type || g.group !== groupName)
+          ),
+      );
+    }
+  }
+
   let group = LOCAL_CATALOG.find((g) => g.group === groupName);
   if (!group) {
     group = { group: groupName, items: [] };
@@ -166,11 +208,233 @@ export async function registerComponentFromFiles(collected) {
     indexRaw: indexStr,
     ...(docHtml ? { doc: docHtml } : {}),
     isDynamic: true,
+    isCreatorPlaceholder: false,
+    ...(folderType ? { creatorFolder: folderType } : {}),
   };
   if (manifest.pins) {
     LOCAL_PIN_DEFS[manifest.type] = manifest.pins;
   }
   return { registered: true, manifest, uiComponent };
+}
+
+// ── Creator palette lifecycle (Option A) ────────────────────────────────────
+// Placing "Create Component" creates project/components/<folder>/ files and
+// — via syncCreatorCatalogFromProjectFiles() below, driven by a SimulatorPage
+// effect on projectFiles — IMMEDIATELY registers a Custom palette entry for
+// the folder (named from its manifest, type from its manifest), before any
+// Apply. Pre-Apply the registry holds a lightweight placeholder entry under
+// that type (isCreatorPlaceholder); placement (useComponentPlacement) turns
+// Custom-entry placements into the bound starter placeholder instance
+// (type openhw-create-component + attrs.creatorFolder) until Apply/Test
+// registers the real type, after which the same entry places real instances.
+// Deleting a canvas instance never touches the entry or the folder (the sync
+// keys off projectFiles folders, not canvas instances), so the component can
+// be dragged/clicked back ("resurrected") at any time. The only deletion path
+// that removes entry + folder + instances + registration is
+// deleteCreatorComponentEverywhere (SimulatorPage), shared by the palette
+// context menu and the Explorer "Delete folder" menu.
+
+function makeCreatorPlaceholderUI(label) {
+  return function CreatorPlaceholderUI() {
+    return React.createElement(
+      'div',
+      {
+        style: {
+          width: '100%',
+          height: '100%',
+          boxSizing: 'border-box',
+          border: '2px dashed var(--accent, #00d4ff)',
+          borderRadius: 8,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 2,
+          background: 'rgba(0,212,255,0.06)',
+          color: 'var(--text, #e2e8f0)',
+          pointerEvents: 'none',
+          userSelect: 'none',
+          padding: 4,
+        },
+      },
+      React.createElement(
+        'span',
+        { style: { fontSize: 16, lineHeight: 1, fontWeight: 700, color: 'var(--accent, #00d4ff)' } },
+        '+',
+      ),
+      React.createElement(
+        'span',
+        { style: { fontSize: 10, fontWeight: 700, letterSpacing: 0.2, textAlign: 'center' } },
+        label || 'My Component',
+      ),
+    );
+  };
+}
+
+function ensureCreatorPlaceholderEntry(manifest, folderType) {
+  const type = manifest.type || folderType;
+  const existing = COMPONENT_REGISTRY[type];
+  if (existing && !existing.isCreatorPlaceholder) return false; // real entry wins
+  const stale =
+    !existing ||
+    existing.creatorFolder !== folderType ||
+    existing.manifest?.label !== manifest.label ||
+    existing.manifest?.type !== type;
+  if (!stale) return false;
+  COMPONENT_REGISTRY[type] = {
+    manifest: { ...manifest },
+    UI: makeCreatorPlaceholderUI(manifest.label || type),
+    BOUNDS: {
+      x: 4,
+      y: 4,
+      w: Math.max(10, (Number(manifest.w) || STARTER_W) - 8),
+      h: Math.max(10, (Number(manifest.h) || STARTER_H) - 8),
+    },
+    isDynamic: false,
+    isCreatorPlaceholder: true,
+    creatorFolder: folderType,
+  };
+  return true;
+}
+
+// Reconcile Custom catalog entries with the creator folders present in
+// projectFiles. One entry per folder, named/typed from its manifest.json
+// (live: editing type/label in manifest.json updates the entry on save).
+// Entries whose folder has no files left are pruned (this is also the
+// safety net under deleteCreatorComponentEverywhere, which removes the
+// files + entry itself). A folder whose files remain but whose manifest is
+// missing/unparseable keeps its existing entry untouched.
+// Returns true when anything changed (callers bump catalog-version state).
+export function syncCreatorCatalogFromProjectFiles(projectFiles) {
+  const files = projectFiles || [];
+  const folderFileCounts = new Map();
+  const folderManifests = new Map();
+  for (const file of files) {
+    const p = String(file?.path || file?.id || '');
+    const folder = parseComponentFolderPath(p);
+    if (!folder) continue;
+    folderFileCounts.set(folder, (folderFileCounts.get(folder) || 0) + 1);
+    if (p === `${COMPONENTS_ROOT}/${folder}/manifest.json`) {
+      try {
+        const parsed = JSON.parse(file.content || '');
+        if (parsed && typeof parsed === 'object') folderManifests.set(folder, parsed);
+      } catch {
+        /* invalid manifest: keep any existing entry as-is */
+      }
+    }
+  }
+
+  let changed = false;
+  const isCreatorItem = (i) =>
+    !!(i?.creatorFolder || i?.isCreatorComponent || i?.isCreatorPlaceholder);
+
+  // Prune placeholder registrations + catalog entries for vanished folders.
+  for (const [type, entry] of Object.entries(COMPONENT_REGISTRY)) {
+    if (
+      entry?.isCreatorPlaceholder &&
+      entry.creatorFolder &&
+      !folderFileCounts.has(entry.creatorFolder)
+    ) {
+      removeComponentFromRegistry(type);
+      changed = true;
+    }
+  }
+  for (const group of LOCAL_CATALOG) {
+    const before = group.items.length;
+    group.items = group.items.filter(
+      (i) => !(isCreatorItem(i) && i.creatorFolder && !folderFileCounts.has(i.creatorFolder)),
+    );
+    if (group.items.length !== before) changed = true;
+  }
+
+  const findCreatorEntry = (folder) => {
+    for (const group of LOCAL_CATALOG) {
+      const item = group.items.find((i) => isCreatorItem(i) && i.creatorFolder === folder);
+      if (item) return { group, item };
+    }
+    return null;
+  };
+  const ensureGroup = (groupName) => {
+    let group = LOCAL_CATALOG.find((g) => g.group === groupName);
+    if (!group) {
+      group = { group: groupName, items: [] };
+      LOCAL_CATALOG.push(group);
+    }
+    return group;
+  };
+
+  for (const [folder, manifest] of folderManifests) {
+    const type = manifest.type || folder;
+    if (!type || type === CREATE_COMPONENT_TYPE || BUILTIN_COMPONENT_TYPES.has(type)) continue;
+    const reg = COMPONENT_REGISTRY[type];
+    const applied = !!(reg && !reg.isCreatorPlaceholder && reg.creatorFolder === folder);
+    const groupName = GROUP_MAPPING[manifest.group] || manifest.group || 'Custom';
+
+    const desired = { ...manifest };
+    delete desired.pins;
+    delete desired.group;
+    desired.creatorFolder = folder;
+    desired.isCreatorComponent = true;
+    desired.isCreatorPlaceholder = !applied;
+
+    let found = findCreatorEntry(folder);
+    if (found && found.item.type !== type) {
+      // Manifest type renamed: drop the old entry (+ its placeholder
+      // registration). A real registration under the old type is left for
+      // Apply/delete-everywhere to unregister — canvas instances of it
+      // must keep rendering until then.
+      const oldType = found.item.type;
+      found.group.items = found.group.items.filter((i) => i !== found.item);
+      changed = true;
+      const oldReg = COMPONENT_REGISTRY[oldType];
+      if (oldReg?.isCreatorPlaceholder && oldReg.creatorFolder === folder) {
+        delete COMPONENT_REGISTRY[oldType];
+        delete LOCAL_PIN_DEFS[oldType];
+      }
+      found = null;
+    }
+    if (found) {
+      const differs =
+        found.group.group !== groupName ||
+        Object.keys(desired).some(
+          (k) => JSON.stringify(found.item[k]) !== JSON.stringify(desired[k]),
+        );
+      if (differs) {
+        if (found.group.group !== groupName) {
+          found.group.items = found.group.items.filter((i) => i !== found.item);
+          ensureGroup(groupName).items.push({ ...found.item, ...desired });
+        } else {
+          Object.assign(found.item, desired);
+        }
+        changed = true;
+      }
+    } else {
+      const group = ensureGroup(groupName);
+      const before = group.items.length;
+      group.items = group.items.filter(
+        (i) => !(i.type === type && isCreatorItem(i) && i.creatorFolder !== folder),
+      );
+      if (group.items.length !== before) changed = true;
+      if (!group.items.some((i) => i.type === type)) {
+        group.items.push(desired);
+        changed = true;
+      }
+      // Same-type non-creator entry (e.g. ZIP upload): leave it alone;
+      // placement falls back to the registry entry.
+    }
+
+    if (!applied && ensureCreatorPlaceholderEntry(manifest, folder)) changed = true;
+    if (
+      manifest.pins &&
+      JSON.stringify(LOCAL_PIN_DEFS[type]) !== JSON.stringify(manifest.pins)
+    ) {
+      LOCAL_PIN_DEFS[type] = manifest.pins;
+      changed = true;
+    }
+  }
+
+  if (changed) sortCatalog(LOCAL_CATALOG);
+  return changed;
 }
 
 // Export ZIP with the file set the ZIP upload accepts (mirrors the old
