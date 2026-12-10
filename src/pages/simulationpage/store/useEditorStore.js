@@ -5,7 +5,8 @@ export const useEditorStore = create((set, get) => ({
   projectFiles: [],
   openCodeTabs: [],
   activeCodeFileId: '',
-  showCodeExplorer: true,
+  // Compact phones get the editor full-width by default; toggle opens the rail.
+  showCodeExplorer: !(typeof window !== 'undefined' && window.innerWidth < 600),
   code: '', // Current content of the active file
 
   // Actions

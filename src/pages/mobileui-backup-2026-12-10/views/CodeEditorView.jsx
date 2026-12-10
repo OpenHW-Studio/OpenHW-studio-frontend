@@ -555,6 +555,14 @@ export default function CodeEditorView(props) {
                 </div>
               );
             })()}
+            {(!activeCodeFileId || activeCodeFileId === 'project/diagram.json') && (
+              <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24, textAlign: 'center', background: 'var(--bg)', zIndex: 5 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--text)' }}>No code file yet</div>
+                <div style={{ fontSize: 12.5, color: 'var(--text2)', lineHeight: 1.6, maxWidth: 300 }}>
+                  Add a board on the canvas first — its sketch file will appear here.
+                </div>
+              </div>
+            )}
             <Editor
               value={code}
               onValueChange={v => {

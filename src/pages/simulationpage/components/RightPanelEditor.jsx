@@ -129,6 +129,13 @@ const RightPanelEditor = memo(({
             />
           </Suspense>
         </div>
+      ) : (!activeCodeFileId || activeCodeFileId === 'project/diagram.json') ? (
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 24, textAlign: 'center', background: 'var(--bg)' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text)' }}>No code file yet</div>
+          <div style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--text2)', maxWidth: 340 }}>
+            Add a board on the canvas first — its sketch file will appear here.
+          </div>
+        </div>
       ) : (
         <Suspense fallback={<div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text3)', fontSize: 12, fontFamily: 'JetBrains Mono, monospace' }}>Loading editor…</div>}>
           <MonacoEditor

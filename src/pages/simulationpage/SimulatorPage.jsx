@@ -7,6 +7,9 @@ import React, {
 } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { applyThemeWithTransition } from "../../utils/themeTransition.js";
+import { useWindowClass } from "../../hooks/useWindowClass.js";
+import MobileBottomNav from "./MobileBottomNav.jsx";
+import ComponentSheet from "./ComponentSheet.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import { useGamification } from "../../context/GamificationContext.jsx";
 import { PROJECTS } from "../../services/gamification/ProjectsConfig.js";
@@ -604,6 +607,20 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const [codeTab, setCodeTab] = useState(() => {
     return editorModeParam === "blocks" ? "block" : "code";
   });
+  // Adaptive layout (mobile convergence): compact windows get one pane
+  // + bottom nav (canvas / code / blocks / serial); medium docks the
+  // right panel; expanded keeps the full desktop layout. The desktop
+  // page is the single simulator — pages/mobileui is retired.
+  const { isCompact: isCompactWindow, isMedium: isMediumWindow } = useWindowClass();
+  const [compactView, setCompactView] = useState("canvas"); // canvas | code | blocks | serial
+  const handleCompactTabChange = (tab) => {
+    setCompactView(tab);
+    if (tab === "code") setCodeTab("code");
+    else if (tab === "blocks") setCodeTab("block");
+    else if (tab === "serial") setCodeTab("serial");
+  };
+  const [showComponentSheet, setShowComponentSheet] = useState(false);
+  const autoOpenedMainFileRef = useRef(false);
   const { code, setCode } = useEditorStore();
   const [solverMode, setSolverMode] = useState("logic");
   const [webGpuSupported, setWebGpuSupported] = useState(false);
@@ -667,9 +684,34 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   useEffect(() => {
     projectFilesRef.current = projectFiles;
   }, [projectFiles]);
+
+  // A fresh project often activates generated diagram.json before any
+  // source file exists. Once a real sketch appears, open it once;
+  // explicit file choices set the guard in openCodeFile below via the
+  // next effect dependency (a non-generated active file stops this).
+  useEffect(() => {
+    if (autoOpenedMainFileRef.current) return;
+    if (activeCodeFileId && activeCodeFileId !== "project/diagram.json") {
+      autoOpenedMainFileRef.current = true;
+      return;
+    }
+    if (compactView !== "code" && codeTab !== "code") return;
+    const mainFile = (projectFiles || []).find((file) => {
+      const name = String(file?.name || file?.path || "").toLowerCase();
+      return /\.(ino|c|cpp|h|hpp|py)$/.test(name) && !name.endsWith(".disabled");
+    });
+    if (mainFile) {
+      autoOpenedMainFileRef.current = true;
+      openCodeFile(mainFile.id);
+    }
+  }, [activeCodeFileId, projectFiles, compactView, codeTab, openCodeFile]);
   const suppressCodeSyncRef = useRef(false);
   const [isPanelOpen, setIsPanelOpen] = useState(true);
   const [panelWidth, setPanelWidth] = useState(580);
+  // Effective panel geometry by window class: compact renders the panel
+  // full-screen (view switch), medium clamps width, expanded untouched.
+  const effectivePanelWidth = isCompactWindow ? "100%" : isMediumWindow ? Math.min(panelWidth, 440) : panelWidth;
+  const effectivePanelOpen = isCompactWindow ? compactView !== "canvas" : isPanelOpen;
   const [explorerWidth, setExplorerWidth] = useState(190);
   const [isDragging, setIsDragging] = useState(false);
   const [isExplorerDragging, setIsExplorerDragging] = useState(false);
@@ -5815,9 +5857,9 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           className="flex flex-1 overflow-hidden"
           onClick={() => setProjContextMenu(null)}
         >
-          {!canvasOnly && (
+          {!canvasOnly && !isCompactWindow && (
             <>
-              {/* PALETTE — hover to expand */}
+              {/* PALETTE — hover to expand (compact: components live in the canvas view's sheet) */}
               <PalettePanel
                 isPaletteHovered={isPaletteHovered}
                 setIsPaletteHovered={setIsPaletteHovered}
@@ -5859,7 +5901,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               />
             </>)}
 
-          {/* CANVAS + SVG WIRE LAYER */}
+          {/* CANVAS + SVG WIRE LAYER (compact: hidden while an editor view is active) */}
+          {(!isCompactWindow || compactView === "canvas") && (
           <main
             data-tour-id="tour-canvas"
             className="flex-1 relative overflow-hidden bg-[var(--canvas-bg)]"
@@ -5877,8 +5920,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                       : "grab",
               touchAction: "none", // Block browser pinch-to-zoom
               opacity: readOnly ? 0.8 : 1,
-              marginLeft: canvasOnly ? "0" : "38px",
-              transform: canvasOnly ? "none" : `translateX(${isPaletteHovered ? "302px" : "0"})`,
+              marginLeft: canvasOnly || isCompactWindow ? "0" : "38px",
+              transform: canvasOnly ? "none" : `translateX(${isPaletteHovered && !isCompactWindow ? "302px" : "0"})`,
               transition: canvasOnly ? "none" : "transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1)",
               willChange: canvasOnly ? "auto" : "transform",
             }}
@@ -6143,6 +6186,36 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               setIsPinMappingExpanded={setIsPinMappingExpanded}
             />
 
+            {isCompactWindow && !liveEditingDisabled && (
+              <button
+                type="button"
+                aria-label="Add component"
+                title="Add component"
+                onClick={() => setShowComponentSheet(true)}
+                style={{
+                  position: "absolute",
+                  right: 16,
+                  bottom: 76,
+                  width: 56,
+                  height: 56,
+                  borderRadius: "50%",
+                  border: "none",
+                  background: "var(--role-signal, var(--accent))",
+                  color: "#fff",
+                  fontSize: 28,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  zIndex: 40,
+                  boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                +
+              </button>
+            )}
+
             <CanvasBottomControls
               validationToast={validationToast}
               setValidationToast={setValidationToast}
@@ -6223,6 +6296,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             {/* ── Quick-Add Portal — rendered to document.body, isolated from canvas re-renders ── */}
             {((addComponentAtRef.current = addComponentAt), null)}
           </main>
+          )}
 
           {!canvasOnly && (
             <>
@@ -6239,8 +6313,9 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               <RightPanel
                 ref={rightPanelRef}
                 showDebugPanel={showDebugPanel}
-                isPanelOpen={isPanelOpen}
-                panelWidth={panelWidth}
+                isPanelOpen={effectivePanelOpen}
+                panelWidth={effectivePanelWidth}
+                isCompactPanel={isCompactWindow}
                 isDragging={isDragging}
                 onMouseDownResize={onMouseDownResize}
                 setIsPanelOpen={setIsPanelOpen}
@@ -6437,11 +6512,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               {/* ── SIMULATION SPEED DIALOG ─────────────────────────────────────── */}
               {showSpeedDialog && (
                 <div
-                  className="fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]"
+                  className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]"
                   onClick={() => chrome.setShowSpeedDialog(false)}
                 >
                   <div
-                    className="bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[380px] shadow-[0_8px_40px_rgba(0,0,0,.4)]"
+                    className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[380px] shadow-[0_8px_40px_rgba(0,0,0,.4)]"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <div className="text-base font-bold mb-2 text-[var(--text)]">
@@ -6545,11 +6620,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               {/* ── ENGINE SELECTOR DIALOG ─────────────────────────────────────── */}
               {showEngineSelector && (
                 <div
-                  className="fixed inset-0 bg-[rgba(0,0,0,.6)] backdrop-blur-sm flex items-center justify-center z-[9999]"
+                  className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.6)] backdrop-blur-sm flex items-center justify-center z-[9999]"
                   onClick={() => setShowEngineSelector(false)}
                 >
                   <div
-                    className="bg-[var(--bg2)] border border-[var(--border)] rounded-2xl p-8 w-[480px] shadow-[0_20px_60px_rgba(0,0,0,.6)]"
+                    className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-2xl p-8 w-[480px] shadow-[0_20px_60px_rgba(0,0,0,.6)]"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <div className="text-xl font-bold mb-2 text-[var(--text)] tracking-tight">
@@ -7047,7 +7122,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 theme={theme}
               />
 
-              {showTour && (
+              {showTour && !isCompactWindow && (
                 <TourGuide
                   key={tourRunId}
                   onFinish={handleFinishTour}
@@ -7172,6 +7247,28 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             </div>
           </div>
         )}
+
+        {isCompactWindow && !canvasOnly && (
+          <MobileBottomNav
+            activeTab={compactView}
+            onTabChange={handleCompactTabChange}
+            isRunning={isRunning}
+            isCompiling={isCompiling}
+            handleToggleRun={() => (isRunning || isCompiling ? handleStop() : handleRun())}
+          />
+        )}
+
+        <ComponentSheet
+          open={showComponentSheet && isCompactWindow}
+          onClose={() => setShowComponentSheet(false)}
+          catalog={CATALOG}
+          groupColors={GROUP_COLORS}
+          addComponentAtCenter={handlePaletteAdd}
+          isPaletteItemLocked={isPaletteItemLocked}
+          showLockToast={showLockToast}
+          registryTypeToWokwiId={WOKWI_TO_COMP_ID}
+          editingDisabled={liveEditingDisabled}
+        />
 
         {/* Global Component Bug Report Modal */}
         <ReportBugModal

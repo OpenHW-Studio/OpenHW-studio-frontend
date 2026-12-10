@@ -5,6 +5,7 @@ const DOCS_URL =
 
 import { Btn } from "./Btn";
 import AutofixPreviewPanel from "../../components/AutofixPreviewPanel.jsx";
+import { useWindowClass } from "../../hooks/useWindowClass.js";
 
 const MenuDropdown = ({
   items,
@@ -146,16 +147,23 @@ const MenuButton = ({
   activeMenu,
   setActiveMenu,
   theme,
+  closeOnLeave = true,
 }) => (
   <div
     style={{ position: "relative", pointerEvents: "auto" }}
-    onMouseLeave={() => setActiveMenu(null)}
+    onMouseLeave={() => { if (closeOnLeave) setActiveMenu(null); }}
   >
     <button
       data-tour-id={`menu-${menuKey}`}
       onMouseDown={(e) => {
         e.stopPropagation();
         setActiveMenu(activeMenu === menuKey ? null : menuKey);
+      }}
+      onClick={(e) => {
+        // Touch devices may not deliver the same hover/mousedown path in
+        // every WebView; click is the reliable activation fallback.
+        e.stopPropagation();
+        if (activeMenu !== menuKey) setActiveMenu(menuKey);
       }}
       style={{
         background: activeMenu === menuKey ? "var(--overlay-1)" : "none",
@@ -319,6 +327,7 @@ function TopToolboxInternal(props) {
   // --- UI CONFIG ---
   const TITLE_WIDTH = "180px"; // Adjust this to change the project title area width
   // -----------------
+  const { isCompact: isCompactWindow } = useWindowClass();
 
   const {
     board,
@@ -617,9 +626,95 @@ function TopToolboxInternal(props) {
     { type: "separator" },
     { label: "About OpenHW Studio", onClick: () => navigate("/about") },
   ];
+  const compactOverflowItems = [
+    { label: "Undo", disabled: !(history?.past?.length) || isRunning || editingDisabled, onClick: undo },
+    { label: "Redo", disabled: !(history?.future?.length) || isRunning || editingDisabled, onClick: redo },
+    {
+      label: "Delete selected",
+      disabled: !selected || isRunning || editingDisabled,
+      danger: true,
+      onClick: () => {
+        if (!selected || isRunning || editingDisabled) return;
+        saveHistory?.();
+        if (/^w\d+$/.test(selected)) setWires?.((prev) => prev.filter((w) => w.id !== selected));
+        else {
+          setComponents?.((prev) => prev.filter((c) => c.id !== selected));
+          setWires?.((prev) => prev.filter((w) => !w.from.startsWith(`${selected}:`) && !w.to.startsWith(`${selected}:`)));
+        }
+        setSelected?.(null);
+      },
+    },
+    {
+      label: "Rotate 90°",
+      disabled: !selected || !(components || []).find((c) => c.id === selected) || isRunning || editingDisabled,
+      onClick: () => rotateComponent?.(selected),
+    },
+    { type: "separator" },
+    { label: "Component list", onClick: () => setShowComponentList((v) => !v) },
+    { label: "Connect hardware", onClick: () => setShowConnectPanel(true) },
+    { label: isSharingSimulation ? "Sharing…" : "Share simulation", disabled: isSharingSimulation, onClick: handleShareSimulation },
+    { label: "Schematic view", onClick: () => { setShowSchematic(true); generateSchematic?.(); } },
+    { label: "Keyboard shortcuts", onClick: () => setShowShortcuts?.(true) },
+    { label: theme === "dark" ? "Switch to light mode" : "Switch to dark mode", onClick: toggleTheme },
+  ];
+
+  // ── Compact header (phones): one row — logo · menus · project · Run.
+  // The full desktop toolbar (undo/redo/zoom/publish…) wraps to 3 rows
+  // at phone widths; those actions live in the bottom nav / menus here.
+  if (isCompactWindow) {
+    return (
+      <header
+        data-sim-toolbar
+        className="relative z-[1000] flex items-center gap-1 px-2 py-1.5 bg-[var(--bg2)] border-b border-[var(--border)] shrink-0"
+      >
+        <img
+          src="/logo-Photoroom.png"
+          alt="OpenHW Studio Logo"
+          title="Go to Landing Page"
+          draggable="false"
+          style={{ height: "28px", width: "auto", flexShrink: 0, cursor: "pointer" }}
+          onClick={() => navigate("/")}
+        />
+        <div className="flex items-center gap-0.5" ref={menuRef} style={{ position: "relative", zIndex: 1500, flexShrink: 0 }}>
+          {/* One menu on compact: File / Tool / Help actions merged above,
+              panel actions below — keeps the bar to a single quiet row. */}
+          <MenuButton
+            label="⋯"
+            menuKey="overflow"
+            items={[
+              ...fileMenuItems,
+              { type: "separator" },
+              ...toolMenuItems,
+              { type: "separator" },
+              ...compactOverflowItems,
+              { type: "separator" },
+              ...helpMenuItems,
+            ]}
+            activeMenu={activeMenu}
+            setActiveMenu={setActiveMenu}
+            theme={theme}
+            closeOnLeave={false}
+          />
+        </div>
+        <div style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "14px", fontWeight: 600, color: "var(--text)", padding: "0 6px" }} title={projectName}>
+          {projectName}
+        </div>
+        <div data-tour-id="toolbar-run" style={{ display: "inline-flex", flexShrink: 0 }}>
+          <Btn
+            color={isRunning || isCompiling || isBooting ? (isPaused ? "var(--orange)" : "var(--green)") : "var(--green)"}
+            disabled={isRunning || isCompiling || isBooting}
+            onClick={!(isRunning || isCompiling || isBooting) ? handleRun : undefined}
+            title={isCompiling ? compileStatus?.detail || "Compiling…" : isBooting ? "Booting…" : isPaused ? "Paused" : isRunning ? "Running" : "Run"}
+          >
+            {isRunning || isCompiling || isBooting ? (isCompiling ? "Compiling…" : "Running") : assessmentMode ? "Submit" : "▶ Run"}
+          </Btn>
+        </div>
+      </header>
+    );
+  }
 
   return (
-    <header className="relative z-[1000] flex items-center gap-4 px-5 py-3 bg-[var(--bg2)] border-b border-[var(--border)] shrink-0 flex-wrap">
+    <header data-sim-toolbar className="relative z-[1000] flex items-center gap-4 px-5 py-3 bg-[var(--bg2)] border-b border-[var(--border)] shrink-0 flex-wrap">
       <style>{`
         @keyframes panel-appear {
           from { opacity: 0; transform: translateX(20px) scale(0.98); }

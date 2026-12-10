@@ -38,8 +38,8 @@ function SimulatorDialogsGroupBase({
   return (
     <>
       {showShareDialog && ['teacher', 'user', 'admin'].includes(activeUser?.role) && (
-        <div className="fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowShareDialog(false)} role="dialog" aria-modal="true" aria-label="Share simulation">
-          <div className="bg-[var(--bg2)] border border-[var(--border)] rounded-xl w-[540px] max-w-[90vw] shadow-[0_12px_50px_rgba(0,0,0,.5)] flex flex-col gap-5" style={{ padding: '10px' }} onClick={(event) => event.stopPropagation()}>
+        <div className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowShareDialog(false)} role="dialog" aria-modal="true" aria-label="Share simulation">
+          <div className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl w-[540px] max-w-[90vw] shadow-[0_12px_50px_rgba(0,0,0,.5)] flex flex-col gap-5" style={{ padding: '10px' }} onClick={(event) => event.stopPropagation()}>
             <div className="flex justify-between items-center mb-1">
               <div className="text-xl font-bold text-[var(--text)]">Share Simulation</div>
               <button
@@ -145,8 +145,8 @@ function SimulatorDialogsGroupBase({
       )}
 
       {showSaveDialog && (
-        <div className="fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowSaveDialog(false)}>
-          <div className="bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[360px] shadow-[0_8px_40px_rgba(0,0,0,.4)]" onClick={e => e.stopPropagation()}>
+        <div className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowSaveDialog(false)}>
+          <div className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[360px] shadow-[0_8px_40px_rgba(0,0,0,.4)]" onClick={e => e.stopPropagation()}>
             <div className="text-base font-bold mb-3.5 text-[var(--text)]">Save Project</div>
             <input
               autoFocus
@@ -165,8 +165,8 @@ function SimulatorDialogsGroupBase({
       )}
 
       {showFirmwareDownloadDialog && (
-        <div className="fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowFirmwareDownloadDialog(false)}>
-          <div className="bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[390px] shadow-[0_8px_40px_rgba(0,0,0,.4)]" onClick={e => e.stopPropagation()}>
+        <div className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowFirmwareDownloadDialog(false)}>
+          <div className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[390px] shadow-[0_8px_40px_rgba(0,0,0,.4)]" onClick={e => e.stopPropagation()}>
             <div className="text-base font-bold mb-2 text-[var(--text)]">Download Firmware</div>
             <div className="text-xs text-[var(--text3)] mb-4">
               Choose a board firmware artifact to download, or download all compiled board firmwares.
@@ -202,8 +202,8 @@ function SimulatorDialogsGroupBase({
       )}
 
       {showFirmwareUploadDialog && (
-        <div className="fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowFirmwareUploadDialog(false)}>
-          <div className="bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[580px] max-w-[90vw] shadow-[0_12px_50px_rgba(0,0,0,.5)] max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowFirmwareUploadDialog(false)}>
+          <div className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl p-6 w-[580px] max-w-[90vw] shadow-[0_12px_50px_rgba(0,0,0,.5)] max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-3">
               <div className="text-lg font-bold text-[var(--text)]">Board Firmware Manager</div>
               <button

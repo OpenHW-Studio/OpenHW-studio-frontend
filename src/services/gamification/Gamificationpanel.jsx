@@ -19,7 +19,7 @@ export function GamificationPanel() {
         onClick={() => setOpen(o => !o)}
         title="Gamification Progress"
         style={{
-          position: 'fixed', bottom: 72, right: 16, zIndex: 500,
+          position: 'fixed', bottom: 'calc(76px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))', right: 16, zIndex: 500,
           width: 48, height: 48, borderRadius: '50%',
           background: 'linear-gradient(135deg, #fbbf24, #f59e0b)',
           border: 'none', cursor: 'pointer',

@@ -95,6 +95,24 @@ function renderSceneComponent(comp, ctx) {
         pointerEvents: comp.isGhost ? 'none' : 'auto',
       }}
       onContextMenu={e => onCompContextMenu(e, comp.id)}
+      onTouchStart={(e) => {
+        if (e.touches.length !== 1) return;
+        const touch = e.touches[0];
+        const timer = window.setTimeout(() => {
+          onCompContextMenu({ preventDefault() {}, clientX: touch.clientX, clientY: touch.clientY }, comp.id);
+        }, 500);
+        e.currentTarget.dataset.longPressTimer = String(timer);
+      }}
+      onTouchEnd={(e) => {
+        const timer = Number(e.currentTarget.dataset.longPressTimer);
+        if (timer) window.clearTimeout(timer);
+        delete e.currentTarget.dataset.longPressTimer;
+      }}
+      onTouchMove={(e) => {
+        const timer = Number(e.currentTarget.dataset.longPressTimer);
+        if (timer) window.clearTimeout(timer);
+        delete e.currentTarget.dataset.longPressTimer;
+      }}
     >
       <CanvasComponent
         comp={comp}

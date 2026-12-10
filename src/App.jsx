@@ -69,9 +69,6 @@ const ExploreCommunity = React.lazy(() => import("./pages/ExploreCommunity.jsx")
 const GuidedSimulatorPage = React.lazy(
   () => import("./pages/GuidedSimulatorPage.jsx"),
 );
-const MobileSimulatorPage = React.lazy(
-  () => import("./pages/mobileui/SimulatorPage.jsx"),
-);
 const ComponentLab = React.lazy(() => import("./pages/simulationpage/ComponentLab.jsx"));
 const GradingPage = React.lazy(() => import("./pages/GradingPage.jsx"));
 const MaintenancePage = React.lazy(() => import("./pages/MaintenancePage.jsx"));
@@ -94,7 +91,11 @@ import { fetchMaintenanceStatus } from "./services/simulatorService.js";
 import axios from "axios";
 
 const ResponsiveSimulatorRoute = ({ desktopElement, mobileElement }) => {
-  const isMobile = useIsMobile();
+  // Converged simulator: ONE page (desktopElement) adapts internally to
+  // the window class (compact one-pane + bottom nav, medium docked
+  // panel, expanded full layout). Legacy /mobile-simulator URLs redirect
+  // to /simulator regardless of width. mobileElement is retained only
+  // as an unused prop for call-site compatibility.
   const location = useLocation();
 
   // If embedded in an iframe (e.g. Project Guide canvas), always render desktopElement without redirect
@@ -103,15 +104,12 @@ const ResponsiveSimulatorRoute = ({ desktopElement, mobileElement }) => {
     return desktopElement;
   }
 
-  // Only handle explicit root simulator path redirects
-  if (location.pathname === "/simulator" && isMobile) {
-    return <Navigate to={`/mobile-simulator${location.search}`} replace />;
-  }
-  if (location.pathname === "/mobile-simulator" && !isMobile) {
-    return <Navigate to={`/simulator${location.search}`} replace />;
+  if (location.pathname.startsWith("/mobile-simulator")) {
+    const rest = location.pathname.slice("/mobile-simulator".length);
+    return <Navigate to={`/simulator${rest}${location.search}`} replace />;
   }
 
-  return isMobile ? mobileElement : desktopElement;
+  return desktopElement;
 };
 
 const MaintenanceGuard = ({ children }) => {
@@ -236,7 +234,10 @@ function ThemeToggleButton() {
     location.pathname === '/examples';
 
   const isSimulator =
-    location.pathname.includes('/simulator') ||
+    location.pathname === '/simulator' ||
+    location.pathname.startsWith('/simulator/') ||
+    location.pathname === '/mobile-simulator' ||
+    location.pathname.startsWith('/mobile-simulator/') ||
     location.pathname.includes('/demo') ||
     location.pathname.includes('/guided');
 
@@ -360,7 +361,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -369,7 +369,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -379,7 +378,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -388,7 +386,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -398,7 +395,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -407,7 +403,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -417,7 +412,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -426,7 +420,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -435,7 +428,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -448,7 +440,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />

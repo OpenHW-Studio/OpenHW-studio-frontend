@@ -500,7 +500,7 @@ export const SerialSendRow = ({
   boardLabels, theme
 }) => {
   return (
-    <div style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid var(--border)', flexShrink: 0, background: 'var(--bg2)', alignItems: 'center' }}>
+    <div className="serial-send-row" style={{ display: 'flex', gap: 6, padding: '8px 10px', borderTop: '1px solid var(--border)', flexShrink: 0, background: 'var(--bg2)', alignItems: 'center' }}>
       <input
         className="bg-[var(--card)] border border-[var(--border)] text-[var(--text)] outline-none font-inherit"
         style={{

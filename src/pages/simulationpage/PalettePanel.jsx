@@ -318,17 +318,27 @@ const PalettePanel = memo(({
         }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        {/* Collapsed indicator — visible only when closed */}
-        <div style={{
-          position: 'absolute', 
+        {/* Collapsed indicator — visible only when closed.
+            On touch widths hover never fires, so the rail itself is the button. */}
+        <button
+          type="button"
+          aria-label="Open components"
+          aria-expanded={isPaletteHovered}
+          onClick={() => setIsPaletteHovered(true)}
+          style={{
+          position: 'absolute',
           top: 0,
           right: 0,
           bottom: 0,
-          width: 38,
+          width: 44,
+          border: 'none',
+          background: 'transparent',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          opacity: isPaletteHovered ? 0 : 1, 
-          transition: 'opacity 0.2s ease-in-out', 
-          pointerEvents: 'none',
+          opacity: isPaletteHovered ? 0 : 1,
+          transition: 'opacity 0.2s ease-in-out',
+          pointerEvents: isPaletteHovered ? 'none' : 'auto',
+          cursor: 'pointer',
+          padding: 0,
         }}>
           <span style={{ 
             fontSize: 10, 
@@ -342,7 +352,7 @@ const PalettePanel = memo(({
           }}>
             COMPONENTS
           </span>
-        </div>
+        </button>
 
         {/* Full palette content */}
         <div style={{

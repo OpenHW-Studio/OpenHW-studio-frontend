@@ -57,6 +57,22 @@
   --radius-lg: 16px;
   --shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
   --glow: 0 0 20px rgba(2, 132, 199, 0.15);
+  /* Role tokens (adaptive/mobile UI). Aliases of the palette above —
+     new code should use these names; values change in one place. */
+  --role-bg: var(--bg);
+  --role-panel: var(--card);
+  --role-panel-2: var(--card2);
+  --role-ink: var(--text);
+  --role-muted: var(--text2);
+  --role-faint: var(--text3);
+  --role-border: var(--border);
+  --role-signal: var(--accent);
+  --role-warn: var(--orange);
+  --role-danger: var(--red);
+  --touch-min: 48px;
+  --nav-h: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
   /* Canvas / chrome surfaces that must follow the theme without a React
      re-render (wire glow, board artwork, menu overlays). */
   --wire-glow: none;
@@ -102,6 +118,21 @@
   --radius-lg: 16px;
   --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
   --glow: 0 0 20px rgba(0, 212, 255, 0.15);
+  /* Role tokens — dark (aliases; same names as light block) */
+  --role-bg: var(--bg);
+  --role-panel: var(--card);
+  --role-panel-2: var(--card2);
+  --role-ink: var(--text);
+  --role-muted: var(--text2);
+  --role-faint: var(--text3);
+  --role-border: var(--border);
+  --role-signal: var(--accent);
+  --role-warn: var(--orange);
+  --role-danger: var(--red);
+  --touch-min: 48px;
+  --nav-h: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
 }
 
 html {
@@ -14902,4 +14933,279 @@ html[data-theme="light"] .landing {
 .project-bank-card--new:hover .roster-card--join__circle {
   background: #2563eb;
   color: #fff;
+}
+
+/* ─── ADAPTIVE / MOBILE FOUNDATIONS (window classes) ─────────────────────────
+   Breakpoints mirror hooks/useWindowClass.js:
+     compact  < 600px · medium 600–839px · expanded ≥ 840px
+   Rules here are additive and scoped to the app shell / shared chrome;
+   page-level components opt in via these classes over time. */
+@media (max-width: 599px) {
+  /* Bottom-nav clearance for pages with fixed bottom chrome */
+  .has-mobile-bottom-nav {
+    padding-bottom: calc(var(--nav-h) + var(--safe-bottom));
+  }
+  /* Auth: single column, full-width card, inputs ≥16px (iOS zoom guard) */
+  .auth-shell,
+  .auth-shell--reverse {
+    grid-template-columns: 1fr;
+  }
+  .auth-showcase {
+    padding: 28px 24px;
+  }
+  .auth-panel {
+    padding: 24px 20px;
+  }
+  .auth-field input,
+  .auth-form input,
+  .auth-form select,
+  .auth-form textarea {
+    font-size: 16px;
+    min-height: var(--touch-min);
+  }
+  /* Dashboard: sidebar becomes a top strip instead of a 240px rail */
+  .dashboard {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    min-height: auto;
+    position: static;
+  }
+  .dashboard-main {
+    padding: 20px 16px calc(var(--nav-h) + var(--safe-bottom) + 16px);
+  }
+  /* Landing type scale down */
+  .section-title,
+  .cta-section h2 {
+    font-size: 28px;
+  }
+  /* Tables never force sideways page scroll on compact */
+  .responsive-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 599px) and (orientation: landscape) {
+  /* Phones landscape: keep chrome slim so the canvas keeps the long axis */
+  .has-mobile-bottom-nav {
+    padding-bottom: calc(56px + var(--safe-bottom));
+  }
+  .component-sheet {
+    max-height: calc(100dvh - 12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sim-palette,
+  .sim-right-panel,
+  .sim-panel-toggle,
+  .btn,
+  .btn-primary,
+  .feature-card,
+  .project-card,
+  .cta-card,
+  .component-sheet,
+  .component-sheet-item {
+    transition-duration: 0ms !important;
+  }
+  .sim-panel-content,
+  .canvas-menu {
+    animation-duration: 0ms !important;
+  }
+}
+
+/* ─── SIMULATOR TOOLBAR — COMPACT (converged page) ───────────────────────────
+   The desktop TopToolbox wraps to ~3 rows at phone widths. On compact
+   windows compress it to two tight rows: brand+title+menus, actions.
+   Scoped to the simulator toolbar only; desktop layout untouched. */
+@media (max-width: 599px) {
+  header[data-sim-toolbar] {
+    padding: calc(6px + var(--safe-top)) 10px 6px;
+    gap: 6px 10px;
+  }
+  header[data-sim-toolbar] > div:first-child {
+    gap: 8px;
+    min-width: 0;
+  }
+  header[data-sim-toolbar] input {
+    max-width: 118px;
+  }
+
+  /* Simulator dialogs become bottom sheets on compact windows. */
+  .sim-dialog-backdrop {
+    align-items: flex-end !important;
+    justify-content: center !important;
+    padding: 0 !important;
+  }
+  .sim-dialog-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - 24px) !important;
+    overflow-y: auto;
+    border-radius: 18px 18px 0 0 !important;
+    padding-bottom: calc(16px + var(--safe-bottom)) !important;
+  }
+  .sim-dialog-panel input,
+  .sim-dialog-panel select,
+  .sim-dialog-panel textarea,
+  .sim-editor-input {
+    font-size: 16px !important;
+    min-height: var(--touch-min);
+  }
+  .sim-dialog-panel button {
+    min-height: 44px;
+  }
+
+  /* Serial controls wrap instead of forcing sideways page scroll. */
+  .serial-send-row {
+    flex-wrap: wrap;
+  }
+  .serial-send-row input {
+    flex: 1 1 180px !important;
+    min-width: 0;
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+  .serial-send-row button,
+  .serial-send-row select {
+    min-height: 44px;
+  }
+}
+
+/* ─── COMPONENT SHEET (compact add-component picker) ─────────────────────── */
+.component-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.component-sheet {
+  width: 100%;
+  max-width: 720px;
+  max-height: min(78dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: var(--role-panel, var(--card));
+  color: var(--role-ink, var(--text));
+  border: 1px solid var(--role-border, var(--border));
+  border-radius: 18px 18px 0 0;
+  overflow: hidden;
+  padding-bottom: var(--safe-bottom);
+}
+.component-sheet-grip {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--role-border, var(--border));
+  margin: 8px auto 2px;
+  flex-shrink: 0;
+}
+.component-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 4px;
+}
+.component-sheet-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.component-sheet-close {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--role-muted, var(--text2));
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.component-sheet-search { padding: 6px 14px 8px; }
+.component-sheet-search input {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--role-border, var(--border));
+  background: var(--role-panel-2, var(--card2));
+  color: var(--role-ink, var(--text));
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+}
+.component-sheet-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+  padding: 0 14px 8px;
+}
+.component-sheet-groups::-webkit-scrollbar { display: none; }
+.component-sheet-groups button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--role-border, var(--border));
+  background: var(--role-panel-2, var(--card2));
+  color: var(--role-muted, var(--text2));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.component-sheet-groups button.is-active {
+  background: var(--role-signal, var(--accent));
+  border-color: var(--role-signal, var(--accent));
+  color: #fff;
+}
+.component-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 14px 16px;
+  -webkit-overflow-scrolling: touch;
+}
+.component-sheet-section h3 {
+  margin: 12px 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.component-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.component-sheet-item {
+  min-height: 48px;
+  padding: 10px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--role-border, var(--border));
+  background: var(--role-panel-2, var(--card2));
+  color: var(--role-ink, var(--text));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.component-sheet-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.component-sheet-item small { display: block; margin-top: 4px; color: var(--role-danger, var(--red)); font-size: 11px; }
+.component-sheet-empty { color: var(--role-muted, var(--text2)); padding: 24px 0; text-align: center; }
+@media (min-width: 600px) {
+  .component-sheet-backdrop { align-items: center; padding: 20px; }
+  .component-sheet { border-radius: 18px; }
+  .component-sheet-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (pointer: coarse) {
+  /* Wider invisible wire hit area for fingers (16 → 28 canvas units). */
+  .canvas-wire-hit-area { stroke-width: 28; }
 }
