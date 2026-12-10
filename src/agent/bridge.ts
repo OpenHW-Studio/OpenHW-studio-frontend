@@ -65,7 +65,10 @@ export function createAgentBridge({ backend, relayUrl, room }) {
           send({ v: 1, type: 'tools/progress', id, pct: 10, note: 'run started' });
         }
         const result = await backend.call(tool, args || {});
-        send({ v: 1, id, type: 'tools/result', ok: !!result.ok, result: result.ok ? result : undefined, error: result.ok ? undefined : result.error });
+        // Always send the full backend result: relay resolves msg.result, so
+        // dropping it on failure leaked the raw frame ({id,type:'tools/result'})
+        // to MCP clients and lost payloads like errors[]/type/pins.
+        send({ v: 1, id, type: 'tools/result', ok: !!result.ok, result, error: result.ok ? undefined : result.error });
       } catch (err) {
         send({ v: 1, id, type: 'tools/result', ok: false, error: String(err?.message || err) });
       }
