@@ -33,6 +33,14 @@ export const preloadEmulator = () => {
   } catch (_) {}
 };
 
+import React from 'react';
+import {
+  CREATE_COMPONENT_TYPE,
+  CREATE_COMPONENT_LABEL,
+  STARTER_W,
+  STARTER_H,
+} from './componentCreatorStarter';
+
 // ---- Mutable registry slots (populated by ensureEmulatorRegistry) ---------
 // These are the SAME object identities importers hold; we mutate in place so
 // no importer needs to re-import after load.
@@ -193,6 +201,76 @@ export function buildRegistryInto(EmulatorComponents, rawSources, slots, groupMa
   const catalog = buildCatalog(registry, groupMapping);
   LOCAL_CATALOG.length = 0;
   catalog.forEach((g) => LOCAL_CATALOG.push(g));
+  registerCreateComponentStarter(slots);
+}
+
+// Built-in palette starter: placing it creates a project/components/<type>/
+// folder (see useComponentPlacement). Its UI is a dashed placeholder box;
+// Apply/Test in the designer swaps the placed instance to the real type.
+function CreateComponentStarterUI() {
+  return React.createElement(
+    'div',
+    {
+      style: {
+        width: '100%',
+        height: '100%',
+        boxSizing: 'border-box',
+        border: '2px dashed var(--accent, #00d4ff)',
+        borderRadius: 8,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 4,
+        background: 'rgba(0,212,255,0.06)',
+        color: 'var(--text, #e2e8f0)',
+        pointerEvents: 'none',
+        userSelect: 'none',
+      },
+      'data-create-component-starter': 'true',
+    },
+    React.createElement(
+      'span',
+      { style: { fontSize: 22, lineHeight: 1, fontWeight: 700, color: 'var(--accent, #00d4ff)' } },
+      '+',
+    ),
+    React.createElement(
+      'span',
+      { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.3 } },
+      CREATE_COMPONENT_LABEL,
+    ),
+  );
+}
+
+export function registerCreateComponentStarter(slots) {
+  const { COMPONENT_REGISTRY: registry, LOCAL_PIN_DEFS: pinDefs, LOCAL_CATALOG: catalog } = slots;
+  if (registry[CREATE_COMPONENT_TYPE]) return;
+  const manifest = {
+    type: CREATE_COMPONENT_TYPE,
+    label: CREATE_COMPONENT_LABEL,
+    description: 'Place to start a new custom component in project/components/.',
+    group: 'Custom',
+    w: STARTER_W,
+    h: STARTER_H,
+    pins: [],
+  };
+  registry[CREATE_COMPONENT_TYPE] = {
+    manifest,
+    UI: CreateComponentStarterUI,
+    BOUNDS: { x: 4, y: 4, w: STARTER_W - 8, h: STARTER_H - 8 },
+    isStarter: true,
+  };
+  pinDefs[CREATE_COMPONENT_TYPE] = [];
+  let group = catalog.find((g) => g.group === 'Custom');
+  if (!group) {
+    group = { group: 'Custom', items: [] };
+    catalog.push(group);
+  }
+  if (!group.items.some((i) => i.type === CREATE_COMPONENT_TYPE)) {
+    const { pins: _pins, group: _g, ...catalogItem } = manifest;
+    group.items.push(catalogItem);
+  }
+  sortCatalog(catalog);
 }
 
 // Local catalog builder (groupMapping passed in from simulatorConstants so

@@ -119,6 +119,13 @@ import { useAutoCode } from "./hooks/useAutoCode";
 import { useComponentMove } from "./hooks/useComponentMove";
 import { useProjectPersistence } from "./hooks/useProjectPersistence";
 import { useComponentZipUpload } from "./hooks/useComponentZipUpload";
+import {
+  collectComponentFolderFiles,
+  missingComponentFiles,
+  registerComponentFromFiles,
+  exportComponentFolderZip,
+} from "./utils/componentCreatorRegister";
+import { COMPONENTS_ROOT } from "./utils/componentCreatorStarter";
 import { useLiveMeeting } from "./hooks/useLiveMeeting";
 import { useEntryLoadEffects } from "./hooks/useEntryLoadEffects";
 import { useClassroomAssignment } from "./hooks/useClassroomAssignment";
@@ -2057,6 +2064,99 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     appendConsoleEntry,
     setCustomCatalogCounter,
   });
+
+  // ── Component Creator: Apply/Test, Export ZIP, Delete folder ─────────────
+  // Apply registers the folder files through the shared loader (same path as
+  // ZIP upload) and swaps any placeholder instance bound to the folder
+  // (attrs.creatorFolder) to the real type, preserving id + position. If
+  // existing wires reference pins the manifest no longer has, the starter
+  // instance is kept and a warning is returned instead of breaking wires.
+  const handleApplyCreatorComponent = useCallback(async (folderType) => {
+    const collected = collectComponentFolderFiles(
+      projectFilesRef.current || projectFiles,
+      folderType,
+    );
+    const missing = missingComponentFiles(collected);
+    if (missing.length) {
+      return { ok: false, message: `Missing required files: ${missing.join(", ")}` };
+    }
+    let manifest;
+    try {
+      manifest = JSON.parse(collected.manifestStr);
+    } catch (e) {
+      return { ok: false, message: `manifest.json is not valid JSON: ${e.message}` };
+    }
+    const { registered } = await registerComponentFromFiles(collected);
+    if (!registered) {
+      return { ok: false, message: "ui.tsx does not export a component." };
+    }
+    setCustomCatalogCounter((c) => c + 1);
+    setCustomCatalogVersion((v) => v + 1);
+
+    const bound = components.filter((c) => c?.attrs?.creatorFolder === folderType);
+    const newPinIds = new Set((manifest.pins || []).map((p) => p.id));
+    const brokenPins = new Set();
+    for (const comp of bound) {
+      for (const w of wires) {
+        for (const endpoint of [w?.from, w?.to]) {
+          const text = String(endpoint || "");
+          if (text.startsWith(`${comp.id}:`)) {
+            const pinId = text.slice(comp.id.length + 1);
+            if (!newPinIds.has(pinId)) brokenPins.add(pinId);
+          }
+        }
+      }
+    }
+    let warning = null;
+    let swapped = false;
+    if (brokenPins.size > 0) {
+      warning = `Registered ${manifest.label || manifest.type}, but kept the starter instance: wires reference removed pin(s) ${[...brokenPins].join(", ")}. Restore the pins or rewire, then Apply again.`;
+    } else if (bound.length > 0) {
+      setComponents((prev) =>
+        prev.map((c) =>
+          c?.attrs?.creatorFolder === folderType
+            ? {
+              ...c,
+              type: manifest.type,
+              label: manifest.label || c.label,
+              w: manifest.w || c.w,
+              h: manifest.h || c.h,
+            }
+            : c,
+        ),
+      );
+      swapped = true;
+    }
+    appendConsoleEntry(
+      "info",
+      `Component Creator: ${warning || `applied ${manifest.label || manifest.type} (${folderType})`}`,
+      "creator",
+    );
+    return { ok: true, manifest, swapped, warning };
+  }, [components, wires, projectFiles, appendConsoleEntry]);
+
+  const handleExportCreatorComponent = useCallback(async (folderType) => {
+    try {
+      const collected = collectComponentFolderFiles(
+        projectFilesRef.current || projectFiles,
+        folderType,
+      );
+      const missing = missingComponentFiles(collected);
+      if (missing.length) {
+        appendConsoleEntry("error", `Component Creator export failed: missing ${missing.join(", ")}`, "creator");
+        return;
+      }
+      await exportComponentFolderZip(collected);
+    } catch (e) {
+      appendConsoleEntry("error", `Component Creator export failed: ${e.message}`, "creator");
+    }
+  }, [projectFiles, appendConsoleEntry]);
+
+  const handleDeleteCreatorComponent = useCallback((folderType) => {
+    const prefix = `${COMPONENTS_ROOT}/${folderType}/`;
+    setProjectFiles((prev) => prev.filter((f) => !(f?.path || f?.id || "").startsWith(prefix)));
+    appendConsoleEntry("info", `Component Creator: deleted ${prefix}`, "creator");
+  }, [setProjectFiles, appendConsoleEntry]);
 
   // ── Auto-load component from Component Editor ("Test in Simulator") ────────
   useEffect(() => {
@@ -6400,6 +6500,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardLabels={serialBoardLabels}
                 serialBoardKinds={serialBoardKinds}
                 serialBoardSourceModes={serialBoardSourceModes}
+                onApplyCreatorComponent={handleApplyCreatorComponent}
+                onExportCreatorComponent={handleExportCreatorComponent}
+                onDeleteCreatorComponent={handleDeleteCreatorComponent}
+                appendConsoleEntry={appendConsoleEntry}
                 updateComponentAttr={updateComponentAttr}
                 serialBaudRate={serialBaudRate}
                 setSerialBaudRate={updateGlobalBaudRate}

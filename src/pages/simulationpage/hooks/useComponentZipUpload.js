@@ -1,19 +1,10 @@
 import { useCallback } from "react";
-import React from "react";
 import { submitCustomComponent } from "../../../services/simulatorService.js";
 import {
   enqueueComponent,
 } from "../../../services/offlineCache.js";
-import { getBabel, getJSZip } from "../utils/exportUtils";
-import { resolveUiExport } from "../utils/simulatorUtils";
-import { assertSafeDynamicModule } from "../utils/dynamicModuleGuard";
-import { GROUP_MAPPING } from "../constants/simulatorConstants";
-import {
-  COMPONENT_REGISTRY,
-  LOCAL_CATALOG,
-  LOCAL_PIN_DEFS,
-  sortCatalog,
-} from "../utils/componentRegistry";
+import { getJSZip } from "../utils/exportUtils";
+import { registerComponentFromFiles } from "../utils/componentCreatorRegister";
 
 /**
  * Custom-component ZIP upload domain, extracted verbatim from
@@ -123,80 +114,19 @@ export function useComponentZipUpload({ appendConsoleEntry, setCustomCatalogCoun
           }
 
           // --- ZERO-TOUCH SANDBOX INJECTION ---
-          const Babel = await getBabel();
-          const transpileUI = Babel.transform(uiStr, {
-            filename: "ui.tsx",
-            presets: ["react", "typescript", "env"],
-          }).code;
-          const transpileLogic = Babel.transform(logicStr, {
-            filename: "logic.ts",
-            presets: ["typescript", "env"],
-          }).code;
+          // Shared loader (utils/componentCreatorRegister.js): the in-simulator
+          // Component Creator's Apply/Test registers through the same path.
+          // Transpile + safety assert still run for submitted components.
+          const { registered } = await registerComponentFromFiles({
+            manifestStr,
+            uiStr,
+            logicStr,
+            validationStr,
+            indexStr,
+            docHtml,
+          });
 
-          // Skip protection for SUBMITTED components (the user wants to preview their own work)
-          // but we still assert safety
-          assertSafeDynamicModule(transpileUI, "ui.tsx");
-          assertSafeDynamicModule(transpileLogic, "logic.ts");
-
-          const exportsUI = {};
-          const evalUI = new Function("exports", "require", "React", transpileUI);
-          evalUI(
-            exportsUI,
-            (mod) => {
-              if (mod === "react") return React;
-              if (mod.endsWith("manifest.json")) return manifest;
-              return null;
-            },
-            React,
-          );
-
-          const uiComponent = resolveUiExport(exportsUI);
-          const contextMenu =
-            exportsUI[
-            Object.keys(exportsUI).find((k) =>
-              k.toLowerCase().includes("contextmenu"),
-            )
-            ];
-
-          if (uiComponent) {
-            const newCatItem = { ...manifest };
-            delete newCatItem.pins;
-            delete newCatItem.group;
-
-            const groupName =
-              GROUP_MAPPING[manifest.group] || manifest.group || "Misc";
-            let group = LOCAL_CATALOG.find((g) => g.group === groupName);
-            if (!group) {
-              group = { group: groupName, items: [] };
-              LOCAL_CATALOG.push(group);
-            }
-            group.items = group.items.filter((i) => i.type !== manifest.type);
-            group.items.push(newCatItem);
-            sortCatalog(LOCAL_CATALOG);
-
-            COMPONENT_REGISTRY[manifest.type] = {
-              manifest,
-              UI: uiComponent,
-              BOUNDS: exportsUI.BOUNDS,
-              ContextMenu: contextMenu,
-              contextMenuDuringRun: !!(
-                exportsUI.contextMenuDuringRun || manifest.contextMenuDuringRun
-              ),
-              contextMenuOnlyDuringRun: !!(
-                exportsUI.contextMenuOnlyDuringRun ||
-                manifest.contextMenuOnlyDuringRun
-              ),
-              logicCode: transpileLogic,
-              uiRaw: uiStr,
-              logicRaw: logicStr,
-              validationRaw: validationStr,
-              indexRaw: indexStr,
-              ...(docHtml ? { doc: docHtml } : {}),
-              isDynamic: true,
-            };
-            if (manifest.pins) {
-              LOCAL_PIN_DEFS[manifest.type] = manifest.pins;
-            }
+          if (registered) {
             setCustomCatalogCounter((c) => c + 1);
             if (submitted) {
               appendConsoleEntry(
