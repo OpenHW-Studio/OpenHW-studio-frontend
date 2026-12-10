@@ -642,12 +642,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
         const rawBle = String(attrs.ble ?? '').trim().toLowerCase();
         const wantH4 = rawBle === 'virtual' || rawBle === 'virtual-worker' || rawBle === 'hci' || rawBle === '1' || rawBle === 'true' || rawBle === 'on';
-        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 ? 2 : 0)) || 0));
+        this.bleConnectCmd = String(attrs.bleConnect || '').trim();
+        const relay = String(attrs.bleHciRelayUrl || '').trim();
+        // HCI forwarding replaces the controller, and the built-in peer never
+        // connects while forwarding (owner Session design). A bleConnect
+        // board asks for that peer, so it defaults to forwarding off; hub
+        // boards (no bleConnect) keep the forward default, and an explicit
+        // bleForwardMode always wins.
+        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
         if (this.bleForward && typeof w.esp32sim_ble_forward_mode === 'function') {
             this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
         }
-        this.bleConnectCmd = String(attrs.bleConnect || '').trim();
-        const relay = String(attrs.bleHciRelayUrl || '').trim();
         if (this.bleForward && relay) this.bleHciRelay(relay);
         this.publishBleState();
     }
@@ -1985,7 +1990,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     if (!c) break;
                     const bp = Number(w.esp32sim_ble_ptr(this.emu)) || 0;
                     if (!bp) break;
-                    const line = dec.decode(new Uint8Array(w.memory.buffer, bp, c));
+                    const rawLine = dec.decode(new Uint8Array(w.memory.buffer, bp, c));
+                    // Engine kept-lines omit the "[ble] " prefix (wasm API contract);
+                    // normalize to the CLI format the host-truth needles expect.
+                    const line = rawLine.startsWith('[ble] ') ? rawLine : `[ble] ${rawLine}`;
                     if (this.bleLines.length < 64) this.bleLines.push(line);
                 }
                 // The virtual peer connects to the guest as soon as it advertises.
