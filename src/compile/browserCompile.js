@@ -280,18 +280,56 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
               .split(/\r?\n/)
               .map((line) => (line.trim().toLowerCase().startsWith(`${lower}@`) ? entry.name : line))
               .join('\n');
-            continue;
+            // Core-bundled names (esp32/rp2040) must STILL go through the
+            // core-ZIP preference below: their packed rows are source-only
+            // or impostors (WiFiNINA), and `continue` here skipped the
+            // sibling fetches (NetworkClientSecure for HTTPClient).
+            const CORE_BUNDLED_EARLY = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
+            if (!((board.family === 'esp32' || board.family === 'rp2040') && CORE_BUNDLED_EARLY.has(lower))) continue;
           }
         }
         if (haveNames.has(lower)) continue;
+        // Core-bundled libraries on ESP32/RP2040 (WiFi, BLE, HTTPClient,
+        // Preferences, FS, USB...): the registry 'WiFi 1.2.7' row is the
+        // WiFiNINA shield driver, a wrong-library impostor — prefer the
+        // backend core ZIP (now served from the real core tree) even when
+        // a packed row exists. Uploads shadow packs in resolve.
+        const CORE_BUNDLED = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
+        if ((board.family === 'esp32' || board.family === 'rp2040') && CORE_BUNDLED.has(lower)) {
+          const coreFetched = await fetchAndCacheBackendLibraryZip(entry.name, board?.family || payload?.fqbn || '').catch(() => null);
+          if (coreFetched) {
+            haveNames.add(lower);
+            // Core-bundled siblings: ESP32 3.x WiFi includes <Network.h>
+            // (WiFiGeneric.h) — the Network library is a separate core dir.
+            const SIBLINGS = { wifi: ['Network'], network: [], ble: [], httpclient: ['Network', 'NetworkClientSecure'] };
+            for (const sib of SIBLINGS[lower] ?? []) {
+              if (!haveNames.has(sib.toLowerCase())) {
+                const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);
+                if (sibFetched) haveNames.add(sib.toLowerCase());
+              }
+            }
+            const refreshed2 = await listBrowserLibraryZips();
+            mergedUploads = [...refreshed2, ...inlineUploads];
+            continue;
+          }
+        }
         const isPacked = rows.some(
           (r) => String(r.name).toLowerCase() === lower && r.status === 'packed' && r.pack
             && (!entry.version || String(r.pack.version ?? '') === entry.version),
         );
         if (isPacked) continue;
-        const fetched = await fetchAndCacheBackendLibraryZip(entry.name);
+        const fetched = await fetchAndCacheBackendLibraryZip(entry.name, board?.family || payload?.fqbn || '');
         if (fetched) {
           haveNames.add(lower);
+          // Same core-sibling rule as the preference branch (WiFi ->
+          // Network, HTTPClient -> Network + NetworkClientSecure).
+          const SIBLINGS = { wifi: ['Network'], httpclient: ['Network', 'NetworkClientSecure'] };
+          for (const sib of SIBLINGS[lower] ?? []) {
+            if (!haveNames.has(sib.toLowerCase())) {
+              const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);
+              if (sibFetched) haveNames.add(sib.toLowerCase());
+            }
+          }
           const refreshed = await listBrowserLibraryZips();
           mergedUploads = [...refreshed, ...inlineUploads];
         }

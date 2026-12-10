@@ -108,6 +108,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     serialBoardSourceModes,
     isManualChangeDetected,
     demoEditorMode = null,
+    isCompactPanel = false,
   } = props;
   return (
 
@@ -175,7 +176,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                     top: 0,
                     bottom: 0,
                     left: 0,
-                    width: Math.min(320, panelWidth - 40),
+                    width: isCompactPanel ? 'min(320px, calc(100vw - 32px))' : Math.min(320, panelWidth - 40),
                     background: 'var(--bg2)',
                     display: 'flex',
                     flexDirection: 'column',
@@ -1078,7 +1079,8 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     serialBoardFilter2, setSerialBoardFilter2,
     plotterTimeDiv, setPlotterTimeDiv,
     isPlotterVisible = true,
-    debugControls = null
+    debugControls = null,
+    isCompactPanel = false
   } = props;
 
   const [fileMenu, setFileMenu] = React.useState(null); // { x, y, fileId }
@@ -1610,7 +1612,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
       onDoubleClick={(e) => e.stopPropagation()}
     >
       {/* Drag Handle */}
-      {isPanelOpen && (
+      {isPanelOpen && !isCompactPanel && (
         <div
           onMouseDown={onMouseDownResize}
           style={{
@@ -1626,7 +1628,10 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
         />
       )}
 
-      {/* Toggle Button — attached to left edge of panel */}
+      {/* Toggle Button — attached to left edge of panel.
+          Hidden on compact: the bottom nav switches views instead, so the
+          edge pill + its white line are just clutter there. */}
+      {!isCompactPanel && (
       <button
         type="button"
         onClick={() => setIsPanelOpen(!isPanelOpen)}
@@ -1662,6 +1667,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
           </svg>
         )}
       </button>
+      )}
 
       {isPanelOpen && (
         <div style={{ display: 'flex', flexDirection: 'column', flex: 1, overflow: 'hidden', paddingLeft: 12 }}>
@@ -1812,7 +1818,9 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     title={showCodeExplorer ? 'Hide explorer' : 'Show explorer'}
                     className="group"
                     style={{
-                      padding: "6px 10px",
+                      padding: isCompactPanel ? "10px 12px" : "6px 10px",
+                      minWidth: isCompactPanel ? 44 : undefined,
+                      minHeight: isCompactPanel ? 44 : undefined,
                       background: showCodeExplorer ? 'rgba(0,255,255,0.08)' : 'transparent',
                       border: `1px solid ${showCodeExplorer ? 'var(--accent)' : 'transparent'}`,
                       borderRadius: '6px',
@@ -1837,7 +1845,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
               </div>
 
               <div style={{
-                display: 'flex',
+                display: isCompactPanel ? 'none' : 'flex',
                 flex: 1,
                 gap: 4,
                 background: 'rgba(0,0,0,0.15)',
@@ -1956,6 +1964,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 installingLib={installingLib}
                 handleInstallLibrary={handleInstallLibrary}
                 panelWidth={panelWidth}
+                isCompactPanel={isCompactPanel}
                 editorLanguage={editorLanguage}
                 editorOptions={editorOptions}
                 activeFile={activeFile}
@@ -2221,6 +2230,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     plotterTimeDiv, setPlotterTimeDiv,
     debugControls = null,
     showDebugPanel = true,
+    isCompactPanel = false,
   } = props;
 
   const [activePanel, setActivePanel] = React.useState('code');
@@ -2270,7 +2280,8 @@ const RightPanelBase = React.forwardRef((props, ref) => {
         serialBoardFilter2, setSerialBoardFilter2,
         plotterTimeDiv, setPlotterTimeDiv,
         debugControls,
-        showDebugPanel
+        showDebugPanel,
+        isCompactPanel
       }}
     />
   );

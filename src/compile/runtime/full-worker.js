@@ -3,6 +3,7 @@ import { uf2ImageWithFs } from './elf-analysis.js';
 import { LayeredVfs } from './vfs.js';
 import { parseDiagnostics } from './diagnostics.js';
 import { checkAvrAssemblyTabs } from './asm-check.js';
+import { COMPILE_KEEP_MODULE, workerHeapMB } from './toolchain.js';
 
 const SHT_NOBITS = 8;
 const SHF_ALLOC = 2;
@@ -762,10 +763,12 @@ function restoreFlattenedHeaderAliases(state, libPacks) {
     for (const root of roots) {
       const rootPrefix = '/' + String(root).replace(/^\/+/, '').replace(/\/+$/, '') + '/';
       const flat = new Map();
+      const present = new Set();
       const headers = [];
       for (const [p, bytes] of prefixedLayer(pack.files)) {
         if (!p.startsWith(rootPrefix)) continue;
         const rel = p.slice(rootPrefix.length);
+        present.add(rel);
         if (!/\.(h|hpp|hh|hxx)$/i.test(rel)) continue;
         const base = rel.split('/').pop();
         if (!flat.has(base)) flat.set(base, p);
@@ -783,7 +786,15 @@ function restoreFlattenedHeaderAliases(state, libPacks) {
           const aliasPath = rootPrefix + inc;
           if (state.files.has(aliasPath)) continue;
           const target = rootPrefix + inc.split('/').pop();
-          if (flat.has(inc.split('/').pop()) && state.files.has(target)) {
+          // Only restore when the subpath is genuinely ABSENT from the
+          // pack. When both flat and subpath copies ship (ArduinoJson AVR
+          // pack has include/ArduinoJson/<X>.hpp AND .../Variant/<X>.hpp,
+          // with includeDirs [include, include/ArduinoJson]), an alias at
+          // rootPrefix+inc would ALSO be reachable as include/<inc> from
+          // the parent include root — double-mounting the same header
+          // under two paths and breaking its include guards
+          // (redefinition errors). The pack's own layout already resolves.
+          if (flat.has(inc.split('/').pop()) && state.files.has(target) && !present.has(inc)) {
             state.files.set(aliasPath, state.files.get(target));
             aliases++;
           }
@@ -831,6 +842,15 @@ function omissionEvidence(failure, meta) {
  * selected ZIP's headers (transitive). When nothing is referenced (empty
  * sketch / no includes) fall back to all ZIPs — today's behavior.
  */
+// Host-only / non-target ZIP directories that must never be compiled as
+// TUs for an embedded target (RF24 ships pyRF24 boost bindings,
+// examples_linux Raspberry Pi apps, utility/<host-platform> backends...).
+// Segment-based (not anchored) because f.name is root-stripped.
+const ZIP_TU_EXCLUDE_RE = /(?:^|\/)(?:examples?[^/]*|extras|tests?|py[^/]*|tools?|bindings?|utility\/(?:rpi|pigpio|wiringpi|spidev|mraa|atxmega[^/]*|linux[^/]*|rp2[^/]*|esp[^/]*|stm32[^/]*)|linux[^/]*)(?:\/|$)/i;
+function isExcludedZipTu(name) {
+  return ZIP_TU_EXCLUDE_RE.test(String(name || ''));
+}
+
 function selectReferencedZips(cfg, state, libPacks = null) {
   const zips = cfg.zips ?? [];
   if (zips.length <= 1) return zips;
@@ -933,6 +953,32 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   state.plan = plan;
   const zipIncludes = [];
   const zipTus = [];
+  // AVR PROGMEM shim (ZIP builds only): the sysroot pgmspace.h maps
+  // PROGMEM to __attribute__((address_space(1))), and clang++ rejects
+  // assigning such arrays to plain pointers (MFRC522 firmware tables:
+  // 'const byte*' from 'const __attribute__((address_space(1))) byte[]').
+  // avr-gcc accepts the same spelling with plain decay. Overlay a shim
+  // header that includes the real one then undefines/redefines PROGMEM
+  // empty for TU compiles in this build. Placement semantics differ
+  // (RAM instead of flash) — compile-audit level honesty: this only
+  // affects ZIP-library TUs on AVR, packed objects are untouched.
+  if (cfg.family === 'avr' && (cfg.zips ?? []).length) {
+    const shim = [
+      '#pragma once',
+      '#include_next <avr/pgmspace.h>',
+      '#undef PROGMEM',
+      '#define PROGMEM',
+      '#undef __ATTR_PROGMEM__',
+      '#define __ATTR_PROGMEM__',
+      '',
+    ].join('\n');
+    state.files.set('/include/system/avr/pgmspace.h', ctx.enc.encode(shim));
+    state.steps.push({
+      name: 'avr PROGMEM shim overlay (ZIP builds)', tool: 'js', argv: [], exit: 0,
+      trapped: false, thrown: null, stdout: '', stderr: '',
+      bytes: null, ms: 0, fatal: false,
+    });
+  }
   for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
@@ -940,7 +986,7 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
         state.files.set(at, new Uint8Array(f.bytes));
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
-      } else if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      } else if (!isExcludedZipTu(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
@@ -986,6 +1032,11 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   const link = plan.steps.find((s) => s.id === 'link' || s.tool === 'ld.lld');
   if (!compile || !link) throw new Error(`${cfg.fqbn}: plan has no sketch/link step`);
   const compileArgv = [...expand(compile.argv, compileValues)];
+  // AVR sketch TU: <stdint.h> limit macros (UINT8_MAX &co) are gated behind
+  // __STDC_LIMIT_MACROS in C++ mode (avr-libc exposes them unconditionally
+  // for gcc). Sketches including MFRC522.h etc. died on the sketch step
+  // before any ZIP TU compiled. Same define the ZIP-TU argv already gets.
+  if (cfg.family === 'avr') compileArgv.push('-D__STDC_LIMIT_MACROS');
   compileArgv.push(...tabIncludeFlags(cfg), ...(cfg.optionTokens ?? []));
   const headerSig = headerSigFor(cfg);
   const hasSketch = !!String(state.files.get(SRC) ? new TextDecoder().decode(state.files.get(SRC)) : '').trim();
@@ -1023,12 +1074,13 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     }
   }
 
-  // AVR ZIP TUs reference libm symbols (floorf &co, pulled transitively —
-  // e.g. Motor Shield's PWMServoDriver) that packed GCC objects already
-  // resolved differently. The plan link line has no -lm; append it ONLY
-  // when ZIP TUs exist on AVR (harmless when unused, standard embedded
-  // practice, mirrors arduino-cli's --fqbn link which links libm).
-  const avrZipLinkExtra = (cfg.family === 'avr' && zipTus.length) ? ['-lm'] : [];
+  // NOTE: do NOT append -lm here — the AVR sysroot has no libm.a
+  // (avr-libc folds math into libc), so ld.lld fails 'unable to find
+  // library -lm' on every AVR ZIP build (regressed LiquidCrystal I2C).
+  // Transitive floorf-class references resolve via libc.a functions that
+  // the plan link already pulls; genuine missing-math errors surface as
+  // honest undefined-symbol failures instead.
+  const avrZipLinkExtra = [];
 
   // ZIP libraries contribute unmodified source TUs. Each is compiled with the
   // SAME plan argv (only {{IN}}/{{OUT}} change) and linked as a real object.
@@ -1158,29 +1210,47 @@ export function makeFullBuilder(ctx) {
     const signature = await ctx.sha256Hex(ctx.enc.encode(sigInput));
     if (cache.signature === signature && cache.result?.ok && cache.result?.artifact
         && cache.result.fqbn === cfg.fqbn && cache.result.family === cfg.family) {
-      ctx.progress(id, 'reuse', `${cfg.fqbn}: source + argv unchanged: 0 compile steps`, 100);
-      const reuse = {
-        ...cache.result,
-        artifact: cache.result.artifact
-          ? { ...cache.result.artifact, bytes: cache.result.artifact.bytes.slice(0) }
-          : null,
-        packaged: cache.result.packaged
-          ? { ...cache.result.packaged, bytes: cache.result.packaged.bytes?.slice(0) }
-          : null,
-        merged: cache.result.merged
-          ? {
-              ...cache.result.merged,
-              bytes: cache.result.merged.bytes?.slice(0),
-              fs: cache.result.merged.fs
-                ? { ...cache.result.merged.fs, bytesBuffer: cache.result.merged.fs.bytesBuffer?.slice(0) }
-                : null,
-            }
-          : null,
-      };
-      reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true };
-      reuse.totalMs = Math.round(performance.now() - t0);
-      ctx.post({ ...reuse, type: 'result', id });
-      return;
+      // Retained record is slim (buffers in the reuse Cache API). Rehydrate on
+      // hit WITHOUT loading the module (signature checked before getModule);
+      // a missing/evicted part falls through to a real compile below.
+      let parts = null;
+      if (cache.result.reuseBytesStripped) {
+        parts = ctx.loadReuseBytes ? await ctx.loadReuseBytes(signature, cache.result) : null;
+      } else {
+        parts = {
+          artifact: cache.result.artifact?.bytes?.slice(0) ?? null,
+          packaged: cache.result.packaged?.bytes?.slice(0) ?? null,
+          merged: cache.result.merged?.bytes?.slice(0) ?? null,
+          mergedFs: cache.result.merged?.fs?.bytesBuffer?.slice(0) ?? null,
+        };
+      }
+      if (parts) {
+        ctx.progress(id, 'reuse', `${cfg.fqbn}: source + argv unchanged: 0 compile steps`, 100);
+        const reuse = {
+          ...cache.result,
+          artifact: cache.result.artifact
+            ? { ...cache.result.artifact, bytes: parts.artifact }
+            : null,
+          packaged: cache.result.packaged
+            ? { ...cache.result.packaged, bytes: parts.packaged }
+            : null,
+          merged: cache.result.merged
+            ? {
+                ...cache.result.merged,
+                bytes: parts.merged,
+                fs: cache.result.merged.fs
+                  ? { ...cache.result.merged.fs, bytesBuffer: parts.mergedFs }
+                  : null,
+              }
+            : null,
+        };
+        reuse.cache = { ...reuse.cache, source: 'unchanged', compileSteps: 0, reused: true, workerHeapMB: workerHeapMB(), reuseRetainedMB: 0 };
+        reuse.totalMs = Math.round(performance.now() - t0);
+        ctx.post({ ...reuse, type: 'result', id });
+        return;
+      }
+      cache.signature = null;
+      cache.result = null;
     }
 
     const base = {
@@ -1235,7 +1305,7 @@ export function makeFullBuilder(ctx) {
           ? Promise.all((cfg.auxPacks ?? []).filter((spec) => spec.url).map((spec) =>
             ctx.getAuxPack({ ...spec, name: spec.key }, (p) => ctx.progress(id, p.phase, p.detail, p.percent))))
           : Promise.resolve([]);
-        const [mod, fsResult, corePacks, libPacks, auxResults] = await Promise.all([
+        const [mod, fsResult, corePacks, libPacksRaw, auxResults] = await Promise.all([
           ctx.getModule((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
           ctx.getFs((p) => ctx.progress(id, p.phase, p.detail, p.percent)),
           loadPacks(ctx, state, packSpecs),
@@ -1245,6 +1315,38 @@ export function makeFullBuilder(ctx) {
         const { module, meta: moduleInfo, fromMemory } = mod;
         ctx.module = module;
         const { files: vfs, meta: fsMeta } = fsResult;
+        let libPacks = libPacksRaw;
+        // Impostor-pack guard: the registry's ESP32/RP2040 "WiFi 1.2.7"
+        // rows pack the WiFiNINA SPI-shield driver (same library.properties
+        // name), whose WiFiClass has getSocket()/firmwareVersion() but no
+        // mode()/WIFI_STA — sketches then die 'no member named mode'.
+        // Signature-check every lib pack's WiFi.h after verification and
+        // drop impostors with a named step; the backend core ZIP (real
+        // core WiFi) is selected instead via selectReferencedZips/upload
+        // shadowing in resolvePackedLibraries. ZIPS are unaffected (they
+        // mount from cfg.zips, not libPacks).
+        {
+          const keptLibs = [];
+          for (const pack of libPacks) {
+            let impostor = false;
+            for (const [path, bytes] of pack.files) {
+              if (!path.endsWith('WiFi.h')) continue;
+              let text = '';
+              try { text = new TextDecoder().decode(bytes); } catch { continue; }
+              if (/\bgetSocket\s*\(/.test(text) && !/\bWIFI_STA\b/.test(text) && !/\bmode\s*\(/.test(text)) impostor = true;
+              break;
+            }
+            if (impostor) {
+              state.steps.push({
+                name: `lib pack skipped (wrong-library impostor): ${pack.plan?.name || 'WiFi'}`, tool: 'js',
+                argv: [], exit: 0, trapped: false, thrown: null, stdout: '',
+                stderr: 'WiFi.h carries the WiFiNINA driver signature (getSocket, no WIFI_STA/mode) — not the ESP32/RP2040 core WiFi library',
+                bytes: null, ms: 0, fatal: false,
+              });
+            } else keptLibs.push(pack);
+          }
+          libPacks = keptLibs;
+        }
         state.files = new LayeredVfs([vfs]);
         // A pruned attempt loads only the pruned pack; a full attempt loads only
         // the full pack. Mount library packs afterwards so their objects/headers
@@ -1388,6 +1490,13 @@ export function makeFullBuilder(ctx) {
             moduleCompileMs: moduleInfo.compileMs,
             vfsFiles: fsMeta.totalFiles, vfsMs: fsMeta.ms,
             packs: `${packs.length} verified packs · ${packs.reduce((n, p) => n + p.files, 0)} files · ${packs.reduce((n, p) => n + p.bytes, 0)} B unpacked`,
+            workerHeapMB: workerHeapMB(),
+            reuseRetainedMB: +(((
+              (artifact?.bytes?.byteLength ?? 0)
+              + (packaged?.bytes?.byteLength ?? 0)
+              + (state.merged?.bytes?.byteLength ?? 0)
+            )) / 1048576).toFixed(2),
+            modulePinned: COMPILE_KEEP_MODULE,
           },
           totalMs: Math.round(performance.now() - t0),
         };
@@ -1493,8 +1602,27 @@ export function makeFullBuilder(ctx) {
       result.error?.stderr ?? '',
     ].filter(Boolean).join('\n');
     result.diagnostics = parseDiagnostics(allStderr, tabNames);
-    if (result.ok && result.artifact) { cache.signature = signature; cache.result = result; }
+    if (result.ok && result.artifact) {
+      // Retain a SLIM reuse record (signature + metadata); raw buffers go to
+      // the reuse Cache API (disk) and are rehydrated on the next tier-0 hit.
+      // If the disk store fails, keep the full result (tier-0 still works,
+      // RAM cost only in that degraded case).
+      const stored = ctx.storeReuseBytes ? await ctx.storeReuseBytes(signature, result) : false;
+      cache.signature = signature;
+      cache.result = stored && ctx.slimReuseResult ? ctx.slimReuseResult(result) : result;
+      if (ctx.retainedReuseBytes) {
+        result.cache.reuseRetainedMB = +(ctx.retainedReuseBytes(cache.result) / 1048576).toFixed(2);
+      }
+    }
     else { cache.signature = null; cache.result = null; }
+    // Release decompressed pack tars BEFORE posting so the stats below (and
+    // the idle worker) reflect post-build retention; the compile-worker's
+    // finally-release is then a no-op for packs. Object/VFS/module retention
+    // follows COMPILE_KEEP_MODULE (ctx.keepModule, default true).
+    if (ctx.releaseToolchainCaches) {
+      ctx.releaseToolchainCaches({ keepModule: ctx.keepModule !== false });
+    }
+    if (ctx.toolchainCacheStats) result.cache.toolchain = ctx.toolchainCacheStats();
     ctx.progress(id, 'done', result.ok
       ? `${cfg.fqbn} ELF ${result.artifact.size} B${fallback ? ' (full-pack fallback)' : ''}`
       : `FAILED: ${result.error?.message}`, 100);
@@ -1562,7 +1690,7 @@ async function stmBuild(ctx, state, cfg, corePacks, libPacks, source) {
   for (const zip of selectReferencedZips(cfg, state, libPacks)) {
     for (const f of zip.files ?? []) {
       const at = '/inc/zip/' + zip.name + '/' + f.name.replace(/^\/+/, '');
-      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
+      if (!isExcludedZipTu(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) {
         state.files.set(at, new Uint8Array(f.bytes));
         zipTus.push({ name: f.name, path: at });
       }
@@ -1944,6 +2072,12 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     if (tok.includes('/qio_qspi/include')) return '-I/inc/qio';
     if (tok.includes('/cores/esp32')) return '-I/inc/core';
     if (tok.includes('/variants/')) return '-I/inc/variant';
+    // Harvested defines carry shell-escaped quotes
+    // (-DMBEDTLS_CONFIG_FILE=\"mbedtls/esp_config.h\"). The gcc driver
+    // strips one escape level; clang -cc1 receives the literal backslash
+    // and #include MBEDTLS_CONFIG_FILE then expands to \"...\" which is
+    // not a valid FILENAME. Unescape \" in -D tokens (only).
+    if (tok.startsWith('-D') && tok.includes('\\"')) return tok.replace(/\\"/g, '"');
     return tok;
   };
   const arch = cfg.arch;
@@ -1967,10 +2101,19 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
         const dir = at.slice(0, at.lastIndexOf('/'));
         if (!zipIncludes.includes(dir)) zipIncludes.push(dir);
       }
-      if (!/(?:^|\/)(?:examples?[^/]*|extras|tests?)(?:\/|$)/i.test(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
+      if (!isExcludedZipTu(f.name) && /\.(c|cc|cpp|cxx)$/i.test(f.name)) zipTus.push({ name: f.name, path: at });
     }
   }
   const compileArgv = [...preamble];
+  // TinyUSB: the harvested plan carries ARDUINO_USB_MODE but not
+  // CONFIG_TINYUSB_ENABLED (arduino-cli injects it from boards.txt
+  // build.tinyusb/sdkconfig per variant). Without it, core USB.h
+  // declares nothing and USB.begin() sketches die 'undeclared USB'.
+  // Mirror the injection when the plan opts into USB mode.
+  if ((target.compile.argv || []).some((t) => /^-DARDUINO_USB_MODE=/.test(t))
+      && !(target.compile.argv || []).some((t) => /TINYUSB_ENABLED/.test(t))) {
+    compileArgv.push('-DCONFIG_TINYUSB_ENABLED=1');
+  }
   for (const tok of target.compile.argv) {
     if (tok === '{{IN}}') compileArgv.push(SRC);
     else if (tok === '{{OUT}}') compileArgv.push(OBJ);
@@ -2023,6 +2166,11 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
       }
       // Replace only the sketch source input with this ZIP TU.
       for (let j = 0; j < argv.length; j++) if (argv[j] === SRC) argv[j] = tu.path;
+      // ESP32 ZIP TUs: gcc accepts narrowing in initializer lists that
+      // clang++ rejects as errors (USBHID.cpp TUD_HID_INOUT_DESCRIPTOR).
+      // Downgrade to warning for ZIP TUs only — packed objects and the
+      // sketch keep the plan's exact warning posture.
+      argv.push('-Wno-c++11-narrowing');
       return { i, name: tu.name, tuPath: tu.path, out, argv: isCTab(tu.name) ? cTuArgv(argv, tu.path) : argv };
     });
     const zipBytesTotal = zipItems.reduce((n, it) => n + (state.files.get(it.tuPath)?.byteLength ?? 0), 0);

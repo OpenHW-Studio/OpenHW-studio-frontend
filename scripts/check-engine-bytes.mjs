@@ -245,7 +245,7 @@ const ENGINES = [
       {
         id: 'bridge-wasm',
         pair: false,
-        note: 'pinned rebuilt bridge wasm sha256 2ee852c90949bb635a2bc1119391a9c49ef4984c65ea72772763b7e6c07bb3af (bridge exports incl. controller-framed i2c/spi txn_take, i2s tx snapshot, i2c regfile, radio154 thread relay, set_console, wifi_sta; BLE TX-power + 802.15.4 TX-security models); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
+        note: 'pinned rebuilt bridge wasm sha256 1ea7e4e977db57c482a5cb23f4feeaa02ec9d78f3710657ae8e793a0286d218e (150 exports incl. can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, i2c regfile); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
         files: [
           {
             name: 'esp32sim-bridge.wasm',

@@ -345,7 +345,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
                         try { (this as any).paceSimAnchor = Number(this.getSimulatedTimeMs()) || 0; } catch { (this as any).paceSimAnchor = 0; }
                     }
                     const target = Math.max(0, now - Number((this as any).paceWallAnchor)) * Math.max(0.05, Number(this.speed) || 1);
-                    if (simElapsed - target > 120) governed = true;
+                    if (simElapsed - target > this.paceLeadCapMs()) governed = true;
                 }
             } catch { governed = false; }
             // Budget scales with wall time × speed, capped so a stalled tab
@@ -417,6 +417,14 @@ export abstract class ArmRunnerBase implements BoardRunner {
 
     protected tickIntervalMs(): number {
         return 8;
+    }
+
+    /** Guest-time lead (ms over wall×speed) the pace governor tolerates
+     *  before zeroing a tick's budget. Larger caps let a fast engine
+     *  burst through short stalls instead of pausing on every tick;
+     *  sustained pace still converges to speed×wall. */
+    protected paceLeadCapMs(): number {
+        return 120;
     }
 
     // ── Serial ───────────────────────────────────────────────────

@@ -120,9 +120,12 @@ describe('captureCompileResult', () => {
     expect(e.detail).toContain('missing header');
   });
 
-  it('ignores plain successes', () => {
-    expect(captureCompileResult({ success: true, compileSource: 'browser', finishedAt: 1 })).toBeNull();
-    expect(getEntries()).toEqual([]);
+  it('records plain successes as info entries', () => {
+    const entry = captureCompileResult({ success: true, compileSource: 'browser', fqbn: 'arduino:avr:uno', artifactType: 'hex', totalMs: 42 });
+    expect(entry).not.toBeNull();
+    expect(entry.severity).toBe('info');
+    expect(entry.source).toBe('browser-compile');
+    expect(getEntries()).toHaveLength(1);
   });
 });
 

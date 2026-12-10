@@ -74,11 +74,13 @@ export async function removeBrowserLibraryZip(sha256) {
  * validate it, and persist it in IndexedDB so subsequent builds reuse it.
  * Returns null if the backend does not have the library or is unreachable.
  */
-export async function fetchAndCacheBackendLibraryZip(name) {
+export async function fetchAndCacheBackendLibraryZip(name, archHint = '') {
   const clean = String(name || '').trim();
   if (!clean) return null;
   try {
-    const res = await fetch(`/api/lib-zip?name=${encodeURIComponent(clean)}`);
+    const qs = new URLSearchParams({ name: clean });
+    if (archHint) qs.set('arch', archHint);
+    const res = await fetch(`/api/lib-zip?${qs.toString()}`);
     if (!res.ok) return null;
     const buf = await res.arrayBuffer();
     if (!buf.byteLength) return null;

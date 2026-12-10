@@ -2307,9 +2307,20 @@ export class Stm32f1Runner extends ArmRunnerBase {
         // Keep the proven 500K/ms steady headroom (1x guest time needs
         // only ~168K/72K instr/ms; a 3x request lets the engine recover
         // from short CPU stalls), then modulate with the pace error.
+        // Gain 0.25 (not full): full gain braked to a zero budget well
+        // inside the governor's lead cap, so short loop windows finished
+        // at/below 1.0x; the 300ms paceLeadCapMs is the sustained brake.
         const steady = Math.max(0, deltaMs) * 500000 * speed;
-        const correction = errMs * instrPerGuestMs;
+        const correction = errMs * instrPerGuestMs * 0.25;
         return Math.floor(Math.max(0, steady + correction));
+    }
+
+    protected override paceLeadCapMs(): number {
+        // Same burst rationale as F4: the engine runs ahead on loop
+        // workloads; a larger lead cap keeps short windows from being
+        // spent paused while sustained pace still converges to
+        // speed×wall (the governor still brakes at the cap).
+        return 300;
     }
 
     protected maxBudgetPerTick(): number {

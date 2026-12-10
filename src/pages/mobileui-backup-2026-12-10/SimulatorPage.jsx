@@ -6,6 +6,7 @@ import CodeEditorView from './views/CodeEditorView';
 import BlockEditorView from './views/BlockEditorView';
 import SerialMonitorView from './views/SerialMonitorView';
 import MobileBottomNav from './MobileBottomNav';
+import { useWindowClass } from '../../hooks/useWindowClass.js';
 import { renderRoundedPath, computeWireOrthoPoints, getWirePoints, multiRoutePath, buildWirePath, wireColor } from './wireUtils';
 import { calculateWireBundleOffsets } from '../../utils/wireRouting.js';
 import { getResolvedPinExitSide } from '../../utils/pinExit.js';
@@ -1638,6 +1639,8 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
   const [hoveredPin, setHoveredPin] = useState(null)
   const [board, setBoard] = useState('arduino_uno')
   const [activeMobileTab, setActiveMobileTab] = useState('canvas')
+  const autoOpenedMainFileRef = useRef(false)
+  const { isMedium: isMediumWindow } = useWindowClass()
   const [codeTab, setCodeTab] = useState('code')
   const [code, setCode] = useState('void setup() {\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(1000);\n  digitalWrite(13, LOW);\n  delay(1000);\n}\n')
   const [blocklyXml, setBlocklyXml] = useState('')
@@ -1653,12 +1656,13 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
   const [projectFiles, setProjectFiles] = useState([])
   const [openCodeTabs, setOpenCodeTabs] = useState([])
   const [activeCodeFileId, setActiveCodeFileId] = useState('')
-  const [showCodeExplorer, setShowCodeExplorer] = useState(true)
+  // Compact phones get the editor full-width by default; toggle opens the file rail.
+  const [showCodeExplorer, setShowCodeExplorer] = useState(false)
   const suppressCodeSyncRef = useRef(false)
   const [isPanelOpen, setIsPanelOpen] = useState(true)
   const [isPaletteOpen, setIsPaletteOpen] = useState(false)
   const [panelWidth, setPanelWidth] = useState(580)
-  const [explorerWidth, setExplorerWidth] = useState(190)
+  const [explorerWidth, setExplorerWidth] = useState(168)
   const [isDragging, setIsDragging] = useState(false)
   const [isExplorerDragging, setIsExplorerDragging] = useState(false)
   // Palette redesign state
@@ -1853,6 +1857,28 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
   }, [projectFiles]);
 
   const activeCodeFile = useMemo(() => projectFileMap.get(activeCodeFileId) || null, [projectFileMap, activeCodeFileId]);
+
+  // Mobile first-open UX: the generated diagram.json is often the active
+  // file on load (read-only, useless to a phone user). When the Code tab
+  // opens and the active file is diagram.json (or none), jump once to
+  // the board's main source file — watching for it to appear, since
+  // project files seed asynchronously after mount.
+  useEffect(() => {
+    if (autoOpenedMainFileRef.current) return;
+    if (!activeCodeFileId || activeCodeFileId === 'project/diagram.json') {
+      // still waiting for a meaningful active file — keep watching
+    } else {
+      autoOpenedMainFileRef.current = true;
+      return;
+    }
+    if (activeMobileTab !== 'code') return;
+    const main = (projectFiles || []).find((f) => /\.(ino|cpp|c|py)$/i.test(String(f.name || f.path || '').toLowerCase()) && !/disabled/i.test(String(f.name || '')));
+    if (main) {
+      setActiveCodeFileId(main.id);
+      setOpenCodeTabs((prev) => (prev.includes(main.id) ? prev : [...prev, main.id]));
+      autoOpenedMainFileRef.current = true;
+    }
+  }, [activeMobileTab, activeCodeFileId, projectFiles]);
 
   const boardComponents = useMemo(() => components.filter(c => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro)/i.test(c.type)), [components]);
   const boardComponentMap = useMemo(() => {
@@ -4944,6 +4970,7 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
   };
 
   const openCodeFile = useCallback((fileId) => {
+    autoOpenedMainFileRef.current = true; // user chose explicitly — auto-open must not override
     setOpenCodeTabs(prev => prev.includes(fileId) ? prev : [...prev, fileId]);
     setActiveCodeFileId(fileId);
   }, []);
@@ -8304,7 +8331,7 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
         style={{
           position: 'absolute',
           top: 56, // Exact Top bar height (h-14)
-          bottom: 72, // Exact Bottom nav height
+          bottom: isMediumWindow ? 0 : 72, // Exact Bottom nav height (medium: canvas owns full height, panel docks)
           left: 0,
           right: 0,
           display: 'flex',
@@ -8312,7 +8339,7 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
         }}
         onClick={() => setProjContextMenu(null)}
       >
-        {activeMobileTab === 'canvas' && (
+        {(activeMobileTab === 'canvas' || (isMediumWindow && activeMobileTab !== 'canvas')) && (
           <div className="flex flex-1 overflow-hidden relative">
 
 
@@ -9958,7 +9985,7 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
             </main>
           </div>
         )}
-        {activeMobileTab === 'code' && (
+        {activeMobileTab === 'code' && !isMediumWindow && (
           <CodeEditorView
             code={code} setCode={setCode}
             activeCodeFileId={activeCodeFileId}
@@ -10000,7 +10027,7 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
           />
         )}
 
-        {activeMobileTab === 'blocks' && (
+        {activeMobileTab === 'blocks' && !isMediumWindow && (
           <BlockEditorView
             blocklyDisabled={blocklyDisabled}
             setBlocklyDisabled={setBlocklyDisabled}
@@ -10017,6 +10044,64 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
             editingDisabled={liveEditingDisabled}
             editingDisabledMessage={liveMeetingMode ? 'Teacher approval is required.' : 'Editing is disabled.'}
           />
+        )}
+
+        {isMediumWindow && (activeMobileTab === 'code' || activeMobileTab === 'blocks') && (
+          <div style={{ flex: '0 0 44%', minWidth: 300, maxWidth: 520, height: '100%', borderLeft: '1px solid var(--border)', background: 'var(--bg)', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ display: 'flex', gap: 4, padding: '8px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', flexShrink: 0 }} role="tablist" aria-label="Editor">
+              {[{ id: 'code', label: 'Code' }, { id: 'blocks', label: 'Blocks' }].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeMobileTab === t.id}
+                  onClick={() => setActiveMobileTab(t.id)}
+                  style={{
+                    flex: 1, minHeight: 40, borderRadius: 8, border: '1px solid var(--border)',
+                    background: activeMobileTab === t.id ? 'var(--accent)' : 'var(--card)',
+                    color: activeMobileTab === t.id ? '#fff' : 'var(--text2)',
+                    fontWeight: 600, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {activeMobileTab === 'code' ? (
+              <CodeEditorView
+                code={code} setCode={setCode}
+                activeCodeFileId={activeCodeFileId}
+                projectFiles={projectFiles}
+                openCodeTabs={openCodeTabs}
+                onOpenCodeFile={openCodeFile}
+                onCloseCodeTab={closeCodeTab}
+                onSaveCodeFile={saveCodeFile}
+                onDuplicateCodeFile={duplicateCodeFile}
+                onRenameCodeFile={renameCodeFile}
+                onDeleteCodeFile={deleteCodeFile}
+                onDownloadCodeFile={downloadCodeFile}
+                handleInstallLibrary={handleInstallLibrary}
+                installingLib={installingLib}
+              />
+            ) : (
+              <BlockEditorView
+                blocklyDisabled={blocklyDisabled}
+                setBlocklyDisabled={setBlocklyDisabled}
+                blocklyXml={blocklyXml}
+                setBlocklyXml={setBlocklyXml}
+                blocklyGeneratedCode={blocklyGeneratedCode}
+                setBlocklyGeneratedCode={setBlocklyGeneratedCode}
+                useBlocklyCode={useBlocklyCode}
+                setUseBlocklyCode={setUseBlocklyCode}
+                setCode={setCode}
+                setCodeTab={setCodeTab}
+                serialBoardFilter={serialBoardFilter}
+                serialBoardKinds={serialBoardKinds}
+                editingDisabled={liveEditingDisabled}
+                editingDisabledMessage={liveMeetingMode ? 'Teacher approval is required.' : 'Editing is disabled.'}
+              />
+            )}
+          </div>
         )}
 
         {activeMobileTab === 'serial' && (
@@ -10063,7 +10148,9 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
         )}
       </div>
 
-      <MobileBottomNav activeTab={activeMobileTab} onTabChange={setActiveMobileTab} isRunning={isRunning} handleToggleRun={handleToggleRun} />
+      {!isMediumWindow && (
+        <MobileBottomNav activeTab={activeMobileTab} onTabChange={setActiveMobileTab} isRunning={isRunning} isCompiling={isCompiling} handleToggleRun={handleToggleRun} />
+      )}
 
       {/* MY PROJECTS SIDEBAR */}
       {showProjectsSidebar && (

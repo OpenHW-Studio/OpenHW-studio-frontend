@@ -158,7 +158,14 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: "Board arg 'esp32c6'; C6 GPIO pin map."
   },
 
+  // DEPRECATED palette entry. `openhw-esp32` (esp32-emu DevKit shell) is
+  // superseded by `openhw-esp32sc` (esp32sim): classic ESP32 now boots on
+  // the esp32sc runner/engine. Kept registered so saved circuits and e2e
+  // fixtures using the old type still resolve, but hidden from the Boards
+  // palette / Quick Add. Runtime family resolution for the legacy type
+  // lives in boards-registry ('esp32' family, esp32-emu).
   'openhw-esp32': {
+    hide: true,
     status: 'beta',
     summary: 'Classic ESP32 (Xtensa LX6 @ 240 MHz) on esp32-emu',
     working: [
@@ -177,7 +184,7 @@ export const COMPONENT_STATUS_CONFIG = {
       'Bluetooth BLE Subsystem (Planned)',
       'WiFi / Ethernet (removed pending engine reimplementation)'
     ],
-    notes: 'Microcontroller core and GPIO peripherals run reliably. WiFi networking removed pending engine reimplementation.'
+    notes: 'Legacy shell, hidden from palette. Use openhw-esp32sc (esp32sim) for classic ESP32. Kept registered so saved circuits/fixtures still resolve.'
   },
 
   'openhw-esp32-cam': {

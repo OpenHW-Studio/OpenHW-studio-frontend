@@ -81,7 +81,7 @@ export const CanvasWire = React.memo(({ wire, p1, p2, e1, e2, isSelected, onSele
 
   return (
     <g style={{ cursor: 'pointer' }} onClick={onSelect} onDoubleClick={e => e.stopPropagation()}>
-      <path id={`wire-path-hit-${wire.id}`} d={wirePath} stroke="transparent" strokeWidth={16} fill="none" style={{ pointerEvents: 'stroke' }} />
+      <path id={`wire-path-hit-${wire.id}`} className="canvas-wire-hit-area" d={wirePath} stroke="transparent" strokeWidth={16} fill="none" style={{ pointerEvents: 'stroke' }} />
       <path id={`wire-path-ui-${wire.id}`} d={wirePath}
         stroke={strokeColor}
         strokeWidth={isSelected ? 2.5 : (useFeedback ? 1.8 : 2.0)}
