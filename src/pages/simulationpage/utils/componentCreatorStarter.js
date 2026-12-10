@@ -143,8 +143,8 @@ export function starterManifest(folderType) {
     w: STARTER_W,
     h: STARTER_H,
     pins: [
-      { id: 'IN', x: 0, y: 48, type: 'digital', description: 'Input' },
-      { id: 'OUT', x: STARTER_W, y: 48, type: 'digital', description: 'Output' },
+      { id: 'IN', x: 0, y: 48, type: 'digital', direction: 'input', description: 'Input' },
+      { id: 'OUT', x: STARTER_W, y: 48, type: 'digital', direction: 'output', description: 'Output' },
     ],
   };
 }
@@ -193,6 +193,311 @@ export class ${name}Logic extends BaseComponent {
 }
 `;
 }
+
+// ── Designer templates (examples gallery, like Wokwi/Velxio custom-chip
+// starters). Applying one rewrites logic.ts + ui.tsx and merges the
+// template manifest (pins/attrs/controls/logicKind) into manifest.json.
+// 'wasm' demonstrates the WebAssembly logic path: a minimal hand-built
+// module exporting and2(i32,i32)->i32, instantiated by the logic class
+// with a pure-JS fallback until/if instantiation succeeds.
+const WASM_AND2_B64 = 'AGFzbQEAAAABBwFgAn9/AX8DAgEABwgBBGFuZDIAAAoJAQcAIAAgAXEL';
+
+function ledLogicCode(folderType) {
+  const name = toPascalCase(folderType);
+  return `import { BaseComponent } from '../BaseComponent';
+
+export class ${name}Logic extends BaseComponent {
+    private state: any = { illuminated: false, brightness: 0 };
+
+    reset() { this.state = { illuminated: false, brightness: 0 }; }
+
+    getSyncState() { return this.state; }
+
+    update(cpuCycles: number, wires: any[], allInstances: any[]) {
+        const v = Math.max(0, (this.getPinVoltage('A') || 0) - (this.getPinVoltage('K') || 0));
+        const on = v >= 2.0;
+        this.state = { illuminated: on, brightness: on ? Math.min(255, Math.round((v / 5) * 255)) : 0 };
+    }
+
+    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
+}
+`;
+}
+
+function ledUiCode(folderType) {
+  const name = toPascalCase(folderType);
+  return `import React from 'react';
+
+export const BOUNDS = { x: 6, y: 6, w: 108, h: 84 };
+
+export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => (
+    <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ textAlign: 'center' }}>
+            <svg width="48" height="48" viewBox="0 0 48 48">
+                <circle cx="24" cy="24" r="18" fill={state?.illuminated ? (attrs?.color || '#ef4444') : '#374151'} stroke="#111827" strokeWidth="2" />
+                <circle cx="17" cy="17" r="5" fill="#ffffff" opacity={state?.illuminated ? 0.5 : 0.15} />
+            </svg>
+            <div style={{ color: '#e5e7eb', fontSize: 11, fontFamily: 'monospace' }}>{state?.illuminated ? 'ON' : 'OFF'}</div>
+        </div>
+    </div>
+);
+`;
+}
+
+function pushbuttonLogicCode(folderType) {
+  const name = toPascalCase(folderType);
+  return `import { BaseComponent } from '../BaseComponent';
+
+export class ${name}Logic extends BaseComponent {
+    private state: any = { pressed: false };
+
+    reset() { this.state = { pressed: false }; }
+
+    getSyncState() { return this.state; }
+
+    onEvent(event: any) {
+        if (event && event.type === 'press') this.state = { pressed: !!event.value };
+    }
+
+    update(cpuCycles: number, wires: any[], allInstances: any[]) {
+        this.setPinVoltage('OUT', this.state.pressed ? (this.getPinVoltage('IN') || 0) : 0);
+    }
+
+    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
+}
+`;
+}
+
+function pushbuttonUiCode(folderType) {
+  const name = toPascalCase(folderType);
+  return `import React from 'react';
+
+export const BOUNDS = { x: 6, y: 6, w: 108, h: 84 };
+
+export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => (
+    <div style={{ pointerEvents: isRunning ? 'auto' : 'none', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div
+            onPointerDown={(e: any) => { e.stopPropagation(); attrs?.onInteract?.({ type: 'press', value: true }); }}
+            onPointerUp={(e: any) => { e.stopPropagation(); attrs?.onInteract?.({ type: 'press', value: false }); }}
+            onPointerLeave={() => attrs?.onInteract?.({ type: 'press', value: false })}
+            style={{ width: 64, height: 40, borderRadius: 8, background: state?.pressed ? '#f59e0b' : '#334155', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, fontFamily: 'monospace', cursor: isRunning ? 'pointer' : 'default', userSelect: 'none', border: '2px solid #0f172a' }}
+        >
+            {state?.pressed ? 'PRESSED' : 'PUSH'}
+        </div>
+    </div>
+);
+`;
+}
+
+function potentiometerLogicCode(folderType) {
+  const name = toPascalCase(folderType);
+  return `import { BaseComponent } from '../BaseComponent';
+
+export class ${name}Logic extends BaseComponent {
+    private state: any = { value: 50 };
+
+    reset() { this.state = { value: Number(this.attrs?.value ?? 50) }; }
+
+    getSyncState() { return this.state; }
+
+    onEvent(event: any) {
+        if (event && event.type === 'input') {
+            const v = Math.max(0, Math.min(100, Number(event.value) || 0));
+            this.state = { value: v };
+        }
+    }
+
+    update(cpuCycles: number, wires: any[], allInstances: any[]) {
+        const frac = (Number(this.state.value) || 0) / 100;
+        const gnd = this.getPinVoltage('GND') || 0;
+        const vccRaw = this.getPinVoltage('VCC');
+        const vcc = vccRaw === null || vccRaw === undefined ? 5 : vccRaw;
+        this.setPinVoltage('SIG', gnd + (vcc - gnd) * frac);
+    }
+
+    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
+}
+`;
+}
+
+function potentiometerUiCode(folderType) {
+  const name = toPascalCase(folderType);
+  return `import React from 'react';
+
+export const BOUNDS = { x: 6, y: 6, w: 108, h: 108 };
+
+export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => {
+    const value = Math.max(0, Math.min(100, Number(state?.value ?? attrs?.value ?? 50) || 0));
+    return (
+        <div style={{ pointerEvents: isRunning ? 'auto' : 'none', position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
+            <div style={{ width: 44, height: 44, borderRadius: '50%', background: '#1f2937', border: '2px solid #4b5563', position: 'relative' }}>
+                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 3, height: 16, background: '#f59e0b', transformOrigin: '50% 0', transform: 'translateX(-50%) rotate(' + (-135 + value * 2.7) + 'deg)' }} />
+            </div>
+            <input
+                type="range" min={0} max={100} step={1} value={value}
+                onChange={(e: any) => attrs?.onInteract?.({ type: 'input', value: Number(e.target.value) })}
+                style={{ width: 96, pointerEvents: isRunning ? 'auto' : 'none' }}
+            />
+            <div style={{ color: '#e5e7eb', fontSize: 11, fontFamily: 'monospace' }}>{Math.round(value)}%</div>
+        </div>
+    );
+};
+`;
+}
+
+function andGateLogicCode(folderType, useWasm) {
+  const name = toPascalCase(folderType);
+  const wasmPrelude = useWasm
+    ? `
+const WASM_B64 = '${WASM_AND2_B64}';
+let wasmExports: any = null;
+try {
+    const bytes = Uint8Array.from(atob(WASM_B64), (c: string) => c.charCodeAt(0));
+    WebAssembly.instantiate(bytes).then((r: any) => { wasmExports = r.instance.exports; }).catch(() => { wasmExports = null; });
+} catch (e) { wasmExports = null; }
+`
+    : '';
+  const compute = useWasm
+    ? 'const out = wasmExports?.and2 ? !!wasmExports.and2(a ? 1 : 0, b ? 1 : 0) : (a && b);'
+    : 'const out = a && b;';
+  return `import { BaseComponent } from '../BaseComponent';
+${wasmPrelude}
+export class ${name}Logic extends BaseComponent {
+    private state: any = { a: false, b: false, y: false };
+
+    reset() { this.state = { a: false, b: false, y: false }; }
+
+    getSyncState() { return this.state; }
+
+    update(cpuCycles: number, wires: any[], allInstances: any[]) {
+        const a = (this.getPinVoltage('A') || 0) >= 2.5;
+        const b = (this.getPinVoltage('B') || 0) >= 2.5;
+        ${compute}
+        this.state = { a, b, y: out };
+        this.setPinVoltage('Y', out ? 5 : 0);
+    }
+
+    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
+}
+`;
+}
+
+function andGateUiCode(folderType, useWasm) {
+  const name = toPascalCase(folderType);
+  const badge = useWasm
+    ? `<div style={{ color: '#7dd3fc', fontSize: 9, fontFamily: 'monospace', fontWeight: 700 }}>WASM</div>`
+    : '';
+  return `import React from 'react';
+
+export const BOUNDS = { x: 6, y: 6, w: 132, h: 84 };
+
+export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => {
+    const dot = (on: any) => ({ width: 10, height: 10, borderRadius: '50%', background: on ? '#4ade80' : '#374151', border: '1px solid #0f172a' });
+    return (
+        <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={dot(state?.a)} />
+                <div style={dot(state?.b)} />
+            </div>
+            <div style={{ width: 44, height: 52, borderRadius: '0 22px 22px 0', background: '#1e293b', border: '2px solid #38bdf8', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 800, fontFamily: 'monospace' }}>&amp;</div>
+            <div style={dot(state?.y)} />
+            ${badge}
+        </div>
+    );
+};
+`;
+}
+
+export const COMPONENT_TEMPLATES = [
+  {
+    id: 'blank',
+    label: 'Blank',
+    blurb: 'IN → OUT passthrough starter',
+    manifest: (folderType) => starterManifest(folderType),
+    logicCode: starterLogicCode,
+    uiCode: starterUiCode,
+  },
+  {
+    id: 'led',
+    label: 'LED',
+    blurb: 'Lights when A−K ≥ 2V (color attr)',
+    manifest: (folderType) => ({
+      type: folderType, label: 'LED', description: 'LED template: anode A, cathode K.', group: 'Custom',
+      w: 120, h: 96, attrs: { color: 'red' },
+      pins: [
+        { id: 'A', x: 0, y: 48, type: 'analog', direction: 'input', description: 'Anode' },
+        { id: 'K', x: 120, y: 48, type: 'power', direction: 'input', description: 'Cathode (GND)' },
+      ],
+    }),
+    logicCode: ledLogicCode,
+    uiCode: ledUiCode,
+  },
+  {
+    id: 'pushbutton',
+    label: 'Pushbutton',
+    blurb: 'Momentary switch — press it live in the canvas UI',
+    manifest: (folderType) => ({
+      type: folderType, label: 'Pushbutton', description: 'Pushbutton template: hold to pass IN to OUT.', group: 'Custom',
+      w: 120, h: 96,
+      pins: [
+        { id: 'IN', x: 0, y: 48, type: 'digital', direction: 'input', description: 'Input' },
+        { id: 'OUT', x: 120, y: 48, type: 'digital', direction: 'output', description: 'Output (to load)' },
+      ],
+    }),
+    logicCode: pushbuttonLogicCode,
+    uiCode: pushbuttonUiCode,
+  },
+  {
+    id: 'potentiometer',
+    label: 'Potentiometer',
+    blurb: 'Live slider control drives SIG between GND and VCC',
+    manifest: (folderType) => ({
+      type: folderType, label: 'Potentiometer', description: 'Potentiometer template with a live range control.', group: 'Custom',
+      w: 120, h: 120, attrs: { value: 50 },
+      controls: [{ id: 'value', label: 'Position %', type: 'range', min: 0, max: 100, step: 1, default: 50 }],
+      pins: [
+        { id: 'VCC', x: 0, y: 24, type: 'power', direction: 'input', description: 'Positive supply' },
+        { id: 'GND', x: 0, y: 96, type: 'power', direction: 'input', description: 'Ground' },
+        { id: 'SIG', x: 120, y: 60, type: 'analog', direction: 'output', description: 'Wiper output' },
+      ],
+    }),
+    logicCode: potentiometerLogicCode,
+    uiCode: potentiometerUiCode,
+  },
+  {
+    id: 'and-gate',
+    label: 'AND Gate',
+    blurb: 'Digital logic: Y = A AND B',
+    manifest: (folderType) => ({
+      type: folderType, label: 'AND Gate', description: 'AND gate template: Y = A AND B.', group: 'Custom',
+      w: 144, h: 96,
+      pins: [
+        { id: 'A', x: 0, y: 24, type: 'digital', direction: 'input', description: 'Input A' },
+        { id: 'B', x: 0, y: 72, type: 'digital', direction: 'input', description: 'Input B' },
+        { id: 'Y', x: 144, y: 48, type: 'digital', direction: 'output', description: 'Output Y' },
+      ],
+    }),
+    logicCode: (f) => andGateLogicCode(f, false),
+    uiCode: (f) => andGateUiCode(f, false),
+  },
+  {
+    id: 'wasm-and',
+    label: 'WASM AND',
+    blurb: 'Same AND gate, computed by an embedded WebAssembly module',
+    manifest: (folderType) => ({
+      type: folderType, label: 'WASM AND Gate', description: 'AND gate whose logic runs in WebAssembly (embedded and2 module, JS fallback).', group: 'Custom',
+      logicKind: 'wasm',
+      w: 144, h: 96,
+      pins: [
+        { id: 'A', x: 0, y: 24, type: 'digital', direction: 'input', description: 'Input A' },
+        { id: 'B', x: 0, y: 72, type: 'digital', direction: 'input', description: 'Input B' },
+        { id: 'Y', x: 144, y: 48, type: 'digital', direction: 'output', description: 'Output Y' },
+      ],
+    }),
+    logicCode: (f) => andGateLogicCode(f, true),
+    uiCode: (f) => andGateUiCode(f, true),
+  },
+];
 
 export function starterValidationCode() {
   return `// Return { pass: true } for OK, { pass: false, message: '...' } for an error.
@@ -246,7 +551,7 @@ export function starterDocCode(folderType, manifest) {
   const rows = pins
     .map(
       (p) =>
-        `        <tr><td><code>${p.id}</code></td><td>${p.type || 'digital'}</td><td>${p.description || ''}</td><td>${p.x}, ${p.y}</td></tr>`,
+        `        <tr><td><code>${p.id}</code></td><td>${p.type || 'digital'}${p.direction ? ' / ' + p.direction : ''}</td><td>${p.description || ''}</td><td>${p.x}, ${p.y}</td></tr>`,
     )
     .join('\n');
   return `<!DOCTYPE html>

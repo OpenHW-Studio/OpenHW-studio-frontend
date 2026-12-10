@@ -14,6 +14,7 @@ import {
   clampBoundsToCanvas,
   extractSvgFromUiSource,
   svgToFluid,
+  COMPONENT_TEMPLATES,
 } from '../utils/componentCreatorStarter';
 import {
   collectComponentFolderFiles,
@@ -403,6 +404,15 @@ export default function ComponentCreatorPanel({
     [collected?.uiStr, compW, compH],
   );
   const pins = manifestObj?.pins || [];
+  const controls = manifestObj?.controls || [];
+
+  const pinDotColor = (p, selected) => {
+    if (selected) return '#f1c40f';
+    if (p.type === 'power') return '#ef4444';
+    if (p.direction === 'output') return '#4ade80';
+    if (p.direction === 'inout') return '#f59e0b';
+    return '#22d3ee';
+  };
 
   const fitScale = Math.max(0.2, Math.min(2.5, Math.min(320 / compW, 260 / compH)));
   const scale = zoomOverride ?? fitScale;
@@ -448,6 +458,66 @@ export default function ComponentCreatorPanel({
       ...m,
       pins: m.pins.map((p, i) => (i === idx ? { ...p, ...patch } : p)),
     }));
+  }, [updateManifest]);
+
+  const movePin = useCallback((idx, dir) => {
+    updateManifest((m) => {
+      const pins = [...m.pins];
+      const j = idx + dir;
+      if (j < 0 || j >= pins.length) return m;
+      [pins[idx], pins[j]] = [pins[j], pins[idx]];
+      return { ...m, pins };
+    });
+  }, [updateManifest]);
+
+  // ── Templates (examples gallery) + live Controls (Wokwi-style sliders) ──
+  const applyTemplate = useCallback((tpl) => {
+    if (!folderType || !manifestObj) return;
+    const ok = typeof window === 'undefined' || window.confirm(
+      `Replace logic.ts, ui.tsx and the manifest pins/attrs/controls with the "${tpl.label}" template?\n\nYour current logic.ts/ui.tsx edits will be overwritten.`,
+    );
+    if (!ok) return;
+    const logicId = fileIdForLeaf('logic.ts');
+    const uiId = fileIdForLeaf('ui.tsx');
+    if (logicId) setFileContent(logicId, tpl.logicCode(folderType));
+    if (uiId) setFileContent(uiId, tpl.uiCode(folderType));
+    const tplManifest = tpl.manifest(folderType);
+    writeManifest({
+      ...manifestObj,
+      ...tplManifest,
+      type: manifestObj.type || tplManifest.type,
+      label: manifestObj.label || tplManifest.label,
+      group: manifestObj.group || tplManifest.group || 'Custom',
+    });
+    setActionMsg({ kind: 'ok', text: `Template "${tpl.label}" applied — Run Checks, then Apply / Test.` });
+  }, [folderType, manifestObj, fileIdForLeaf, setFileContent, writeManifest]);
+
+  const updateControl = useCallback((idx, patch) => {
+    updateManifest((m) => {
+      const nextControls = (m.controls || []).map((c, i) => (i === idx ? { ...c, ...patch } : c));
+      const attrs = { ...(m.attrs || {}) };
+      const c = nextControls[idx];
+      if (c && patch.default !== undefined) attrs[c.id] = patch.default;
+      return { ...m, controls: nextControls, attrs };
+    });
+  }, [updateManifest]);
+
+  const addControl = useCallback(() => {
+    updateManifest((m) => {
+      const controls = [...(m.controls || [])];
+      const id = `control${controls.length + 1}`;
+      controls.push({ id, label: 'Control', type: 'range', min: 0, max: 100, step: 1, default: 50 });
+      return { ...m, controls, attrs: { ...(m.attrs || {}), [id]: 50 } };
+    });
+  }, [updateManifest]);
+
+  const deleteControl = useCallback((idx) => {
+    updateManifest((m) => {
+      const attrs = { ...(m.attrs || {}) };
+      const removed = (m.controls || [])[idx];
+      if (removed?.id) delete attrs[removed.id];
+      return { ...m, controls: (m.controls || []).filter((_, i) => i !== idx), attrs };
+    });
   }, [updateManifest]);
 
   // Reset transient pin-editing state when the folder changes.
@@ -779,13 +849,14 @@ export default function ComponentCreatorPanel({
           </div>
           <div style={{ fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {folderType} · {manifestObj?.label || '…'}
+            {manifestObj?.logicKind === 'wasm' ? ' · WASM logic' : ''}
           </div>
         </div>
         <button type="button" onClick={() => setHiddenFolder(folderType)} style={{ ...btnStyle(false), padding: '4px 8px' }} title="Hide designer">✕</button>
       </div>
 
       <div style={{ display: 'flex', gap: 4, padding: '8px 12px 0' }} role="tablist" aria-label="Component designer tabs">
-        {[['visual', 'Visual'], ['bounds', 'Bounds'], ['pins', 'Pins'], ['docs', 'Docs']].map(([id, label]) => (
+        {[['visual', 'Visual'], ['bounds', 'Bounds'], ['pins', 'Pins'], ['controls', 'Controls'], ['docs', 'Docs']].map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -821,6 +892,27 @@ export default function ComponentCreatorPanel({
 
         {tab === 'visual' && (
           <>
+            <div>
+              <div style={labelStyle}>Start from template</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {COMPONENT_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    data-testid={`creator-template-${tpl.id}`}
+                    title={tpl.blurb}
+                    onClick={() => applyTemplate(tpl)}
+                    style={btnStyle(false)}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                Rewrites logic.ts, ui.tsx and manifest pins/attrs/controls. The WASM template
+                runs its gate logic in a WebAssembly module (JS fallback included).
+              </div>
+            </div>
             {previewStage(null)}
             {zoomBar}
             <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 }}>
@@ -932,7 +1024,7 @@ export default function ComponentCreatorPanel({
                     marginLeft: -6,
                     marginTop: -6,
                     borderRadius: '50%',
-                    background: selectedPinIdx === i ? '#f1c40f' : 'rgba(0,212,255,0.85)',
+                    background: pinDotColor(p, selectedPinIdx === i),
                     border: '2px solid #fff',
                     zIndex: 20,
                     cursor: 'move',
@@ -947,6 +1039,7 @@ export default function ComponentCreatorPanel({
                 <tr style={{ textAlign: 'left', color: 'var(--text3)', textTransform: 'uppercase', fontSize: 10 }}>
                   <th style={{ padding: '4px 6px' }}>ID</th>
                   <th style={{ padding: '4px 6px' }}>Type</th>
+                  <th style={{ padding: '4px 6px' }}>Dir</th>
                   <th style={{ padding: '4px 6px' }}>X</th>
                   <th style={{ padding: '4px 6px' }}>Y</th>
                   <th style={{ padding: '4px 6px' }}>Description</th>
@@ -955,7 +1048,7 @@ export default function ComponentCreatorPanel({
               </thead>
               <tbody>
                 {pins.length === 0 ? (
-                  <tr><td colSpan={6} style={{ padding: 12, textAlign: 'center', color: 'var(--text3)' }}>No pins yet — click “Add Pin”, then click the preview.</td></tr>
+                  <tr><td colSpan={7} style={{ padding: 12, textAlign: 'center', color: 'var(--text3)' }}>No pins yet — click “Add Pin”, then click the preview.</td></tr>
                 ) : pins.map((p, i) => (
                   <tr key={`${p.id}-${i}`} style={{ borderTop: '1px solid var(--border)', background: selectedPinIdx === i ? 'rgba(0,212,255,0.06)' : 'transparent' }}>
                     <td style={{ padding: '4px 6px' }}><input style={inputStyle} value={p.id} onChange={(e) => updatePin(i, { id: e.target.value })} /></td>
@@ -964,10 +1057,19 @@ export default function ComponentCreatorPanel({
                         {PIN_TYPES.map((t) => <option key={t}>{t}</option>)}
                       </select>
                     </td>
+                    <td style={{ padding: '4px 6px' }}>
+                      <select style={inputStyle} value={p.direction || (p.type === 'power' ? 'inout' : 'input')} onChange={(e) => updatePin(i, { direction: e.target.value })}>
+                        <option value="input">input</option>
+                        <option value="output">output</option>
+                        <option value="inout">inout</option>
+                      </select>
+                    </td>
                     <td style={{ padding: '4px 6px', width: 62 }}><input type="number" style={inputStyle} value={p.x} onChange={(e) => updatePin(i, { x: Number(e.target.value) })} /></td>
                     <td style={{ padding: '4px 6px', width: 62 }}><input type="number" style={inputStyle} value={p.y} onChange={(e) => updatePin(i, { y: Number(e.target.value) })} /></td>
                     <td style={{ padding: '4px 6px' }}><input style={inputStyle} value={p.description || ''} placeholder="—" onChange={(e) => updatePin(i, { description: e.target.value })} /></td>
                     <td style={{ padding: '4px 6px', whiteSpace: 'nowrap' }}>
+                      <button type="button" title="Move up" style={{ ...btnStyle(false), padding: '4px 6px', marginRight: 4, opacity: i === 0 ? 0.35 : 1 }} disabled={i === 0} onClick={() => movePin(i, -1)}>↑</button>
+                      <button type="button" title="Move down" style={{ ...btnStyle(false), padding: '4px 6px', marginRight: 4, opacity: i === pins.length - 1 ? 0.35 : 1 }} disabled={i === pins.length - 1} onClick={() => movePin(i, 1)}>↓</button>
                       <button type="button" style={{ ...btnStyle(false), padding: '4px 7px', marginRight: 4 }} onClick={() => { setRetakeIdx(i); setPlacing(true); setSelectedPinIdx(i); }}>Retake</button>
                       <button
                         type="button"
@@ -985,6 +1087,86 @@ export default function ComponentCreatorPanel({
                 ))}
               </tbody>
             </table>
+          </>
+        )}
+
+        {tab === 'controls' && (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text)' }}>
+                Controls ({controls.length})
+                <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--text3)', fontWeight: 500 }}>
+                  live sliders while running (Wokwi-style) — defaults seed <code>attrs</code>
+                </span>
+              </div>
+              <button type="button" style={btnStyle(true)} onClick={addControl}>Add Control</button>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 }}>
+              Each control is stored in <code>manifest.json</code> under <code>controls</code> and its
+              default under <code>attrs</code>. In <code>ui.tsx</code>, render a slider and report it with
+              <code> attrs.onInteract({'{'}type:'input', value{'}'})</code>; handle it in logic via
+              <code> onEvent(event)</code>. The sliders below edit the defaults.
+            </div>
+            {controls.length === 0 ? (
+              <div style={{ padding: 12, textAlign: 'center', color: 'var(--text3)', fontSize: 12 }}>
+                No controls yet — Add Control, or apply the Potentiometer template.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {controls.map((c, i) => (
+                  <div key={`${c.id}-${i}`} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 8 }}>
+                      <div>
+                        <label style={labelStyle}>Label</label>
+                        <input style={inputStyle} value={c.label || ''} onChange={(e) => updateControl(i, { label: e.target.value })} />
+                      </div>
+                      <div>
+                        <label style={labelStyle}>ID (attrs key)</label>
+                        <input style={inputStyle} value={c.id} onChange={(e) => updateControl(i, { id: e.target.value })} />
+                      </div>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                      <div>
+                        <label style={labelStyle}>Min</label>
+                        <input type="number" style={inputStyle} value={c.min ?? 0} onChange={(e) => updateControl(i, { min: Number(e.target.value) })} />
+                      </div>
+                      <div>
+                        <label style={labelStyle}>Max</label>
+                        <input type="number" style={inputStyle} value={c.max ?? 100} onChange={(e) => updateControl(i, { max: Number(e.target.value) })} />
+                      </div>
+                      <div>
+                        <label style={labelStyle}>Step</label>
+                        <input type="number" style={inputStyle} value={c.step ?? 1} onChange={(e) => updateControl(i, { step: Number(e.target.value) })} />
+                      </div>
+                      <div>
+                        <label style={labelStyle}>Default</label>
+                        <input type="number" style={inputStyle} value={c.default ?? 0} onChange={(e) => updateControl(i, { default: Number(e.target.value) })} />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 11, color: 'var(--text3)', minWidth: 90 }}>{c.label || c.id}</span>
+                      <input
+                        type="range"
+                        min={c.min ?? 0}
+                        max={c.max ?? 100}
+                        step={c.step ?? 1}
+                        value={c.default ?? 0}
+                        onChange={(e) => updateControl(i, { default: Number(e.target.value) })}
+                        style={{ flex: 1 }}
+                      />
+                      <span style={{ fontSize: 11, fontFamily: 'JetBrains Mono, monospace', color: 'var(--text2)', minWidth: 44, textAlign: 'right' }}>{c.default ?? 0}</span>
+                      <button
+                        type="button"
+                        style={{ ...btnStyle(false), padding: '4px 7px', color: 'var(--red)' }}
+                        onClick={() => deleteControl(i)}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </>
         )}
 
