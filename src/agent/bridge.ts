@@ -93,6 +93,10 @@ export function createAgentBridge({ backend, relayUrl, room }) {
         call: (tool, args) => backend.call(tool, args || {}),
         toolsVersion: AGENT_TOOLS_VERSION,
         bridgeState: state,
+        // Panel activity feed: every backend.call (bridge WS + panel) lands
+        // here via the backend call log.
+        getCallLog: () => (typeof backend.getCallLog === 'function' ? backend.getCallLog() : []),
+        getUndoDepth: () => (typeof backend.getUndoDepth === 'function' ? backend.getUndoDepth() : 0),
       };
     } catch { /* ignore */ }
     connect();

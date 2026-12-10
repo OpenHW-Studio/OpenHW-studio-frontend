@@ -5,6 +5,7 @@ import { PlotterManager } from './components/PlotterManager';
 import { SerialTabBar, SerialOutputPane, SerialSendRow } from './components/SerialMonitor';
 import { DebugPanel } from './components/DebugPanel';
 import { AgentPanel } from '../../agent/panel.jsx';
+import { isAgentBridgeEnabled } from '../../agent/bridge.ts';
 import { Btn } from './Btn';
 import { getBoardColors } from './projectUtils';
 import { fetchLibrariesInfo } from '../../services/simulatorService';
@@ -2154,7 +2155,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 demoEditorMode={demoEditorMode}
               />
             )}
-            {showDebugPanel && codeTab === 'debug' && (
+            {((showDebugPanel && codeTab === 'debug') || isAgentBridgeEnabled()) && (
               <AgentPanel />
             )}
             {showDebugPanel && codeTab === 'debug' && debugControls && (

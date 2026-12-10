@@ -36,7 +36,58 @@ export const BROWSER_TOOLS = [
   'agent.assert',
   'agent.snapshot',
   'agent.bridgeStatus',
+  // v1 additive (MCP-first, AI-agent worktree): files, compile, component
+  // authoring, telemetry summary, project memory, undo. Additive tools are
+  // wire-compatible — AGENT_TOOLS_VERSION stays 1.
+  'agent.getFiles',
+  'agent.readFile',
+  'agent.writeFile',
+  'agent.patchFile',
+  'agent.deleteFile',
+  'agent.compile',
+  'agent.createComponent',
+  'agent.applyComponent',
+  'agent.telemetrySummary',
+  'agent.memoryRead',
+  'agent.memoryWrite',
+  'agent.undoLast',
 ];
+
+// Human-readable one-liners (panel tool palette + MCP discovery aid).
+export const TOOL_DESCRIPTIONS = {
+  'agent.getProject': 'Canvas model: components, wires, boards',
+  'agent.place': 'Place a component by type at x,y',
+  'agent.move': 'Move a component to x,y',
+  'agent.delete': 'Delete a component (+ its wires)',
+  'agent.setAttr': 'Set one component attribute',
+  'agent.wire': 'Wire compId:pin -> compId:pin',
+  'agent.unwire': 'Remove a wire by endpoints',
+  'agent.validateCircuit': 'Run unified circuit validation',
+  'agent.readComponent': 'Inspect a registry component type (manifest/pins)',
+  'agent.reloadComponents': 'Validate registry entries for types',
+  'agent.setFirmware': 'Record firmware intent for a board',
+  'agent.run': 'Run the real simulator with watched capture + telemetry',
+  'agent.stop': 'Stop the running simulation',
+  'agent.interact': 'Send a UI event to a running component',
+  'agent.serialInput': 'Send bytes to a board UART',
+  'agent.startCapture': 'Arm worker trace capture (watch-scoped)',
+  'agent.getTrace': 'Fetch worker trace events (PinChange/Serial/…)',
+  'agent.assert': 'Evaluate assertions against the worker trace',
+  'agent.snapshot': 'Full snapshot: project + pins + serial + telemetry + trace head',
+  'agent.bridgeStatus': 'Bridge liveness + tools version',
+  'agent.getFiles': 'List project files (id/path/name/kind/bytes), optional prefix filter',
+  'agent.readFile': 'Read one project file by path (capped)',
+  'agent.writeFile': 'Create/update a project file via editor store setters (creates dirs implicitly)',
+  'agent.patchFile': 'Exact-string replace in a file (count-guarded)',
+  'agent.deleteFile': 'Delete a project file via the store delete path',
+  'agent.compile': 'Compile the board sketch via compileCode; returns ok/compileSource/diagnostics',
+  'agent.createComponent': 'Create project/components/<type>/ starter files',
+  'agent.applyComponent': 'Register a component folder in-memory (transpile+inject)',
+  'agent.telemetrySummary': 'Compact per-component telemetry + pins + serial tail (bounded)',
+  'agent.memoryRead': 'Read project/.agent/memory.md (agent-maintained notes)',
+  'agent.memoryWrite': 'Write/append project/.agent/memory.md (32KB cap)',
+  'agent.undoLast': 'Restore the pre-mutation snapshot (components/wires/files)',
+};
 
 // JSON-schema params per tool (subset of full JSON Schema: type/properties/
 // required/enum/default — relay validates args against these).
@@ -198,6 +249,78 @@ export const TOOL_SCHEMAS = {
     properties: { runId: { type: 'string' }, kind: { type: 'string', enum: ['full'] } },
   },
   'agent.bridgeStatus': {
+    type: 'object', properties: {}, additionalProperties: false,
+  },
+  'agent.getFiles': {
+    type: 'object',
+    properties: { prefix: { type: 'string', description: 'Path prefix filter, e.g. project/uno1/' } },
+  },
+  'agent.readFile': {
+    type: 'object',
+    properties: { path: { type: 'string', description: 'e.g. project/<boardId>/sketch.ino' } },
+    required: ['path'],
+  },
+  'agent.writeFile': {
+    type: 'object',
+    properties: {
+      path: { type: 'string' },
+      content: { type: 'string' },
+    },
+    required: ['path', 'content'],
+  },
+  'agent.patchFile': {
+    type: 'object',
+    properties: {
+      path: { type: 'string' },
+      find: { type: 'string' },
+      replace: { type: 'string' },
+      expectedCount: { type: 'number', default: 1 },
+    },
+    required: ['path', 'find', 'replace'],
+  },
+  'agent.deleteFile': {
+    type: 'object', properties: { path: { type: 'string' } }, required: ['path'],
+  },
+  'agent.compile': {
+    type: 'object',
+    properties: { boardId: { type: 'string', description: 'Defaults to first board on canvas' } },
+  },
+  'agent.createComponent': {
+    type: 'object',
+    properties: {
+      type: { type: 'string', description: 'Folder/type, e.g. openhw-my-widget' },
+      label: { type: 'string' },
+      description: { type: 'string' },
+      pins: { type: 'array', items: {} },
+      overwrite: { type: 'boolean', default: false },
+    },
+    required: ['type'],
+  },
+  'agent.applyComponent': {
+    type: 'object',
+    properties: { type: { type: 'string', description: 'Component folder under project/components/' } },
+    required: ['type'],
+  },
+  'agent.telemetrySummary': {
+    type: 'object',
+    properties: {
+      componentIds: { type: 'array', items: { type: 'string' } },
+      maxComponents: { type: 'number', default: 50 },
+      maxBytes: { type: 'number', default: 32768 },
+    },
+  },
+  'agent.memoryRead': {
+    type: 'object', properties: {}, additionalProperties: false,
+  },
+  'agent.memoryWrite': {
+    type: 'object',
+    properties: {
+      content: { type: 'string' },
+      mode: { type: 'string', enum: ['replace', 'append'], default: 'replace' },
+    },
+    required: ['content'],
+  },
+  'agent.undoLast': {
     type: 'object', properties: {}, additionalProperties: false,
   },
 };

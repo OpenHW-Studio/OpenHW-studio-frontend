@@ -139,16 +139,27 @@ export function evaluateAssertions(assertions, trace) {
 }
 
 function findExpectation(expect, events, t0, withinMs) {
-  // SerialOutput { contains }
+  // SerialOutput { contains } — match against the accumulated serial stream
+  // in the window (worker taps are per-byte, so a multi-char needle spans
+  // events). Single-event matches are a subset of the joined stream.
   if (expect.SerialOutput) {
     const needle = String(expect.SerialOutput.contains ?? expect.SerialOutput.data ?? '');
-    const hit = events.find(
+    const inWindow = events.filter(
       (e) => e.kind === 'SerialOutput'
         && (Number(e.simTimeMs) || 0) >= t0
-        && (Number(e.simTimeMs) || 0) <= t0 + withinMs
-        && String(e.data || '').includes(needle),
+        && (Number(e.simTimeMs) || 0) <= t0 + withinMs,
     );
-    if (hit) return { pass: true, actual: hit.data, atSimTimeMs: hit.simTimeMs, detail: `serial contains '${needle}'` };
+    const joined = inWindow.map((e) => String(e.data || '')).join('');
+    const idx = joined.indexOf(needle);
+    if (idx >= 0) {
+      const hit = inWindow.find((e) => String(e.data || '').includes(needle)) || inWindow[0];
+      return {
+        pass: true,
+        actual: joined.slice(Math.max(0, idx - 20), idx + needle.length + 20),
+        atSimTimeMs: hit ? hit.simTimeMs : null,
+        detail: `serial contains '${needle}'`,
+      };
+    }
     return { pass: false, actual: null, atSimTimeMs: null, detail: `serial missing '${needle}' within ${withinMs}ms` };
   }
   // ComponentState { id, key, value }
