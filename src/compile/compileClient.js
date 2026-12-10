@@ -9,8 +9,23 @@ import { BrowserCompileError } from './browserSupport.js';
 
 const DEFAULT_TIMEOUT_MS = 180000;
 const IDLE_TERMINATE_MS = 5 * 60 * 1000;
+// Bound the worker's lifetime by build count, not only by idle time. Every
+// per-build cache inside the worker is already released/capped (pack tars
+// dropped after each build, object cache byte-capped, reuse record slim), so
+// what accumulates across sequential compiles is outside the JS heap: fresh
+// clang.wasm Instances and 100 MB-scale pack ArrayBuffers per build leave
+// fragmented renderer memory that V8 does not return between builds. Measured
+// over 40 sequential ESP32 compiles in one page: JS heaps flat, browser-tree
+// RSS still climbing ~1.5 GB -> ~2.7 GB; the field report for this sizing is
+// a renderer OOM ("Target page closed") after ~17 large sequential compiles
+// in one long-lived page, while fresh-context-per-compile always passes (a
+// fresh context is a fresh worker). Recycling below the reported failure
+// point costs one Cache-API module reload every Nth compile and resets all
+// worker-side retention (module, VFS, object cache) in one step.
+const MAX_COMPILES_PER_WORKER = 12;
 
 let worker = null;
+let buildsOnWorker = 0;
 let idleTimer = null;
 let sequence = 0;
 const pending = new Map();
@@ -107,8 +122,26 @@ function releaseWorkerIfIdle() {
   scheduleIdleRelease();
 }
 
+/** Terminate a worn-out worker once it has served MAX_COMPILES_PER_WORKER
+ *  builds and nothing is pending; the next compile creates a fresh one.
+ *  Returns true when the worker was recycled (idle release skipped). */
+function recycleWorkerIfWorn() {
+  if (!worker || pending.size > 0 || buildsOnWorker < MAX_COMPILES_PER_WORKER) return false;
+  clearIdleTimer();
+  try {
+    worker.terminate();
+  } catch {
+    // already gone
+  }
+  worker = null;
+  buildsOnWorker = 0;
+  console.info(`[Compile] recycled compiler worker after ${MAX_COMPILES_PER_WORKER} builds (renderer memory hygiene).`);
+  return true;
+}
+
 function ensureWorker() {
   if (worker) return worker;
+  buildsOnWorker = 0;
   worker = new Worker(new URL('./worker/compile-worker.js', import.meta.url), { type: 'module' });
   worker.onmessage = (event) => {
     const msg = event.data || {};
@@ -122,13 +155,13 @@ function ensureWorker() {
     clearTimeout(entry.timer);
     pending.delete(msg.id);
     if (msg.ok) {
-      releaseWorkerIfIdle();
+      if (!recycleWorkerIfWorn()) releaseWorkerIfIdle();
       entry.resolve(msg);
       return;
     }
     const error = msg.error || {};
     const detail = [error.message, error.stderr].filter(Boolean).join('\n').trim();
-    releaseWorkerIfIdle();
+    if (!recycleWorkerIfWorn()) releaseWorkerIfIdle();
     // Forward the failing step summary so failure paths keep the exact
     // clang/ld evidence (previously dropped, leaving only a bare message).
     const err = new BrowserCompileError(
@@ -160,6 +193,7 @@ function ensureWorker() {
 export function compileInWorker({ source, cfg }, { onProgress = null, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   clearIdleTimer();
   const instance = ensureWorker();
+  buildsOnWorker += 1;
   const id = `browser-${Date.now().toString(36)}-${(sequence += 1).toString(36)}`;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
