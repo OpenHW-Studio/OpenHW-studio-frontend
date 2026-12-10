@@ -14,7 +14,7 @@ import { test, expect } from '@playwright/test';
 // network are proven in the clone. Frontend BLE (C3, built-in virtual
 // controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
-const PINNED_WASM_SHA256 = 'c4ea33cd0c890b80ee60f662efceb4a2ed973221cc684af2d984dade3fdc4499';
+const PINNED_WASM_SHA256 = '97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },
@@ -157,7 +157,7 @@ test.describe('esp32sim chips (S3 / C3 / C6)', () => {
       family: c.family, engine: 'esp32sim', runner: 'runners/esp32sc-runner.ts', railVoltage: 3.3,
     })));
     expect(r.classic).toEqual({ family: 'esp32sc', engine: 'esp32sim', runner: 'runners/esp32sc-runner.ts', railVoltage: 3.3 });
-    expect(r.old.engine).toBe('esp32-emu');
+    expect(r.old.engine).toBe('esp32sim');
   });
 
   for (const chip of CASES) {

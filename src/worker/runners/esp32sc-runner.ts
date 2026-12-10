@@ -37,8 +37,15 @@
  *           and RW, no byte-pattern guessing), ADC source and I2S PCM through
  *           those exports and feeds the shared bus bridges (`bus-bridge.ts`)
  *           from host-captured guest traffic.
- *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel) or camera;
- *           those cells stay explicitly skipped.
+ *   GAP     no RMT/one-wire transaction export (DS18B20, DHT22, NeoPixel
+ *           cells stay explicitly skipped; `esp32sim_bridge_gpio_schedule`
+ *           exists but stock-timing DHT decode is unproven in-engine — see
+ *           the esp32sim clone's OPENHW_INTEGRATION.md §14 spec).
+ *   CAMERA  esp32cam preset boots the engine's ai-thinker-cam board (OV2640
+ *           SCCB + DVP/I2S DMA model) and loads a deterministic 160x120 PPM
+ *           host still with esp32sim_load(kind=7) before boot.
+ *   STATS   esp32sim_jit_stats is read once after boot and logged (also
+ *           exposed as the engine worker's `stats` op).
  *   BLE     opt-in built-in virtual controller (board attrs ble:1, bleElfUrl,
  *           bleNearby, bleConnect): the runner installs the VHCI hooks from a
  *           symbol-only ELF that matches the bundled firmware. Forwarded HCI
@@ -156,11 +163,14 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
     adcPins: Array.from({ length: 8 }, (_, i) => i),
   },
   // AI-Thinker ESP32-CAM: same classic LX6 silicon + mask ROM as esp32,
-  // 4 MB flash + 4 MB PSRAM. Camera capture itself has no esp32sim host
-  // bridge yet (registry limit no-camera-bridge); GPIO/UART/I2C/SPI/PWM/
-  // ADC run on the identical bridge path as classic.
+  // 4 MB flash + 4 MB PSRAM, but board arg 'ai-thinker-cam' so the engine
+  // attaches its OV2640 SCCB + DVP/I2S DMA camera model (board arg 'esp32'
+  // is the bare dev board: no sensor, esp_camera_init fails 0x106). The
+  // host still is loaded with esp32sim_load(kind=7) in loadFirmware; frame
+  // limits (fixed ~10 FPS, raw RGB565/YUV422 or host baseline JPEG) are the
+  // engine's, see OPENHW_INTEGRATION.md §14 in the esp32sim clone.
   esp32cam: {
-    board: 'esp32', romUrl: '/firmware/esp32sc_rev300_rom.elf',
+    board: 'ai-thinker-cam', romUrl: '/firmware/esp32sc_rev300_rom.elf',
     flashMb: 4, psramMb: 4, cpuHz: 240_000_000, family: 'esp32_cam',
     adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
   },
@@ -394,6 +404,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Diagnostic counters surfaced on request via console (worker side). */
     private outMessages = 0;
     private insnsAtBoot = 0;
+    /** esp32sim_jit_stats read+log once per boot (see logJitStatsOnce). */
+    private jitStatsLogged = false;
     /** Which esp32sim chip this board boots. Set from board type/chip attr. */
     private chip: Esp32ChipKey = 'esp32';
     private pyScript = '';
@@ -2056,6 +2068,54 @@ export class Esp32ScRunner extends ArmRunnerBase {
         return this.withBytes(new TextEncoder().encode(s), f);
     }
 
+    /** Field names of `esp32sim_jit_stats` in ABI order (docs/wasm.md;
+     *  `emu_core::JitStats::fields`). Shared shape with worker.js `stats` op. */
+    private static readonly JIT_STATS_FIELDS = ['jit_enabled', 'blocks_built', 'block_flushes',
+        'blocks_compiled', 'resident_blocks', 'translated_instructions', 'jit_retired_instructions',
+        'interpreted_instructions', 'fallbacks', 'cache_hits', 'code_bytes', 'fused_loop_fires',
+        'insn_count'];
+
+    /** Read the aggregated JIT/block counters once after boot and log them.
+     *  Telemetry only: a missing export or alloc failure logs nothing extra
+     *  and never breaks boot. Reset per loadFirmware via jitStatsLogged. */
+    private logJitStatsOnce(): void {
+        if (this.jitStatsLogged) return;
+        const w = this.w;
+        if (!w || !this.emu || typeof w.esp32sim_jit_stats !== 'function') return;
+        this.jitStatsLogged = true;
+        try {
+            const fields = Esp32ScRunner.JIT_STATS_FIELDS;
+            const p = Number(w.esp32sim_alloc(fields.length * 8)) || 0;
+            if (!p) return;
+            try {
+                const n = Number(w.esp32sim_jit_stats(this.emu, p, fields.length)) || 0;
+                const dv = new DataView((w.memory as WebAssembly.Memory).buffer, p, 8 * n);
+                const stats: Record<string, number> = {};
+                for (let i = 0; i < n; i++) stats[fields[i]] = Number(dv.getBigUint64(i * 8, true));
+                console.log('[Esp32ScRunner] jit stats', JSON.stringify({ chip: this.chip, ...stats }));
+            } finally { try { w.esp32sim_free(p, fields.length * 8); } catch { /* ignore */ } }
+        } catch { /* telemetry never breaks boot */ }
+    }
+
+    /** Deterministic 160x120 PPM (P6) host still for the ESP32-CAM camera
+     *  model: pixel p = [p&0xff, (p/160)&0xff, (p*7)&0xff], the same pattern
+     *  as the engine's classic-camera Rust fixture. Loaded with
+     *  esp32sim_load(kind=7); the board model converts it to the guest's
+     *  configured format (RGB565/YUV422/JPEG-verbatim). */
+    private makeCamStillPpm(): Uint8Array {
+        const w = 160, h = 120;
+        const head = new TextEncoder().encode(`P6\n${w} ${h}\n255\n`);
+        const out = new Uint8Array(head.length + w * h * 3);
+        out.set(head, 0);
+        let o = head.length;
+        for (let p = 0; p < w * h; p++) {
+            out[o++] = p & 0xff;
+            out[o++] = (p / w) & 0xff;
+            out[o++] = (p * 7) & 0xff;
+        }
+        return out;
+    }
+
     private pinNumber(ref: string): number {
         const m = /^(?:GPIO|GP|D)?(\d{1,2})$/i.exec(String(ref || '').trim());
         return m ? Number(m[1]) : -1;
@@ -2558,6 +2618,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     return;
                 }
                 self.i2sFed = 0;
+                self.jitStatsLogged = false;
                 try { self.w.esp32sim_set_jit(self.emu, 1); } catch { /* JIT optional */ }
                 // Optional console-source choice (both default): stop ROM/USB mirror doubles.
                 try {
@@ -2641,6 +2702,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         console.warn('[Esp32ScRunner] MicroPython fetch failed', String(e));
                     }
                 }
+                // ESP32-CAM host still (kind 7, BMP/PPM or baseline JPEG):
+                // the ai-thinker-cam board model's OV2640/DVP path needs a
+                // host image before boot; absent one it delivers black
+                // frames. Non-cam chips pay no call at all.
+                if (self.chip === 'esp32cam') {
+                    try {
+                        const still = self.makeCamStillPpm();
+                        const rc = self.withBytes(still, (p, n) => Number(self.w.esp32sim_load(self.emu, 7, p, n)));
+                        console.log('[Esp32ScRunner] camera still', JSON.stringify({ rc, bytes: still.length }));
+                    } catch { /* camera still never breaks boot */ }
+                }
                 // BLE hooks must be installed before boot; default-off path adds
                 // no fetch and no ABI call at all.
                 try { await self.startBle(); } catch (e) { console.warn('[Esp32ScRunner] BLE setup', String(e)); }
@@ -2650,6 +2722,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.drainOut();
                 if (self.isMicroPython) self.pumpPythonInject();
                 console.log(`[Esp32ScRunner] boot rc=${self.bootRc} chip=${JSON.stringify(self.boards)} logs=${JSON.stringify(self.logs.slice(-3))}`);
+                try { self.logJitStatsOnce(); } catch { /* telemetry never breaks boot */ }
             },
 
             stepBudget(budget: number): number {
@@ -2660,7 +2733,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // Bounded slices: esp32sim_run takes a u32 cycle count and the
                 // proven harnesses use 1 M per call (pacing.mjs cap).
                 while (want > 0 && !self.runRc) {
-                    const maxSlice = self.spiDcEntries.length > 0 ? 8_000 : RUN_SLICE;
+                    // SPI-bridged runs also take micro-slices: replies are
+                    // exchanged between slices, so a 1M-cycle slice lets the
+                    // guest exhaust its poll timeouts on stale/empty replies
+                    // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
+                    const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
                     const slice = Math.min(maxSlice, want);
                     try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
                     catch { self.runRc = 1; break; }

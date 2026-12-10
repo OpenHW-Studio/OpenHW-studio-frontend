@@ -91,6 +91,25 @@ function drainRadiusEap() {
     postMessage({ radiusEap: buf }, [buf]);
   }
 }
+// Aggregated JIT/block counters (docs/wasm.md `esp32sim_jit_stats` order, summed over
+// all cores): field names in ABI order. Read on demand by the `stats` op below; a
+// module without the export (or no emulator) reads null, never a guessed zero row.
+const JIT_STATS_FIELDS = ['jit_enabled', 'blocks_built', 'block_flushes', 'blocks_compiled',
+  'resident_blocks', 'translated_instructions', 'jit_retired_instructions',
+  'interpreted_instructions', 'fallbacks', 'cache_hits', 'code_bytes', 'fused_loop_fires',
+  'insn_count'];
+function readJitStats() {
+  if (!emu || !wasm || typeof wasm.esp32sim_jit_stats !== 'function') return null;
+  const p = wasm.esp32sim_alloc(JIT_STATS_FIELDS.length * 8);
+  if (!p) return null;
+  try {
+    const n = wasm.esp32sim_jit_stats(emu, p, JIT_STATS_FIELDS.length);
+    const dv = new DataView(mem().buffer, p, 8 * n);
+    const fields = {};
+    for (let i = 0; i < n; i++) fields[JIT_STATS_FIELDS[i]] = Number(dv.getBigUint64(i * 8, true));
+    return fields;
+  } finally { wasm.esp32sim_free(p, JIT_STATS_FIELDS.length * 8); }
+}
 function drain() {
   if (bleVirtual) drainBle();
   drainRadio154();
@@ -295,6 +314,14 @@ onmessage = async (ev) => {
       else ok = wasm.esp32sim_set_console(emu, mode) === 0;
       postMessage({ consoleDone: m.id, ok });
     }
+    // JIT/block counters on demand: answered { jitStats: {field: count} | null, id }
+    // in the `esp32sim_jit_stats` order above; null when no emulator/export (the
+    // reason is logged, so a null is never mistaken for all-zero counters).
+    else if (m.op === 'stats') {
+      const jitStats = readJitStats();
+      if (!jitStats) postMessage({ log: '[worker] stats: no emulator or no esp32sim_jit_stats export' });
+      postMessage({ jitStats, id: m.id });
+    }
     else if (m.op === 'start') {
       // Optional timing-model exports (`?timing=hw`), applied after the loads and before the first instruction.
       running = false;
@@ -376,6 +403,7 @@ onmessage = async (ev) => {
         else if (rc === 2) postMessage({ log: '[worker] can: bad frame (length, identifier range, or FD on a classic controller)' });
       }
       postMessage({ canDone: m.id, ok: rc === 0, rc });
+    }
     // The page as the USB host on the guest's USB-OTG port (docs/wasm.md, "USB"): one host
     // request at a time through esp32sim_usb_* — attach the cable, VBUS/reset/suspend ops,
     // control and bulk transfers, then take the completion once the guest has run. Answered

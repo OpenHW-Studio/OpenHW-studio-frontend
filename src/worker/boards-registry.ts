@@ -230,10 +230,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
     firmware: ['arduino-sketch'],
     limits: [
-      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
-      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; esp32sim_bridge_gpio_schedule exists but stock-timing DHT22/DS18B20 decode is unproven in-engine. DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset; the OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still).' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
-      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+      { code: 'no-wifi-gateway', detail: 'Runner carries the opt-in unified-gateway WiFi relay (board attrs gateway:1/gatewayUrl, off by default); no frontend gateway cell is proven for this chip yet.' },
     ],
   },
   {
@@ -245,10 +245,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
     firmware: ['arduino-sketch'],
     limits: [
-      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
-      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; esp32sim_bridge_gpio_schedule exists but stock-timing DHT22/DS18B20 decode is unproven in-engine. DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset; the OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still).' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
-      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+      { code: 'no-wifi-gateway', detail: 'Runner carries the opt-in unified-gateway WiFi relay (board attrs gateway:1/gatewayUrl, off by default); no frontend gateway cell is proven for this chip yet.' },
     ],
   },
   {
@@ -260,10 +260,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
     firmware: ['arduino-sketch'],
     limits: [
-      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
-      { code: 'no-camera-bridge', detail: 'No SCCB/DVP camera host bridge is wired into this runner.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; esp32sim_bridge_gpio_schedule exists but stock-timing DHT22/DS18B20 decode is unproven in-engine. DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset; the OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still).' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
-      { code: 'no-wifi-gateway', detail: 'Radio transports are not wired into the host component models; clone evidence covers WiFi/BLE, not a frontend cell.' },
+      { code: 'no-wifi-gateway', detail: 'Runner carries the opt-in unified-gateway WiFi relay (board attrs gateway:1/gatewayUrl, off by default); no frontend gateway cell is proven for this chip yet.' },
     ],
   },
   {
@@ -283,11 +283,11 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     limits: [
       {
         code: 'no-onewire-rmt-bridge',
-        detail: 'The esp32sim host bridge has no one-wire/RMT transaction export. DS18B20, DHT22 and NeoPixel cells need bit-level bus replies from host models and remain test.skip, never weakened.',
+        detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge (BoardModel::rmt_frame is not exposed to the host); esp32sim_bridge_gpio_schedule exists but stock-timing DHT22/DS18B20 decode is unproven in-engine. DS18B20, DHT22 and NeoPixel cells remain test.skip, never weakened.',
       },
       {
         code: 'no-camera-bridge',
-        detail: 'The AI-Thinker camera needs SCCB/DVP frame delivery; no host camera bridge is wired in this runner. Camera cells are test.skip.',
+        detail: 'OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still in this runner); the classic DevKit preset has no sensor model. Camera frame cells are on the esp32-cam family.',
       },
       {
         code: 'merged-flash-image-only',
@@ -295,16 +295,17 @@ export const BOARD_FAMILIES: BoardFamily[] = [
       },
       {
         code: 'no-wifi-gateway',
-        detail: 'WiFi/gateway dialing and the esp32sim network exports are not bridged by this runner; classic WiFi cells are out of scope for the A/B.',
+        detail: 'WiFi gateway relay IS wired opt-in (board attrs gateway:1/gatewayUrl, off by default; AP+DHCP+HTTP proven by esp32sc-gateway.spec.js on classic). Guest-AP/STA modes and radio-transport host models beyond the frame relay are not bridged.',
       },
     ],
   },
   {
     family: 'esp32_cam',
-    // ESP32-CAM now boots on esp32sim (classic chip, 4MB flash + 2MB PSRAM
-    // via the esp32sc runner's cam preset). The OV2640 camera path has no
-    // esp32sim host bridge yet — camera cells skip honestly (see limits);
-    // GPIO/ADC/I2C/SPI/PWM/UART run on the same bridge as classic ESP32.
+    // ESP32-CAM now boots on esp32sim (classic chip, 4MB flash + 4MB PSRAM
+    // via the esp32sc runner's cam preset). The engine's ai-thinker-cam
+    // board preset attaches the OV2640 SCCB/DVP model and the runner loads
+    // a kind-7 host still (see limits); GPIO/ADC/I2C/SPI/PWM/UART run on
+    // the same bridge as classic ESP32.
     match: ['esp32-cam', 'esp32_cam', 'esp32cam'],
     railVoltage: 3.3,
     engine: 'esp32sim',
@@ -312,10 +313,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
     firmware: ['arduino-sketch'],
     limits: [
-      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
-      { code: 'no-camera-bridge', detail: 'The AI-Thinker camera needs SCCB/DVP frame delivery; no host camera bridge is wired in this runner. Camera cells are test.skip.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; esp32sim_bridge_gpio_schedule exists but stock-timing DHT22/DS18B20 decode is unproven in-engine. DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'AI-Thinker OV2640 SCCB/DVP model runs via the ai-thinker-cam board preset with a kind-7 host still (fixed ~10 FPS, raw RGB565/YUV422 or host baseline JPEG; engine limits). Frame-content cells remain honest skips until asserted against this model, not the retired esp32-emu pattern.' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin (bootloader@0x1000 + ptable@0x8000 + app@0x10000) loaded with esp32sim_load(kind=5), or Intel HEX text. MicroPython images / REPL injection are not bridged.' },
-      { code: 'no-wifi-gateway', detail: 'WiFi/gateway dialing and the esp32sim network exports are not bridged by this runner; camera-board WiFi cells are out of scope until the bridge lands.' },
+      { code: 'no-wifi-gateway', detail: 'Same opt-in gateway relay as esp32sc (attrs gateway:1/gatewayUrl) on the shared runner; a cam-board gateway cell is not yet proven.' },
     ],
   },
   {
@@ -331,10 +332,10 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
     firmware: ['arduino-sketch'],
     limits: [
-      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
-      { code: 'no-camera-bridge', detail: 'The AI-Thinker camera needs SCCB/DVP frame delivery; no host camera bridge is wired in this runner. Camera cells are test.skip.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; esp32sim_bridge_gpio_schedule exists but stock-timing DHT22/DS18B20 decode is unproven in-engine. DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still); this legacy preset boots the bare classic board. Frame-content cells remain honest skips until asserted against that model.' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin (bootloader@0x1000 + ptable@0x8000 + app@0x10000) loaded with esp32sim_load(kind=5), or Intel HEX text. MicroPython images / REPL injection are not bridged.' },
-      { code: 'no-wifi-gateway', detail: 'WiFi/gateway dialing and the esp32sim network exports are not bridged by this runner; classic WiFi cells are out of scope.' },
+      { code: 'no-wifi-gateway', detail: 'Same opt-in gateway relay as esp32sc (attrs gateway:1/gatewayUrl) on the shared runner.' },
     ],
   },
   {
