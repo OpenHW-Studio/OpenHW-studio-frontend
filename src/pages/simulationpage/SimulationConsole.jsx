@@ -23,6 +23,41 @@ export function piConsoleFamily(type) {
   return null;
 }
 
+function ConsoleTabIcon({ kind }) {
+  const common = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2.5,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+    style: { flexShrink: 0 },
+  };
+  if (kind === 'telemetry') {
+    return (
+      <svg {...common}>
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+      </svg>
+    );
+  }
+  if (kind === 'pi') {
+    return (
+      <svg {...common}>
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" y1="19" x2="20" y2="19" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+
 function stringifyArg(arg) {
   if (typeof arg === 'string') return arg;
   if (arg === null) return 'null';
@@ -471,27 +506,38 @@ export function SimulationConsolePanel({
               { key: 'console', label: 'System Logs' },
               { key: 'telemetry', label: 'Telemetry & Protocol' },
               ...piTerminalTabs,
-            ].map((tab) => (
-              <button
-                key={tab.key}
-                data-testid={tab.family ? `pi-console-tab-${tab.family}` : undefined}
-                title={tab.family ? `${tab.label} — ${tab.id} guest serial output` : undefined}
-                onClick={() => setActiveTab(tab.key)}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: activeTab === tab.key ? 700 : 500,
-                  background: activeTab === tab.key ? 'var(--card)' : 'transparent',
-                  color: activeTab === tab.key ? 'var(--text)' : 'var(--text3)',
-                  border: activeTab === tab.key ? '1px solid var(--border)' : 'none',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ].map((tab) => {
+              const isActive = activeTab === tab.key;
+              const iconKind = tab.family ? 'pi' : tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  data-testid={tab.family ? `pi-console-tab-${tab.family}` : undefined}
+                  title={tab.family ? `${tab.label} — ${tab.id} guest serial output` : tab.label}
+                  aria-label={tab.label}
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.key)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: isActive ? 6 : 0,
+                    padding: isActive ? '4px 10px' : '4px 7px',
+                    borderRadius: 6,
+                    fontSize: 11,
+                    fontWeight: isActive ? 700 : 500,
+                    background: isActive ? 'var(--card)' : 'transparent',
+                    color: isActive ? 'var(--text)' : 'var(--text3)',
+                    border: isActive ? '1px solid var(--border)' : 'none',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s',
+                  }}
+                >
+                  <ConsoleTabIcon kind={iconKind} />
+                  {isActive && <span style={{ whiteSpace: 'nowrap' }}>{tab.label}</span>}
+                </button>
+              );
+            })}
           </div>
 
           {/* Tab-specific sub-toolbars */}
