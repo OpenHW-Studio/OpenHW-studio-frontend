@@ -1365,6 +1365,14 @@ export class PicoRunner extends ArmRunnerBase {
                     self.arch = self.resolveArch(payloadToU8(firmware));
                     self.mod._picoemu_init(self.arch);
                 }
+                // JIT block cache (cpu.c jit_*, default on in jit_init but
+                // the wasm boot path never calls it; picoemu_set_jit is the
+                // export). Guarded: older builds without it stay
+                // interpreted. Board attr jit=off escapes to interpreter.
+                try {
+                    const jitOff = String(((self.compAttrById as any)?.get?.(self.boardId) || (self as any).compAttrs?.get?.(self.boardId) || {}).jit || '').toLowerCase() === 'off';
+                    if (!jitOff && typeof self.mod._picoemu_set_jit === 'function') self.mod._picoemu_set_jit(1);
+                } catch { /* JIT optional */ }
                 self.applyBoardMac();
                 self.applyGattDb();
                 // Guest clock: arch default (200 M0 / 150 M33), opt-in
@@ -1406,6 +1414,7 @@ export class PicoRunner extends ArmRunnerBase {
                             const buf = new Uint8Array(await res.arrayBuffer());
                             self.arch = self.resolveArch(buf);
                             self.mod._picoemu_init(self.arch);
+                            try { if (typeof self.mod._picoemu_set_jit === 'function') self.mod._picoemu_set_jit(1); } catch { /* JIT optional */ }
                             if ((self.netBle || self.bleVirtual) && typeof self.mod._picoemu_bt_hci_enable === 'function') {
                                 try { self.mod._picoemu_bt_hci_enable(1); } catch { /* ignore */ }
                             }
