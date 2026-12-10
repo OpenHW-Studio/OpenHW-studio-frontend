@@ -12,7 +12,7 @@
  * instantiated here from `/wasm/esp32sim-bridge.wasm` (byte-identical to
  * `src/engines/esp32sim/esp32sim-bridge.wasm` and the vendor mirror). The
  * pinned rebuilt bridge (sha256
- * 1ea7e4e977db57c482a5cb23f4feeaa02ec9d78f3710657ae8e793a0286d218e) adds
+ * 27ce1d05988cc7f8c05339bbfcbcc977c1ede094f1a3aeaecf329b8c59d0cd57) adds
  * controller-framed I2C/SPI transaction exports to the artifact the clone's
  * boot/component proofs use for all four chips. Each chip
  * loads its OWN mask ROM from `/firmware/<chip>_rom.elf`. When esp32sim
