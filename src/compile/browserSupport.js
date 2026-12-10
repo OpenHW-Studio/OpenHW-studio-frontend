@@ -177,7 +177,16 @@ async function resolvePackedLibraries(board, payload, engine) {
   );
 
   const manifest = await loadLibraryManifest(board);
-  const rows = manifest.libraries || manifest.rows || [];
+  // Canonical merge (owner web/full-ui.js loadLibraryManifest): the 100-row
+  // catalog PLUS family `extensions` — core-bundled libraries that are not
+  // Library-Manager rows (RP2040 WiFi/Keyboard/lwIP_CYW43/tusb-hid, ESP32
+  // WiFi/HTTPClient, ...). Reading rows alone missed every packed extension
+  // row, so those libraries fell through to backend ZIPs whose sources lack
+  // the SDK include dirs their headers need (lwIP_CYW43.h, tusb-hid.h).
+  const rows = [
+    ...(manifest.libraries || manifest.rows || []),
+    ...(manifest.extensions || []),
+  ];
 
   const selectedKeys = [];
   for (const entry of requested) {

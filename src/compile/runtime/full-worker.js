@@ -742,6 +742,20 @@ function mount(state, pack) {
   state.files.addLayer(prefixedLayer(pack.files));
 }
 
+/** Dedupe object paths keeping the LAST occurrence (matches VFS layering:
+ *  the last mounted pack wins for a given path). Core-bundled packs such as
+ *  RP2040 WiFi bundle dependency objects (SPI, LittleFS, lwIP...) that also
+ *  ship in their own packs; linking the same .o twice is a duplicate-symbol
+ *  error, so each path must appear once on the link line. */
+function dedupeObjectsKeepLast(paths) {
+  const seen = new Set();
+  const out = [];
+  for (let i = paths.length - 1; i >= 0; i--) {
+    if (!seen.has(paths[i])) { seen.add(paths[i]); out.unshift(paths[i]); }
+  }
+  return out;
+}
+
 // Pack100 library packs flatten subdirectory headers into the library root
 // (upstream OneWire/util/OneWire_direct_regtype.h ships as
 // include/OneWire/OneWire_direct_regtype.h; SD's utility/SdFat.h likewise),
@@ -1015,9 +1029,9 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   const libObjects = libPacks.flatMap((l) => l.plan.artifacts?.objects ?? [])
     .map((p) => '/' + String(p).replace(/^\/+/, ''));
   const isRp = cfg.family === 'rp2040';
-  const objects = isRp
+  const objects = dedupeObjectsKeepLast(isRp
     ? [...(plan.directObjects ?? []).map((p) => p === '{{SKETCH_OBJ}}' ? OBJ : p), ...libObjects]
-    : [OBJ, ...libObjects];
+    : [OBJ, ...libObjects]);
   const script = isRp
     ? '/link/memmap_default.ld'
     : '/' + String(plan.artifacts?.script ?? plan.linkerScript ?? '').replace(/^\/+/, '');
@@ -2146,6 +2160,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
       }
     }
   }
+  libObjects.splice(0, libObjects.length, ...dedupeObjectsKeepLast(libObjects));
   // Same flattened-subdir restoration as the other builders. ESP32 derives
   // include dirs from the mounted (flat) header paths above, so flat
   // headers resolve; only quoted "subdir/file" includes need the alias.
