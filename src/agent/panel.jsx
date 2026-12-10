@@ -549,6 +549,13 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
       ref={panelRef}
       data-tour-id="agent-panel"
       data-testid="agent-drawer"
+      data-no-canvas-scroll="true"
+      onWheelCapture={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      onTouchStartCapture={(e) => e.stopPropagation()}
+      onTouchMoveCapture={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       role="complementary"
       aria-label="AI Agent"
       style={{
@@ -564,6 +571,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
         aria-label="Resize AI Agent panel"
         title="Drag to resize"
         onPointerDown={startPanelResize}
+        onMouseDown={(e) => e.stopPropagation()}
         style={{
           position: 'absolute', top: 0, left: 0, width: 22, height: 22, zIndex: 30,
           cursor: 'nwse-resize', touchAction: 'none',
@@ -627,7 +635,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
         ))}
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {tab === 'chat' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
             <div style={{ fontSize: 11, color: 'var(--text3)' }}>

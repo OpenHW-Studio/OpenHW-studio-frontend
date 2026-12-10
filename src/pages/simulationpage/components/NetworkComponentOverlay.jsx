@@ -130,7 +130,10 @@ const NetworkPanel = ({
       onMouseDown={stopPropagation}
       onClick={stopPropagation}
       onDoubleClick={stopPropagation}
+      onWheelCapture={stopPropagation}
       onWheel={stopPropagation}
+      onTouchStartCapture={stopPropagation}
+      onTouchMoveCapture={stopPropagation}
       style={{
         position: 'absolute',
         top: '28px',
@@ -208,6 +211,7 @@ const NetworkPanel = ({
 
       <div
         className="openhw-net-scroll"
+        onWheelCapture={stopPropagation}
         onWheel={stopPropagation}
         style={{
           flex: 1,
@@ -215,6 +219,7 @@ const NetworkPanel = ({
           overflowY: 'auto',
           overflowX: 'hidden',
           overscrollBehavior: 'contain',
+          touchAction: 'pan-y',
           scrollbarWidth: 'none',
           msOverflowStyle: 'none',
         }}
