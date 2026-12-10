@@ -889,8 +889,29 @@ function estimateComponentsBytes(components: any): number {
     } catch { return 0; }
 }
 
+const agentLastPinStates = new Map<string, boolean>();
 function postRunnerState(stateObj: any, boardId: string) {
     const resolvedBoardId = String(stateObj?.boardId || boardId || 'default').trim() || 'default';
+
+    // Agent trace pin tap (deduped): the legacy handleRecorderState tap only
+    // fires under isRecordingTrace, so agent.run traces saw no PinChange.
+    try {
+        const tapPins = (stateObj as any)?.pins;
+        if (tapPins && typeof tapPins === 'object' && agentRecorder.active) {
+            for (const pin of Object.keys(tapPins)) {
+                const v = !!tapPins[pin];
+                const key = `${resolvedBoardId}:${pin}`;
+                if (agentLastPinStates.get(key) !== v) {
+                    agentLastPinStates.set(key, v);
+                    agentRecorder.pushPinChange(
+                        resolvedBoardId, String(pin), v,
+                        Number((stateObj as any)?.cycles) || 0,
+                        Number((stateObj as any)?.simTimeMs) || 0,
+                    );
+                }
+            }
+        }
+    } catch { /* agent tap never breaks ingest */ }
 
     if (!dmaWarned && stateObj?.components && Array.isArray(stateObj.components)) {
         for (const comp of stateObj.components) {
