@@ -102,18 +102,16 @@ export function useRunControls({
         const baudRate = baudRateOverride || serialBaudRate;
 
         if (workerRef.current && isRunning) {
-          // Ring-first (§10.4): serial RX bytes ride the SAB byte ring when
-          // bound (window.__sabSerialRx* helpers, set at START); command-ring
-          // SERIAL is the second choice; postMessage SERIAL_INPUT is the
-          // fallback when rings are absent or full. All paths land in
-          // runner.serialRx with same semantics.
+          // Ring-first (§10.4): serial RX bytes ride the per-board SAB byte
+          // rings when bound (window.__sabSerialRx* helpers, set at START);
+          // postMessage SERIAL_INPUT is the fallback when rings are absent
+          // or full. All paths land in runner.serialRx with same semantics.
+          // NOTE: do NOT use the command ring (enqueueSerial) for serial:
+          // DebugService.drainCommands consumes every ring op each tick and
+          // only handles debug ops, so SERIAL records were logged + dropped
+          // (verified: UI send with board filter "all" never reached guest).
           let viaRing = false;
           try {
-            const w = cmdWriterRef?.current
-              || (typeof window !== "undefined" ? window.__sabCmdWriter : null);
-            if (!targetBoardId && w && typeof w.enqueueSerial === "function") {
-              viaRing = !!w.enqueueSerial(payload, Date.now());
-            }
             // v2: push into the TARGET board's own RX ring when known, so
             // serial input never lands in another board's buffer. Falls back
             // to the legacy shared ring (board 0) when maps are absent.

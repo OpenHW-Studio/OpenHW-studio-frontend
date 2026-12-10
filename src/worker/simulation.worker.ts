@@ -470,7 +470,12 @@ const DISPLAY_TYPE_MAP: Record<string, string> = {
 };
 
 // Keep in sync with src/pages/simulationpage/utils/dynamicModuleGuard.js
-const UNSAFE_DYNAMIC_CODE_PATTERN = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval|Function|__proto__|getPrototypeOf)\b|(?:\.constructor\b)|(?:\bimport\s*\()|(?:\bnew\s+Function\b)/i;
+// (callers scan Babel-transpiled output: bare case-insensitive `Function`,
+// `.constructor`, `getPrototypeOf`, `__proto__` false-positive on the
+// `function` keyword and Babel class helpers — see the shared guard note.)
+const UNSAFE_DYNAMIC_CODE_PATTERN = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval)\b|(?:\bimport\s*\()/i;
+const UNSAFE_FUNCTION_CTOR_PATTERN = /\bFunction\b/;
+const UNSAFE_NEW_FUNCTION_PATTERN = /\bnew\s+Function\b/;
 const UNSAFE_BRACKET_NAME_RE = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval|Function|constructor|__proto__|getPrototypeOf)\b/i;
 
 function foldGuardObfuscation(code: string): string {
@@ -495,7 +500,7 @@ function assertSafeDynamicModule(code: string, label: string) {
         .replace(/'(?:[^'\\]|\\.)*'/g, '')
         .replace(/"(?:[^"\\]|\\.)*"/g, '')
         .replace(/`(?:[^`\\]|\\.)*`/g, '');
-    if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode)) {
+    if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode) || UNSAFE_FUNCTION_CTOR_PATTERN.test(cleanCode) || UNSAFE_NEW_FUNCTION_PATTERN.test(cleanCode)) {
         throw new Error(`${label} uses blocked browser APIs in sandbox mode`);
     }
     const bracketContents = [...folded.matchAll(/\[\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\]/g)].map((m) => m[2]).join('\n');
@@ -1431,6 +1436,10 @@ const coreMessageHandler = async (e: MessageEvent) => {
 
                     const LogicClass = exportsObj[Object.keys(exportsObj)[0]] || exportsObj.default;
                     if (LogicClass) {
+                        // Tag dynamically-injected classes so runners can give
+                        // them generic pin re-propagation (no hardcoded branch
+                        // exists for arbitrary custom types).
+                        (LogicClass as any).__openhwCustomInjected = true;
                         LOGIC_REGISTRY[cl.type] = LogicClass;
                         COMPONENT_PINS[cl.type] = cl.pins;
                         console.log(`[Worker] Sandbox injected component logic for: ${cl.type}`);
