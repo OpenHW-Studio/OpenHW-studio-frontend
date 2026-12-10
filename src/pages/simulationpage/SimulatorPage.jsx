@@ -2821,6 +2821,12 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       }
 
       result.forEach((f) => {
+        // Agent/component folders are not board files: keep them verbatim
+        // instead of prune/adopt renaming them into a board folder.
+        if (f.path.startsWith('project/components/') || f.path.startsWith('project/.agent/')) {
+          pruned.push(f);
+          return;
+        }
         const m = f.path.match(/^project\/([^/]+)\//);
         if (!m) {
           pruned.push(f);
@@ -4712,6 +4718,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         setSelectedTelemetryComponentIds,
         setComponentTelemetryEnabled,
         setTelemetryMode,
+        // v1 file/component tools: live editor-store binding (same pattern
+        // as handleRunRef) + catalog bump after in-memory injection.
+        fileStoreRef: { get current() { return useEditorStore.getState(); } },
+        onComponentApplied: () => setCustomCatalogCounter((c) => c + 1),
       });
       agentBridgeRef.current = createAgentBridge({ backend: agentBackendRef.current });
       agentBridgeRef.current.start();

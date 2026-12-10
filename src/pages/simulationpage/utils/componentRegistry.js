@@ -142,6 +142,52 @@ export function injectComponentsIntoRegistry(comps) {
 
 
 
+// Remove a dynamically-injected component type from every registry surface
+// injectComponentsIntoRegistry populates: COMPONENT_REGISTRY, LOCAL_PIN_DEFS,
+// COMPONENT_RAW_SOURCES, and LOCAL_CATALOG (palette groups/items; groups left
+// empty are dropped, counts derive from catalog items so palette updates
+// follow). Builtin types are NEVER removable here — injection already skips
+// them, and agent undo must not be able to unregister a shipped component.
+// Returns { removed, type, reason? } — removed=false when absent/builtin.
+export function removeComponentFromRegistry(type) {
+  const t = String(type || '');
+  if (!t) return { removed: false, type: t, reason: 'empty type' };
+  if (BUILTIN_COMPONENT_TYPES.has(t)) {
+    return { removed: false, type: t, reason: 'builtin component types cannot be unregistered' };
+  }
+  // Builtin legacy aliases (wokwi-* <-> openhw-*) are NOT in
+  // BUILTIN_COMPONENT_TYPES (only canonical manifest types are), but their
+  // entries are marked hiddenAlias — never unregister those either.
+  if (COMPONENT_REGISTRY[t]?.manifest?.hiddenAlias) {
+    return { removed: false, type: t, reason: 'builtin alias cannot be unregistered' };
+  }
+  let removed = false;
+  if (Object.prototype.hasOwnProperty.call(COMPONENT_REGISTRY, t)) {
+    delete COMPONENT_REGISTRY[t];
+    removed = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(LOCAL_PIN_DEFS, t)) {
+    delete LOCAL_PIN_DEFS[t];
+    removed = true;
+  }
+  if (Object.prototype.hasOwnProperty.call(COMPONENT_RAW_SOURCES, t)) {
+    delete COMPONENT_RAW_SOURCES[t];
+    removed = true;
+  }
+  // LOCAL_CATALOG is a live array hundreds of importers hold by reference —
+  // mutate in place, never replace it.
+  for (let gi = LOCAL_CATALOG.length - 1; gi >= 0; gi -= 1) {
+    const group = LOCAL_CATALOG[gi];
+    if (!group || !Array.isArray(group.items)) continue;
+    const before = group.items.length;
+    group.items = group.items.filter((i) => i?.type !== t);
+    if (group.items.length !== before) removed = true;
+    if (group.items.length === 0) LOCAL_CATALOG.splice(gi, 1);
+  }
+  if (removed) sortCatalog(LOCAL_CATALOG);
+  return { removed, type: t };
+}
+
 export function buildUiSourceFromRegistry(registryInfo, fallbackType) {
   if (registryInfo?.uiRaw) return registryInfo.uiRaw;
 
