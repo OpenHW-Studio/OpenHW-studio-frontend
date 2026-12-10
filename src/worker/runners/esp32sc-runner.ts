@@ -12,7 +12,7 @@
  * instantiated here from `/wasm/esp32sim-bridge.wasm` (byte-identical to
  * `src/engines/esp32sim/esp32sim-bridge.wasm` and the vendor mirror). The
  * pinned rebuilt bridge (sha256
- * 27ce1d05988cc7f8c05339bbfcbcc977c1ede094f1a3aeaecf329b8c59d0cd57) adds
+ * 97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12) adds
  * controller-framed I2C/SPI transaction exports to the artifact the clone's
  * boot/component proofs use for all four chips. Each chip
  * loads its OWN mask ROM from `/firmware/<chip>_rom.elf`. When esp32sim
@@ -100,9 +100,9 @@
  *           enables esp32sim_wifi_radius, then pumps raw EAP packets both
  *           ways over the gateway /api/radius-gateway room: guest->gateway
  *           frames are raw EAP packets; gateway->runner frames are raw EAP
- *           packets too, EXCEPT a PMK delivery frame [0x52]['C']['M']['K']
- *           [keyLen u8 = 32|64][key] (magic "RCMK"; 0x52 is not a valid EAP
- *           code, so the two are unambiguous). PMK frames go to
+ *           packets too, EXCEPT a PMK delivery frame [0x01][key 32|64]
+ *           (gateway canonical; total length 33/65 disambiguates it from a
+ *           plain EAP packet). PMK frames go to
  *           esp32sim_wifi_radius_pmk, plain frames to _radius_receive.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
@@ -250,20 +250,20 @@ export function parseCanWireFrame(msg: Uint8Array): CanWireFrame | null {
     return { ctrl, id, flags, len, data: msg.slice(7) };
 }
 
-/** RADIUS gateway PMK-delivery magic: [0x52]['C']['M']['K'] then
- *  [keyLen u8 = 32|64][key]. 0x52 ('R') is not a valid EAP code (1..4), so a
- *  frame starting with this magic can never be mistaken for a plain EAP
- *  packet, and plain EAP frames need no header at all. */
-export const RADIUS_PMK_MAGIC: readonly number[] = [0x52, 0x43, 0x4d, 0x4b];
+/** RADIUS gateway PMK-delivery frame (gateway canonical, radius.go
+ *  pmkControlFrame): [0x01][key 32|64]. Ambiguity vs a raw EAP packet is
+ *  resolved exactly as the gateway defines it: total length 33 or 65 with
+ *  first byte 0x01 is key delivery (a genuine EAP Request of those exact
+ *  lengths is therefore shadowed — accepted gateway semantics). */
+export const RADIUS_PMK_PREFIX = 0x01;
 
 /** Build a RADIUS gateway PMK-delivery frame (32-byte PMK or 64-byte MSK;
  *  the engine uses the first 32 bytes of an MSK). Null for other lengths. */
 export function buildRadiusPmkFrame(key: Uint8Array): Uint8Array | null {
     if (!key || (key.length !== 32 && key.length !== 64)) return null;
-    const out = new Uint8Array(5 + key.length);
-    out.set(RADIUS_PMK_MAGIC, 0);
-    out[4] = key.length;
-    out.set(key, 5);
+    const out = new Uint8Array(1 + key.length);
+    out[0] = RADIUS_PMK_PREFIX;
+    out.set(key, 1);
     return out;
 }
 
@@ -271,12 +271,8 @@ export function buildRadiusPmkFrame(key: Uint8Array): Uint8Array | null {
  *  plain raw EAP packet (4..2048 bytes, EAP code 1..4). Null when neither. */
 export function parseRadiusGatewayFrame(msg: Uint8Array): { kind: 'pmk'; key: Uint8Array } | { kind: 'eap'; data: Uint8Array } | null {
     if (!msg || msg.length < 4) return null;
-    if (msg[0] === RADIUS_PMK_MAGIC[0] && msg[1] === RADIUS_PMK_MAGIC[1]
-        && msg[2] === RADIUS_PMK_MAGIC[2] && msg[3] === RADIUS_PMK_MAGIC[3]) {
-        if (msg.length < 5) return null;
-        const keyLen = msg[4];
-        if ((keyLen !== 32 && keyLen !== 64) || msg.length !== 5 + keyLen) return null;
-        return { kind: 'pmk', key: msg.slice(5) };
+    if (msg[0] === RADIUS_PMK_PREFIX && (msg.length === 33 || msg.length === 65)) {
+        return { kind: 'pmk', key: msg.slice(1) };
     }
     if (msg.length > 2048 || msg[0] < 1 || msg[0] > 4) return null;
     return { kind: 'eap', data: msg.slice() };
@@ -558,7 +554,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
     /** Opt-in Wi-Fi Enterprise RADIUS EAP relay. Guest->gateway frames are raw
      *  EAP packets; gateway->runner plain frames are raw EAP, except the
-     *  [0x52 'CMK'][keyLen][key] PMK-delivery frame (see parseRadiusGatewayFrame). */
+     *  [0x01][key] PMK-delivery frame (see parseRadiusGatewayFrame). */
     private radiusWs: WebSocket | null = null;
     private radiusEnabled = false;
     private radiusUp = false;
