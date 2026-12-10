@@ -38,7 +38,6 @@
     "axios": "^1.6.7",
     "csstype": "^3.2.3",
     "dompurify": "^3.4.13",
-    "esp32-emu": "^1.2.0",
     "esptool-js": "^0.6.0",
     "html2canvas": "^1.4.1",
     "intel-hex": "^0.2.0",

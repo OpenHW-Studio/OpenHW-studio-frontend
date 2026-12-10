@@ -123,7 +123,7 @@ const RUN_SLICE = 1_000_000;
  * Each chip has its OWN mask ROM; mixing them fails before setup().
  * The runner ABI (GPIO/I2C/SPI/PWM/ADC/I2S bridge) is identical across chips.
  */
-type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6';
+type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp32cam';
 interface Esp32ChipConfig {
   board: string;
   romUrl: string;
@@ -155,6 +155,15 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
     flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c6',
     adcPins: Array.from({ length: 8 }, (_, i) => i),
   },
+  // AI-Thinker ESP32-CAM: same classic LX6 silicon + mask ROM as esp32,
+  // 4 MB flash + 4 MB PSRAM. Camera capture itself has no esp32sim host
+  // bridge yet (registry limit no-camera-bridge); GPIO/UART/I2C/SPI/PWM/
+  // ADC run on the identical bridge path as classic.
+  esp32cam: {
+    board: 'esp32', romUrl: '/firmware/esp32sc_rev300_rom.elf',
+    flashMb: 4, psramMb: 4, cpuHz: 240_000_000, family: 'esp32_cam',
+    adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
+  },
 };
 
 /** The board type / chip attr chooses the engine chip. Classic stays the
@@ -164,6 +173,7 @@ function resolveChip(options: any): Esp32ChipKey {
   if (raw.includes('esp32s3') || raw === 's3') return 'esp32s3';
   if (raw.includes('esp32c3') || raw === 'c3') return 'esp32c3';
   if (raw.includes('esp32c6') || raw === 'c6') return 'esp32c6';
+  if (raw.includes('esp32-cam') || raw.includes('esp32_cam') || raw.includes('esp32cam')) return 'esp32cam';
   return 'esp32';
 }
 

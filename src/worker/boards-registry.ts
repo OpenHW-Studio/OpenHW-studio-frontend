@@ -301,27 +301,41 @@ export const BOARD_FAMILIES: BoardFamily[] = [
   },
   {
     family: 'esp32_cam',
+    // ESP32-CAM now boots on esp32sim (classic chip, 4MB flash + 2MB PSRAM
+    // via the esp32sc runner's cam preset). The OV2640 camera path has no
+    // esp32sim host bridge yet — camera cells skip honestly (see limits);
+    // GPIO/ADC/I2C/SPI/PWM/UART run on the same bridge as classic ESP32.
     match: ['esp32-cam', 'esp32_cam', 'esp32cam'],
     railVoltage: 3.3,
-    engine: 'esp32-emu',
-    runner: 'runners/esp32-runner.ts',
-    capabilities: ['digital-gpio-input', 'analog-adc', 'uart', 'onewire', 'pwm', 'i2c-target', 'spi-target', 'i2s', 'twai', 'camera', 'wifi'],
-    firmware: ['arduino-sketch', 'micropython-script'],
-    limits: [{ code: 'no-gpio-output-readback', detail: 'SAB proxy exposes setPinInput only; firmware-driven outputs cannot light components.' }, { code: 'wifi-gateway', detail: 'WiFi via unified gateway (:5030); engine dials at boot.' }],
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'The AI-Thinker camera needs SCCB/DVP frame delivery; no host camera bridge is wired in this runner. Camera cells are test.skip.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin (bootloader@0x1000 + ptable@0x8000 + app@0x10000) loaded with esp32sim_load(kind=5), or Intel HEX text. MicroPython images / REPL injection are not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'WiFi/gateway dialing and the esp32sim network exports are not bridged by this runner; camera-board WiFi cells are out of scope until the bridge lands.' },
+    ],
   },
   {
     family: 'esp32',
+    // Legacy hidden shell (openhw-esp32): kept registered so saved
+    // circuits and e2e fixtures still resolve, but boots on esp32sim
+    // exactly like openhw-esp32sc. The old esp32-emu engine is retired.
     match: ['esp32'],
-    // openhw-esp32-cam resolves to the esp32_cam family above (not here):
-    // the runner boots it on the esp32-cam board preset (4MB flash + 4MB
-    // PSRAM) instead of dying on "Unknown chip: esp32-cam".
-    exclude: ['-cam'],
+    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6'],
     railVoltage: 3.3,
-    engine: 'esp32-emu',
-    runner: 'runners/esp32-runner.ts',
-    capabilities: ['digital-gpio-input', 'analog-adc', 'uart', 'onewire', 'pwm', 'i2c-target', 'spi-target', 'i2s', 'twai', 'wifi'],
-    firmware: ['arduino-sketch', 'micropython-script'],
-    limits: [{ code: 'no-gpio-output-readback', detail: 'SAB proxy exposes setPinInput only; firmware-driven outputs cannot light components.' }, { code: 'wifi-gateway', detail: 'WiFi via unified gateway (:5030); engine dials at boot.' }],
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'i2s'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-onewire-rmt-bridge', detail: 'esp32sim host bridge has no one-wire/RMT transaction export; DS18B20, DHT22 and NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'The AI-Thinker camera needs SCCB/DVP frame delivery; no host camera bridge is wired in this runner. Camera cells are test.skip.' },
+      { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin (bootloader@0x1000 + ptable@0x8000 + app@0x10000) loaded with esp32sim_load(kind=5), or Intel HEX text. MicroPython images / REPL injection are not bridged.' },
+      { code: 'no-wifi-gateway', detail: 'WiFi/gateway dialing and the esp32sim network exports are not bridged by this runner; classic WiFi cells are out of scope.' },
+    ],
   },
   {
     family: 'stm32_maple_mini',

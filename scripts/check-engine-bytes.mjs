@@ -173,70 +173,12 @@ const ENGINES = [
       },
     ],
   },
-  {
-    id: 'esp32-emu',
-    label: 'ESP32 / ESP32-CAM (SAB engine)',
-    ownerRoot: '/home/danish1075/Documents/esp32 emu',
-    ownerBuild: 'dist/sab',
-    refreshRecipe: 'src/engines/esp32-emu/README.md',
-    groups: [
-      {
-        id: 'sab-pair',
-        pair: true,
-        note: 'SAB proxy + worker entry — MUST be from one build',
-        files: [
-          {
-            name: 'worker-proxy.js',
-            role: 'glue',
-            pinned: 'src/engines/esp32-emu/dist/sab/worker-proxy.js',
-            copies: ['public/vendor/board-engines/esp32-emu/dist/sab/worker-proxy.js'],
-            owner: 'worker-proxy.js',
-          },
-          {
-            name: 'worker-entry.js',
-            role: 'worker',
-            pinned: 'src/engines/esp32-emu/dist/sab/worker-entry.js',
-            copies: ['public/vendor/board-engines/esp32-emu/dist/sab/worker-entry.js'],
-            owner: 'worker-entry.js',
-          },
-        ],
-      },
-    ],
-  },
-  {
-    id: 'esp32-engine-wasm',
-    label: 'ESP32 engine wasm + ROM (repo-committed, runtime-fetched)',
-    ownerRoot: '/home/danish1075/Documents/esp32 emu',
-    ownerBuild: 'src/engine/esp-xtensa',
-    refreshRecipe: 'src/engines/esp32-emu/README.md',
-    groups: [
-      {
-        id: 'engine-wasm',
-        pair: false,
-        note: 'repo copy carries the OpenHW patches — expect DIFFERENT',
-        files: [
-          {
-            name: 'esp_engine_wasm.wasm',
-            role: 'wasm',
-            pinned: 'public/wasm/esp_engine_wasm.wasm',
-            copies: [],
-            owner: 'esp_engine_wasm.wasm',
-          },
-        ],
-      },
-    ],
-    extraOwnerFiles: [
-      {
-        name: 'esp32-v3-rom.bin',
-        role: 'rom',
-        pinned: 'public/firmware/esp32-v3-rom.bin',
-        ownerRootRelative: 'src/rom/esp32-v3-rom.bin',
-      },
-    ],
-  },
+  // (esp32-emu + esp_engine_wasm entries removed: the legacy SAB engine
+  // is retired. All ESP32 boards — classic, legacy shell, CAM, S3/C3/C6 —
+  // boot on esp32sim below. The esp32-v3 ROM pin moved into esp32sim.)
   {
     id: 'esp32sim',
-    label: 'esp32sim (openhw-esp32sc / esp32s3 / esp32c3 / esp32c6)',
+    label: 'esp32sim (all ESP32: esp32sc / esp32 / esp32-cam / esp32s3 / esp32c3 / esp32c6)',
     ownerRoot: null,
     ownerBuild: null,
     ownerNoneReason: 'the rebuilt bridge WASM is staged from the engine source tree; integrity here = three byte-identical repo mirrors plus the four per-chip mask ROMs',

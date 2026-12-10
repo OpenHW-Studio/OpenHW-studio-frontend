@@ -92,25 +92,19 @@ export async function createRunnerForBoard(
         const { PicoRunner } = await import('./runners/pico-runner.ts');
         return new PicoRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
-    // ESP32-S3 / C3 / C6 over the same esp32sim host-bridge runner as the
-    // classic A/B board. Must precede the generic esp32-emu branch below:
-    // all three type tokens contain 'esp32'. The board type flows into the
-    // runner options so it picks the chip boot arg, ROM, clock and pin map;
-    // an explicit board `chip` attr (if present) wins via deriveOpts().
-    if (t.includes('esp32s3') || t.includes('esp32c3') || t.includes('esp32c6')) {
-        const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
-        return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
-    }
-    // Classic ESP32 over esp32sim (A/B board). Must precede the generic
-    // esp32-emu branch below: 'openhw-esp32sc' also contains 'esp32'.
-    if (t.includes('esp32sc')) {
-        const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
-        return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
-    }
-    // ESP32 DevKit over esp32-emu.
+    // ALL ESP32 boards over esp32sim (sperte/esp32sim bridge): S3 / C3 / C6,
+    // classic esp32sc, the legacy hidden openhw-esp32 shell, and ESP32-CAM.
+    // The old esp32-emu JS engine (esp32-runner.ts) is retired — its
+    // registry families now alias to the esp32s* families below, so saved
+    // circuits and e2e fixtures using the old types boot on esp32sim.
+    // CAM note: the OV2640 camera / SCCB / DVP delivery has no esp32sim
+    // bridge (registry limit `no-camera-bridge`); camera cells skip
+    // honestly instead of faking frames. The board type flows into the
+    // runner options so it picks the chip boot arg, ROM, clock and pin
+    // map; an explicit board `chip` attr (if present) wins via deriveOpts().
     if (t.includes('esp32')) {
-        const { Esp32Runner } = await import('./runners/esp32-runner.ts');
-        return new Esp32Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+        const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
+        return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
     // STM32F1 Blue Pill + variants over stm32f1-emu (chip opt: c8/cb/rc,
     // maple_mini, nucleo_f103rb, gd32_*). maple/nucleo/gd32 aliases included.

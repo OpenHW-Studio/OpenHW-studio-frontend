@@ -48,7 +48,8 @@ export default defineConfig(({ mode }) => {
   // bytes (CI/container behavior, where the owner folders do not exist).
   // `OPENHW_ENGINE_FROM=owner` still forces the folders explicitly.
   const picoFolder = '/home/danish1075/Documents/rp2350/Pico-emu/web';
-  const esp32Folder = '/home/danish1075/Documents/esp32 emu/dist/sab';
+  // (esp32Folder removed: legacy esp32-emu engine retired; all ESP32
+  // boards boot on esp32sim via esp32sc-runner.)
   const stm32f4Folder = '/home/danish1075/Documents/stm32 F4/site';
   // STM32F4 now follows the same folder-first rule as Pico/ESP32: dev reads
   // the owner's build when it is present, snapshot/CI reads the byte-matched
@@ -70,9 +71,7 @@ export default defineConfig(({ mode }) => {
   const picoEngineDir = engineFromOwner
     ? picoFolder
     : path.resolve(__dirname, 'src/engines/pico-emu');
-  const esp32EngineDir = engineFromOwner
-    ? esp32Folder
-    : path.resolve(__dirname, 'src/engines/esp32-emu/dist/sab');
+  // (esp32EngineDir removed with the legacy esp32-emu engine.)
   const ownerWasmEngineDir = env.VITE_COMPILE_ASSET_DIR
     ? path.resolve(env.VITE_COMPILE_ASSET_DIR, 'src/engine')
     : '/home/danish1075/Pictures/wasm-compiler/src/engine';
@@ -226,15 +225,7 @@ export default defineConfig(({ mode }) => {
         { find: /^pyodide$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/runtime.js') },
         { find: 'pico-emu/picoemu.wasm.js', replacement: path.join(picoEngineDir, 'picoemu.wasm.js') },
         { find: /^pico-emu\/picoemu\.wasm\.wasm(\?.*)?$/, replacement: path.join(picoEngineDir, 'picoemu.wasm.wasm') + '$1' },
-        // Board-engine SAB proxy: package exports map only exposes ".",
-        // whose root pulls node:crypto (no browser shim). Alias the deep
-        // file so `import 'esp32-emu/dist/sab/worker-proxy.js'` resolves in
-        // vite dev AND the worker build (file has zero node: imports).
-        // Repo-committed bytes (src/engines/esp32-emu/dist/sab) — the same
-        // byte set as the runtime fallback mirror, including the OpenHW
-        // patches: the node:crypto MD5 stub and the inline
-        // CMD_GET_WIFI_STATS service while RUN=1 (the upstream wedge fix).
-        { find: 'esp32-emu/dist/sab/worker-proxy.js', replacement: path.join(esp32EngineDir, 'worker-proxy.js') },
+        // (esp32-emu SAB proxy alias removed: engine retired.)
         // STM32F1 — repo-canonical owner engine bytes (src/engines/… is the
         // single resolution point for dev AND deploy).
         //
