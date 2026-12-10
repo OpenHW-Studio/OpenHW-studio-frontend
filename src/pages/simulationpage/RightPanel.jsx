@@ -1955,11 +1955,6 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
-                transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                width: codeTab === 'code' ? '120px' : '0px',
-                opacity: codeTab === 'code' ? 1 : 0,
-                overflow: 'hidden',
-                pointerEvents: codeTab === 'code' ? 'auto' : 'none',
               }}>
                 {onToggleCodeExplorer && (
                   <button
@@ -1987,7 +1982,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
                       <line x1="9" y1="3" x2="9" y2="21" />
                     </svg>
-                    <span className="hidden sm:inline">Explorer</span>
+                    <span>Explorer</span>
                   </button>
                 )}
                 <div style={{ height: 20, minWidth: 1, background: 'var(--border)', margin: '0 4px' }} />
@@ -2024,8 +2019,9 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     onClick={() => setCodeTab(id)}
                     className="group"
                     style={{
-                      flex: codeTab === id ? '1 1 auto' : '0 0 auto',
-                      padding: codeTab === id ? '6px 12px' : '6px 10px',
+                      flex: '1 1 0',
+                      width: `calc((100% - 6px - ${(visibleTabs.length - 1) * 4}px) / ${visibleTabs.length})`,
+                      padding: '6px 12px',
                       borderRadius: '6px',
                       fontSize: 12,
                       fontWeight: 700,
@@ -2047,14 +2043,12 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     }}
                   >
                     <span style={{ opacity: codeTab === id ? 1 : 0.7, flexShrink: 0, display: 'flex' }}>{icon}</span>
-                    {codeTab === id && (
                     <span style={{
                       display: 'inline-block',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>{label}</span>
-                    )}
                   </button>
                       ))}
                     </>
