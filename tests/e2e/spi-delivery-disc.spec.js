@@ -22,6 +22,7 @@ test.describe('SPI delivery discriminators (live serial proof)', () => {
     });
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(8000);
+    await page.waitForFunction(() => window.OpenHWE2E, null, { timeout: 90000 });
 
     const setup = await page.evaluate(() =>
       window.OpenHWE2E.setupCircuit({
@@ -59,6 +60,7 @@ test.describe('SPI delivery discriminators (live serial proof)', () => {
     });
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(8000);
+    await page.waitForFunction(() => window.OpenHWE2E, null, { timeout: 90000 });
 
     const setup = await page.evaluate(() =>
       window.OpenHWE2E.setupCircuit({

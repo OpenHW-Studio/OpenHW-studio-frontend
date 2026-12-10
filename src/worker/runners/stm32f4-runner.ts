@@ -695,6 +695,15 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                     try { (inst as any).setPinVoltage?.(cPin, low ? 0 : 3.3); } catch { /* ignore */ }
                                     try { (inst as any).onPinStateChange?.(cPin, !low, Math.floor((this as any).simCycleCount || 0)); } catch { /* ignore */ }
                                     try { (this as any).engine.setGpioInput?.(bPin, !low); } catch { /* ignore */ }
+                                    // Sync the published level: the direct
+                                    // feed above bypasses publishGpio, so
+                                    // pinStates kept the stale HIGH and the
+                                    // INPUT-branch release publish below
+                                    // (deduped on pinStates) never reached
+                                    // the model — DHT stuck in WAKE_WAIT,
+                                    // release HIGH never logged (proven by
+                                    // DHT_LOG trace, 2026-12-10).
+                                    (this as any).pinStates[bPin] = !low;
                                 }
                             }
                         } catch { /* drive poll never breaks the tick */ }
@@ -705,6 +714,17 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     if ((this as any).pinStates[bPin] !== !!high) {
                         try { (this as any).publishGpio(bPin, !!high); } catch { /* ignore */ }
                     }
+                    // Release resets the OUTPUT-drive cache: without this
+                    // the next WAKE LOW looks unchanged (cache still
+                    // low=true from the previous transaction, whose
+                    // release went through this INPUT branch) and is
+                    // never fed — every read after the first stayed NaN
+                    // (proven 2026-12-10: first DHT_READ 24.00/50.01,
+                    // all later reads nan).
+                    try {
+                        const cache = ((this as any).f4DhtDrive = (this as any).f4DhtDrive || {});
+                        cache[`dht:${id}:${cPin}`] = false;
+                    } catch { /* cache reset never breaks the tick */ }
                 }
             }
         }

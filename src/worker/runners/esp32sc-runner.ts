@@ -2482,7 +2482,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         if (slaves.length === 1) {
                             try {
                                 const inst = slaves[0];
-                                if ((inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
+                                // Mid-transaction slaves (SD block write / partial
+                                // command frame) must not see a synthesized CS
+                                // deassert+reassert between tick batches: the
+                                // reassert clears writeState/commandFrame and
+                                // corrupts multi-batch transactions (live-verified:
+                                // ESP32 SD-SPI payload byte 0x9F hit the legacy
+                                // probe after a mid-write synth cycle). The real
+                                // guest CS edge publishes after this block.
+                                const midTxn = !!inst.writeState || (Array.isArray(inst.commandFrame) && inst.commandFrame.length > 0);
+                                if (!midTxn && (inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';
                                     try { if (typeof inst.getCSPinName === 'function') pin = String(inst.getCSPinName()) || 'CS'; } catch { /* default */ }
                                     try { inst.onPinStateChange(pin, true, 0); } catch { /* ignore */ }
