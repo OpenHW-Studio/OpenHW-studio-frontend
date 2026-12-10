@@ -84,7 +84,89 @@ function setRunningFlag(running) {
   try { window.dispatchEvent(new CustomEvent('openhw-agent-running', { detail: { running: !!running } })); } catch { /* ignore */ }
 }
 
+const AGENT_PANEL_SIZE_KEY = 'openhw.agentPanelSize';
+const AGENT_PANEL_DEFAULT = { width: 480, height: 640 };
+const AGENT_PANEL_MIN = { width: 340, height: 320 };
+
+function loadAgentPanelSize() {
+  try {
+    const raw = window.localStorage.getItem(AGENT_PANEL_SIZE_KEY);
+    if (!raw) return { ...AGENT_PANEL_DEFAULT };
+    const parsed = JSON.parse(raw);
+    const width = Number(parsed?.width);
+    const height = Number(parsed?.height);
+    return {
+      width: Number.isFinite(width) ? Math.max(AGENT_PANEL_MIN.width, width) : AGENT_PANEL_DEFAULT.width,
+      height: Number.isFinite(height) ? Math.max(AGENT_PANEL_MIN.height, height) : AGENT_PANEL_DEFAULT.height,
+    };
+  } catch {
+    return { ...AGENT_PANEL_DEFAULT };
+  }
+}
+
+function clampAgentPanelSize(width, height) {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  return {
+    width: Math.min(Math.max(AGENT_PANEL_MIN.width, width), Math.max(AGENT_PANEL_MIN.width, vw - 24)),
+    height: Math.min(Math.max(AGENT_PANEL_MIN.height, height), Math.max(AGENT_PANEL_MIN.height, vh - 116)),
+  };
+}
+
 export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp }) {
+  const [panelSize, setPanelSize] = useState(() => loadAgentPanelSize());
+  const panelRef = useRef(null);
+  const panelSizeRef = useRef(panelSize);
+  panelSizeRef.current = panelSize;
+
+  useEffect(() => {
+    const clamp = () => {
+      setPanelSize((prev) => {
+        const next = clampAgentPanelSize(prev.width, prev.height);
+        return next.width === prev.width && next.height === prev.height ? prev : next;
+      });
+    };
+    clamp();
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
+  }, []);
+
+  const persistPanelSize = (next) => {
+    panelSizeRef.current = next;
+    try { window.localStorage.setItem(AGENT_PANEL_SIZE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  };
+
+  const startPanelResize = (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startSize = panelSizeRef.current;
+    const panelEl = panelRef.current;
+    const onMove = (moveEvent) => {
+      const next = clampAgentPanelSize(
+        startSize.width + (startX - moveEvent.clientX),
+        startSize.height + (startY - moveEvent.clientY),
+      );
+      setPanelSize(next);
+      persistPanelSize(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      if (panelEl) panelEl.style.pointerEvents = '';
+    };
+    document.body.style.cursor = 'nwse-resize';
+    document.body.style.userSelect = 'none';
+    if (panelEl) panelEl.style.pointerEvents = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
   const [tab, setTab] = useState('chat');
   const [settings, setSettings] = useState(() => loadAgentSettings());
   const [tick, setTick] = useState(0);
@@ -107,6 +189,16 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
   const lastCompileRef = useRef(null);
   const traceStateRef = useRef(null);
   const streamingIdRef = useRef(null);
+
+  // The drawer unmounts on close (avatar toggle bypasses stopChat): abort
+  // any in-flight chat loop and release a pending Ask approval so
+  // runChatLoop never hangs forever or keeps executing tools unwatched.
+  useEffect(() => () => {
+    try { abortRef.current?.abort(); } catch { /* ignore */ }
+    const r = approvalResolveRef.current;
+    approvalResolveRef.current = null;
+    try { r?.(false); } catch { /* ignore */ }
+  }, []);
 
   // Trace tab
   const [trace, setTrace] = useState(null);
@@ -454,19 +546,38 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
 
   return (
     <div
+      ref={panelRef}
       data-tour-id="agent-panel"
       data-testid="agent-drawer"
       role="complementary"
       aria-label="AI Agent"
       style={{
-        position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(480px, 100vw)',
+        position: 'fixed', right: 12, bottom: 104, width: panelSize.width, height: panelSize.height,
+        maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 116px)',
         zIndex: 3000, background: 'var(--bg2, var(--card))', color: 'var(--text)',
-        borderLeft: '1px solid var(--border)', boxShadow: '-12px 0 32px rgba(0,0,0,0.35)',
-        display: 'flex', flexDirection: 'column', fontSize: 12,
+        border: '1px solid var(--border)', borderRadius: 14, boxShadow: '0 18px 48px rgba(0,0,0,0.38)',
+        display: 'flex', flexDirection: 'column', fontSize: 12, overflow: 'hidden',
       }}
     >
+      <div
+        data-testid="agent-panel-resize-handle"
+        aria-label="Resize AI Agent panel"
+        title="Drag to resize"
+        onPointerDown={startPanelResize}
+        style={{
+          position: 'absolute', top: 0, left: 0, width: 22, height: 22, zIndex: 30,
+          cursor: 'nwse-resize', touchAction: 'none',
+          borderTopLeftRadius: 14,
+        }}
+      >
+        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" style={{ display: 'block' }}>
+          <path d="M3 19 L19 3" stroke="var(--text3)" strokeWidth="1.6" strokeLinecap="round" />
+          <path d="M8 19 L19 8" stroke="var(--text3)" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
+          <path d="M13 19 L19 13" stroke="var(--text3)" strokeWidth="1.6" strokeLinecap="round" opacity="0.4" />
+        </svg>
+      </div>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 10px 30px', borderBottom: '1px solid var(--border)' }}>
         <span
           data-tour-id="agent-conn-dot"
           data-testid="agent-status-dot"

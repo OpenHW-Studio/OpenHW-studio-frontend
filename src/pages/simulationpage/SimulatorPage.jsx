@@ -6005,10 +6005,6 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             onReportFrontendBug={() => setFrontendBugModalOpen(true)}
             returnTo={location.search.includes("returnTo") ? new URLSearchParams(location.search).get("returnTo") : null}
             code={code}
-            agentOpen={agentOpen}
-            onToggleAgent={() => setAgentOpen((v) => !v)}
-            agentConnected={agentConnected}
-            agentRunning={agentRunningUi}
           />
         )}
 
@@ -6594,6 +6590,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               canvasZoomRef={canvasZoomRef}
               canvasZoom={canvasZoom}
               handleZoomTextClick={handleZoomTextClick}
+              agentOpen={agentOpen}
+              onToggleAgent={() => setAgentOpen((v) => !v)}
+              agentConnected={agentConnected}
+              agentRunning={agentRunningUi}
             />
 
             <ComponentTelemetrySelectModal
@@ -6726,6 +6726,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 wires={wires}
                 updateWireColor={updateWireColor}
                 deleteWire={deleteWire}
+                components={components}
                 boardComponentMap={boardComponentMap}
                 onToggleBoardFirmwareSource={toggleBoardFirmwareSource}
                 editingDisabled={liveEditingDisabled}

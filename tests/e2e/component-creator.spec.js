@@ -8,8 +8,9 @@ import { test, expect } from '@playwright/test';
  *    pre-Apply resurrects the bound placeholder, post-Apply the real type
  *  - designer panel opens for component files (Visual preview renders)
  *  - Apply/Test registers the component (palette gains it, canvas swaps)
- *  - deleting a canvas instance leaves the Custom entry + Explorer folder
- *    intact; clicking the Custom entry brings the instance back
+ *  - deleting a canvas instance leaves the Custom entry intact; deleting
+ *    the LAST instance soft-hides (not deletes) the Explorer folder, and
+ *    clicking the Custom entry brings the instance + folder back
  *  - right-click Custom -> Delete (confirm) removes entry + folder + all
  *    instances, leaving other creator folders untouched; builtins/starter
  *    tiles never get a Delete item
@@ -138,35 +139,51 @@ test.describe('Component Creator', () => {
     // comp-master wrappers are unsized (absolutely-positioned children), so
     // Playwright reports them "not visible" with a 0x0 rect; click the centre
     // of the largest real descendant rect (the sized component body) instead.
-    const compRect = await page.evaluate((t) => {
-      const el = [...document.querySelectorAll('[id^="comp-master-"]')]
-        .find((e) => e.textContent.includes(t));
-      if (!el) return null;
-      let best = null;
-      for (const d of el.querySelectorAll('*')) {
-        const r = d.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0 && (!best || r.width * r.height > best.width * best.height)) {
-          best = { x: r.x, y: r.y, width: r.width, height: r.height };
+    const deleteFirstCanvasInstance = async (text) => {
+      const compRect = await page.evaluate((t) => {
+        const el = [...document.querySelectorAll('[id^="comp-master-"]')]
+          .find((e) => e.textContent.includes(t));
+        if (!el) return null;
+        let best = null;
+        for (const d of el.querySelectorAll('*')) {
+          const r = d.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0 && (!best || r.width * r.height > best.width * best.height)) {
+            best = { x: r.x, y: r.y, width: r.width, height: r.height };
+          }
         }
-      }
-      return best;
-    }, 'My Component');
-    expect(compRect, 'no on-screen rect for canvas instance').toBeTruthy();
-    expect(compRect.width, 'canvas instance has zero width').toBeGreaterThan(0);
-    await page.mouse.click(compRect.x + compRect.width / 2, compRect.y + compRect.height / 2);
-    await expect(page.getByRole('button', { name: /Delete selected/i }),
-      'canvas click did not select the instance').toBeEnabled({ timeout: 15000 });
-    await page.getByRole('button', { name: /Delete selected/i }).click();
+        return best;
+      }, text);
+      expect(compRect, 'no on-screen rect for canvas instance').toBeTruthy();
+      expect(compRect.width, 'canvas instance has zero width').toBeGreaterThan(0);
+      await page.mouse.click(compRect.x + compRect.width / 2, compRect.y + compRect.height / 2);
+      await expect(page.getByRole('button', { name: /Delete selected/i }),
+        'canvas click did not select the instance').toBeEnabled({ timeout: 15000 });
+      await page.getByRole('button', { name: /Delete selected/i }).click();
+    };
+    await deleteFirstCanvasInstance('My Component');
     await expect(canvasWith('My Component')).toHaveCount(2, { timeout: 30000 });
     await hoverPalette();
     await expect(customTile, 'Custom entry vanished after canvas delete').toBeAttached({ timeout: 30000 });
-    await expect(explorerFolder('my-component'), 'folder vanished after canvas delete').toHaveCount(1, { timeout: 15000 });
+    await expect(explorerFolder('my-component'), 'folder vanished while instances remain').toHaveCount(1, { timeout: 15000 });
 
     // ── Resurrect: click the Custom entry -> instance back ──────────────────
     await customTile.click();
     await expect(canvasWith('My Component')).toHaveCount(3, { timeout: 30000 });
     await expect(canvasWith('Create Component')).toHaveCount(1, { timeout: 30000 });
     await expect(explorerFolder('my-component')).toHaveCount(1, { timeout: 15000 });
+
+    // ── Soft-hide: remove EVERY canvas instance -> folder hides (files stay),
+    // Custom entry remains, and re-placing restores the same folder ─────────
+    for (let remaining = 2; remaining >= 0; remaining -= 1) {
+      await deleteFirstCanvasInstance('My Component');
+      await expect(canvasWith('My Component')).toHaveCount(remaining, { timeout: 30000 });
+    }
+    await hoverPalette();
+    await expect(customTile, 'Custom entry vanished after last canvas delete').toBeAttached({ timeout: 30000 });
+    await expect(explorerFolder('my-component'), 'folder should soft-hide after last canvas delete').toHaveCount(0, { timeout: 15000 });
+    await customTile.click();
+    await expect(canvasWith('My Component')).toHaveCount(1, { timeout: 30000 });
+    await expect(explorerFolder('my-component'), 'folder did not return exactly on resurrect').toHaveCount(1, { timeout: 15000 });
 
     // ── Palette context menu: starter tile NEVER gets Delete ────────────────
     await hoverPalette();

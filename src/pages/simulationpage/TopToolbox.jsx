@@ -7,57 +7,6 @@ import { Btn } from "./Btn";
 import AutofixPreviewPanel from "../../components/AutofixPreviewPanel.jsx";
 import { useWindowClass } from "../../hooks/useWindowClass.js";
 
-// AI Agent entry point (always visible in the top-right toolbar, beside the
-// profile/projects area). Status dot: grey = not connected, green = MCP
-// connected, pulsing blue = tool running. Clicking toggles the agent drawer;
-// opening it does NOT force a relay connection (bridge/MCP stays opt-in via
-// ?agent=1 or Settings → Connect).
-function AgentAvatarButton({ agentOpen, onToggleAgent, agentConnected, agentRunning }) {
-  const running = !!agentRunning;
-  const dotColor = running ? "#3b82f6" : agentConnected ? "#22c55e" : "#9ca3af";
-  return (
-    <>
-      <style>{`@keyframes agentAvatarPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }`}</style>
-      <button
-        type="button"
-        data-tour-id="agent-avatar"
-        data-testid="agent-avatar"
-        aria-label="AI Agent"
-        aria-pressed={!!agentOpen}
-        title="AI Agent"
-        onClick={(e) => { e.stopPropagation(); onToggleAgent?.(); }}
-        style={{
-          position: "relative", width: 40, height: 40, flexShrink: 0,
-          display: "flex", alignItems: "center", justifyContent: "center",
-          border: "1px solid var(--border)", borderRadius: 999, padding: 0,
-          background: agentOpen ? "var(--accent)" : "var(--card)",
-          color: agentOpen ? "#fff" : "var(--text)", cursor: "pointer",
-        }}
-      >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 8V4" /><circle cx="12" cy="3.2" r="0.9" fill="currentColor" stroke="none" />
-          <rect x="4" y="8" width="16" height="11" rx="2.5" />
-          <circle cx="9" cy="13.2" r="1.15" fill="currentColor" stroke="none" />
-          <circle cx="15" cy="13.2" r="1.15" fill="currentColor" stroke="none" />
-          <path d="M9.5 16.4h5" />
-          <path d="M19.5 13.5 20 11.5M4.5 13.5 4 11.5" />
-          <path d="M18.6 2.6l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45z" fill="currentColor" stroke="none" />
-        </svg>
-        <span
-          data-testid="agent-avatar-dot"
-          title={running ? "AI tool running" : agentConnected ? "MCP connected" : "AI Agent not connected"}
-          style={{
-            position: "absolute", right: 1, bottom: 1, width: 10, height: 10,
-            borderRadius: "50%", background: dotColor, border: "2px solid var(--bg2, #111827)",
-            boxSizing: "border-box",
-            ...(running ? { animation: "agentAvatarPulse 1s ease-in-out infinite" } : {}),
-          }}
-        />
-      </button>
-    </>
-  );
-}
-
 const MenuDropdown = ({
   items,
   visible,
@@ -526,10 +475,6 @@ function TopToolboxInternal(props) {
     code,
     useBlocklyCode,
     setUseBlocklyCode,
-    agentOpen = false,
-    onToggleAgent,
-    agentConnected = false,
-    agentRunning = false,
   } = props;
   const navigate = useNavigate();
 
@@ -787,12 +732,6 @@ function TopToolboxInternal(props) {
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>
           </button>
         )}
-        <AgentAvatarButton
-          agentOpen={agentOpen}
-          onToggleAgent={onToggleAgent}
-          agentConnected={agentConnected}
-          agentRunning={agentRunning}
-        />
         <button
           type="button"
           onClick={() => {
@@ -1798,12 +1737,6 @@ function TopToolboxInternal(props) {
           </Btn>
         )}
 
-        <AgentAvatarButton
-          agentOpen={agentOpen}
-          onToggleAgent={onToggleAgent}
-          agentConnected={agentConnected}
-          agentRunning={agentRunning}
-        />
 
         <Btn
           onClick={() => {

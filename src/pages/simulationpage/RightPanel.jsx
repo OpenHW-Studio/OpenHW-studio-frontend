@@ -1039,7 +1039,7 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                           }}
                           isRunning={isRunning}
                           hardwareConnected={hardwareConnected}
-                          serialLineEnding={boardLineEndings[serialBoardFilter] || 'none'}
+                          serialLineEnding={boardLineEndings[serialBoardFilter] || serialLineEnding}
                           setSerialLineEnding={(val) => setBoardLineEndings(p => ({ ...p, [serialBoardFilter]: val }))}
                           serialBaudRate={boardBaudRates[serialBoardFilter] || serialBaudRate}
                           setSerialBaudRate={(val) => setBoardBaudRates(p => ({ ...p, [serialBoardFilter]: val }))}
@@ -1119,7 +1119,7 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                             }}
                             isRunning={isRunning}
                             hardwareConnected={hardwareConnected}
-                            serialLineEnding={boardLineEndings[serialBoardFilter2] || 'none'}
+                            serialLineEnding={boardLineEndings[serialBoardFilter2] || serialLineEnding}
                             setSerialLineEnding={(val) => setBoardLineEndings(p => ({ ...p, [serialBoardFilter2]: val }))}
                             serialBaudRate={boardBaudRates[serialBoardFilter2] || serialBaudRate}
                             setSerialBaudRate={(val) => setBoardBaudRates(p => ({ ...p, [serialBoardFilter2]: val }))}
@@ -1177,6 +1177,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     hardwareConnected,
     plotterPaused, setPlotterPaused, plotDataRef, plotBoundsRef, selectedPlotPins, setSelectedPlotPins, serialPlotLabelsRef,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
+    components = [],
     selected, setSelected,
     blocklyDisabled, setBlocklyDisabled,
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
@@ -1550,12 +1551,31 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
       .sort((a, b) => a.path.localeCompare(b.path));
   }, [projectFiles]);
 
+  const activeFileForVisibility = React.useMemo(() => {
+    return (projectFiles || []).find((f) => f.id === activeCodeFileId) || null;
+  }, [projectFiles, activeCodeFileId]);
+
   const projectComponentFiles = React.useMemo(() => {
+    // Explorer visibility only: a creator folder shows while at least one
+    // instance bound to it is on the canvas. Removing the last instance
+    // hides the folder (clean Explorer) but does NOT delete its files —
+    // projectFiles stays untouched, so re-placing from Custom restores the
+    // folder exactly as left. A folder whose file is currently open also
+    // stays visible so the editor never loses its context.
+    const visibleFolders = new Set();
+    for (const c of components || []) {
+      if (c?.attrs?.creatorFolder) visibleFolders.add(c.attrs.creatorFolder);
+    }
+    if (activeFileForVisibility && String(activeFileForVisibility.path || activeFileForVisibility.id || '').startsWith('project/components/')) {
+      const activeFolder = String(activeFileForVisibility.path || activeFileForVisibility.id).split('/')[2];
+      if (activeFolder) visibleFolders.add(activeFolder);
+    }
     const grouped = new Map();
     (projectFiles || [])
       .filter((f) => f.path.startsWith('project/components/') && f.path.split('/').length >= 4)
       .forEach((f) => {
         const folderType = f.path.split('/')[2];
+        if (!visibleFolders.has(folderType)) return;
         if (!grouped.has(folderType)) grouped.set(folderType, []);
         grouped.get(folderType).push(f);
       });
@@ -1565,7 +1585,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
         boardId: folderType,
         files: (grouped.get(folderType) || []).sort((a, b) => a.path.localeCompare(b.path)),
       }));
-  }, [projectFiles]);
+  }, [projectFiles, components, activeFileForVisibility]);
 
   const projectBoardFiles = React.useMemo(() => {
     const grouped = new Map();
@@ -2355,6 +2375,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     plotterPaused, setPlotterPaused, plotDataRef, plotBoundsRef, selectedPlotPins, setSelectedPlotPins, serialPlotLabelsRef,
     isPlotterVisible,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
+    components = [],
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
     onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode,
@@ -2408,6 +2429,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     plotterPaused, setPlotterPaused, plotDataRef, plotBoundsRef, selectedPlotPins, setSelectedPlotPins, serialPlotLabelsRef,
     isPlotterVisible,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
+        components,
         boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
         onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
         editingDisabled,

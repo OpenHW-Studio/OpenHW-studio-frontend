@@ -21,6 +21,53 @@ function ZoomControl({ canvasZoom, canvasZoomRef, applyZoomAtCenter, handleZoomT
   );
 }
 
+function AgentZoomButton({ agentOpen, onToggleAgent, agentConnected, agentRunning }) {
+  const running = !!agentRunning;
+  const dotColor = running ? '#3b82f6' : agentConnected ? '#22c55e' : '#9ca3af';
+  return (
+    <>
+      <style>{`@keyframes agentZoomPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }`}</style>
+      <button
+        type="button"
+        data-tour-id="agent-avatar"
+        data-testid="agent-avatar"
+        aria-label="AI Agent"
+        aria-pressed={!!agentOpen}
+        title="AI Agent"
+        onClick={(e) => { e.stopPropagation(); onToggleAgent?.(); }}
+        style={{
+          position: 'relative', width: 38, height: 38, flexShrink: 0,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          border: agentOpen ? '1px solid var(--accent)' : '1px solid var(--border)', borderRadius: 999, padding: 0,
+          background: agentOpen ? 'var(--accent)' : 'var(--bg2)',
+          boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
+          color: agentOpen ? '#fff' : 'var(--text)', cursor: 'pointer',
+        }}
+      >
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 8V4" /><circle cx="12" cy="3.2" r="0.9" fill="currentColor" stroke="none" />
+          <rect x="4" y="8" width="16" height="11" rx="2.5" />
+          <circle cx="9" cy="13.2" r="1.15" fill="currentColor" stroke="none" />
+          <circle cx="15" cy="13.2" r="1.15" fill="currentColor" stroke="none" />
+          <path d="M9.5 16.4h5" />
+          <path d="M19.5 13.5 20 11.5M4.5 13.5 4 11.5" />
+          <path d="M18.6 2.6l.45 1.15 1.15.45-1.15.45-.45 1.15-.45-1.15-1.15-.45 1.15-.45z" fill="currentColor" stroke="none" />
+        </svg>
+        <span
+          data-testid="agent-avatar-dot"
+          title={running ? 'AI tool running' : agentConnected ? 'MCP connected' : 'AI Agent not connected'}
+          style={{
+            position: 'absolute', right: 1, bottom: 1, width: 9, height: 9,
+            borderRadius: '50%', background: dotColor, border: '2px solid var(--bg2, #111827)',
+            boxSizing: 'border-box', pointerEvents: 'none',
+            ...(running ? { animation: 'agentZoomPulse 1s ease-in-out infinite' } : {}),
+          }}
+        />
+      </button>
+    </>
+  );
+}
+
 function CanvasBottomControlsBase({
   validationToast,
   setValidationToast,
@@ -77,6 +124,10 @@ function CanvasBottomControlsBase({
   canvasZoomRef,
   canvasZoom,
   handleZoomTextClick,
+  agentOpen = false,
+  onToggleAgent,
+  agentConnected = false,
+  agentRunning = false,
 }) {
   // Pi boards get their own guest-terminal tab in the console panel; other
   // boards keep the existing Serial monitor untouched.
@@ -105,11 +156,20 @@ function CanvasBottomControlsBase({
     <>
       <div
         data-export-ignore="true"
-        style={{ position: 'absolute', bottom: 12, right: 12, zIndex: 100, display: 'flex', alignItems: 'center', gap: 4, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '4px 6px', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' }}
+        style={{ position: 'absolute', bottom: 12, right: 12, zIndex: 100, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}
         onClick={e => e.stopPropagation()}
         onMouseDown={e => e.stopPropagation()}
         onDoubleClick={e => e.stopPropagation()}
       >
+        <AgentZoomButton
+          agentOpen={agentOpen}
+          onToggleAgent={onToggleAgent}
+          agentConnected={agentConnected}
+          agentRunning={agentRunning}
+        />
+        <div
+          style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '4px 6px', boxShadow: '0 4px 16px rgba(0,0,0,0.4)' }}
+        >
         <button
           id="tour-console-btn"
           data-tour-step="console"
@@ -150,6 +210,7 @@ function CanvasBottomControlsBase({
               <button className="canvas-menu-item canvas-menu-item--danger" onClick={() => { if (!isRunning) { saveHistory(); setComponents([]); setWires([]); if (setProjectFiles) setProjectFiles(prev => prev.filter(f => f.id === 'project/diagram.json')); if (setCode) setCode(''); setSelected(null); } setShowCanvasMenu(false); }}>Clear Canvas</button>
             </div>
           )}
+        </div>
         </div>
       </div>
 

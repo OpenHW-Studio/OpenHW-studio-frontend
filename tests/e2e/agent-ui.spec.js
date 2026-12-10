@@ -46,7 +46,14 @@ async function installMockProvider(page, state) {
 async function openDrawer(page) {
   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
   const avatar = page.getByTestId('agent-avatar');
+  await expect(avatar, 'agent avatar must exist only once (bottom zoom stack)').toHaveCount(1, { timeout: 90000 });
   await avatar.waitFor({ state: 'visible', timeout: 90000 });
+  const avatarBox = await avatar.boundingBox();
+  const zoomBox = await page.locator('button').filter({ hasText: /^\d+%$/ }).first().boundingBox();
+  expect(avatarBox, 'agent avatar has no box').toBeTruthy();
+  expect(zoomBox, 'zoom control has no box').toBeTruthy();
+  expect(avatarBox.y, 'agent avatar should sit above the zoom bar').toBeLessThan(zoomBox.y);
+  expect(avatarBox.x, 'agent avatar should sit at the right edge').toBeGreaterThan((page.viewportSize()?.width || 1280) - 90);
   await avatar.click();
   await page.getByTestId('agent-drawer').waitFor({ state: 'visible', timeout: 30000 });
 }
@@ -100,7 +107,25 @@ test.describe('AI Agent UI', () => {
   });
 
   test('avatar visible by default; drawer opens without relay; Settings fields + permission switch persist', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 1000 });
     await openDrawer(page);
+
+    // Floating panel above the zoom stack: drag the top-left grip up/left to
+    // grow it (anchored bottom-right), and the size persists.
+    const drawer = page.getByTestId('agent-drawer');
+    const before = await drawer.boundingBox();
+    const handle = await page.getByTestId('agent-panel-resize-handle').boundingBox();
+    expect(before, 'agent panel has no box').toBeTruthy();
+    expect(handle, 'agent resize handle has no box').toBeTruthy();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x - 60, handle.y - 40, { steps: 8 });
+    await page.mouse.up();
+    const after = await drawer.boundingBox();
+    expect(after.width, 'panel did not grow wider on resize drag').toBeGreaterThan(before.width + 40);
+    expect(after.height, 'panel did not grow taller on resize drag').toBeGreaterThan(before.height + 25);
+    const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('openhw.agentPanelSize') || '{}'));
+    expect(persisted.width).toBeGreaterThan(before.width + 40);
 
     // Tabs present.
     for (const t of ['chat', 'tools', 'trace', 'settings']) {
