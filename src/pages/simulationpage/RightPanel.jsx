@@ -54,6 +54,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     inoManualEditEnabled,
     setInoManualEditEnabled,
     onMouseDownExplorerResize,
+    onToggleCodeExplorer,
     libQuery,
     setLibQuery,
     handleSearchLibraries,
@@ -343,6 +344,22 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
 
                   <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1, pointerEvents: editingDisabled ? 'none' : 'auto' }}>
                     <div className="panel-scroll hide-scrollbar" style={{ display: 'flex', gap: 0, overflowX: 'auto', borderBottom: theme === 'light' ? '1px solid #cbd5e1' : '1px solid #1e2d47', background: theme === 'light' ? '#e6e7eb' : '#0d1525', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                      {isCompactPanel && onToggleCodeExplorer && (
+                        <button
+                          type="button"
+                          onClick={onToggleCodeExplorer}
+                          title={showCodeExplorer ? 'Hide explorer' : 'Show explorer'}
+                          aria-label={showCodeExplorer ? 'Hide explorer' : 'Show explorer'}
+                          aria-pressed={showCodeExplorer}
+                          style={{
+                            flex: '0 0 auto', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            border: 'none', borderRight: '1px solid var(--border)', background: showCodeExplorer ? 'var(--accent)' : 'transparent',
+                            color: showCodeExplorer ? '#fff' : 'var(--text3)', cursor: 'pointer',
+                          }}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="9" y1="3" x2="9" y2="21" /></svg>
+                        </button>
+                      )}
                       {openFiles.map((file) => (
                         <div
                           key={file.id}
@@ -776,12 +793,14 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
     onPointerMoveSerialResize,
     onPointerUpSerialResize,
     isSerialResizing,
+    isCompactPanel = false,
   } = props;
   return (
 
               <div id="serial-container" data-tour-step="serial" style={{ display: 'flex', flexDirection: 'column', flex: 1, background: 'var(--bg)', overflow: 'hidden', position: 'relative' }}>
-                {/* Topmost Header */}
-                <div style={{
+                {/* Topmost Header — compact phones get the same controls in the
+                    tab bar row below instead of a second 48px header. */}
+                {!isCompactPanel && <div style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -865,7 +884,46 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                       ))}
                     </select>
                   </div>
-                </div>
+                </div>}
+
+                {isCompactPanel && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '6px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 999, overflow: 'hidden' }} role="tablist" aria-label="Serial view">
+                      {['monitor', 'plotter'].map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="tab"
+                          aria-selected={serialViewMode === mode}
+                          onClick={() => setSerialViewMode(mode)}
+                          style={{
+                            minHeight: 36, padding: '6px 14px', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 650, textTransform: 'capitalize',
+                            background: serialViewMode === mode ? 'var(--accent)' : 'var(--card)', color: serialViewMode === mode ? '#fff' : 'var(--text2)',
+                          }}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text3)', fontWeight: 600 }}>
+                      Baud
+                      <select
+                        aria-label="Baud rate"
+                        value={serialBoardFilter === 'all' ? serialBaudRate : (boardBaudRates[serialBoardFilter] || serialBaudRate)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (serialBoardFilter === 'all') setSerialBaudRate(val);
+                          else setBoardBaudRates((prev) => ({ ...prev, [serialBoardFilter]: val }));
+                        }}
+                        style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text2)', borderRadius: 8, padding: '8px 10px', fontSize: 12, fontWeight: 600, minHeight: 40 }}
+                      >
+                        {(serialBaudOptions && serialBaudOptions.length ? serialBaudOptions : ['9600', '19200', '38400', '57600', '115200']).map((baud) => (
+                          <option key={baud} value={baud}>{baud}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
 
                 {/* Main Serial Content */}
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -1793,7 +1851,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
           {/* Code editor */}
           <div className="flex-1 flex flex-col overflow-hidden">
             <div style={{
-              display: 'flex',
+              display: isCompactPanel ? 'none' : 'flex',
               alignItems: 'center',
               borderBottom: '1px solid var(--border)',
               background: 'var(--bg2)',
@@ -1863,30 +1921,20 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     { id: 'serial', label: 'Serial', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg> },
                     ...(showDebugPanel ? [{ id: 'debug', label: 'Debug', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M2 12h3M19 12h3M12 2v3M12 19v3" /></svg> }] : []),
                   ];
-                  const activeIdx = Math.max(0, visibleTabs.findIndex((t) => t.id === codeTab));
                   return (
                     <>
-                      <div style={{
-                        position: 'absolute',
-                        top: '3px',
-                        bottom: '3px',
-                        left: '3px',
-                        width: `calc((100% - 6px - ${(visibleTabs.length - 1) * 4}px) / ${visibleTabs.length})`,
-                        background: 'var(--accent)',
-                        borderRadius: '6px',
-                        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                        transform: `translateX(calc(${activeIdx} * (100% + 4px)))`,
-                        zIndex: 0
-                      }} />
                       {visibleTabs.map(({ id, label, icon }) => (
                   <button
                     key={id}
                     data-tour-id={`tab-${id}`}
+                    title={label}
+                    aria-label={label}
+                    aria-selected={codeTab === id}
                     onClick={() => setCodeTab(id)}
                     className="group"
                     style={{
-                      flex: 1,
-                      padding: '6px 4px',
+                      flex: codeTab === id ? '1 1 auto' : '0 0 auto',
+                      padding: codeTab === id ? '6px 12px' : '6px 10px',
                       borderRadius: '6px',
                       fontSize: 12,
                       fontWeight: 700,
@@ -1897,22 +1945,25 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                       justifyContent: 'center',
                       gap: 8,
                       transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                      color: codeTab === id ? '#000' : 'var(--text3)',
-                      background: 'transparent',
+                      color: codeTab === id ? '#fff' : 'var(--text3)',
+                      background: codeTab === id ? 'var(--accent)' : 'transparent',
                       boxShadow: 'none',
                       fontFamily: 'inherit',
-                      minWidth: 0,
+                      minWidth: 36,
+                      minHeight: 36,
                       zIndex: 1,
                       position: 'relative'
                     }}
                   >
-                    <span style={{ opacity: codeTab === id ? 1 : 0.7, flexShrink: 0 }}>{icon}</span>
+                    <span style={{ opacity: codeTab === id ? 1 : 0.7, flexShrink: 0, display: 'flex' }}>{icon}</span>
+                    {codeTab === id && (
                     <span style={{
                       display: 'inline-block',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap'
                     }}>{label}</span>
+                    )}
                   </button>
                       ))}
                     </>
@@ -2093,6 +2144,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 onPointerMoveSerialResize={onPointerMoveSerialResize}
                 onPointerUpSerialResize={onPointerUpSerialResize}
                 isSerialResizing={isSerialResizing}
+                isCompactPanel={isCompactPanel}
               />
             )}
 {codeTab === 'block' && editingDisabled && (

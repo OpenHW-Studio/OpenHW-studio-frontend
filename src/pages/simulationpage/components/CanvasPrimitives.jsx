@@ -155,7 +155,7 @@ const areCanvasComponentPropsEqual = (prev, next) => (
   prev.subscribeLiveOopState === next.subscribeLiveOopState
 );
 
-export const CanvasComponent = React.memo(({ comp, isSelected, hasError, onMouseDown, onClick, getComponentStateAttrs, COMPONENT_REGISTRY, getLiveOopStateSnapshot, subscribeLiveOopState }) => {
+export const CanvasComponent = React.memo(({ comp, isSelected, hasError, onMouseDown, onPointerDown, onClick, getComponentStateAttrs, COMPONENT_REGISTRY, getLiveOopStateSnapshot, subscribeLiveOopState }) => {
   const liveState = useSyncExternalStore(
     useCallback((onStoreChange) => subscribeLiveOopState(comp.id, onStoreChange), [comp.id, subscribeLiveOopState]),
     useCallback(() => getLiveOopStateSnapshot(comp.id), [comp.id, getLiveOopStateSnapshot]),
@@ -221,6 +221,7 @@ export const CanvasComponent = React.memo(({ comp, isSelected, hasError, onMouse
             zIndex: 0,
           }}
           onMouseDown={onMouseDown}
+          onPointerDown={onPointerDown}
           onClick={onClick}
           onDoubleClick={e => e.stopPropagation()}
         />

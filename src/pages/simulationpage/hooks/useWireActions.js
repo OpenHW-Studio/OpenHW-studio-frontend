@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { takeNextWireId } from "../utils/powerRails";
 import { wireColor } from "../wireUtils";
 
@@ -22,17 +22,42 @@ export function useWireActions({
   setWireStart,
   setWires,
   setSelected,
+  setHoveredPin,
 }) {
+  const previewedPinRef = useRef(null);
     // ── Pin click — start or complete wire ─────────────────────────────────────
     // Stable identity: reads wireStart/isRunning/liveEditingDisabled via refs
     // so CanvasSceneLayer's memoized tree isn't invalidated per render.
     const onPinClick = useCallback(
-      (e, compId, pinId, pinLabel) => {
-        e.stopPropagation();
+      (e, compId, pinId, pinLabel, pressType) => {
+        e.stopPropagation?.();
         if (isRunningRef.current || liveEditingDisabledRef.current) return; // Restrict wiring while running
 
         const pos = getPinPos(compId, pinId);
         if (!pos) return;
+
+        // Touch-first disambiguation: the first tap on a pin only previews
+        // its name (hoveredPin tooltip); tapping the same pin again (or
+        // double-clicking) starts/completes the wire. pressType is passed
+        // explicitly by the pin element (compat click events lose the
+        // real pointerType, so we never read it off the click event).
+        const pinRef = `${compId}:${pinId}`;
+        const isTouchLike = pressType === "touch" || pressType === "pen" || (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches);
+        if (isTouchLike && !wireStartRef.current) {
+          // Preview state is tracked here, NOT via hoveredPin: touch
+          // synthesizes mouseenter first, so hover already equals this
+          // pin on the first tap and would wrongly count as "second tap".
+          if (previewedPinRef.current === pinRef) {
+            previewedPinRef.current = null;
+            wireStartRef.current = { compId, pinId, pinLabel, ...pos };
+            setWireStart({ compId, pinId, pinLabel, ...pos });
+            return;
+          }
+          previewedPinRef.current = pinRef;
+          setHoveredPin?.(pinRef);
+          return;
+        }
+        previewedPinRef.current = null;
 
         const ws = wireStartRef.current;
         if (!ws) {

@@ -136,5 +136,15 @@ export function useComponentMove({
       [saveHistory],
     );
 
-  return { onCompMouseDown, rotateComponent };
+  // Touch/pen drag start: reuse the exact mouse snapshot path, but only
+  // for non-mouse pointers so desktop behavior stays bit-for-bit intact.
+  const onCompPointerDown = useCallback(
+    (e, id) => {
+      if (!e.pointerType || e.pointerType === "mouse") return;
+      onCompMouseDown(e, id);
+    },
+    [onCompMouseDown],
+  );
+
+  return { onCompMouseDown, onCompPointerDown, rotateComponent };
 }

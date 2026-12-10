@@ -1,6 +1,66 @@
 import React from 'react';
 import { SimulationConsolePanel, TerminalIcon, piConsoleFamily } from '../SimulationConsole';
 
+/**
+ * Zoom affordance: just the percentage in the bar; tapping it opens a
+ * small popover with a slider (plus − / ＋ / Fit / 100% presets).
+ * Double-click still centers without resetting (legacy behavior).
+ */
+function ZoomControl({ canvasZoom, canvasZoomRef, applyZoomAtCenter, handleZoomTextClick, fitToView }) {
+  const [open, setOpen] = React.useState(false);
+  const pct = Math.round(canvasZoom * 100);
+  const setZoom = (value) => {
+    const clamped = Math.min(3, Math.max(0.25, value));
+    applyZoomAtCenter(parseFloat(clamped.toFixed(2)));
+  };
+  return (
+    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+      <button
+        type="button"
+        aria-label={`Zoom ${pct} percent. Activate for zoom controls`}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        onDoubleClick={(e) => { e.stopPropagation(); handleZoomTextClick?.(e); }}
+        style={{ background: open ? 'var(--card)' : 'none', border: open ? '1px solid var(--accent)' : 'none', color: 'var(--text2)', cursor: 'pointer', fontSize: 12, padding: '6px 8px', borderRadius: 8, minWidth: 52, minHeight: 36, fontFamily: 'JetBrains Mono, monospace' }}
+        title="Zoom controls (double-click to center)"
+      >
+        {pct}%
+      </button>
+      {open && (
+        <div
+          className="zoom-popover"
+          onMouseLeave={() => setOpen(false)}
+          style={{
+            position: 'absolute', bottom: 'calc(100% + 10px)', right: 0, zIndex: 10000,
+            width: 230, padding: '10px 12px', borderRadius: 12,
+            background: 'var(--bg2)', border: '1px solid var(--border)', boxShadow: 'var(--shadow)',
+            display: 'flex', flexDirection: 'column', gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" aria-label="Zoom out" onClick={() => setZoom(canvasZoomRef.current - 0.25)} style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text)', cursor: 'pointer', fontSize: 18, lineHeight: 1 }}>−</button>
+            <input
+              type="range"
+              aria-label="Zoom level"
+              min="25"
+              max="300"
+              step="1"
+              value={pct}
+              onChange={(e) => setZoom(Number(e.target.value) / 100)}
+              style={{ flex: 1, accentColor: 'var(--accent)', minHeight: 36 }}
+            />
+            <button type="button" aria-label="Zoom in" onClick={() => setZoom(canvasZoomRef.current + 0.25)} style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text)', cursor: 'pointer', fontSize: 18, lineHeight: 1 }}>+</button>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" onClick={() => { fitToView?.('fit'); setOpen(false); }} style={{ flex: 1, minHeight: 40, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>Fit</button>
+            <button type="button" onClick={() => { setZoom(1); setOpen(false); }} style={{ flex: 1, minHeight: 40, borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--text)', cursor: 'pointer', fontSize: 12, fontWeight: 600 }}>100%</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CanvasBottomControlsBase({
   validationToast,
   setValidationToast,
@@ -100,13 +160,13 @@ function CanvasBottomControlsBase({
         >
           <TerminalIcon size={14} />
         </button>
-        <button className="zoom-btn" onClick={() => applyZoomAtCenter(Math.max(0.25, parseFloat((canvasZoomRef.current - 0.25).toFixed(2))))} style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', lineHeight: 1, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }} title="Zoom Out">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /><line x1="8" y1="11" x2="14" y2="11" /></svg>
-        </button>
-        <button onClick={handleZoomTextClick} style={{ background: 'none', border: 'none', color: 'var(--text2)', cursor: 'pointer', fontSize: 11, padding: '2px 6px', borderRadius: 6, minWidth: 40, fontFamily: 'JetBrains Mono, monospace' }} title="Center & Reset Zoom (Click) | Center Only (Double Click)">{Math.round(canvasZoom * 100)}%</button>
-        <button className="zoom-btn" onClick={() => applyZoomAtCenter(Math.min(2, parseFloat((canvasZoomRef.current + 0.25).toFixed(2))))} style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', lineHeight: 1, padding: '4px 7px', borderRadius: 6, display: 'flex', alignItems: 'center' }} title="Zoom In">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /><line x1="11" y1="8" x2="11" y2="14" /><line x1="8" y1="11" x2="14" y2="11" /></svg>
-        </button>
+        <ZoomControl
+          canvasZoom={canvasZoom}
+          canvasZoomRef={canvasZoomRef}
+          applyZoomAtCenter={applyZoomAtCenter}
+          handleZoomTextClick={handleZoomTextClick}
+          fitToView={fitToView}
+        />
         <div style={{ width: 1, height: 16, background: 'var(--border)', margin: '0 2px' }} />
         <div style={{ position: 'relative' }}>
           <button onClick={() => setShowCanvasMenu(m => !m)} style={{ background: 'none', border: 'none', color: 'var(--text)', cursor: 'pointer', fontSize: 16, padding: '2px 7px', borderRadius: 6 }} title="Canvas Menu">⋮</button>

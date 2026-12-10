@@ -39,20 +39,21 @@ function SimulatorDialogsGroupBase({
     <>
       {showShareDialog && ['teacher', 'user', 'admin'].includes(activeUser?.role) && (
         <div className="sim-dialog-backdrop fixed inset-0 bg-[rgba(0,0,0,.55)] flex items-center justify-center z-[9999]" onClick={() => setShowShareDialog(false)} role="dialog" aria-modal="true" aria-label="Share simulation">
-          <div className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl w-[540px] max-w-[90vw] shadow-[0_12px_50px_rgba(0,0,0,.5)] flex flex-col gap-5" style={{ padding: '10px' }} onClick={(event) => event.stopPropagation()}>
-            <div className="flex justify-between items-center mb-1">
-              <div className="text-xl font-bold text-[var(--text)]">Share Simulation</div>
+          <div className="sim-dialog-panel bg-[var(--bg2)] border border-[var(--border)] rounded-xl w-[540px] max-w-[90vw] shadow-[0_12px_50px_rgba(0,0,0,.5)] flex flex-col gap-3" style={{ padding: '14px 16px' }} onClick={(event) => event.stopPropagation()}>
+            <div className="flex justify-between items-center">
+              <div className="text-lg font-bold text-[var(--text)]">Share simulation</div>
               <button
                 onClick={() => setShowShareDialog(false)}
                 className="text-[var(--text3)] hover:text-[var(--text)] transition-colors p-2 -mr-2"
                 aria-label="Close share dialog"
+                style={{ minWidth: 44, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
               </button>
             </div>
 
             <p className="text-sm text-[var(--text3)] leading-relaxed m-0">
-              Distribute your interactive learning module by generating a secure link. Choose the visibility level to control who can access this curriculum asset.
+              Generate a link to this simulation. Public links work for anyone; private links need sign-in.
             </p>
 
             <div>
@@ -75,20 +76,18 @@ function SimulatorDialogsGroupBase({
               </div>
               <button
                 type="button"
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                  shareLinkType === "live" ? "bg-[var(--accent)]" : "bg-[var(--border)]"
-                }`}
+                role="switch"
+                aria-checked={shareLinkType === "live"}
+                aria-label="Live link"
+                className="sim-switch"
+                data-on={shareLinkType === "live" ? "true" : "false"}
                 onClick={() => {
                   const nextType = shareLinkType === "live" ? "snapshot" : "live";
                   setShareLinkType(nextType);
                 }}
                 disabled={isSharingSimulation}
               >
-                <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                    shareLinkType === "live" ? "translate-x-5" : "translate-x-0"
-                  }`}
-                />
+                <span className="sim-switch-thumb" />
               </button>
             </div>
 

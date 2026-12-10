@@ -611,7 +611,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   // + bottom nav (canvas / code / blocks / serial); medium docks the
   // right panel; expanded keeps the full desktop layout. The desktop
   // page is the single simulator — pages/mobileui is retired.
-  const { isCompact: isCompactWindow, isMedium: isMediumWindow } = useWindowClass();
+  const { isCompact: isCompactWindow, isMedium: isMediumWindow, isExpanded: isExpandedWindow } = useWindowClass();
   const [compactView, setCompactView] = useState("canvas"); // canvas | code | blocks | serial
   const handleCompactTabChange = (tab) => {
     setCompactView(tab);
@@ -3459,6 +3459,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       setWireStart,
       setWires,
       setSelected,
+      setHoveredPin,
     });
 
   // ── Rewire to board ─────────────────────────────────────────────────────
@@ -3520,7 +3521,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   // Stable identity (same ref-mirror rationale as deleteWire above).
   // ── Component move/rotate ───────────────────────────────────────────────
   // Lives in hooks/useComponentMove.js (identical snapshot/orbit/guards).
-  const { onCompMouseDown, rotateComponent } = useComponentMove({
+  const { onCompMouseDown, onCompPointerDown, rotateComponent } = useComponentMove({
     components,
     wires,
     isRunning,
@@ -6053,6 +6054,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardFilter={serialBoardFilter}
                 onCompContextMenu={onCompContextMenu}
                 onCompMouseDown={onCompMouseDown}
+                onCompPointerDown={onCompPointerDown}
                 onCompClick={onCompClick}
                 getLiveOopStateSnapshot={getLiveOopStateSnapshot}
                 subscribeLiveOopState={subscribeLiveOopState}
@@ -7122,7 +7124,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 theme={theme}
               />
 
-              {showTour && !isCompactWindow && (
+              {showTour && isExpandedWindow && (
                 <TourGuide
                   key={tourRunId}
                   onFinish={handleFinishTour}
@@ -7254,6 +7256,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             onTabChange={handleCompactTabChange}
             isRunning={isRunning}
             isCompiling={isCompiling}
+            compileStatus={compileStatus}
             handleToggleRun={() => (isRunning || isCompiling ? handleStop() : handleRun())}
           />
         )}
@@ -7267,6 +7270,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           isPaletteItemLocked={isPaletteItemLocked}
           showLockToast={showLockToast}
           registryTypeToWokwiId={WOKWI_TO_COMP_ID}
+          componentRegistry={COMPONENT_REGISTRY}
           editingDisabled={liveEditingDisabled}
         />
 

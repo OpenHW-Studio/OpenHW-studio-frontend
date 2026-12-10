@@ -457,7 +457,7 @@ export function SimulationConsolePanel({
         }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }} onMouseDown={e => e.stopPropagation()}>
+        <div className="console-head" style={{ display: 'flex', alignItems: 'center', gap: 16 }} onMouseDown={e => e.stopPropagation()}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <TerminalIcon size={14} />
             <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text)' }}>

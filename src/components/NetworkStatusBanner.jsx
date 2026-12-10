@@ -106,6 +106,7 @@ export default function NetworkStatusBanner() {
       role="status"
       aria-live="polite"
       data-testid="network-status-banner"
+      className="network-status-banner"
       style={{
         position: 'fixed',
         bottom: 16,

@@ -804,9 +804,17 @@ export function useCanvasDragInteractions({
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    // Touch/pen drags surface as pointer events in modern browsers; the
+    // handler only reads clientX/clientY, so both paths can coexist.
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
     // NOTE: intentionally [] — loop reads wireStart/wires/components via refs
     // (wireStartRef, wiresRef, componentsRef) so drag/pan/hover never
