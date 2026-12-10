@@ -56,6 +56,16 @@ async function openDrawer(page) {
   expect(avatarBox.x, 'agent avatar should sit at the right edge').toBeGreaterThan((page.viewportSize()?.width || 1280) - 90);
   await avatar.click();
   await page.getByTestId('agent-drawer').waitFor({ state: 'visible', timeout: 30000 });
+  // Panel must open inside the canvas area just above the agent icon —
+  // never inside or over the Right Panel (which sits right of <main>).
+  const panelBox = await page.getByTestId('agent-drawer').boundingBox();
+  const mainBox = await page.locator('[data-tour-id="tour-canvas"]').boundingBox();
+  expect(panelBox, 'agent panel has no box').toBeTruthy();
+  expect(mainBox, 'canvas main has no box').toBeTruthy();
+  expect(panelBox.x, 'panel starts left of canvas').toBeGreaterThanOrEqual(mainBox.x);
+  expect(panelBox.x + panelBox.width, 'panel extends right of canvas (over Right Panel?)').toBeLessThanOrEqual(mainBox.x + mainBox.width + 1);
+  expect(panelBox.y + panelBox.height, 'panel extends below canvas').toBeLessThanOrEqual(mainBox.y + mainBox.height + 1);
+  expect(panelBox.y + panelBox.height, 'panel bottom should sit just above the agent icon').toBeLessThanOrEqual(avatarBox.y + 1);
 }
 
 async function setupCircuit(page) {

@@ -109,7 +109,7 @@ function clampAgentPanelSize(width, height) {
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
   return {
     width: Math.min(Math.max(AGENT_PANEL_MIN.width, width), Math.max(AGENT_PANEL_MIN.width, vw - 24)),
-    height: Math.min(Math.max(AGENT_PANEL_MIN.height, height), Math.max(AGENT_PANEL_MIN.height, vh - 116)),
+    height: Math.min(Math.max(AGENT_PANEL_MIN.height, height), Math.max(AGENT_PANEL_MIN.height, vh - 176)),
   };
 }
 
@@ -552,8 +552,8 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
       role="complementary"
       aria-label="AI Agent"
       style={{
-        position: 'fixed', right: 12, bottom: 104, width: panelSize.width, height: panelSize.height,
-        maxWidth: 'calc(100vw - 24px)', maxHeight: 'calc(100vh - 116px)',
+        position: 'absolute', right: 12, bottom: 104, width: panelSize.width, height: panelSize.height,
+        maxWidth: 'calc(100% - 24px)', maxHeight: 'calc(100% - 116px)',
         zIndex: 3000, background: 'var(--bg2, var(--card))', color: 'var(--text)',
         border: '1px solid var(--border)', borderRadius: 14, boxShadow: '0 18px 48px rgba(0,0,0,0.38)',
         display: 'flex', flexDirection: 'column', fontSize: 12, overflow: 'hidden',

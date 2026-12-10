@@ -6596,6 +6596,22 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               agentRunning={agentRunningUi}
             />
 
+            {/* AI Agent panel — mounted INSIDE the canvas <main> (relative) so
+                its absolute anchor (right:12, bottom:104) sits just above the
+                agent button in the canvas corner and can never open inside or
+                over the Right Panel. Lazy-loaded; opening it lazily inits the
+                local backend and never forces an MCP relay connection. */}
+            {agentOpen && (
+              <React.Suspense fallback={null}>
+                <AgentDrawerLazy
+                  onClose={() => setAgentOpen(false)}
+                  ensureBackend={ensureAgentBackend}
+                  connectMcp={connectAgentMcp}
+                  disconnectMcp={disconnectAgentMcp}
+                />
+              </React.Suspense>
+            )}
+
             <ComponentTelemetrySelectModal
               isOpen={showTelemetrySelectModal}
               onClose={() => setShowTelemetrySelectModal(false)}
@@ -6753,20 +6769,6 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 setSerialBoardFilter2={setSerialBoardFilter2}
                 debugControls={debugControls}
               />
-
-              {/* AI Agent drawer (standalone right overlay, lazy-loaded).
-                  Opening it lazily inits the local backend; it never forces
-                  an MCP relay connection by itself. */}
-              {agentOpen && (
-                <React.Suspense fallback={null}>
-                  <AgentDrawerLazy
-                    onClose={() => setAgentOpen(false)}
-                    ensureBackend={ensureAgentBackend}
-                    connectMcp={connectAgentMcp}
-                    disconnectMcp={disconnectAgentMcp}
-                  />
-                </React.Suspense>
-              )}
 
               <ProjectsSidebarChrome
                 showProjectsSidebar={showProjectsSidebar}
