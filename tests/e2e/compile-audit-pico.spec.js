@@ -738,6 +738,32 @@ test.describe('PICO FAMILY browser-compile audit', () => {
     });
   });
 
+  // ---- CLASS-C DEEP-DIVE (pico-2 Servo) ----
+  // Cell 6: browser UF2 compiles, zero serial; identical backend sketch PASSes.
+  // Variant: Serial (USB CDC name before the frontend Serial1 rewrite) instead
+  // of Serial1 — does the port name change first-byte behaviour on rpipico2?
+  // (Salvaged from the lane/compile-speed worktree before its removal; the
+  // lane-local :5175 base-URL hack was not ported.)
+  test('26 pico-2 Servo Serial-variant (class-C deep-dive)', async ({ page, context }) => {
+    const code = [
+      '#include <Servo.h>',
+      'Servo s;',
+      'void setup(){',
+      '  Serial.begin(115200);',
+      '  s.attach(2);',
+      '  s.write(45);',
+      '  delay(300);',
+      '  Serial.println("AUDIT_PICO2_SERVO_OK");',
+      '}',
+      'void loop(){ delay(400); }',
+    ].join('\n');
+    await auditCell({
+      page, context, label: 'pico-2+Servo-Serial-variant', boardType: 'openhw-pico-2', boardId: 'pico21',
+      code, librariesTxt: 'Servo\n', needle: 'AUDIT_PICO2_SERVO_OK',
+      mode: 'browser', blockCompile: true, expectKind: 'browser', forMs: 12000, timeoutMs: 300000,
+    });
+  });
+
   // ---- BACKEND CONTROLS (coordinator A/B/C/D rule; identical sketches) ----
   // Browser-compile failures (A): backend is control evidence.
   // Browser-compile PASS + runtime FAIL (B/C): backend decides same-vs-different.
