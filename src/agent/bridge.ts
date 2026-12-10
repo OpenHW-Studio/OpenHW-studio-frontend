@@ -59,22 +59,28 @@ export function resolveAgentRoom(explicitRoom, relayUrlRaw) {
     || 'dev1';
 }
 
-export function createAgentBridge({ backend, relayUrl, room }) {
+export function createAgentBridge({ backend, relayUrl, room, token }) {
   const urlRaw = relayUrl
     || pageParam('agentRelayUrl')
     || pageParam('relayUrl')
     || (typeof import.meta !== 'undefined' && import.meta.env?.VITE_AGENT_RELAY_URL)
     || DEFAULT_URL;
   const resolvedRoom = resolveAgentRoom(room, urlRaw);
+  // Optional relay token (AI Agent UI Settings), passed as ?token= query
+  // param — the bridge has no header channel on WebSocket. Never stored on
+  // state separately (state.url already carries it; UI redacts for display).
+  const resolvedToken = typeof token === 'string' ? token.trim() : '';
   // Stamp the resolved room onto the dial URL (replaces a stale room=dev1
   // baked into DEFAULT/env URLs when the page asked for a different room).
   let url;
   try {
     const u = new URL(urlRaw, window.location.href);
     u.searchParams.set('room', resolvedRoom);
+    if (resolvedToken) u.searchParams.set('token', resolvedToken);
     url = u.toString();
   } catch {
     url = `${urlRaw}${urlRaw.includes('?') ? '&' : '?'}room=${resolvedRoom}`;
+    if (resolvedToken) url += `&token=${encodeURIComponent(resolvedToken)}`;
   }
   const state = {
     ws: null,

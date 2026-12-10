@@ -1,18 +1,25 @@
-import React, { useEffect, useState } from 'react';
-import { BROWSER_TOOLS, TOOL_DESCRIPTIONS } from './tools.schema.ts';
+import React, { useEffect, useRef, useState } from 'react';
+import { BROWSER_TOOLS, TOOL_DESCRIPTIONS, AGENT_TOOLS_VERSION } from './tools.schema.ts';
+import { useEditorStore } from '../pages/simulationpage/store/useEditorStore.js';
+import {
+  loadAgentSettings, saveAgentSettings, saveByokKey, clearByokKey,
+  byokKeyStorage, redactUrl,
+} from './settings.js';
+import { PROVIDER_PRESETS, testProviderConnection, formatProviderError } from './providers.js';
+import { buildChatContext, runChatLoop } from './byokLoop.js';
+import { MUTATING_TOOLS, MUTATING_TOOL_SET, DESTRUCTIVE_TOOLS, PERMISSION_MODES, permissionDecision } from './permissions.js';
 
 /**
- * Agent panel (MCP-first v1): connection status (bridge/relay/room), tool
- * palette (run any BROWSER_TOOLS entry manually with JSON args), external
- * activity log (what the relay-driven agent did — fed by the backend call
- * log, same data the bridge executes), trace tables + assert runner with
- * PASS/FAIL chips, and the project memory editor (project/.agent/memory.md).
- * NOT an LLM chat: in v1 the external agent drives via the relay; this
- * panel observes and offers manual control.
+ * AI Agent drawer (standalone; renders even when the MCP bridge is off).
  *
- * Mounted by SimulatorPage only when the agent bridge is enabled
- * (?agent=1 or localStorage openhw.agentBridge=1). Calls window.OpenHWAgent
- * directly (no WS hop) — the relay path serves the external opencode agent.
+ * Avatar button (TopToolbox) toggles this drawer; opening it lazily
+ * initializes the local backend via the `ensureBackend` prop (no relay
+ * connection forced). Tabs: Chat (BYOK loop / MCP hint) | Tools (manual
+ * runner + activity log) | Trace (trace tables, asserts, telemetry) |
+ * Settings (MCP relay, BYOK provider, permissions, project memory).
+ *
+ * Backend calls go through window.OpenHWAgent.call — the same impl the
+ * MCP bridge executes — so BYOK, manual, and relay calls share one path.
  */
 
 const EXAMPLE_ARGS = {
@@ -42,49 +49,276 @@ const btnStyle = {
   background: 'transparent', color: 'var(--text)', fontSize: 12, fontWeight: 700, cursor: 'pointer',
 };
 const inputStyle = {
-  padding: '3px 8px', borderRadius: 6, border: '1px solid var(--border)',
-  background: 'transparent', color: 'var(--text)', fontSize: 12,
+  padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)',
+  background: 'transparent', color: 'var(--text)', fontSize: 12, width: '100%', boxSizing: 'border-box',
 };
 const preStyle = {
   fontSize: 11, maxHeight: 160, overflow: 'auto', background: 'rgba(0,0,0,0.3)',
   borderRadius: 6, padding: 8, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
 };
+const labelStyle = { fontSize: 11, color: 'var(--text3)', display: 'block', marginBottom: 3 };
+const sectionTitle = { fontSize: 12, fontWeight: 700, marginBottom: 6 };
 
-export function AgentPanel() {
-  const [room, setRoom] = useState('dev1');
+function summarizeResult(result) {
+  if (!result || typeof result !== 'object') return String(result ?? '');
+  if (result.ok === false) return String(result.error || 'failed');
+  const bits = [];
+  if (result.id) bits.push(`id=${result.id}`);
+  if (result.path) bits.push(result.path);
+  if (Array.isArray(result.created)) bits.push(`created ${result.created.length}`);
+  if (result.project) {
+    bits.push(`${(result.project.components || []).length} components, ${(result.project.wires || []).length} wires`);
+  }
+  if (result.validation) bits.push(`validation safe=${result.validation.safe} errors=${(result.validation.errors || []).length}`);
+  if (Array.isArray(result.errors) && result.errors.length) bits.push(`errors: ${result.errors.slice(0, 2).join('; ')}`);
+  if (result.verdicts) bits.push(`${result.verdicts.filter((v) => v.pass).length}/${result.verdicts.length} asserts pass`);
+  if (typeof result.serial === 'string' && result.serial) bits.push(`serial: ${result.serial.slice(0, 120).replace(/\n/g, ' ')}`);
+  if (result.artifactType) bits.push(`artifact=${result.artifactType} fqbn=${result.fqbn || ''}`);
+  if (typeof result.depth === 'number') bits.push(`undo depth=${result.depth}`);
+  if (bits.length) return bits.join(' · ');
+  try { return JSON.stringify(result).slice(0, 220); } catch { return 'ok'; }
+}
+
+function setRunningFlag(running) {
+  try { window.__openhwAgentRunning = !!running; } catch { /* ignore */ }
+  try { window.dispatchEvent(new CustomEvent('openhw-agent-running', { detail: { running: !!running } })); } catch { /* ignore */ }
+}
+
+export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp }) {
+  const [tab, setTab] = useState('chat');
+  const [settings, setSettings] = useState(() => loadAgentSettings());
+  const [tick, setTick] = useState(0);
+  const [activity, setActivity] = useState([]);
+
+  // Tools tab
   const [tool, setTool] = useState('agent.getProject');
   const [argsText, setArgsText] = useState('{}');
   const [lastOut, setLastOut] = useState(null);
+  const [mcpStatusMsg, setMcpStatusMsg] = useState('');
+
+  // Chat tab
+  const [messages, setMessages] = useState([]);
+  const [chatInput, setChatInput] = useState('');
+  const [running, setRunning] = useState(false);
+  const [pendingApproval, setPendingApproval] = useState(null);
+  const abortRef = useRef(null);
+  const approvalResolveRef = useRef(null);
+  const provHistoryRef = useRef([]);
+  const lastCompileRef = useRef(null);
+  const traceStateRef = useRef(null);
+  const streamingIdRef = useRef(null);
+
+  // Trace tab
   const [trace, setTrace] = useState(null);
+  const [telemetry, setTelemetry] = useState(null);
   const [assertText, setAssertText] = useState(JSON.stringify(EXAMPLE_ARGS['agent.assert'], null, 1));
   const [verdicts, setVerdicts] = useState(null);
-  const [activity, setActivity] = useState([]);
+
+  // Settings: memory + BYOK test
   const [memory, setMemory] = useState('');
-  const [tick, setTick] = useState(0);
+  const [memoryMsg, setMemoryMsg] = useState('');
+  const [testMsg, setTestMsg] = useState('');
+  const [testing, setTesting] = useState(false);
 
   const agent = typeof window !== 'undefined' ? window.OpenHWAgent : null;
 
-  // Poll bridge state + backend call log so external (relay) activity and
-  // connection changes show up without a re-render trigger.
+  // Lazily init the local backend on first open (never forces a WS dial).
+  useEffect(() => {
+    try { ensureBackend?.(); } catch { /* backend init must never break the page */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const id = setInterval(() => {
       setTick((t) => t + 1);
       try {
-        const log = agent?.getCallLog?.() || [];
-        setActivity(log.slice(-30).reverse());
+        const a = typeof window !== 'undefined' ? window.OpenHWAgent : null;
+        setActivity(a?.getCallLog?.().slice(-30).reverse() || []);
       } catch { /* ignore */ }
     }, 1000);
     return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const call = async (t, args) => {
-    if (!agent) return null;
-    const out = await agent.call(t, args || {});
-    setLastOut({ tool: t, out });
-    return out;
+  useEffect(() => { traceStateRef.current = trace; }, [trace]);
+
+  const getAgent = () => {
+    try { ensureBackend?.(); } catch { /* ignore */ }
+    return typeof window !== 'undefined' ? window.OpenHWAgent : null;
   };
 
+  const call = async (t, args) => {
+    const a = getAgent();
+    if (!a) return { ok: false, error: 'Agent backend not ready yet — open the panel again or reload.' };
+    return a.call(t, args || {});
+  };
+
+  const patchSettings = (patch) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try { saveAgentSettings(next); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const patchKey = (key, remember) => {
+    setSettings((prev) => ({ ...prev, byokKey: key, byokRemember: remember }));
+    try { saveByokKey(key, remember); } catch { /* ignore */ }
+  };
+
+  // ── Chat ────────────────────────────────────────────────────────────────
+  const pushMsg = (entry) => setMessages((prev) => [...prev.slice(-120), entry]);
+  const updateToolEntry = (tcId, patch) => {
+    const entryId = `tc-${tcId}`;
+    setMessages((prev) => {
+      if (!prev.some((m) => m.id === entryId)) {
+        return [...prev, {
+          id: entryId, kind: 'tool', tool: patch.tool || '', args: patch.args || {},
+          status: patch.status || 'running', summary: patch.summary || '', result: patch.result ?? null,
+        }];
+      }
+      return prev.map((m) => (m.id === entryId ? { ...m, ...patch } : m));
+    });
+  };
+
+  const resolveApproval = (approved) => {
+    setPendingApproval(null);
+    const r = approvalResolveRef.current;
+    approvalResolveRef.current = null;
+    try { r?.(approved); } catch { /* ignore */ }
+  };
+
+  const stopChat = () => {
+    try { abortRef.current?.abort(); } catch { /* ignore */ }
+    resolveApproval(false);
+  };
+
+  const sendChat = async () => {
+    const text = chatInput.trim();
+    if (!text || running) return;
+    setChatInput('');
+    pushMsg({ id: `u-${Date.now()}`, kind: 'user', text });
+
+    if (settings.mode !== 'byok') {
+      pushMsg({
+        id: `e-${Date.now()}`, kind: 'error',
+        text: 'Chat needs BYOK mode: the model runs in this tab with your own provider key. Switch Mode in Settings → BYOK (direct provider), add a key + model, then send again. MCP mode still works for external agents via Tools/Trace.',
+      });
+      return;
+    }
+    const presetInfo = PROVIDER_PRESETS[settings.byokProvider] || PROVIDER_PRESETS.custom;
+    const baseUrl = settings.byokBaseUrl || presetInfo.baseUrl;
+    if (!settings.byokKey) {
+      pushMsg({ id: `e-${Date.now()}`, kind: 'error', text: 'No API key set. Add one in Settings → BYOK (stored in sessionStorage by default, never in project files).' });
+      return;
+    }
+    if (!settings.byokModel) {
+      pushMsg({ id: `e-${Date.now()}`, kind: 'error', text: 'No model set. Pick a model in Settings → BYOK first.' });
+      return;
+    }
+    if (!baseUrl) {
+      pushMsg({ id: `e-${Date.now()}`, kind: 'error', text: 'No base URL set for the Custom provider. Add it in Settings → BYOK.' });
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setRunning(true);
+    setRunningFlag(true);
+    streamingIdRef.current = null;
+    try {
+      const contextText = await buildChatContext({
+        callTool: (t, a) => call(t, a),
+        userText: text,
+        getActiveFile: () => {
+          try {
+            const st = useEditorStore.getState();
+            const f = (st.projectFiles || []).find((x) => x.id === st.activeCodeFileId);
+            return f ? { path: f.path || f.id, content: String(f.content || '') } : null;
+          } catch { return null; }
+        },
+        getLastCompile: () => lastCompileRef.current,
+        getTraceState: () => traceStateRef.current,
+      });
+
+      const onTextDelta = (delta) => {
+        if (!streamingIdRef.current) {
+          streamingIdRef.current = `a-${Date.now()}`;
+          const id = streamingIdRef.current;
+          setMessages((prev) => [...prev, { id, kind: 'assistant', text: delta }]);
+        } else {
+          const id = streamingIdRef.current;
+          setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: (m.text || '') + delta } : m)));
+        }
+      };
+
+      const result = await runChatLoop({
+        provider: {
+          preset: settings.byokProvider, baseUrl, apiKey: settings.byokKey,
+          model: settings.byokModel, temperature: settings.byokTemperature,
+          permission: settings.permission,
+        },
+        messages: provHistoryRef.current,
+        newUserText: text,
+        contextText,
+        callTool: (t, a) => call(t, a),
+        signal: controller.signal,
+        onTextDelta,
+        requestApproval: (calls) => new Promise((resolve) => {
+          approvalResolveRef.current = resolve;
+          setPendingApproval({ calls });
+          for (const c of calls) {
+            updateToolEntry(c.id, { tool: c.tool, args: c.args, status: 'awaiting-approval', summary: c.reason });
+          }
+        }),
+        onToolEvent: (e) => {
+          if (e.type === 'start') {
+            updateToolEntry(e.id, { tool: e.tool, args: e.args, status: 'running', summary: 'running…' });
+          } else if (e.type === 'blocked') {
+            updateToolEntry(e.id, { tool: e.tool, args: e.args, status: 'blocked', summary: e.reason, result: e.result });
+          } else if (e.type === 'done') {
+            if (e.tool === 'agent.compile') lastCompileRef.current = e.result;
+            updateToolEntry(e.id, {
+              tool: e.tool, args: e.args,
+              status: e.rejected ? 'rejected' : (e.ok ? 'ok' : 'error'),
+              summary: summarizeResult(e.result), result: e.result,
+            });
+          }
+        },
+      });
+
+      provHistoryRef.current = result.messages || provHistoryRef.current;
+      if (streamingIdRef.current && result.text) {
+        const id = streamingIdRef.current;
+        setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, text: result.text } : m)));
+      } else if (result.text) {
+        pushMsg({ id: `a-${Date.now()}`, kind: 'assistant', text: result.text });
+      }
+      if (result.cancelled) {
+        pushMsg({ id: `e-${Date.now()}`, kind: 'error', text: 'Stopped.' });
+      } else if (!result.ok && result.error) {
+        pushMsg({ id: `e-${Date.now()}`, kind: 'error', text: `Provider/tool error: ${result.error}` });
+      }
+    } catch (err) {
+      pushMsg({ id: `e-${Date.now()}`, kind: 'error', text: `Chat failed: ${err?.name === 'AbortError' ? 'Stopped.' : formatProviderError(err)}` });
+    } finally {
+      streamingIdRef.current = null;
+      setRunning(false);
+      setRunningFlag(false);
+      abortRef.current = null;
+      setPendingApproval(null);
+      approvalResolveRef.current = null;
+    }
+  };
+
+  const undoLast = async () => {
+    const out = await call('agent.undoLast', {});
+    pushMsg({
+      id: `undo-${Date.now()}`, kind: out?.ok ? 'assistant' : 'error',
+      text: out?.ok ? `Undid: ${out.restored || 'last change'} (depth ${out.depth ?? 0})` : `Undo failed: ${out?.error || 'unknown error'}`,
+    });
+  };
+
+  // ── Tools tab ───────────────────────────────────────────────────────────
   const pickTool = (next) => {
     setTool(next);
     setArgsText(JSON.stringify(EXAMPLE_ARGS[next] || {}, null, 1));
@@ -94,7 +328,21 @@ export function AgentPanel() {
     let args = {};
     try { args = JSON.parse(argsText || '{}'); }
     catch (err) { setLastOut({ tool, out: { ok: false, error: `args JSON: ${err.message}` } }); return; }
-    await call(tool, args);
+    if (settings.permission === 'readonly' && MUTATING_TOOL_SET.has(tool)) {
+      setLastOut({
+        tool,
+        out: { ok: false, error: permissionDecision(tool, 'readonly').reason },
+      });
+      return;
+    }
+    setRunningFlag(true);
+    try {
+      const out = await call(tool, args);
+      if (tool === 'agent.compile') lastCompileRef.current = out;
+      setLastOut({ tool, out });
+    } finally {
+      setRunningFlag(false);
+    }
   };
 
   const runDemo = async () => {
@@ -103,13 +351,21 @@ export function AgentPanel() {
     await call('agent.startCapture', { watch: { pins: [], serial: true, components: [] } });
     const t = await call('agent.getTrace', { sinceSeq: 0, limit: 50 });
     setTrace(t);
+    traceStateRef.current = t;
     const a = await call('agent.assert', { assertions: [] });
     setVerdicts(a?.verdicts || null);
   };
 
+  // ── Trace tab ───────────────────────────────────────────────────────────
   const loadTrace = async () => {
     const t = await call('agent.getTrace', { sinceSeq: 0, limit: 200 });
     setTrace(t);
+    traceStateRef.current = t;
+  };
+
+  const loadTelemetry = async () => {
+    const t = await call('agent.telemetrySummary', {});
+    setTelemetry(t);
   };
 
   const runAsserts = async () => {
@@ -120,211 +376,666 @@ export function AgentPanel() {
     setVerdicts(a?.verdicts || null);
   };
 
+  // ── Settings: MCP / BYOK / memory ───────────────────────────────────────
+  const doConnectMcp = async () => {
+    saveAgentSettings({ ...settings, mode: 'mcp' });
+    setMcpStatusMsg('connecting…');
+    try {
+      const r = connectMcp?.({ url: settings.mcpUrl, room: settings.mcpRoom, token: settings.mcpToken });
+      const out = r && typeof r.then === 'function' ? await r : r;
+      setMcpStatusMsg(out?.ok === false ? `connect failed: ${out.error || 'unknown error'}` : 'connect requested — watch status dot');
+    } catch (err) {
+      setMcpStatusMsg(`connect failed: ${err?.message || err}`);
+    }
+    setTick((t) => t + 1);
+  };
+
+  const doDisconnectMcp = async () => {
+    try { await disconnectMcp?.(); } catch { /* ignore */ }
+    setMcpStatusMsg('disconnected');
+    setTick((t) => t + 1);
+  };
+
+  const pickProvider = (presetId) => {
+    const info = PROVIDER_PRESETS[presetId] || PROVIDER_PRESETS.custom;
+    patchSettings({ byokProvider: presetId, byokBaseUrl: info.baseUrl, byokModel: info.defaultModel });
+  };
+
+  const doTestConnection = async () => {
+    const presetInfo = PROVIDER_PRESETS[settings.byokProvider] || PROVIDER_PRESETS.custom;
+    const baseUrl = settings.byokBaseUrl || presetInfo.baseUrl;
+    if (!settings.byokKey || !settings.byokModel || !baseUrl) {
+      setTestMsg('Add API key, model, and base URL first.');
+      return;
+    }
+    setTesting(true);
+    setTestMsg('testing…');
+    try {
+      const out = await testProviderConnection({
+        preset: settings.byokProvider, baseUrl, apiKey: settings.byokKey,
+        model: settings.byokModel, temperature: settings.byokTemperature,
+      });
+      setTestMsg(`Connected — model replied: “${(out.text || '').slice(0, 80)}”`);
+    } catch (err) {
+      setTestMsg(`Failed: ${formatProviderError(err)}`);
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const loadMemory = async () => {
     const r = await call('agent.memoryRead', {});
-    if (r?.ok) setMemory(r.content || '');
+    if (r?.ok) { setMemory(r.content || ''); setMemoryMsg(r.exists ? '' : 'No memory file yet — Save creates project/.agent/memory.md.'); }
+    else setMemoryMsg(`Load failed: ${r?.error || 'unknown'}`);
   };
 
   const saveMemory = async () => {
-    await call('agent.memoryWrite', { content: memory, mode: 'replace' });
+    const wasReadonly = settings.permission === 'readonly';
+    if (wasReadonly) { setMemoryMsg('Read-only mode blocks memoryWrite. Switch permission to Ask/Auto to save.'); return; }
+    const r = await call('agent.memoryWrite', { content: memory, mode: 'replace' });
+    setMemoryMsg(r?.ok ? `Saved (${r.bytes} bytes).` : `Save failed: ${r?.error || 'unknown'}`);
   };
 
-  if (!agent) return null;
-
-  const bs = agent.bridgeState || {};
+  const bs = agent?.bridgeState || {};
   const connected = !!(bs.connected && bs.helloAcked);
-  void tick; // re-render driver for the 1s poll
-  const events = Array.isArray(trace?.result?.events)
-    ? trace.result.events
-    : (trace?.events || []);
+  void tick;
+  const undoDepth = agent?.getUndoDepth?.() ?? 0;
+  const events = Array.isArray(trace?.result?.events) ? trace.result.events : (trace?.events || []);
   const pinEvents = events.filter((e) => e.kind === 'PinChange');
   const serialEvents = events.filter((e) => e.kind === 'SerialOutput');
   const kindCounts = events.reduce((m, e) => ({ ...m, [e.kind]: (m[e.kind] || 0) + 1 }), {});
 
+  const tabs = [
+    { id: 'chat', label: 'Chat' },
+    { id: 'tools', label: 'Tools' },
+    { id: 'trace', label: 'Trace / Telemetry' },
+    { id: 'settings', label: 'Settings' },
+  ];
+
   return (
-    <div data-tour-id="agent-panel" style={{ padding: '10px 2px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 12, color: 'var(--text)' }}>
-      {/* Connection status */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+    <div
+      data-tour-id="agent-panel"
+      data-testid="agent-drawer"
+      role="complementary"
+      aria-label="AI Agent"
+      style={{
+        position: 'fixed', top: 0, right: 0, bottom: 0, width: 'min(480px, 100vw)',
+        zIndex: 3000, background: 'var(--bg2, var(--card))', color: 'var(--text)',
+        borderLeft: '1px solid var(--border)', boxShadow: '-12px 0 32px rgba(0,0,0,0.35)',
+        display: 'flex', flexDirection: 'column', fontSize: 12,
+      }}
+    >
+      {/* Header */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
         <span
           data-tour-id="agent-conn-dot"
-          title={connected ? 'bridge connected to relay' : 'bridge offline (open ?agent=1 with relay running)'}
+          data-testid="agent-status-dot"
+          title={running ? 'tool running' : connected ? 'MCP relay connected' : 'not connected'}
           style={{
-            width: 10, height: 10, borderRadius: '50%',
-            background: connected ? '#22c55e' : '#ef4444',
+            width: 10, height: 10, borderRadius: '50%', flexShrink: 0,
+            background: running ? '#3b82f6' : connected ? '#22c55e' : '#9ca3af',
+            ...(running ? { animation: 'agentPulse 1s ease-in-out infinite' } : {}),
             display: 'inline-block',
           }}
         />
-        <span style={{ fontSize: 11, color: connected ? '#22c55e' : 'var(--red)', fontWeight: 700 }}>
-          {connected ? 'relay connected' : 'relay offline'}
+        <style>{`@keyframes agentPulse { 0%,100% { opacity: 1; transform: scale(1);} 50% { opacity: 0.45; transform: scale(1.35);} }`}</style>
+        <strong style={{ fontSize: 13 }}>AI Agent</strong>
+        <span style={{ fontSize: 11, color: 'var(--text3)' }}>
+          {settings.mode === 'byok' ? `BYOK · ${settings.byokModel || 'no model'}` : connected ? 'MCP connected' : 'MCP · not connected'}
+          {' · '}tools v{AGENT_TOOLS_VERSION} ({BROWSER_TOOLS.length}) · undo {undoDepth}
         </span>
-        <input
-          data-tour-id="agent-room"
-          value={room}
-          onChange={(e) => setRoom(e.target.value)}
-          placeholder="room"
-          style={{ ...inputStyle, width: 80 }}
-        />
-        <span style={{ fontSize: 11, color: 'var(--text3)' }} title={bs.url || ''}>
-          room {bs.room || room} · tools v{agent.toolsVersion} ({BROWSER_TOOLS.length})
-        </span>
-        <button data-tour-id="agent-demo" onClick={runDemo} style={btnStyle}>
-          Demo loop
+        <button
+          data-tour-id="agent-close"
+          onClick={() => { stopChat(); onClose?.(); }}
+          aria-label="Close AI Agent panel"
+          style={{ ...btnStyle, marginLeft: 'auto' }}
+        >
+          ✕
         </button>
       </div>
-      <div style={{ fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        relay: {bs.url || 'ws://127.0.0.1:8765/agent'} · undo depth {agent.getUndoDepth?.() ?? 0}
-      </div>
 
-      {/* Tool palette */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <select
-            data-tour-id="agent-tool-select"
-            value={tool}
-            onChange={(e) => pickTool(e.target.value)}
-            style={{ ...inputStyle, flex: 1, minWidth: 0 }}
+      {/* Tabs */}
+      <div role="tablist" aria-label="AI Agent sections" style={{ display: 'flex', gap: 4, padding: '8px 12px 0' }}>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            data-testid={`agent-tab-${t.id}`}
+            data-tour-id={`agent-tab-${t.id}`}
+            onClick={() => setTab(t.id)}
+            style={{
+              ...btnStyle,
+              background: tab === t.id ? 'var(--accent)' : 'transparent',
+              color: tab === t.id ? '#fff' : 'var(--text)',
+              borderColor: tab === t.id ? 'var(--accent)' : 'var(--border)',
+            }}
           >
-            {BROWSER_TOOLS.map((t) => (
-              <option key={t} value={t}>{t}</option>
-            ))}
-          </select>
-          <button data-tour-id="agent-tool-run" onClick={runSelected} style={btnStyle}>Run</button>
-        </div>
-        <div style={{ fontSize: 11, color: 'var(--text3)' }}>{TOOL_DESCRIPTIONS[tool] || ''}</div>
-        <textarea
-          data-tour-id="agent-tool-args"
-          value={argsText}
-          onChange={(e) => setArgsText(e.target.value)}
-          rows={3}
-          spellCheck={false}
-          style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical' }}
-        />
-        {lastOut && (
-          <pre data-tour-id="agent-tool-result" style={preStyle}>
-            {lastOut.tool} → {lastOut.out?.ok === false ? 'FAIL' : 'ok'}
-            {'\n'}{JSON.stringify(lastOut.out, null, 1)?.slice(0, 2500)}
-          </pre>
-        )}
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      {/* External activity (relay-driven calls land in the backend call log) */}
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 12 }}>Activity</strong>
-          <button onClick={loadTrace} style={btnStyle}>Refresh trace</button>
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 140, overflow: 'auto', marginTop: 4 }}>
-          {activity.length === 0 && <div style={{ fontSize: 11, color: 'var(--text3)' }}>no tool calls yet</div>}
-          {activity.map((e, i) => (
-            <div key={i} style={{ fontSize: 11, color: e.ok ? 'var(--text2)' : 'var(--red)' }}>
-              {new Date(e.t).toISOString().slice(11, 19)} {e.tool} → {e.ok ? 'ok' : 'FAIL'}
-              <span style={{ color: 'var(--text3)' }}> ({e.ms}ms)</span>
+      <div style={{ flex: 1, overflowY: 'auto', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {tab === 'chat' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+            <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+              {settings.mode === 'byok'
+                ? <>BYOK chat — the model calls simulator tools directly. Permission: <strong>{PERMISSION_MODES.find((p) => p.id === settings.permission)?.label}</strong> (Settings).</>
+                : <>MCP mode — an external agent drives this tab via the relay. Chat (BYOK) needs your own provider key: switch in Settings.</>}
             </div>
-          ))}
-        </div>
-      </div>
+            <div data-tour-id="agent-chat-messages" style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+              {messages.length === 0 && (
+                <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                  No messages yet. Try: “inspect the circuit and tell me what is connected” — the model will use tools and show its work.
+                </div>
+              )}
+              {messages.map((m) => {
+                if (m.kind === 'user') {
+                  return (
+                    <div key={m.id} style={{ alignSelf: 'flex-end', maxWidth: '88%', background: 'var(--accent)', color: '#fff', borderRadius: 10, padding: '6px 10px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                      {m.text}
+                    </div>
+                  );
+                }
+                if (m.kind === 'assistant') {
+                  return (
+                    <div key={m.id} style={{ alignSelf: 'flex-start', maxWidth: '92%', background: 'var(--bg3, rgba(127,127,127,0.12))', borderRadius: 10, padding: '6px 10px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                      {m.text}
+                    </div>
+                  );
+                }
+                if (m.kind === 'error') {
+                  return (
+                    <div key={m.id} style={{ alignSelf: 'stretch', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: 8, padding: '6px 10px', color: 'var(--red)' }}>
+                      {m.text}
+                    </div>
+                  );
+                }
+                if (m.kind === 'tool') {
+                  const chipColor = m.status === 'ok' ? '#22c55e' : m.status === 'running' || m.status === 'awaiting-approval' ? '#3b82f6' : '#ef4444';
+                  return (
+                    <div
+                      key={m.id}
+                      data-testid="agent-tool-card"
+                      data-tool={m.tool}
+                      style={{ alignSelf: 'stretch', border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', background: 'var(--bg3, rgba(127,127,127,0.08))' }}
+                    >
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                        <code style={{ fontWeight: 700 }}>{m.tool}</code>
+                        <span style={{ padding: '1px 7px', borderRadius: 99, fontWeight: 700, fontSize: 10, background: `${chipColor}2e`, color: chipColor }}>
+                          {m.status === 'awaiting-approval' ? 'awaiting approval' : m.status}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2, wordBreak: 'break-word' }}>
+                        args: {JSON.stringify(m.args || {}).slice(0, 220)}
+                      </div>
+                      {m.summary && <div style={{ fontSize: 11, marginTop: 2, wordBreak: 'break-word' }}>{m.summary}</div>}
+                      {m.result != null && (
+                        <details style={{ marginTop: 2 }}>
+                          <summary style={{ fontSize: 11, color: 'var(--text3)', cursor: 'pointer' }}>result</summary>
+                          <pre style={{ ...preStyle, marginTop: 4 }}>{JSON.stringify(m.result, null, 1)?.slice(0, 2000)}</pre>
+                        </details>
+                      )}
+                    </div>
+                  );
+                }
+                return null;
+              })}
 
-      {/* Trace viewer */}
-      {trace && (
-        <div data-tour-id="agent-trace">
-          <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 4 }}>
-            trace: {events.length} events ({Object.entries(kindCounts).map(([k, n]) => `${k}×${n}`).join(', ') || 'none'})
-            {trace.source ? ` · ${trace.source}` : ''}
+              {pendingApproval && (
+                <div
+                  data-tour-id="agent-approval-card"
+                  data-testid="agent-approval-card"
+                  style={{ alignSelf: 'stretch', border: '1px solid var(--amber, #f59e0b)', borderRadius: 8, padding: '8px 10px', background: 'rgba(245,158,11,0.10)' }}
+                >
+                  <strong>Approve tool calls?</strong>
+                  <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    {pendingApproval.calls.map((c) => (
+                      <div key={c.id} style={{ fontSize: 11 }}>
+                        <code>{c.tool}</code> {JSON.stringify(c.args || {}).slice(0, 180)}
+                        <span style={{ color: 'var(--text3)' }}> — {c.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                    <button data-tour-id="agent-approval-approve" data-testid="agent-approval-approve" onClick={() => resolveApproval(true)} style={{ ...btnStyle, background: '#22c55e', color: '#fff', borderColor: '#22c55e' }}>
+                      Approve
+                    </button>
+                    <button data-tour-id="agent-approval-reject" data-testid="agent-approval-reject" onClick={() => resolveApproval(false)} style={{ ...btnStyle, background: 'transparent', color: 'var(--red)', borderColor: 'var(--red)' }}>
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+              <textarea
+                data-tour-id="agent-chat-input"
+                data-testid="agent-chat-input"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } }}
+                rows={2}
+                placeholder={settings.mode === 'byok' ? 'Message the AI agent… (Enter to send)' : 'Switch to BYOK in Settings to chat'}
+                style={{ ...inputStyle, flex: 1, resize: 'vertical', fontFamily: 'inherit' }}
+              />
+              {running ? (
+                <button data-tour-id="agent-chat-stop" data-testid="agent-chat-stop" onClick={stopChat} style={{ ...btnStyle, color: 'var(--red)', borderColor: 'var(--red)' }}>
+                  Stop
+                </button>
+              ) : (
+                <button data-tour-id="agent-chat-send" data-testid="agent-chat-send" onClick={sendChat} disabled={!chatInput.trim()} style={{ ...btnStyle, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' }}>
+                  Send
+                </button>
+              )}
+            </div>
+            <div>
+              <button data-tour-id="agent-undo-last" data-testid="agent-undo-last" onClick={undoLast} style={btnStyle}>
+                Undo Last
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--text3)', marginLeft: 6 }}>undo depth {undoDepth}</span>
+            </div>
           </div>
-          {pinEvents.length > 0 && (
-            <table style={{ borderCollapse: 'collapse', fontSize: 11, width: '100%', marginBottom: 4 }}>
-              <thead>
-                <tr>
-                  {['#', 't(ms)', 'board', 'pin', 'state'].map((h) => (
-                    <th key={h} style={{ textAlign: 'left', padding: '2px 6px', color: 'var(--text3)', borderBottom: '1px solid var(--border)' }}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {pinEvents.slice(0, 30).map((e) => (
-                  <tr key={e.seq}>
-                    <td style={{ padding: '2px 6px' }}>{e.seq}</td>
-                    <td style={{ padding: '2px 6px' }}>{e.simTimeMs}</td>
-                    <td style={{ padding: '2px 6px' }}>{e.boardId}</td>
-                    <td style={{ padding: '2px 6px' }}>{e.pin}</td>
-                    <td style={{ padding: '2px 6px', color: e.state ? '#22c55e' : 'var(--text3)' }}>{String(!!e.state)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {serialEvents.length > 0 && (
-            <pre style={preStyle}>{serialEvents.map((e) => String(e.data || '')).join('').slice(0, 1200)}</pre>
-          )}
-          {events.length === 0 && (
-            <pre style={preStyle}>{JSON.stringify(trace, null, 1).slice(0, 1200)}</pre>
-          )}
-        </div>
-      )}
+        )}
 
-      {/* Assert runner */}
-      <div>
-        <strong style={{ fontSize: 12 }}>Assertions</strong>
-        <textarea
-          data-tour-id="agent-assert-input"
-          value={assertText}
-          onChange={(e) => setAssertText(e.target.value)}
-          rows={3}
-          spellCheck={false}
-          style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical', marginTop: 4 }}
-        />
-        <button onClick={runAsserts} style={{ ...btnStyle, marginTop: 4 }}>Run asserts</button>
-        {verdicts && (
-          <div data-tour-id="agent-verdicts" style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
-            {verdicts.map((v, i) => (
-              <div key={i} style={{ fontSize: 11, display: 'flex', gap: 6, alignItems: 'baseline' }}>
-                <span style={{
-                  padding: '1px 7px', borderRadius: 99, fontWeight: 700, fontSize: 10,
-                  background: v.pass ? 'rgba(34,197,94,0.18)' : 'rgba(239,68,68,0.18)',
-                  color: v.pass ? '#22c55e' : 'var(--red)',
-                }}>{v.pass ? 'PASS' : 'FAIL'}</span>
-                <span>{v.id}: {v.detail}</span>
+        {tab === 'tools' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={sectionTitle}>Connection</div>
+              <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                mode {settings.mode === 'byok' ? `BYOK (${PROVIDER_PRESETS[settings.byokProvider]?.label || settings.byokProvider} · ${settings.byokModel || 'no model'})` : 'MCP (relay)'}
+                {' · '}tools v{AGENT_TOOLS_VERSION} ({BROWSER_TOOLS.length}) · room {bs.room || settings.mcpRoom} · undo depth {undoDepth}
               </div>
-            ))}
+              <div style={{ fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={bs.url || ''}>
+                relay: {redactUrl(bs.url || settings.mcpUrl)}
+              </div>
+              <button data-tour-id="agent-demo" data-testid="agent-demo" onClick={runDemo} style={{ ...btnStyle, marginTop: 6 }}>
+                Demo loop
+              </button>
+            </div>
+
+            <div>
+              <div style={sectionTitle}>Manual tool runner</div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 4 }}>
+                Run any tool with JSON args. In Read-only mode mutating tools are blocked here too.
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <select
+                  data-tour-id="agent-tool-select"
+                  data-testid="agent-tool-select"
+                  value={tool}
+                  onChange={(e) => pickTool(e.target.value)}
+                  style={{ ...inputStyle, flex: 1, minWidth: 0, width: 'auto' }}
+                >
+                  {BROWSER_TOOLS.map((t) => (
+                    <option key={t} value={t}>{t}{MUTATING_TOOL_SET.has(t) ? ' (mutating)' : ''}</option>
+                  ))}
+                </select>
+                <button data-tour-id="agent-tool-run" data-testid="agent-tool-run" onClick={runSelected} style={btnStyle}>Run</button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>{TOOL_DESCRIPTIONS[tool] || ''}</div>
+              <textarea
+                data-tour-id="agent-tool-args"
+                data-testid="agent-tool-args"
+                value={argsText}
+                onChange={(e) => setArgsText(e.target.value)}
+                rows={3}
+                spellCheck={false}
+                style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical', marginTop: 4 }}
+              />
+              {lastOut && (
+                <pre data-tour-id="agent-tool-result" data-testid="agent-tool-result" style={{ ...preStyle, marginTop: 4 }}>
+                  {lastOut.tool} → {lastOut.out?.ok === false ? 'FAIL' : 'ok'}
+                  {'\n'}{JSON.stringify(lastOut.out, null, 1)?.slice(0, 2500)}
+                </pre>
+              )}
+            </div>
+
+            <div>
+              <div style={sectionTitle}>Activity (relay + panel + BYOK calls)</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 160, overflow: 'auto' }}>
+                {activity.length === 0 && <div style={{ fontSize: 11, color: 'var(--text3)' }}>no tool calls yet</div>}
+                {activity.map((e, i) => (
+                  <div key={i} style={{ fontSize: 11, color: e.ok ? 'var(--text2)' : 'var(--red)' }}>
+                    {new Date(e.t).toISOString().slice(11, 19)} {e.tool} → {e.ok ? 'ok' : 'FAIL'}
+                    <span style={{ color: 'var(--text3)' }}> ({e.ms}ms)</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <details>
+              <summary style={{ fontSize: 11, color: 'var(--text3)', cursor: 'pointer' }}>
+                All tools ({BROWSER_TOOLS.length})
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
+                {BROWSER_TOOLS.map((t) => (
+                  <div key={t} style={{ fontSize: 11 }}>
+                    <code>{t}</code>{MUTATING_TOOL_SET.has(t) ? <span style={{ color: 'var(--amber, #f59e0b)' }}> (mutating)</span> : null}
+                    <span style={{ color: 'var(--text3)' }}> — {TOOL_DESCRIPTIONS[t] || ''}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          </div>
+        )}
+
+        {tab === 'trace' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button onClick={loadTrace} style={btnStyle}>Refresh trace</button>
+              <button data-testid="agent-load-telemetry" onClick={loadTelemetry} style={btnStyle}>Load telemetry summary</button>
+            </div>
+
+            {telemetry && (
+              <div data-testid="agent-telemetry">
+                <div style={sectionTitle}>
+                  Telemetry{telemetry.running ? ' (running)' : ''}{telemetry.truncated ? ' — truncated' : ''}
+                </div>
+                {(telemetry.components || []).slice(0, 20).map((c) => (
+                  <div key={c.id} style={{ fontSize: 11, marginBottom: 2 }}>
+                    <code>{c.id}</code> <span style={{ color: 'var(--text3)' }}>{c.type} · {c.status}</span> {c.summary}
+                  </div>
+                ))}
+                {(telemetry.components || []).length === 0 && <div style={{ fontSize: 11, color: 'var(--text3)' }}>no component telemetry (run the sim or select components)</div>}
+                {telemetry.serialTail && <pre style={{ ...preStyle, marginTop: 4 }}>{String(telemetry.serialTail).slice(0, 1200)}</pre>}
+                <details style={{ marginTop: 4 }}>
+                  <summary style={{ fontSize: 11, color: 'var(--text3)', cursor: 'pointer' }}>raw JSON</summary>
+                  <pre style={{ ...preStyle, marginTop: 4 }}>{JSON.stringify(telemetry, null, 1)?.slice(0, 2500)}</pre>
+                </details>
+              </div>
+            )}
+
+            {trace ? (
+              <div data-tour-id="agent-trace" data-testid="agent-trace">
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginBottom: 4 }}>
+                  trace: {events.length} events ({Object.entries(kindCounts).map(([k, n]) => `${k}×${n}`).join(', ') || 'none'})
+                  {trace.source ? ` · ${trace.source}` : ''}
+                </div>
+                {pinEvents.length > 0 && (
+                  <table style={{ borderCollapse: 'collapse', fontSize: 11, width: '100%', marginBottom: 4 }}>
+                    <thead>
+                      <tr>
+                        {['#', 't(ms)', 'board', 'pin', 'state'].map((h) => (
+                          <th key={h} style={{ textAlign: 'left', padding: '2px 6px', color: 'var(--text3)', borderBottom: '1px solid var(--border)' }}>{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pinEvents.slice(0, 30).map((e) => (
+                        <tr key={e.seq}>
+                          <td style={{ padding: '2px 6px' }}>{e.seq}</td>
+                          <td style={{ padding: '2px 6px' }}>{e.simTimeMs}</td>
+                          <td style={{ padding: '2px 6px' }}>{e.boardId}</td>
+                          <td style={{ padding: '2px 6px' }}>{e.pin}</td>
+                          <td style={{ padding: '2px 6px', color: e.state ? '#22c55e' : 'var(--text3)' }}>{String(!!e.state)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {serialEvents.length > 0 && (
+                  <pre style={preStyle}>{serialEvents.map((e) => String(e.data || '')).join('').slice(0, 1200)}</pre>
+                )}
+                {events.length === 0 && (
+                  <pre style={preStyle}>{JSON.stringify(trace, null, 1).slice(0, 1200)}</pre>
+                )}
+              </div>
+            ) : (
+              <div style={{ fontSize: 11, color: 'var(--text3)' }}>No trace loaded. Run the simulation (or Demo loop in Tools), then Refresh trace.</div>
+            )}
+
+            <div>
+              <div style={sectionTitle}>Assertions</div>
+              <textarea
+                data-tour-id="agent-assert-input"
+                data-testid="agent-assert-input"
+                value={assertText}
+                onChange={(e) => setAssertText(e.target.value)}
+                rows={3}
+                spellCheck={false}
+                style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical' }}
+              />
+              <button onClick={runAsserts} style={{ ...btnStyle, marginTop: 4 }}>Run asserts</button>
+              {verdicts && (
+                <div data-tour-id="agent-verdicts" data-testid="agent-verdicts" style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 4 }}>
+                  {verdicts.map((v, i) => (
+                    <div key={i} style={{ fontSize: 11, display: 'flex', gap: 6, alignItems: 'baseline' }}>
+                      <span style={{
+                        padding: '1px 7px', borderRadius: 99, fontWeight: 700, fontSize: 10,
+                        background: v.pass ? 'rgba(34,197,94,0.18)' : 'rgba(239,68,68,0.18)',
+                        color: v.pass ? '#22c55e' : 'var(--red)',
+                      }}>{v.pass ? 'PASS' : 'FAIL'}</span>
+                      <span>{v.id}: {v.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {tab === 'settings' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <div style={sectionTitle}>Mode</div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  data-testid="agent-mode-mcp"
+                  aria-pressed={settings.mode === 'mcp'}
+                  onClick={() => patchSettings({ mode: 'mcp' })}
+                  style={{ ...btnStyle, background: settings.mode === 'mcp' ? 'var(--accent)' : 'transparent', color: settings.mode === 'mcp' ? '#fff' : 'var(--text)' }}
+                >
+                  MCP (relay)
+                </button>
+                <button
+                  data-testid="agent-mode-byok"
+                  aria-pressed={settings.mode === 'byok'}
+                  onClick={() => patchSettings({ mode: 'byok' })}
+                  style={{ ...btnStyle, background: settings.mode === 'byok' ? 'var(--accent)' : 'transparent', color: settings.mode === 'byok' ? '#fff' : 'var(--text)' }}
+                >
+                  BYOK (direct provider)
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                {settings.mode === 'byok'
+                  ? 'Chat calls your provider directly from this tab with the tools below.'
+                  : 'An external agent (e.g. opencode + relay) drives tools; this panel observes and offers manual control.'}
+              </div>
+            </div>
+
+            <div>
+              <div style={sectionTitle}>MCP relay</div>
+              <label style={labelStyle}>Server URL</label>
+              <input
+                data-tour-id="agent-mcp-url"
+                data-testid="agent-mcp-url"
+                value={settings.mcpUrl}
+                onChange={(e) => patchSettings({ mcpUrl: e.target.value })}
+                style={inputStyle}
+                spellCheck={false}
+              />
+              <label style={{ ...labelStyle, marginTop: 6 }}>Room</label>
+              <input
+                data-tour-id="agent-room"
+                data-testid="agent-room"
+                value={settings.mcpRoom}
+                onChange={(e) => patchSettings({ mcpRoom: e.target.value })}
+                style={inputStyle}
+                spellCheck={false}
+              />
+              <label style={{ ...labelStyle, marginTop: 6 }}>Token (optional)</label>
+              <input
+                data-tour-id="agent-mcp-token"
+                data-testid="agent-mcp-token"
+                type="password"
+                value={settings.mcpToken}
+                onChange={(e) => patchSettings({ mcpToken: e.target.value })}
+                placeholder="sent as ?token= on the relay URL"
+                autoComplete="off"
+                style={inputStyle}
+              />
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button data-tour-id="agent-mcp-connect" data-testid="agent-mcp-connect" onClick={doConnectMcp} style={{ ...btnStyle, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' }}>
+                  Connect
+                </button>
+                <button data-tour-id="agent-mcp-disconnect" data-testid="agent-mcp-disconnect" onClick={doDisconnectMcp} style={btnStyle}>
+                  Disconnect
+                </button>
+                <span data-testid="agent-mcp-status" style={{ fontSize: 11, color: connected ? '#22c55e' : 'var(--text3)' }}>
+                  {connected ? `connected · room ${bs.room || settings.mcpRoom}` : 'not connected'}
+                  {mcpStatusMsg ? ` · ${mcpStatusMsg}` : ''}
+                </span>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                URL/room/token persist in this browser (localStorage). Opening this panel never auto-connects — use Connect (or ?agent=1).
+              </div>
+            </div>
+
+            <div>
+              <div style={sectionTitle}>BYOK provider</div>
+              <label style={labelStyle}>Provider preset</label>
+              <select
+                data-tour-id="agent-byok-provider"
+                data-testid="agent-byok-provider"
+                value={settings.byokProvider}
+                onChange={(e) => pickProvider(e.target.value)}
+                style={inputStyle}
+              >
+                {Object.entries(PROVIDER_PRESETS).map(([id, p]) => (
+                  <option key={id} value={id}>{p.label}</option>
+                ))}
+              </select>
+              <label style={{ ...labelStyle, marginTop: 6 }}>Base URL</label>
+              <input
+                data-testid="agent-byok-baseurl"
+                value={settings.byokBaseUrl}
+                onChange={(e) => patchSettings({ byokBaseUrl: e.target.value })}
+                placeholder={PROVIDER_PRESETS[settings.byokProvider]?.baseUrl || 'https://…/v1'}
+                style={inputStyle}
+                spellCheck={false}
+              />
+              <label style={{ ...labelStyle, marginTop: 6 }}>Model</label>
+              <input
+                data-testid="agent-byok-model"
+                value={settings.byokModel}
+                onChange={(e) => patchSettings({ byokModel: e.target.value })}
+                placeholder={PROVIDER_PRESETS[settings.byokProvider]?.defaultModel || 'model name'}
+                style={inputStyle}
+                spellCheck={false}
+              />
+              <label style={{ ...labelStyle, marginTop: 6 }}>API key</label>
+              <input
+                data-tour-id="agent-byok-key"
+                data-testid="agent-byok-key"
+                type="password"
+                value={settings.byokKey}
+                onChange={(e) => patchKey(e.target.value, settings.byokRemember)}
+                onBlur={(e) => patchKey(e.target.value, settings.byokRemember)}
+                placeholder={settings.byokKey ? '•••••••• (saved)' : 'sk-…'}
+                autoComplete="off"
+                style={inputStyle}
+              />
+              <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, fontSize: 11, color: 'var(--text2)' }}>
+                <input
+                  type="checkbox"
+                  data-testid="agent-byok-remember"
+                  checked={settings.byokRemember}
+                  onChange={(e) => patchKey(settings.byokKey, e.target.checked)}
+                />
+                Remember on this device (localStorage). Otherwise the key lives only in this tab’s sessionStorage.
+              </label>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                Stored: {byokKeyStorage() === 'session' ? 'this tab only (sessionStorage)' : byokKeyStorage() === 'local' ? 'this device (localStorage)' : 'no key saved'}
+                {' · '}never written to project files, memory, telemetry, or exports. Masked above.
+              </div>
+              <label style={{ ...labelStyle, marginTop: 6 }}>Temperature (optional)</label>
+              <input
+                data-testid="agent-byok-temperature"
+                type="number"
+                step="0.1"
+                min="0"
+                max="2"
+                value={settings.byokTemperature ?? ''}
+                onChange={(e) => patchSettings({ byokTemperature: e.target.value === '' ? null : Number(e.target.value) })}
+                placeholder="provider default"
+                style={inputStyle}
+              />
+              <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                <button data-testid="agent-byok-test" onClick={doTestConnection} disabled={testing} style={btnStyle}>
+                  {testing ? 'Testing…' : 'Test Connection'}
+                </button>
+                <button
+                  data-testid="agent-byok-remove-key"
+                  onClick={() => { clearByokKey(); setSettings((p) => ({ ...p, byokKey: '' })); setTestMsg('Key removed from this browser.'); }}
+                  style={{ ...btnStyle, color: 'var(--red)', borderColor: 'var(--red)' }}
+                >
+                  Remove Key
+                </button>
+              </div>
+              {testMsg && <div data-testid="agent-byok-test-result" style={{ fontSize: 11, marginTop: 4, wordBreak: 'break-word' }}>{testMsg}</div>}
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                Direct browser calls (no server proxy in v1) — some providers block these via CORS; errors are shown honestly.
+              </div>
+            </div>
+
+            <div>
+              <div style={sectionTitle}>Permissions</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {PERMISSION_MODES.map((p) => (
+                  <label key={p.id} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+                    <input
+                      type="radio"
+                      name="agent-permission"
+                      data-testid={`agent-permission-${p.id}`}
+                      checked={settings.permission === p.id}
+                      onChange={() => patchSettings({ permission: p.id })}
+                    />
+                    {p.label}
+                  </label>
+                ))}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 6, lineHeight: 1.5 }}>
+                Read-only blocks mutating tools: {MUTATING_TOOLS.join(', ')}. Inspect/run/assert tools (getProject, readFile, validateCircuit, run, stop, interact, serialInput, getTrace, assert, snapshot, telemetrySummary, compile…) still run.
+                Destructive ops ({DESTRUCTIVE_TOOLS.join(', ')}) always confirm, even in Auto.
+                External MCP relay calls are not gated here — they appear in the Tools activity log.
+              </div>
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={sectionTitle}>Project memory</div>
+                <span style={{ fontSize: 11, color: 'var(--text3)' }}>{memory.length}/32768 bytes</span>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                project/.agent/memory.md — agent-maintained facts/decisions/TODOs (32KB cap).
+              </div>
+              <textarea
+                data-tour-id="agent-memory"
+                data-testid="agent-memory"
+                value={memory}
+                onChange={(e) => setMemory(e.target.value)}
+                rows={5}
+                spellCheck={false}
+                placeholder="Load memory, edit, then Save (replace)."
+                style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical', marginTop: 4 }}
+              />
+              <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                <button onClick={loadMemory} style={btnStyle}>Load</button>
+                <button data-testid="agent-memory-save" onClick={saveMemory} style={btnStyle}>Save</button>
+                {memoryMsg && <span style={{ fontSize: 11, color: 'var(--text3)' }}>{memoryMsg}</span>}
+              </div>
+            </div>
           </div>
         )}
       </div>
-
-      {/* Project memory */}
-      <div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <strong style={{ fontSize: 12 }}>Project memory</strong>
-          <span style={{ fontSize: 11, color: 'var(--text3)' }}>{memory.length}/32768 bytes</span>
-        </div>
-        <div style={{ fontSize: 11, color: 'var(--text3)' }}>project/.agent/memory.md — agent-maintained facts/decisions/TODOs</div>
-        <textarea
-          data-tour-id="agent-memory"
-          value={memory}
-          onChange={(e) => setMemory(e.target.value)}
-          rows={4}
-          spellCheck={false}
-          placeholder="Load memory, edit, then Save (replace)."
-          style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical', marginTop: 4 }}
-        />
-        <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-          <button onClick={loadMemory} style={btnStyle}>Load</button>
-          <button onClick={saveMemory} style={btnStyle}>Save</button>
-        </div>
-      </div>
-
-      {/* Tool reference */}
-      <details>
-        <summary style={{ fontSize: 11, color: 'var(--text3)', cursor: 'pointer' }}>
-          All tools ({BROWSER_TOOLS.length})
-        </summary>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 4 }}>
-          {BROWSER_TOOLS.map((t) => (
-            <div key={t} style={{ fontSize: 11 }}>
-              <code>{t}</code> <span style={{ color: 'var(--text3)' }}>— {TOOL_DESCRIPTIONS[t] || ''}</span>
-            </div>
-          ))}
-        </div>
-      </details>
     </div>
   );
+}
+
+// Back-compat: the old RightPanel mount imported { AgentPanel }.
+export function AgentPanel(props) {
+  return <AgentDrawer {...props} />;
 }

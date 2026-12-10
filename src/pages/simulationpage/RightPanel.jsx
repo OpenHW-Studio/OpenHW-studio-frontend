@@ -4,8 +4,6 @@ import { FileExplorerSidebar } from './components/FileExplorerSidebar';
 import { PlotterManager } from './components/PlotterManager';
 import { SerialTabBar, SerialOutputPane, SerialSendRow } from './components/SerialMonitor';
 import { DebugPanel } from './components/DebugPanel';
-import { AgentPanel } from '../../agent/panel.jsx';
-import { isAgentBridgeEnabled } from '../../agent/bridge.ts';
 import { Btn } from './Btn';
 import { getBoardColors } from './projectUtils';
 import { fetchLibrariesInfo } from '../../services/simulatorService';
@@ -2149,9 +2147,8 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 demoEditorMode={demoEditorMode}
               />
             )}
-            {((showDebugPanel && codeTab === 'debug') || isAgentBridgeEnabled()) && (
-              <AgentPanel />
-            )}
+            {/* AI Agent lives in the standalone right drawer (SimulatorPage),
+                toggled by the toolbar avatar — not the debug tab. */}
             {showDebugPanel && codeTab === 'debug' && debugControls && (
               <DebugPanel
                 isRunning={isRunning}
