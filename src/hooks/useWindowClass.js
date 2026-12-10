@@ -26,28 +26,38 @@ export const WINDOW_CLASSES = Object.freeze({
 
 export const BREAKPOINTS = Object.freeze({ medium: 600, expanded: 840 });
 
-function classify(width) {
-  if (width < BREAKPOINTS.medium) return WINDOW_CLASSES.COMPACT;
+function classify(width, height) {
+  // Landscape phones (short height) get the compact treatment even at
+  // 600–839px wide: the desktop toolbar wraps to 3 rows and eats ~40%
+  // of a 360px-tall viewport. Height, not just width, decides.
+  const isShortLandscape =
+    typeof height === "number" && height > 0 && height < 500 && height <= width;
+  if (width < BREAKPOINTS.medium || isShortLandscape) return WINDOW_CLASSES.COMPACT;
   if (width < BREAKPOINTS.expanded) return WINDOW_CLASSES.MEDIUM;
   return WINDOW_CLASSES.EXPANDED;
 }
 
-export function getWindowClass(width) {
-  return classify(typeof width === "number" ? width : window.innerWidth);
+export function getWindowClass(width, height) {
+  return classify(
+    typeof width === "number" ? width : window.innerWidth,
+    typeof height === "number" ? height : window.innerHeight
+  );
 }
 
 export function useWindowClass() {
   const [windowClass, setWindowClass] = useState(() =>
-    typeof window === "undefined" ? WINDOW_CLASSES.EXPANDED : classify(window.innerWidth)
+    typeof window === "undefined"
+      ? WINDOW_CLASSES.EXPANDED
+      : classify(window.innerWidth, window.innerHeight)
   );
 
   useEffect(() => {
     const mqMedium = window.matchMedia(`(min-width: ${BREAKPOINTS.medium}px)`);
     const mqExpanded = window.matchMedia(`(min-width: ${BREAKPOINTS.expanded}px)`);
     const update = () => {
-      // Recompute from innerWidth (handles all cases incl. orientation
+      // Recompute from the live window size (handles orientation
       // changes that may not fire both listeners in every browser).
-      setWindowClass(classify(window.innerWidth));
+      setWindowClass(classify(window.innerWidth, window.innerHeight));
     };
     update();
     mqMedium.addEventListener?.("change", update);

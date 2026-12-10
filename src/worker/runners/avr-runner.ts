@@ -1430,6 +1430,15 @@ export class AVRRunner {
                     ['OUT', 'A0', 'D0'].forEach(pin => {
                         if (inst.pins[pin]) updateOopPin(pin, inst.pins[pin].voltage, compId);
                     });
+                } else if ((inst.constructor as any)?.__openhwCustomInjected) {
+                    // Dynamically injected custom components (Component
+                    // Creator / ZIP upload): no hardcoded branch exists for
+                    // arbitrary types, so their driven outputs would never
+                    // re-enter the netlist. update() already ran this tick
+                    // (generic loop); re-inject current pin voltages.
+                    Object.keys(inst.pins).forEach(pin => {
+                        if (inst.pins[pin]) updateOopPin(pin, inst.pins[pin].voltage, compId);
+                    });
                 }
             });
 
@@ -1638,8 +1647,13 @@ export class AVRRunner {
         // fallback for clients without ring buffers.
         try {
             if (this.cmdReader && this.debugService) {
+                const logBefore = this.debugService.getCommandLog().length;
                 const changed = this.debugService.drainCommands(this.cmdReader, Number(this.cpu.cycles) || 0);
-                if (changed) this.applyRingMovementCommands();
+                // Replay movement-class commands (INTERACT/SERIAL/RESET/...)
+                // whenever anything was consumed — not only on halt changes,
+                // or plain SERIAL batches are logged by the debug service
+                // and never applied.
+                if (changed || this.debugService.getCommandLog().length > logBefore) this.applyRingMovementCommands();
                 // Serial RX ring (§10.4): bytes the UI pushed ride the ring;
                 // drain into the UART buffer (postMessage SERIAL_INPUT stays
                 // as fallback/overflow path).

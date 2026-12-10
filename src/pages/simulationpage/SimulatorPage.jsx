@@ -119,6 +119,14 @@ import { useAutoCode } from "./hooks/useAutoCode";
 import { useComponentMove } from "./hooks/useComponentMove";
 import { useProjectPersistence } from "./hooks/useProjectPersistence";
 import { useComponentZipUpload } from "./hooks/useComponentZipUpload";
+import {
+  collectComponentFolderFiles,
+  missingComponentFiles,
+  registerComponentFromFiles,
+  exportComponentFolderZip,
+  syncCreatorCatalogFromProjectFiles,
+} from "./utils/componentCreatorRegister";
+import { COMPONENTS_ROOT, CREATE_COMPONENT_TYPE } from "./utils/componentCreatorStarter";
 import { useLiveMeeting } from "./hooks/useLiveMeeting";
 import { useEntryLoadEffects } from "./hooks/useEntryLoadEffects";
 import { useClassroomAssignment } from "./hooks/useClassroomAssignment";
@@ -129,7 +137,14 @@ import { useRunStop } from "./hooks/useRunStop";
 import { useRunControls } from "./hooks/useRunControls";
 import { useDebugControls } from "./hooks/useDebugControls";
 import { createAgentBackend, resolveAgentTrace } from "../../agent/backend.ts";
-import { createAgentBridge, isAgentBridgeEnabled } from "../../agent/bridge.ts";
+import { createAgentBridge, isAgentBridgeEnabled, resolveAgentRoom } from "../../agent/bridge.ts";
+import { AGENT_TOOLS_VERSION } from "../../agent/tools.schema.ts";
+import { defaultMcpUrl } from "../../agent/settings.js";
+// AI Agent drawer — lazy like Monaco/Blockly so the default simulator route
+// does not download the chat/provider code until the avatar is first used.
+const AgentDrawerLazy = React.lazy(() =>
+  import("../../agent/panel.jsx").then((m) => ({ default: m.AgentDrawer }))
+);
 import { AgentRecorder } from "../../agent/recorder.js";
 import { useRunTimingEffects } from "./hooks/useRunTimingEffects";
 import { useTeacherKeyCapture } from "./hooks/useTeacherKeyCapture";
@@ -215,6 +230,7 @@ import {
   buildValidationSourceFromRegistry,
   buildIndexSourceFromRegistry,
   sortCatalog,
+  removeComponentFromRegistry,
 } from "./utils/componentRegistry";
 
 import {
@@ -475,7 +491,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     setTheme(newTheme);
   }, []);
 
-  const [, setCustomCatalogCounter] = useState(0); // Trigger palette re-render on injection
+  const [customCatalogCounter, setCustomCatalogCounter] = useState(0); // Trigger palette re-render on injection
   const [previewBanner, setPreviewBanner] = useState(null); // { id, label } — set when opened from admin "Test in Simulator"
   const [lockToast, setLockToast] = useState(null);
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
@@ -611,7 +627,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   // + bottom nav (canvas / code / blocks / serial); medium docks the
   // right panel; expanded keeps the full desktop layout. The desktop
   // page is the single simulator — pages/mobileui is retired.
-  const { isCompact: isCompactWindow, isMedium: isMediumWindow } = useWindowClass();
+  const { isCompact: isCompactWindow, isMedium: isMediumWindow, isExpanded: isExpandedWindow } = useWindowClass();
   const [compactView, setCompactView] = useState("canvas"); // canvas | code | blocks | serial
   const handleCompactTabChange = (tab) => {
     setCompactView(tab);
@@ -2058,6 +2074,218 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     setCustomCatalogCounter,
   });
 
+  // ── Component Creator: Apply/Test, Export ZIP, Delete folder ─────────────
+  // Apply registers the folder files through the shared loader (same path as
+  // ZIP upload) and swaps any placeholder instance bound to the folder
+  // (attrs.creatorFolder) to the real type, preserving id + position. If
+  // existing wires reference pins the manifest no longer has, the starter
+  // instance is kept and a warning is returned instead of breaking wires.
+  const handleApplyCreatorComponent = useCallback(async (folderType) => {
+    const collected = collectComponentFolderFiles(
+      projectFilesRef.current || projectFiles,
+      folderType,
+    );
+    const missing = missingComponentFiles(collected);
+    if (missing.length) {
+      return { ok: false, message: `Missing required files: ${missing.join(", ")}` };
+    }
+    let manifest;
+    try {
+      manifest = JSON.parse(collected.manifestStr);
+    } catch (e) {
+      return { ok: false, message: `manifest.json is not valid JSON: ${e.message}` };
+    }
+    let registered;
+    try {
+      ({ registered } = await registerComponentFromFiles(collected));
+    } catch (e) {
+      // Transpile/safety/collision failures must surface readably on BOTH
+      // paths (designer button shows the returned message; the Explorer
+      // folder menu has no message area, so also log to the console).
+      appendConsoleEntry("error", `Component Creator apply failed: ${e.message}`, "creator");
+      return { ok: false, message: `Apply failed: ${e.message}` };
+    }
+    if (!registered) {
+      return { ok: false, message: "ui.tsx does not export a component." };
+    }
+    setCustomCatalogCounter((c) => c + 1);
+    setCustomCatalogVersion((v) => v + 1);
+
+    const bound = components.filter((c) => c?.attrs?.creatorFolder === folderType);
+    const newPinIds = new Set((manifest.pins || []).map((p) => p.id));
+    const brokenPins = new Set();
+    for (const comp of bound) {
+      for (const w of wires) {
+        for (const endpoint of [w?.from, w?.to]) {
+          const text = String(endpoint || "");
+          if (text.startsWith(`${comp.id}:`)) {
+            const pinId = text.slice(comp.id.length + 1);
+            if (!newPinIds.has(pinId)) brokenPins.add(pinId);
+          }
+        }
+      }
+    }
+    let warning = null;
+    let swapped = false;
+    if (brokenPins.size > 0) {
+      warning = `Registered ${manifest.label || manifest.type}, but kept the starter instance: wires reference removed pin(s) ${[...brokenPins].join(", ")}. Restore the pins or rewire, then Apply again.`;
+    } else if (bound.length > 0) {
+      setComponents((prev) =>
+        prev.map((c) =>
+          c?.attrs?.creatorFolder === folderType
+            ? {
+              ...c,
+              type: manifest.type,
+              label: manifest.label || c.label,
+              w: manifest.w || c.w,
+              h: manifest.h || c.h,
+            }
+            : c,
+        ),
+      );
+      swapped = true;
+    }
+    appendConsoleEntry(
+      "info",
+      `Component Creator: ${warning || `applied ${manifest.label || manifest.type} (${folderType})`}`,
+      "creator",
+    );
+    return { ok: true, manifest, swapped, warning };
+  }, [components, wires, projectFiles, appendConsoleEntry]);
+
+  const handleExportCreatorComponent = useCallback(async (folderType) => {
+    try {
+      const collected = collectComponentFolderFiles(
+        projectFilesRef.current || projectFiles,
+        folderType,
+      );
+      const missing = missingComponentFiles(collected);
+      if (missing.length) {
+        appendConsoleEntry("error", `Component Creator export failed: missing ${missing.join(", ")}`, "creator");
+        return;
+      }
+      await exportComponentFolderZip(collected);
+    } catch (e) {
+      appendConsoleEntry("error", `Component Creator export failed: ${e.message}`, "creator");
+    }
+  }, [projectFiles, appendConsoleEntry]);
+
+  // ── Component Creator lifecycle (Option A): ONE shared delete path ───────
+  // Palette right-click Delete (Custom entries) and Explorer "Delete folder"
+  // both call deleteCreatorComponentEverywhere so they cannot diverge. It
+  // owns the single confirm dialog and removes, together: the Custom palette
+  // entry + registration (unregistering the type when it was Applied from
+  // the folder; placeholder-only components just lose folder + bound
+  // instance placeholders), the Explorer folder files, and ALL canvas
+  // instances of the folder's type(s) (+ their wires). The argument is a
+  // folder name from Explorer, or a manifest type from the palette (ZIP
+  // customs have no folder — type-only deletion). Deleting a canvas instance
+  // (Del key / Delete selected) deliberately does NOT come through here: it
+  // removes only that instance + its wires, leaving entry + folder intact
+  // for resurrect-by-drag from Custom.
+  const deleteCreatorComponentEverywhere = useCallback((folderType) => {
+    if (!folderType) return;
+    const filesNow = projectFilesRef.current || projectFiles;
+    const hasFolderFiles = (folder) =>
+      filesNow.some((f) => String(f?.path || f?.id || "").startsWith(`${COMPONENTS_ROOT}/${folder}/`));
+
+    let folder = hasFolderFiles(folderType) ? folderType : null;
+    if (!folder) {
+      for (const g of LOCAL_CATALOG) {
+        const hit = g.items.find((i) => i.type === folderType && i.creatorFolder);
+        if (hit) { folder = hit.creatorFolder; break; }
+      }
+      if (!folder) folder = COMPONENT_REGISTRY[folderType]?.creatorFolder || null;
+    }
+
+    const types = new Set();
+    let displayName = null;
+    if (folder) {
+      const manifestFile = filesNow.find(
+        (f) => String(f?.path || f?.id || "") === `${COMPONENTS_ROOT}/${folder}/manifest.json`,
+      );
+      try {
+        const m = JSON.parse(manifestFile?.content || "");
+        if (m?.type) types.add(m.type);
+        displayName = m?.label || m?.type || null;
+      } catch { /* folder files without a parseable manifest still delete */ }
+      for (const g of LOCAL_CATALOG) {
+        for (const i of g.items) {
+          if (i?.creatorFolder === folder && i.type) types.add(i.type);
+        }
+      }
+      for (const [t, entry] of Object.entries(COMPONENT_REGISTRY)) {
+        if (entry?.creatorFolder === folder) types.add(t);
+      }
+    }
+    if (folderType !== folder) types.add(folderType);
+    for (const t of [...types]) {
+      if (BUILTIN_COMPONENT_TYPES.has(t) || t === CREATE_COMPONENT_TYPE) types.delete(t);
+    }
+    if (!displayName) displayName = types.values().next().value || folder || folderType;
+
+    const currentComponents =
+      componentsRef.current?.length ? componentsRef.current : components;
+    const doomed = currentComponents.filter(
+      (c) => (folder && c?.attrs?.creatorFolder === folder) || types.has(c?.type),
+    );
+    const folderFileCount = folder
+      ? filesNow.filter((f) =>
+          String(f?.path || f?.id || "").startsWith(`${COMPONENTS_ROOT}/${folder}/`),
+        ).length
+      : 0;
+
+    const confirmed = window.confirm(
+      `Delete "${displayName}" everywhere?\n\n` +
+        `This removes its Custom palette entry` +
+        (folder ? `, deletes ${folderFileCount} file(s) in project/components/${folder}/,` : ",") +
+        ` unregisters the component type${types.size ? ` (${[...types].join(", ")})` : ""}, ` +
+        `and removes ${doomed.length} canvas instance(s) and their wires.\n\nThis cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    const doomedIds = new Set(doomed.map((c) => c.id));
+    if (doomedIds.size) {
+      setComponents((prev) => prev.filter((c) => !doomedIds.has(c.id)));
+      setWires((prev) =>
+        prev.filter(
+          (w) =>
+            !doomedIds.has(String(w?.from || "").split(":")[0]) &&
+            !doomedIds.has(String(w?.to || "").split(":")[0]),
+        ),
+      );
+      if (selected && doomedIds.has(selected)) setSelected(null);
+    }
+    for (const t of types) removeComponentFromRegistry(t);
+    if (folder) {
+      const folderPrefix = `${COMPONENTS_ROOT}/${folder}/`;
+      setProjectFiles((prev) =>
+        prev.filter((f) => !String(f?.path || f?.id || "").startsWith(folderPrefix)),
+      );
+    }
+    setCustomCatalogCounter((c) => c + 1);
+    setCustomCatalogVersion((v) => v + 1);
+    appendConsoleEntry(
+      "info",
+      `Component Creator: deleted "${displayName}" everywhere (palette entry, ${folder ? `folder ${COMPONENTS_ROOT}/${folder}/, ` : ""}${doomed.length} canvas instance(s))`,
+      "creator",
+    );
+  }, [components, projectFiles, selected, appendConsoleEntry]);
+
+  // Keep Custom palette entries in sync with creator folders in
+  // projectFiles: placing "Create Component" (or loading a project that
+  // contains folders) registers the Custom entry immediately, and manifest
+  // type/label renames update it live on save. Keyed off folder files —
+  // never canvas instances — so deleting a canvas instance leaves the
+  // entry + folder intact for resurrect. emulatorReady re-runs the sync
+  // after the registry build replaces LOCAL_CATALOG.
+  useEffect(() => {
+    if (syncCreatorCatalogFromProjectFiles(projectFiles)) {
+      setCustomCatalogCounter((c) => c + 1);
+      setCustomCatalogVersion((v) => v + 1);
+    }
+  }, [projectFiles, emulatorReady, customCatalogVersion]);
+
   // ── Auto-load component from Component Editor ("Test in Simulator") ────────
   useEffect(() => {
     const raw = localStorage.getItem("openhw_pending_component");
@@ -2610,7 +2838,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       ...group,
       items: [...group.items],
     }));
-  }, [customCatalogVersion]);
+  }, [customCatalogVersion, customCatalogCounter, emulatorReady]);
   const PIN_DEFS = LOCAL_PIN_DEFS;
 
   // ── Static component descriptions ────────────────────────────────────────────
@@ -2821,6 +3049,12 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       }
 
       result.forEach((f) => {
+        // Agent/component folders are not board files: keep them verbatim
+        // instead of prune/adopt renaming them into a board folder.
+        if (f.path.startsWith('project/components/') || f.path.startsWith('project/.agent/')) {
+          pruned.push(f);
+          return;
+        }
         const m = f.path.match(/^project\/([^/]+)\//);
         if (!m) {
           pruned.push(f);
@@ -3459,6 +3693,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       setWireStart,
       setWires,
       setSelected,
+      setHoveredPin,
     });
 
   // ── Rewire to board ─────────────────────────────────────────────────────
@@ -3520,7 +3755,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   // Stable identity (same ref-mirror rationale as deleteWire above).
   // ── Component move/rotate ───────────────────────────────────────────────
   // Lives in hooks/useComponentMove.js (identical snapshot/orbit/guards).
-  const { onCompMouseDown, rotateComponent } = useComponentMove({
+  const { onCompMouseDown, onCompPointerDown, rotateComponent } = useComponentMove({
     components,
     wires,
     isRunning,
@@ -4677,8 +4912,41 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   if (!agentRecorderRef.current) agentRecorderRef.current = new AgentRecorder();
   const agentBackendRef = useRef(null);
   const agentBridgeRef = useRef(null);
-  useEffect(() => {
-    if (!isAgentBridgeEnabled() || agentBackendRef.current) return;
+  const agentStubStateRef = useRef(null);
+  // AI Agent drawer + toolbar avatar status (AI Agent UI). The avatar is
+  // always visible; the backend lazily initializes on first drawer open,
+  // and the MCP bridge only dials when ?agent=1 / localStorage flag (auto)
+  // or the user clicks Connect in Settings (manual).
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [agentRunningUi, setAgentRunningUi] = useState(false);
+  const setAgentStubHandle = () => {
+    const backend = agentBackendRef.current;
+    if (!backend) return;
+    if (!agentStubStateRef.current) {
+      agentStubStateRef.current = {
+        connected: false, helloAcked: false,
+        room: resolveAgentRoom(), url: defaultMcpUrl(),
+      };
+    }
+    try {
+      window.OpenHWAgent = {
+        call: (tool, args) => backend.call(tool, args || {}),
+        toolsVersion: AGENT_TOOLS_VERSION,
+        bridgeState: agentStubStateRef.current,
+        getCallLog: () => (typeof backend.getCallLog === 'function' ? backend.getCallLog() : []),
+        getUndoDepth: () => (typeof backend.getUndoDepth === 'function' ? backend.getUndoDepth() : 0),
+        getRegistryProbe: () => (typeof backend.getRegistryProbe === 'function'
+          ? backend.getRegistryProbe()
+          : Promise.resolve({ dynamicTypes: [], catalogTypes: [], catalogCount: 0 })),
+      };
+    } catch { /* ignore */ }
+  };
+  const ensureAgentBackend = () => {
+    if (agentBackendRef.current) {
+      if (!window.OpenHWAgent) setAgentStubHandle();
+      return agentBackendRef.current;
+    }
     try {
       // runFnRef is declared below (teacher-key hook) — declare the binding
       // here so the backend always sees the LIVE handleRun identity even
@@ -4711,15 +4979,54 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         setSelectedTelemetryComponentIds,
         setComponentTelemetryEnabled,
         setTelemetryMode,
+        // v1 file/component tools: live editor-store binding (same pattern
+        // as handleRunRef) + catalog bump after in-memory injection.
+        fileStoreRef: { get current() { return useEditorStore.getState(); } },
+        onComponentApplied: () => setCustomCatalogCounter((c) => c + 1),
       });
-      agentBridgeRef.current = createAgentBridge({ backend: agentBackendRef.current });
+      setAgentStubHandle();
+    } catch { /* agent backend must never break the page */ }
+    return agentBackendRef.current;
+  };
+  const connectAgentMcp = ({ url, room, token } = {}) => {
+    const backend = ensureAgentBackend();
+    if (!backend) return { ok: false, error: 'agent backend unavailable' };
+    try {
+      try { agentBridgeRef.current?.stop?.(); } catch { /* prior bridge */ }
+      agentBridgeRef.current = createAgentBridge({ backend, relayUrl: url || undefined, room: room || undefined, token: token || undefined });
       agentBridgeRef.current.start();
-    } catch { /* agent bridge must never break the page */ }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  };
+  const disconnectAgentMcp = () => {
+    try { agentBridgeRef.current?.stop?.(); } catch { /* ignore */ }
+    agentBridgeRef.current = null;
+    // Keep the local backend handle alive (panel tools/BYOK keep working).
+    setAgentStubHandle();
+  };
+  useEffect(() => {
+    // ?agent=1 auto-connect behavior intact (greetings/room precedence live
+    // in bridge.ts). Without the flag nothing dials until Settings → Connect.
+    if (isAgentBridgeEnabled()) {
+      try { connectAgentMcp({}); } catch { /* never break the page */ }
+    }
     return () => {
       try { agentBridgeRef.current?.stop?.(); } catch { /* ignore */ }
-      agentBackendRef.current = null;
       agentBridgeRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const id = setInterval(() => {
+      try {
+        const bs = window.OpenHWAgent?.bridgeState || {};
+        setAgentConnected(!!(bs.connected && bs.helloAcked));
+        setAgentRunningUi(!!window.__openhwAgentRunning);
+      } catch { /* ignore */ }
+    }, 700);
+    return () => clearInterval(id);
   }, []);
 
   // ── window.OpenHWE2E: one-call local loop ─────────────────────────────
@@ -5873,7 +6180,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 openComponentEditor={openComponentEditor}
                 showLockToast={showLockToast}
                 isPaletteItemLocked={isPaletteItemLocked}
-                CATALOG={LOCAL_CATALOG}
+                CATALOG={CATALOG}
+                onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
                 GROUP_COLORS={GROUP_COLORS}
                 GROUP_ICON_SVG={GROUP_ICON_SVG}
                 COMPONENT_REGISTRY={COMPONENT_REGISTRY}
@@ -6053,6 +6361,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardFilter={serialBoardFilter}
                 onCompContextMenu={onCompContextMenu}
                 onCompMouseDown={onCompMouseDown}
+                onCompPointerDown={onCompPointerDown}
                 onCompClick={onCompClick}
                 getLiveOopStateSnapshot={getLiveOopStateSnapshot}
                 subscribeLiveOopState={subscribeLiveOopState}
@@ -6281,7 +6590,27 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
               canvasZoomRef={canvasZoomRef}
               canvasZoom={canvasZoom}
               handleZoomTextClick={handleZoomTextClick}
+              agentOpen={agentOpen}
+              onToggleAgent={() => setAgentOpen((v) => !v)}
+              agentConnected={agentConnected}
+              agentRunning={agentRunningUi}
             />
+
+            {/* AI Agent panel — mounted INSIDE the canvas <main> (relative) so
+                its absolute anchor (right:12, bottom:104) sits just above the
+                agent button in the canvas corner and can never open inside or
+                over the Right Panel. Lazy-loaded; opening it lazily inits the
+                local backend and never forces an MCP relay connection. */}
+            {agentOpen && (
+              <React.Suspense fallback={null}>
+                <AgentDrawerLazy
+                  onClose={() => setAgentOpen(false)}
+                  ensureBackend={ensureAgentBackend}
+                  connectMcp={connectAgentMcp}
+                  disconnectMcp={disconnectAgentMcp}
+                />
+              </React.Suspense>
+            )}
 
             <ComponentTelemetrySelectModal
               isOpen={showTelemetrySelectModal}
@@ -6388,6 +6717,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardLabels={serialBoardLabels}
                 serialBoardKinds={serialBoardKinds}
                 serialBoardSourceModes={serialBoardSourceModes}
+                onApplyCreatorComponent={handleApplyCreatorComponent}
+                onExportCreatorComponent={handleExportCreatorComponent}
+                onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
+                appendConsoleEntry={appendConsoleEntry}
                 updateComponentAttr={updateComponentAttr}
                 serialBaudRate={serialBaudRate}
                 setSerialBaudRate={updateGlobalBaudRate}
@@ -6409,6 +6742,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 wires={wires}
                 updateWireColor={updateWireColor}
                 deleteWire={deleteWire}
+                components={components}
                 boardComponentMap={boardComponentMap}
                 onToggleBoardFirmwareSource={toggleBoardFirmwareSource}
                 editingDisabled={liveEditingDisabled}
@@ -7122,7 +7456,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 theme={theme}
               />
 
-              {showTour && !isCompactWindow && (
+              {showTour && isExpandedWindow && (
                 <TourGuide
                   key={tourRunId}
                   onFinish={handleFinishTour}
@@ -7254,6 +7588,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             onTabChange={handleCompactTabChange}
             isRunning={isRunning}
             isCompiling={isCompiling}
+            compileStatus={compileStatus}
             handleToggleRun={() => (isRunning || isCompiling ? handleStop() : handleRun())}
           />
         )}
@@ -7267,6 +7602,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           isPaletteItemLocked={isPaletteItemLocked}
           showLockToast={showLockToast}
           registryTypeToWokwiId={WOKWI_TO_COMP_ID}
+          componentRegistry={COMPONENT_REGISTRY}
           editingDisabled={liveEditingDisabled}
         />
 

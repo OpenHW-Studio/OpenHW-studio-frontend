@@ -12,7 +12,7 @@
  * instantiated here from `/wasm/esp32sim-bridge.wasm` (byte-identical to
  * `src/engines/esp32sim/esp32sim-bridge.wasm` and the vendor mirror). The
  * pinned rebuilt bridge (sha256
- * 1ea7e4e977db57c482a5cb23f4feeaa02ec9d78f3710657ae8e793a0286d218e) adds
+ * 97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12) adds
  * controller-framed I2C/SPI transaction exports to the artifact the clone's
  * boot/component proofs use for all four chips. Each chip
  * loads its OWN mask ROM from `/firmware/<chip>_rom.elf`. When esp32sim
@@ -37,8 +37,15 @@
  *           and RW, no byte-pattern guessing), ADC source and I2S PCM through
  *           those exports and feeds the shared bus bridges (`bus-bridge.ts`)
  *           from host-captured guest traffic.
- *   GAP     no bridge for one-wire/RMT (DS18B20, DHT22, NeoPixel) or camera;
- *           those cells stay explicitly skipped.
+ *   GAP     no RMT/one-wire transaction export (DS18B20, DHT22, NeoPixel
+ *           cells stay explicitly skipped; `esp32sim_bridge_gpio_schedule`
+ *           exists but stock-timing DHT decode is unproven in-engine — see
+ *           the esp32sim clone's OPENHW_INTEGRATION.md §14 spec).
+ *   CAMERA  esp32cam preset boots the engine's ai-thinker-cam board (OV2640
+ *           SCCB + DVP/I2S DMA model) and loads a deterministic 160x120 PPM
+ *           host still with esp32sim_load(kind=7) before boot.
+ *   STATS   esp32sim_jit_stats is read once after boot and logged (also
+ *           exposed as the engine worker's `stats` op).
  *   BLE     opt-in built-in virtual controller (board attrs ble:1, bleElfUrl,
  *           bleNearby, bleConnect): the runner installs the VHCI hooks from a
  *           symbol-only ELF that matches the bundled firmware. Forwarded HCI
@@ -70,6 +77,40 @@
  *           `threadPending` (comma list of short addrs, `0x..` hex or
  *           decimal) applied once in startThread after socket setup.
  *           Default (attr unset/empty) = no ABI call, current behaviour.
+ *   CAN     optional TWAI relay, OFF unless board attr `can:1` (or an explicit
+ *           `canGatewayUrl`); `canCtrl` picks the default RX controller index
+ *           (0). One binary WS frame per CAN frame on the gateway's
+ *           /api/can-gateway room (?sessionId=): [ctrl u8][id u32le]
+ *           [flags u8][len u8][data] — flags 1 ext / 2 rtr / 4 fd / 8 brs
+ *           (engine ABI bits); len is the engine frame length AND the count
+ *           of data bytes that follow, except for a remote frame where no
+ *           data bytes follow and len is the requested length. TX drains via
+ *           esp32sim_can_*; gateway frames inject via esp32sim_can_receive.
+ *           Unset `can` = no socket and no CAN ABI call at all.
+ *   USB     optional page-as-host on an S3-class USB-OTG port (board attr
+ *           `usb:1`): the runner attaches the virtual host (unpowered) before
+ *           boot, then after boot drives VBUS on -> port reset -> chapter-9
+ *           enumeration (GET_DESCRIPTOR device at mps 8..64, SET_ADDRESS,
+ *           configuration, SET_CONFIGURATION, CDC SET_LINE_CODING + DTR)
+ *           through the esp32sim_usb_* ABI, one request in flight driven from
+ *           stepBudget. Guest CDC bulk-IN is forwarded to the serial tap and
+ *           console lines; board attr `usbEcho` (text) is sent once as bulk
+ *           OUT to the guest's CDC endpoint after enumeration. Chips without
+ *           a USB-OTG port report diag().usb.state='unsupported'. The UART
+ *           serial input path (esp32sim_in_text) still feeds UART0 only; it
+ *           does not reach a CDC guest unless the firmware bridges the two.
+ *   RADIUS  optional Wi-Fi Enterprise EAP relay, OFF unless board attr
+ *           `wifiRadius:1` (needs the gateway AP path with an enterprise
+ *           mode — `wifiMode=wpa2-ent|wpa3-ent` appended as mode=... to the
+ *           esp32sim_wifi spec in startGateway; the wifiSta guest-AP spec has
+ *           no mode= key in the engine and cannot host this). The runner
+ *           enables esp32sim_wifi_radius, then pumps raw EAP packets both
+ *           ways over the gateway /api/radius-gateway room: guest->gateway
+ *           frames are raw EAP packets; gateway->runner frames are raw EAP
+ *           packets too, EXCEPT a PMK delivery frame [0x01][key 32|64]
+ *           (gateway canonical; total length 33/65 disambiguates it from a
+ *           plain EAP packet). PMK frames go to
+ *           esp32sim_wifi_radius_pmk, plain frames to _radius_receive.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
@@ -89,7 +130,7 @@ const RUN_SLICE = 1_000_000;
  * Each chip has its OWN mask ROM; mixing them fails before setup().
  * The runner ABI (GPIO/I2C/SPI/PWM/ADC/I2S bridge) is identical across chips.
  */
-type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6';
+type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp32cam';
 interface Esp32ChipConfig {
   board: string;
   romUrl: string;
@@ -121,6 +162,18 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
     flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c6',
     adcPins: Array.from({ length: 8 }, (_, i) => i),
   },
+  // AI-Thinker ESP32-CAM: same classic LX6 silicon + mask ROM as esp32,
+  // 4 MB flash + 4 MB PSRAM, but board arg 'ai-thinker-cam' so the engine
+  // attaches its OV2640 SCCB + DVP/I2S DMA camera model (board arg 'esp32'
+  // is the bare dev board: no sensor, esp_camera_init fails 0x106). The
+  // host still is loaded with esp32sim_load(kind=7) in loadFirmware; frame
+  // limits (fixed ~10 FPS, raw RGB565/YUV422 or host baseline JPEG) are the
+  // engine's, see OPENHW_INTEGRATION.md §14 in the esp32sim clone.
+  esp32cam: {
+    board: 'ai-thinker-cam', romUrl: '/firmware/esp32sc_rev300_rom.elf',
+    flashMb: 4, psramMb: 4, cpuHz: 240_000_000, family: 'esp32_cam',
+    adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
+  },
 };
 
 /** The board type / chip attr chooses the engine chip. Classic stays the
@@ -130,6 +183,7 @@ function resolveChip(options: any): Esp32ChipKey {
   if (raw.includes('esp32s3') || raw === 's3') return 'esp32s3';
   if (raw.includes('esp32c3') || raw === 'c3') return 'esp32c3';
   if (raw.includes('esp32c6') || raw === 'c6') return 'esp32c6';
+  if (raw.includes('esp32-cam') || raw.includes('esp32_cam') || raw.includes('esp32cam')) return 'esp32cam';
   return 'esp32';
 }
 
@@ -147,6 +201,113 @@ export function parseThreadPendingAttr(raw: unknown): number[] {
         else if (/^\d+$/.test(t)) out.push(parseInt(t, 10));
     }
     return out;
+}
+
+/** Truthy board-attr flag (`1`/`true`/`on`, case-insensitive). Anything else,
+ *  including unset, is off — the opt-in subsystems then make no socket and
+ *  no ABI call. */
+export function truthyBoardAttr(raw: unknown): boolean {
+    const s = String(raw ?? '').trim().toLowerCase();
+    return s === '1' || s === 'true' || s === 'on';
+}
+
+/** Board attr `canCtrl`: default CAN controller index for gateway/RX frames.
+ *  A plain integer 0..255; anything else (unset included) means controller 0. */
+export function parseCanCtrlAttr(raw: unknown): number {
+    const n = Number(String(raw ?? '').trim());
+    return Number.isInteger(n) && n >= 0 && n <= 255 ? n : 0;
+}
+
+/** Derive a sibling gateway endpoint (`/api/can-gateway`, `/api/radius-gateway`)
+ *  from the resolved network-gateway URL, mirroring startThread: replace the
+ *  `/api/network-gateway` suffix when present, else the :5099 fallback host. */
+export function deriveSiblingGatewayUrl(netUrl: string, sibling: string): string {
+    const u = String(netUrl || '').trim();
+    if (u.includes('/api/network-gateway')) return u.replace('/api/network-gateway', sibling);
+    return '';
+}
+
+/** Engine CAN flags bitmask (1 ext, 2 rtr, 4 fd, 8 brs) from the booleans the
+ *  engine worker's `{op:'can'}` shape carries. */
+export function canFlagsOf(f: { ext?: boolean; rtr?: boolean; fd?: boolean; brs?: boolean } | null | undefined): number {
+    return (f?.ext ? 1 : 0) | (f?.rtr ? 2 : 0) | (f?.fd ? 4 : 0) | (f?.brs ? 8 : 0);
+}
+
+export interface CanWireFrame { ctrl: number; id: number; flags: number; len: number; data: Uint8Array }
+
+/** CAN gateway wire format, one binary WS frame per CAN frame:
+ *  [ctrl u8][id u32le][flags u8][len u8][data]. `len` is the engine frame
+ *  length and the count of data bytes following the 7-byte header, except
+ *  for a remote frame (flags & 2), where no data bytes follow and `len` is
+ *  the requested length handed to esp32sim_can_receive. */
+export function buildCanWireFrame(ctrl: number, id: number, flags: number, data: Uint8Array): Uint8Array {
+    const payload = (flags & 2) ? new Uint8Array(0) : data;
+    const out = new Uint8Array(7 + payload.length);
+    out[0] = ctrl & 0xff;
+    new DataView(out.buffer).setUint32(1, id >>> 0, true);
+    out[5] = flags & 0xff;
+    // Remote frame: len carries the requested length, no data bytes follow.
+    out[6] = ((flags & 2) ? data.length : payload.length) & 0xff;
+    out.set(payload, 7);
+    return out;
+}
+
+/** Parse one CAN gateway frame (see buildCanWireFrame). Returns null on any
+ *  malformed frame: too short, length byte inconsistent with the payload
+ *  present, data over 64 bytes, or an identifier out of range for its
+ *  format (11-bit standard / 29-bit extended). The ABI stays the final
+ *  authority (classic controllers refuse FD / >8-byte frames with rc 2). */
+export function parseCanWireFrame(msg: Uint8Array): CanWireFrame | null {
+    if (!msg || msg.length < 7) return null;
+    const ctrl = msg[0];
+    const id = new DataView(msg.buffer, msg.byteOffset).getUint32(1, true);
+    const flags = msg[5];
+    const len = msg[6];
+    if (len > 64) return null;
+    if ((flags & 1) ? id > 0x1fffffff : id > 0x7ff) return null;
+    const present = (flags & 2) ? 0 : len;
+    if (msg.length !== 7 + present) return null;
+    return { ctrl, id, flags, len, data: msg.slice(7) };
+}
+
+/** RADIUS gateway PMK-delivery frame (gateway canonical, radius.go
+ *  pmkControlFrame): [0x01][key 32|64]. Ambiguity vs a raw EAP packet is
+ *  resolved exactly as the gateway defines it: total length 33 or 65 with
+ *  first byte 0x01 is key delivery (a genuine EAP Request of those exact
+ *  lengths is therefore shadowed — accepted gateway semantics). */
+export const RADIUS_PMK_PREFIX = 0x01;
+
+/** Build a RADIUS gateway PMK-delivery frame (32-byte PMK or 64-byte MSK;
+ *  the engine uses the first 32 bytes of an MSK). Null for other lengths. */
+export function buildRadiusPmkFrame(key: Uint8Array): Uint8Array | null {
+    if (!key || (key.length !== 32 && key.length !== 64)) return null;
+    const out = new Uint8Array(1 + key.length);
+    out[0] = RADIUS_PMK_PREFIX;
+    out.set(key, 1);
+    return out;
+}
+
+/** Parse one gateway->runner RADIUS frame: a PMK-delivery frame (above) or a
+ *  plain raw EAP packet (4..2048 bytes, EAP code 1..4). Null when neither. */
+export function parseRadiusGatewayFrame(msg: Uint8Array): { kind: 'pmk'; key: Uint8Array } | { kind: 'eap'; data: Uint8Array } | null {
+    if (!msg || msg.length < 4) return null;
+    if (msg[0] === RADIUS_PMK_PREFIX && (msg.length === 33 || msg.length === 65)) {
+        return { kind: 'pmk', key: msg.slice(1) };
+    }
+    if (msg.length > 2048 || msg[0] < 1 || msg[0] > 4) return null;
+    return { kind: 'eap', data: msg.slice() };
+}
+
+/** Board attr `wifiMode` -> the engine `mode=` token for esp32sim_wifi, or ''
+ *  when unset/invalid. Allowlist mirrors esp_soc ApSecurity::from_mode; an
+ *  unlisted value is dropped (previous behaviour, no mode=) rather than
+ *  letting the engine refuse the whole AP spec. Never appended to the
+ *  wifiSta spec: StaConfig::parse has no mode= key and would refuse it. */
+export function sanitizeWifiMode(raw: unknown): string {
+    const s = String(raw ?? '').trim().toLowerCase();
+    const ok = ['open', 'wpa2-psk', 'wpa2', 'wpa3-psk', 'wpa3', 'sae', 'wpa2-wpa3-psk', 'mixed',
+        'wpa2-ent', 'wpa2-enterprise', 'enterprise', 'wpa3-ent', 'wpa3-enterprise'];
+    return ok.includes(s) ? s : '';
 }
 
 function b64ToU8(b64: string): Uint8Array {
@@ -243,6 +404,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Diagnostic counters surfaced on request via console (worker side). */
     private outMessages = 0;
     private insnsAtBoot = 0;
+    /** esp32sim_jit_stats read+log once per boot (see logJitStatsOnce). */
+    private jitStatsLogged = false;
     /** Which esp32sim chip this board boots. Set from board type/chip attr. */
     private chip: Esp32ChipKey = 'esp32';
     private pyScript = '';
@@ -393,6 +556,74 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Text claim token sent for guest-AP (`wifiSta`) mode, '' when not sent. */
     private netApClaimToken = '';
 
+    /** Opt-in CAN (TWAI) relay to the gateway CAN room. Wire format per binary
+     *  message: [ctrl u8][id u32le][flags u8][len u8][data]; see
+     *  buildCanWireFrame/parseCanWireFrame. Allocated only when `can:1` (or an
+     *  explicit canGatewayUrl) is set and the engine exports the CAN ABI. */
+    private canWs: WebSocket | null = null;
+    private canEnabled = false;
+    private canUp = false;
+    private canUrl = '';
+    private canRoom = '';
+    private canCtrlDefault = 0;
+    private canFramesOut = 0;
+    private canFramesIn = 0;
+    private canRejects = 0;
+    private canLast: string | null = null;
+    private canQueue: Uint8Array[] = [];
+    private canRx: CanWireFrame[] = [];
+    private canPublishAt = 0;
+
+    /** Opt-in Wi-Fi Enterprise RADIUS EAP relay. Guest->gateway frames are raw
+     *  EAP packets; gateway->runner plain frames are raw EAP, except the
+     *  [0x01][key] PMK-delivery frame (see parseRadiusGatewayFrame). */
+    private radiusWs: WebSocket | null = null;
+    private radiusEnabled = false;
+    private radiusUp = false;
+    private radiusUrl = '';
+    private radiusRoom = '';
+    private radiusEnableRc = -1;
+    private radiusEapOut = 0;
+    private radiusEapIn = 0;
+    private radiusPmkIn = 0;
+    private radiusRejects = 0;
+    private radiusLast: string | null = null;
+    private radiusQueue: Uint8Array[] = [];
+    private radiusRx: Array<{ kind: 'pmk'; key: Uint8Array } | { kind: 'eap'; data: Uint8Array }> = [];
+    private radiusPublishAt = 0;
+
+    /** Opt-in USB page-host (S3-class USB-OTG). One request in flight; the
+     *  enumeration state machine advances one step per pumpUsb tick. */
+    private usbEnabled = false;
+    private usbAttached = false;
+    private usbAttachRc = -1;
+    private usbState = 'off';
+    private usbPending: string | null = null;
+    private usbPendingSinceMs = 0;
+    private usbStartedMs = 0;
+    private usbReadyAtMs = 0;
+    private usbPortStatus = 0xffffffff;
+    private usbVid: number | null = null;
+    private usbPid: number | null = null;
+    private usbMps0 = 64;
+    private usbConfigValue = 0;
+    private usbEnumerated = false;
+    private usbCdcCommIface: number | null = null;
+    private usbCdcInEp: { addr: number; mps: number } | null = null;
+    private usbCdcOutEp: { addr: number; mps: number } | null = null;
+    private usbEchoText = '';
+    private usbEchoSent = false;
+    private usbControl = 0;
+    private usbBulkOut = 0;
+    private usbBulkIn = 0;
+    private usbBulkInBytes = 0;
+    private usbRejects = 0;
+    private usbLast: string | null = null;
+    private usbLines: string[] = [];
+    private usbScriptLines = 0;
+    private usbCdcLogCount = 0;
+    private usbPublishAt = 0;
+
     /** Opt-in virtual BLE controller. Needs a symbol-only ELF whose hook
      *  addresses match the firmware image; a different build would install
      *  hooks at wrong addresses, so the URL is explicit board config. */
@@ -423,12 +654,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
         const rawBle = String(attrs.ble ?? '').trim().toLowerCase();
         const wantH4 = rawBle === 'virtual' || rawBle === 'virtual-worker' || rawBle === 'hci' || rawBle === '1' || rawBle === 'true' || rawBle === 'on';
-        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 ? 2 : 0)) || 0));
+        this.bleConnectCmd = String(attrs.bleConnect || '').trim();
+        const relay = String(attrs.bleHciRelayUrl || '').trim();
+        // HCI forwarding replaces the controller, and the built-in peer never
+        // connects while forwarding (owner Session design). A bleConnect
+        // board asks for that peer, so it defaults to forwarding off; hub
+        // boards (no bleConnect) keep the forward default, and an explicit
+        // bleForwardMode always wins.
+        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
         if (this.bleForward && typeof w.esp32sim_ble_forward_mode === 'function') {
             this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
         }
-        this.bleConnectCmd = String(attrs.bleConnect || '').trim();
-        const relay = String(attrs.bleHciRelayUrl || '').trim();
         if (this.bleForward && relay) this.bleHciRelay(relay);
         this.publishBleState();
     }
@@ -750,6 +986,741 @@ export class Esp32ScRunner extends ArmRunnerBase {
         this.threadRx = [];
     }
 
+    // ---------------------------------------------------------------- CAN
+    /** Opt-in CAN relay: same room discipline as Thread, on the gateway's
+     *  /api/can-gateway endpoint. Derived from the network URL when no explicit
+     *  canGatewayUrl attr is given. Unset `can` = no socket, no ABI call. */
+    private startCan(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.canWs || this.canEnabled) return;
+        if (typeof w.esp32sim_can_take !== 'function'
+            || typeof w.esp32sim_can_receive !== 'function') return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        const explicit = String(attrs.canGatewayUrl || '').trim();
+        if (!truthyBoardAttr(attrs.can) && !explicit) return;
+        this.canCtrlDefault = parseCanCtrlAttr(attrs.canCtrl);
+        let url = explicit;
+        if (!url) {
+            const netUrl = resolveGatewayUrl(attrs.gatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
+            url = deriveSiblingGatewayUrl(netUrl, '/api/can-gateway') || 'ws://127.0.0.1:5099/api/can-gateway';
+        }
+        this.canRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
+        this.canUrl = url + '?sessionId=' + encodeURIComponent(this.canRoom);
+        this.canEnabled = true;
+        this.canLast = 'connecting';
+        if (typeof WebSocket !== 'undefined') try {
+            const ws = new WebSocket(this.canUrl);
+            ws.binaryType = 'arraybuffer';
+            this.canWs = ws;
+            ws.onopen = () => {
+                if (this.canWs !== ws) return;
+                this.canUp = true;
+                this.canLast = 'open';
+                const queued = this.canQueue.splice(0);
+                for (const f of queued) { try { ws.send(f.buffer as ArrayBuffer); } catch { /* ignore */ } }
+                console.log('[Esp32ScRunner] CAN relay', JSON.stringify({ url: this.canUrl, queued: queued.length }));
+                this.publishCanState(true);
+            };
+            ws.onclose = () => { if (this.canWs === ws) { this.canWs = null; this.canUp = false; } this.canLast = 'closed'; this.publishCanState(true); };
+            ws.onerror = () => { if (this.canWs === ws) this.canUp = false; this.canLast = 'error'; this.publishCanState(true); };
+            ws.onmessage = (e) => {
+                try {
+                    const d: any = e.data;
+                    const buf = d instanceof Uint8Array ? d.buffer : d;
+                    if (!(buf instanceof ArrayBuffer)) return;
+                    const msg = parseCanWireFrame(new Uint8Array(buf));
+                    if (!msg) {
+                        this.canRejects++;
+                        this.canLast = `reject:bad-frame len=${(buf as ArrayBuffer).byteLength}`;
+                        this.publishCanState();
+                        return;
+                    }
+                    if (this.canRx.length >= 64) this.canRx.shift();
+                    this.canRx.push(msg);
+                } catch { /* ingress never breaks the sim */ }
+            };
+        } catch (e) {
+            this.canWs = null;
+            this.canLast = 'socket-error';
+            console.warn('[Esp32ScRunner] CAN relay failed', String(e));
+        }
+        this.publishCanState(true);
+    }
+
+    private publishCanState(force = false): void {
+        const now = Date.now();
+        if (!force && now - this.canPublishAt < 500) return;
+        this.canPublishAt = now;
+        const state = { can: {
+            enabled: this.canEnabled, up: this.canUp, url: this.canUrl, room: this.canRoom,
+            ctrl: this.canCtrlDefault,
+            framesOut: this.canFramesOut, framesIn: this.canFramesIn, rejects: this.canRejects,
+            last: this.canLast,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
+    /** Worker-op parity for `{op:'can'}`: inject one frame through
+     *  esp32sim_can_receive and return the ABI rc (0 taken, 1 no controller,
+     *  2 bad arguments, 3 not taken). `flags` wins over the boolean shorthand
+     *  ext/rtr/fd/brs; `ctrl` defaults to the canCtrl attr (then 0). */
+    public canInject(frame: { ctrl?: number; id: number; flags?: number; ext?: boolean; rtr?: boolean; fd?: boolean; brs?: boolean; data?: ArrayBuffer | Uint8Array | number[] }): number {
+        const w = this.w;
+        if (!w || !this.emu || typeof w.esp32sim_can_receive !== 'function') return 1;
+        const data = frame?.data instanceof Uint8Array ? frame.data
+            : frame?.data instanceof ArrayBuffer ? new Uint8Array(frame.data)
+            : Array.isArray(frame?.data) ? Uint8Array.from(frame.data) : new Uint8Array(0);
+        const flags = typeof frame?.flags === 'number' ? (frame.flags >>> 0)
+            : canFlagsOf(frame);
+        const ctrl = Number.isInteger(frame?.ctrl) ? Number(frame!.ctrl) : this.canCtrlDefault;
+        const rtr = (flags & 2) !== 0;
+        // Remote frames: the engine ignores data bytes but refuses a null
+        // pointer with len > 0, so hand it a zero-filled buffer of the
+        // requested length (the wire len semantics of parseCanWireFrame).
+        const payload = rtr && data.length === 0 && frame?.flags !== undefined ? new Uint8Array(0) : data;
+        const rc = this.withBytes(payload, (p, n) =>
+            Number(w.esp32sim_can_receive(this.emu, ctrl, p, n, Number(frame?.id) >>> 0, flags))) ?? 1;
+        if (rc === 0) {
+            this.canFramesIn++;
+            this.canLast = `rx ctrl=${ctrl} id=0x${(Number(frame?.id) >>> 0).toString(16)} flags=${flags} len=${payload.length}`;
+        } else {
+            this.canRejects++;
+            this.canLast = `inject rc=${rc} ctrl=${ctrl} id=0x${(Number(frame?.id) >>> 0).toString(16)}`;
+        }
+        this.publishCanState();
+        return rc;
+    }
+
+    /** Drain guest TWAI TX to the CAN room; inject queued gateway frames
+     *  (≤8 per tick). Wire format: see buildCanWireFrame. Runs only when CAN
+     *  was opted in; copy bytes before the next can_take replaces the batch. */
+    private pumpCan(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.canEnabled) return;
+        try {
+            const n = Number(w.esp32sim_can_take?.(this.emu)) || 0;
+            for (let i = 0; i < Math.min(n, 64); i++) {
+                const len = Number(w.esp32sim_can_len?.(this.emu, i)) || 0;
+                const p = Number(w.esp32sim_can_ptr?.(this.emu, i)) || 0;
+                if (len > 64 || (len > 0 && !p)) { this.canRejects++; continue; }
+                const data = len > 0 ? new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice() : new Uint8Array(0);
+                const ctrl = Number(w.esp32sim_can_ctrl?.(this.emu, i)) || 0;
+                const id = Number(w.esp32sim_can_id?.(this.emu, i)) || 0;
+                const flags = Number(w.esp32sim_can_flags?.(this.emu, i)) || 0;
+                const msg = buildCanWireFrame(ctrl, id, flags, data);
+                if (this.canWs && this.canWs.readyState === 1) {
+                    try { this.canWs.send(msg.buffer as ArrayBuffer); } catch { /* ignore */ }
+                } else if (this.canQueue.length < 256) {
+                    this.canQueue.push(msg);
+                } else {
+                    this.canRejects++;
+                    continue;
+                }
+                this.canFramesOut++;
+                this.canLast = `tx ctrl=${ctrl} id=0x${id.toString(16)} flags=${flags} len=${len}`;
+                if (this.canFramesOut === 1) {
+                    console.log('[Esp32ScRunner] CAN host truth', JSON.stringify({ dir: 'guest-to-gateway', ctrl, id: `0x${id.toString(16)}`, flags, len, hex: Array.from(data).map((b) => b.toString(16).padStart(2, '0')).join('') }));
+                }
+            }
+        } catch { /* CAN tap never breaks the tick */ }
+        try {
+            for (let i = 0; i < 8 && this.canRx.length > 0; i++) {
+                const m = this.canRx.shift();
+                if (!m) break;
+                // Remote frames carry no data bytes on the wire; the engine
+                // wants len = requested length with a readable pointer.
+                const payload = (m.flags & 2) && m.data.length === 0 && m.len > 0 ? new Uint8Array(m.len) : m.data;
+                const rc = this.withBytes(payload, (p, n) =>
+                    Number(w.esp32sim_can_receive(this.emu, m.ctrl, p, n, m.id, m.flags))) ?? 1;
+                if (rc === 0) {
+                    this.canFramesIn++;
+                    this.canLast = `rx ctrl=${m.ctrl} id=0x${m.id.toString(16)} flags=${m.flags} len=${m.len}`;
+                } else {
+                    this.canRejects++;
+                    this.canLast = `inject rc=${rc} ctrl=${m.ctrl} id=0x${m.id.toString(16)}`;
+                }
+            }
+        } catch { /* inject never breaks the tick */ }
+        this.publishCanState();
+    }
+
+    private stopCan(): void {
+        try { this.canWs?.close(); } catch { /* ignore */ }
+        this.canWs = null;
+        this.canEnabled = false;
+        this.canUp = false;
+        this.canQueue = [];
+        this.canRx = [];
+    }
+
+    // -------------------------------------------------------------- RADIUS
+    /** Opt-in RADIUS EAP relay. Enables esp32sim_wifi_radius (needs the
+     *  enterprise AP startGateway configured with wifiMode=wpa2-ent|wpa3-ent;
+     *  without it the engine refuses and the relay stays off, rc on diag).
+     *  Then opens the gateway /api/radius-gateway room. */
+    private startRadius(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.radiusWs || this.radiusEnabled) return;
+        if (typeof w.esp32sim_wifi_radius !== 'function'
+            || typeof w.esp32sim_wifi_radius_take !== 'function'
+            || typeof w.esp32sim_wifi_radius_receive !== 'function'
+            || typeof w.esp32sim_wifi_radius_pmk !== 'function') return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        const explicit = String(attrs.radiusGatewayUrl || '').trim();
+        if (!truthyBoardAttr(attrs.wifiRadius) && !explicit) return;
+        // enable=1 spec, exactly as the engine worker op {op:'wifi-radius'}.
+        const rc = this.withText('enable=1', (p, n) => Number(w.esp32sim_wifi_radius(this.emu, p, n))) ?? 1;
+        this.radiusEnableRc = Number(rc) || 0;
+        if (this.radiusEnableRc !== 0) {
+            this.radiusLast = `enable rc=${this.radiusEnableRc} (needs gateway AP with wifiMode=wpa2-ent|wpa3-ent)`;
+            console.warn('[Esp32ScRunner] RADIUS relay not enabled', JSON.stringify({ rc: this.radiusEnableRc }));
+            this.publishRadiusState(true);
+            return;
+        }
+        let url = explicit;
+        if (!url) {
+            const netUrl = resolveGatewayUrl(attrs.gatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
+            url = deriveSiblingGatewayUrl(netUrl, '/api/radius-gateway') || 'ws://127.0.0.1:5099/api/radius-gateway';
+        }
+        this.radiusRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
+        this.radiusUrl = url + '?sessionId=' + encodeURIComponent(this.radiusRoom);
+        this.radiusEnabled = true;
+        this.radiusLast = 'connecting';
+        if (typeof WebSocket !== 'undefined') try {
+            const ws = new WebSocket(this.radiusUrl);
+            ws.binaryType = 'arraybuffer';
+            this.radiusWs = ws;
+            ws.onopen = () => {
+                if (this.radiusWs !== ws) return;
+                this.radiusUp = true;
+                this.radiusLast = 'open';
+                const queued = this.radiusQueue.splice(0);
+                for (const f of queued) { try { ws.send(f.buffer as ArrayBuffer); } catch { /* ignore */ } }
+                console.log('[Esp32ScRunner] RADIUS relay', JSON.stringify({ url: this.radiusUrl, queued: queued.length }));
+                this.publishRadiusState(true);
+            };
+            ws.onclose = () => { if (this.radiusWs === ws) { this.radiusWs = null; this.radiusUp = false; } this.radiusLast = 'closed'; this.publishRadiusState(true); };
+            ws.onerror = () => { if (this.radiusWs === ws) this.radiusUp = false; this.radiusLast = 'error'; this.publishRadiusState(true); };
+            ws.onmessage = (e) => {
+                try {
+                    const d: any = e.data;
+                    const buf = d instanceof Uint8Array ? d.buffer : d;
+                    if (!(buf instanceof ArrayBuffer)) return;
+                    const msg = parseRadiusGatewayFrame(new Uint8Array(buf));
+                    if (!msg) {
+                        this.radiusRejects++;
+                        this.radiusLast = `reject:bad-frame len=${(buf as ArrayBuffer).byteLength}`;
+                        this.publishRadiusState();
+                        return;
+                    }
+                    if (this.radiusRx.length >= 64) this.radiusRx.shift();
+                    this.radiusRx.push(msg);
+                } catch { /* ingress never breaks the sim */ }
+            };
+        } catch (e) {
+            this.radiusWs = null;
+            this.radiusLast = 'socket-error';
+            console.warn('[Esp32ScRunner] RADIUS relay failed', String(e));
+        }
+        this.publishRadiusState(true);
+    }
+
+    private publishRadiusState(force = false): void {
+        const now = Date.now();
+        if (!force && now - this.radiusPublishAt < 500) return;
+        this.radiusPublishAt = now;
+        const state = { radius: {
+            enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
+            enableRc: this.radiusEnableRc,
+            eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
+            rejects: this.radiusRejects, last: this.radiusLast,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
+    /** Worker-op parity for `{op:'wifi-radius-rx'}`: hand one complete EAP
+     *  packet (4..2048 bytes) to the station. Returns the ABI rc (0/1). */
+    public radiusReceive(data: ArrayBuffer | Uint8Array | number[]): number {
+        const w = this.w;
+        if (!w || !this.emu || typeof w.esp32sim_wifi_radius_receive !== 'function') return 1;
+        const bytes = data instanceof Uint8Array ? data
+            : data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
+        const rc = this.withBytes(bytes, (p, n) => Number(w.esp32sim_wifi_radius_receive(this.emu, p, n))) ?? 1;
+        if (rc === 0) { this.radiusEapIn++; this.radiusLast = `eap-rx len=${bytes.length}`; }
+        else { this.radiusRejects++; this.radiusLast = `eap-rx rc=${rc} len=${bytes.length}`; }
+        this.publishRadiusState();
+        return rc;
+    }
+
+    /** Worker-op parity for `{op:'wifi-radius-pmk'}`: deliver the PMK (32
+     *  bytes) or MSK (64 bytes, first 32 used). Returns the ABI rc (0/1). */
+    public radiusPmk(key: ArrayBuffer | Uint8Array | number[]): number {
+        const w = this.w;
+        if (!w || !this.emu || typeof w.esp32sim_wifi_radius_pmk !== 'function') return 1;
+        const bytes = key instanceof Uint8Array ? key
+            : key instanceof ArrayBuffer ? new Uint8Array(key) : Uint8Array.from(key);
+        const rc = this.withBytes(bytes, (p, n) => Number(w.esp32sim_wifi_radius_pmk(this.emu, p, n))) ?? 1;
+        if (rc === 0) { this.radiusPmkIn++; this.radiusLast = `pmk len=${bytes.length}`; }
+        else { this.radiusRejects++; this.radiusLast = `pmk rc=${rc} len=${bytes.length}`; }
+        this.publishRadiusState();
+        return rc;
+    }
+
+    /** Drain guest EAP packets to the RADIUS room; inject queued gateway
+     *  answers (≤8 per tick; PMK frames via _radius_pmk, plain via _receive).
+     *  Runs only when the relay was enabled. */
+    private pumpRadius(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.radiusEnabled) return;
+        try {
+            const n = Number(w.esp32sim_wifi_radius_take?.(this.emu)) || 0;
+            for (let i = 0; i < Math.min(n, 64); i++) {
+                const len = Number(w.esp32sim_wifi_radius_len?.(this.emu, i)) || 0;
+                const p = Number(w.esp32sim_wifi_radius_ptr?.(this.emu, i)) || 0;
+                if (!p || len < 4 || len > 2048) { this.radiusRejects++; continue; }
+                const pkt = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice();
+                if (this.radiusWs && this.radiusWs.readyState === 1) {
+                    try { this.radiusWs.send(pkt.buffer as ArrayBuffer); } catch { /* ignore */ }
+                } else if (this.radiusQueue.length < 64) {
+                    this.radiusQueue.push(pkt);
+                } else {
+                    this.radiusRejects++;
+                    continue;
+                }
+                this.radiusEapOut++;
+                this.radiusLast = `eap-tx len=${len}`;
+                if (this.radiusEapOut === 1) {
+                    console.log('[Esp32ScRunner] RADIUS host truth', JSON.stringify({ dir: 'guest-to-gateway', len, code: pkt[0], id: pkt[1] }));
+                }
+            }
+        } catch { /* RADIUS tap never breaks the tick */ }
+        try {
+            for (let i = 0; i < 8 && this.radiusRx.length > 0; i++) {
+                const m = this.radiusRx.shift();
+                if (!m) break;
+                if (m.kind === 'pmk') this.radiusPmk(m.key);
+                else this.radiusReceive(m.data);
+            }
+        } catch { /* inject never breaks the tick */ }
+        this.publishRadiusState();
+    }
+
+    private stopRadius(): void {
+        try { this.radiusWs?.close(); } catch { /* ignore */ }
+        this.radiusWs = null;
+        this.radiusEnabled = false;
+        this.radiusUp = false;
+        this.radiusQueue = [];
+        this.radiusRx = [];
+    }
+
+    // ----------------------------------------------------------------- USB
+    /** Opt-in USB page-host. Attaches the virtual host (unpowered) before
+     *  boot, like the native --usb-host cable; enumeration itself is driven
+     *  after boot by pumpUsb from stepBudget. Chips without a USB-OTG port
+     *  refuse the attach (rc 1) and report state 'unsupported'. */
+    private startUsb(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.usbEnabled) return;
+        if (typeof w.esp32sim_usb_attach !== 'function'
+            || typeof w.esp32sim_usb_port_op !== 'function'
+            || typeof w.esp32sim_usb_take !== 'function') return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        if (!truthyBoardAttr(attrs.usb) && !truthyBoardAttr(attrs.usbEnabled)
+            && !String(attrs.usbScriptUrl || '').trim()) return;
+        this.usbEnabled = true;
+        this.usbEchoText = String(attrs.usbEcho ?? '');
+        this.usbAttachRc = Number(w.esp32sim_usb_attach(this.emu)) || 0;
+        if (this.usbAttachRc === 1) {
+            this.usbState = 'unsupported';
+            this.usbLast = 'attach rc=1: no USB-OTG port on this chip';
+            console.log('[Esp32ScRunner] USB host truth', JSON.stringify({ state: 'unsupported', attachRc: 1, chip: this.chip }));
+            this.publishUsbState(true);
+            return;
+        }
+        this.usbAttached = this.usbAttachRc === 0 || this.usbAttachRc === 3;
+        this.usbState = this.usbAttached ? 'idle' : 'attach-failed';
+        this.usbLast = `attach rc=${this.usbAttachRc}`;
+        this.usbStartedMs = this.usbGuestMs();
+        // Optional host script URL is fetched and counted only; interpreting
+        // the native script.rs command file from the runner is future work
+        // (see report). Enumeration below is built in regardless.
+        const scriptUrl = String(attrs.usbScriptUrl || '').trim();
+        if (scriptUrl && typeof fetch === 'function') {
+            void fetch(scriptUrl).then(async (r) => {
+                if (!r.ok) return;
+                const text = await r.text();
+                this.usbScriptLines = text.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).length;
+                this.usbLast = `usbScriptUrl lines=${this.usbScriptLines} (fetched, not interpreted)`;
+                this.publishUsbState(true);
+            }).catch(() => { /* script fetch never breaks boot */ });
+        }
+        this.publishUsbState(true);
+    }
+
+    private usbGuestMs(): number {
+        try {
+            const cycles = Number(this.w?.esp32sim_cycles?.(this.emu)) || 0;
+            return cycles / (this.cfg.cpuHz / 1000);
+        } catch { return 0; }
+    }
+
+    private publishUsbState(force = false): void {
+        const now = Date.now();
+        if (!force && now - this.usbPublishAt < 500) return;
+        this.usbPublishAt = now;
+        const hex4 = (v: number | null) => v == null ? null : `0x${v.toString(16).padStart(4, '0')}`;
+        const state = { usb: {
+            enabled: this.usbEnabled, attached: this.usbAttached, enumerated: this.usbEnumerated,
+            state: this.usbState, attachRc: this.usbAttachRc,
+            vid: this.usbVid, pid: this.usbPid, vidHex: hex4(this.usbVid), pidHex: hex4(this.usbPid),
+            mps0: this.usbMps0, port: this.usbPortStatus, config: this.usbConfigValue,
+            cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
+            control: this.usbControl, bulkOut: this.usbBulkOut, bulkIn: this.usbBulkIn,
+            bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
+            echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
+            lines: this.usbLines.slice(-12), last: this.usbLast,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
+    private usbFail(last: string): void {
+        this.usbState = 'failed';
+        this.usbLast = last;
+        this.usbPending = null;
+        console.warn('[Esp32ScRunner] USB host', JSON.stringify({ state: 'failed', last }));
+        this.publishUsbState(true);
+    }
+
+    private usbSetupPacket(rt: number, req: number, value: number, index: number, len: number): Uint8Array {
+        const b = new Uint8Array(8);
+        b[0] = rt & 0xff; b[1] = req & 0xff;
+        const dv = new DataView(b.buffer);
+        dv.setUint16(2, value & 0xffff, true);
+        dv.setUint16(4, index & 0xffff, true);
+        dv.setUint16(6, len & 0xffff, true);
+        return b;
+    }
+
+    private usbSubmitPortOp(op: number, kind: string): boolean {
+        const w = this.w;
+        const rc = Number(w.esp32sim_usb_port_op(this.emu, op)) || 0;
+        if (rc !== 0) { this.usbRejects++; this.usbFail(`${kind} submit rc=${rc}`); return false; }
+        this.usbPending = kind;
+        this.usbPendingSinceMs = this.usbGuestMs();
+        this.usbState = kind;
+        return true;
+    }
+
+    private usbSubmitControl(setup: Uint8Array, data: Uint8Array, kind: string): boolean {
+        const w = this.w;
+        let rc = 1;
+        this.withBytes(setup, (p, n) => {
+            this.withBytes(data, (dp, dn) => { rc = Number(w.esp32sim_usb_submit_control(this.emu, p, dp, dn, this.usbMps0)) || 0; });
+        });
+        if (rc !== 0) { this.usbRejects++; this.usbFail(`${kind} submit rc=${rc}`); return false; }
+        this.usbPending = kind;
+        this.usbPendingSinceMs = this.usbGuestMs();
+        this.usbState = kind;
+        return true;
+    }
+
+    private usbSubmitBulkOut(epAddr: number, mps: number, data: Uint8Array): boolean {
+        const w = this.w;
+        let rc = 1;
+        this.withBytes(data, (p, n) => { rc = Number(w.esp32sim_usb_submit_bulk_out(this.emu, epAddr & 0x0f, mps, p, n)) || 0; });
+        if (rc !== 0) { this.usbRejects++; this.usbFail(`cdc-echo submit rc=${rc}`); return false; }
+        this.usbBulkOut++;
+        this.usbPending = 'cdc-echo';
+        this.usbPendingSinceMs = this.usbGuestMs();
+        this.usbState = 'cdc-echo';
+        return true;
+    }
+
+    private usbSubmitBulkIn(): boolean {
+        const w = this.w;
+        if (!this.usbCdcInEp) return false;
+        const mps = Math.max(8, this.usbCdcInEp.mps || 64);
+        const rc = Number(w.esp32sim_usb_submit_bulk_in(this.emu, this.usbCdcInEp.addr & 0x0f, mps, Math.min(512, mps * 8))) || 0;
+        if (rc !== 0) { this.usbRejects++; this.usbLast = `cdc-read submit rc=${rc}`; this.usbState = 'enumerated'; this.publishUsbState(); return false; }
+        this.usbPending = 'cdc-read';
+        this.usbPendingSinceMs = this.usbGuestMs();
+        this.usbState = 'cdc-read';
+        return true;
+    }
+
+    /** Advance the USB host state machine by one tick. Enumeration mirrors
+     *  UsbHost::enumerate (esp_soc/src/usb_host.rs) and the CDC open mirrors
+     *  the native script `cdc` command: VBUS on, wait connect, debounce,
+     *  reset, GET_DESCRIPTOR device (64, then full at bMaxPacketSize0),
+     *  SET_ADDRESS 1, configuration head+full, SET_CONFIGURATION,
+     *  SET_LINE_CODING (115200 8N1) + SET_CONTROL_LINE_STATE (DTR|RTS),
+     *  optional usbEcho bulk OUT, then looping CDC bulk IN. One request is
+     *  in flight at a time; bus time passes only while the guest runs, so a
+     *  completion is collected on a later tick via esp32sim_usb_take. */
+    private pumpUsb(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.usbEnabled || !this.usbAttached) return;
+        const guestMs = this.usbGuestMs();
+        if (this.usbPending) {
+            let taken = 0;
+            try { taken = Number(w.esp32sim_usb_take?.(this.emu)) || 0; } catch { taken = 0; }
+            if (!taken) {
+                // CDC bulk IN legitimately stays pending until the guest
+                // sends; everything else gets a generous deadline (there is
+                // no cancel export, so a stuck request ends enumeration).
+                const slow = this.usbPending !== 'cdc-read' && guestMs - this.usbPendingSinceMs > 10000;
+                if (slow) this.usbFail(`${this.usbPending} timeout`);
+                return;
+            }
+            const kind = this.usbPending;
+            this.usbPending = null;
+            let outcome = 0, packets = 0, naks = 0, data = new Uint8Array(0);
+            try {
+                outcome = Number(w.esp32sim_usb_outcome?.(this.emu)) || 0;
+                packets = Number(w.esp32sim_usb_packets?.(this.emu)) || 0;
+                naks = Number(w.esp32sim_usb_naks?.(this.emu)) || 0;
+                const len = Number(w.esp32sim_usb_len?.(this.emu)) || 0;
+                const p = Number(w.esp32sim_usb_ptr?.(this.emu)) || 0;
+                if (p && len > 0) data = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice();
+            } catch { /* completion read never breaks the tick */ }
+            this.usbLast = `${kind} outcome=${outcome} packets=${packets} naks=${naks} bytes=${data.length}`;
+            if (kind.startsWith('get-') || kind.startsWith('set-') || kind.startsWith('cdc-line') || kind.startsWith('cdc-dtr')) this.usbControl++;
+            this.usbHandleCompletion(kind, outcome, data);
+            return;
+        }
+        if (this.usbState === 'failed' || this.usbState === 'unsupported' || this.usbState === 'attach-failed') return;
+        if (!this.usbEnumerated && guestMs - this.usbStartedMs > 30000) {
+            this.usbFail(`enumerate timeout at ${this.usbState}`);
+            return;
+        }
+        if (guestMs < this.usbReadyAtMs) return;
+        switch (this.usbState) {
+            case 'idle':
+                this.usbSubmitPortOp(0, 'vbus');
+                return;
+            case 'vbus':
+                // Completion consumed above only when pending was 'vbus';
+                // reaching here with no pending means it finished.
+                this.usbState = 'wait-connect';
+                this.usbReadyAtMs = guestMs + 2000;
+                return;
+            case 'wait-connect': {
+                let port = 0xffffffff;
+                try { port = Number(w.esp32sim_usb_port?.(this.emu)) || 0; } catch { /* ignore */ }
+                this.usbPortStatus = port >>> 0;
+                if ((port & 2) !== 0) {
+                    this.usbState = 'debounce';
+                    this.usbReadyAtMs = guestMs + 100; // TATTDB debounce
+                } else if (guestMs >= this.usbReadyAtMs) {
+                    this.usbFail('timeout waiting for device connect (port bit 1)');
+                }
+                return;
+            }
+            case 'debounce':
+                this.usbSubmitPortOp(2, 'reset');
+                return;
+            case 'reset':
+                this.usbState = 'get-dev-64';
+                this.usbReadyAtMs = guestMs + 10; // TRSTRCY recovery
+                return;
+            case 'get-dev-64':
+                this.usbSubmitControl(this.usbSetupPacket(0x80, 6, 0x0100, 0, 64), new Uint8Array(0), 'get-dev-64');
+                return;
+            case 'get-dev':
+                this.usbSubmitControl(this.usbSetupPacket(0x80, 6, 0x0100, 0, 18), new Uint8Array(0), 'get-dev');
+                return;
+            case 'set-address':
+                this.usbSubmitControl(this.usbSetupPacket(0x00, 5, 1, 0, 0), new Uint8Array(0), 'set-address');
+                return;
+            case 'get-cfg-head':
+                this.usbSubmitControl(this.usbSetupPacket(0x80, 6, 0x0200, 0, 9), new Uint8Array(0), 'get-cfg-head');
+                return;
+            case 'get-cfg':
+                this.usbSubmitControl(this.usbSetupPacket(0x80, 6, 0x0200, 0, this.usbCfgTotal || 9), new Uint8Array(0), 'get-cfg');
+                return;
+            case 'set-config':
+                this.usbSubmitControl(this.usbSetupPacket(0x00, 9, this.usbConfigValue, 0, 0), new Uint8Array(0), 'set-config');
+                return;
+            case 'cdc-line':
+                this.usbSubmitControl(this.usbSetupPacket(0x21, 0x20, 0, this.usbCdcCommIface || 0, 7),
+                    Uint8Array.from([0x00, 0xc2, 0x01, 0x00, 0, 0, 8]), 'cdc-line-coding');
+                return;
+            case 'cdc-dtr':
+                this.usbSubmitControl(this.usbSetupPacket(0x21, 0x22, 3, this.usbCdcCommIface || 0, 0), new Uint8Array(0), 'cdc-dtr');
+                return;
+            case 'cdc-echo':
+                if (this.usbCdcOutEp && this.usbEchoText && !this.usbEchoSent) {
+                    this.usbEchoSent = true;
+                    this.usbSubmitBulkOut(this.usbCdcOutEp.addr, this.usbCdcOutEp.mps || 64,
+                        new TextEncoder().encode(this.usbEchoText));
+                } else if (this.usbCdcInEp) {
+                    this.usbSubmitBulkIn();
+                } else {
+                    this.usbState = 'enumerated';
+                }
+                return;
+            case 'cdc-read':
+                this.usbSubmitBulkIn();
+                return;
+            default:
+                return;
+        }
+    }
+
+    private usbCfgTotal = 9;
+
+    private usbHandleCompletion(kind: string, outcome: number, data: Uint8Array): void {
+        const guestMs = this.usbGuestMs();
+        if (kind === 'cdc-read') {
+            if (outcome !== 0) {
+                this.usbRejects++;
+                this.usbLast = `cdc-read outcome=${outcome} (stopped reading)`;
+                this.usbState = 'enumerated';
+                this.publishUsbState(true);
+                return;
+            }
+            this.usbBulkIn++;
+            if (data.length) {
+                this.usbBulkInBytes += data.length;
+                const text = new TextDecoder().decode(data);
+                if (this.usbLines.length < 64) this.usbLines.push(text);
+                // Forward CDC-IN to the serial tap (txQueue) and a console
+                // line, so a CDC-console guest is visible like UART output.
+                // Cap console spam but keep serial forwarding unbounded.
+                for (let i = 0; i < data.length; i++) this.txQueue.push(data[i]);
+                if (this.usbCdcLogCount < 20) {
+                    this.usbCdcLogCount++;
+                    console.log('[Esp32ScRunner] USB CDC-IN', JSON.stringify({ text }));
+                }
+                this.usbLast = `cdc-read ${data.length}B`;
+            }
+            this.usbState = 'cdc-read'; // resubmitted next tick by pumpUsb
+            this.publishUsbState();
+            return;
+        }
+        if (outcome !== 0) {
+            this.usbRejects++;
+            this.usbFail(`${kind} outcome=${outcome}`);
+            return;
+        }
+        switch (kind) {
+            case 'vbus':
+                this.usbState = 'wait-connect';
+                this.usbReadyAtMs = guestMs + 2000;
+                return;
+            case 'reset': {
+                let port = 0xffffffff;
+                try { port = Number(this.w.esp32sim_usb_port?.(this.emu)) || 0; } catch { /* ignore */ }
+                this.usbPortStatus = port >>> 0;
+                this.usbMps0 = 64; // first-guess EP0 size at full speed, as hub_port_init
+                this.usbState = 'get-dev-64';
+                this.usbReadyAtMs = guestMs + 10;
+                return;
+            }
+            case 'get-dev-64': {
+                if (data.length < 8 || data[1] !== 1) { this.usbFail(`bad device descriptor (${data.length}B)`); return; }
+                const mps0 = data[7];
+                if (![8, 16, 32, 64].includes(mps0)) { this.usbFail(`invalid bMaxPacketSize0 ${mps0}`); return; }
+                this.usbMps0 = mps0;
+                if (data.length >= 18) {
+                    const dv = new DataView(data.buffer, data.byteOffset);
+                    this.usbVid = dv.getUint16(8, true);
+                    this.usbPid = dv.getUint16(10, true);
+                }
+                this.usbState = 'get-dev';
+                return;
+            }
+            case 'get-dev': {
+                if (data.length < 18 || data[1] !== 1) { this.usbFail(`short device descriptor (${data.length}B)`); return; }
+                const dv = new DataView(data.buffer, data.byteOffset);
+                this.usbVid = dv.getUint16(8, true);
+                this.usbPid = dv.getUint16(10, true);
+                if ([8, 16, 32, 64].includes(data[7])) this.usbMps0 = data[7];
+                this.usbState = 'set-address';
+                return;
+            }
+            case 'set-address':
+                this.usbState = 'get-cfg-head';
+                this.usbReadyAtMs = guestMs + 2; // TDSETADDR
+                return;
+            case 'get-cfg-head': {
+                if (data.length < 9 || data[1] !== 2) { this.usbFail('short configuration descriptor'); return; }
+                const total = data[2] | (data[3] << 8);
+                if (total < 9 || total > 16384) { this.usbFail(`implausible wTotalLength ${total}`); return; }
+                this.usbCfgTotal = total;
+                this.usbState = 'get-cfg';
+                return;
+            }
+            case 'get-cfg': {
+                if (data.length < 9 || data[1] !== 2) { this.usbFail('bad configuration descriptor'); return; }
+                this.usbConfigValue = data[5];
+                this.usbParseConfig(data);
+                this.usbState = 'set-config';
+                return;
+            }
+            case 'set-config':
+                this.usbEnumerated = true;
+                console.log('[Esp32ScRunner] USB host truth', JSON.stringify({
+                    enumerated: true, state: 'enumerated',
+                    vid: this.usbVid == null ? null : `0x${this.usbVid.toString(16).padStart(4, '0')}`,
+                    pid: this.usbPid == null ? null : `0x${this.usbPid.toString(16).padStart(4, '0')}`,
+                    mps0: this.usbMps0, config: this.usbConfigValue,
+                    cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
+                }));
+                if (this.usbCdcCommIface != null && this.usbCdcInEp) this.usbState = 'cdc-line';
+                else { this.usbState = 'enumerated'; this.usbLast = 'enumerated (no CDC data interface)'; }
+                this.publishUsbState(true);
+                return;
+            case 'cdc-line-coding':
+                this.usbState = 'cdc-dtr';
+                return;
+            case 'cdc-dtr':
+                this.usbState = 'cdc-echo';
+                return;
+            case 'cdc-echo':
+                this.usbState = 'cdc-read';
+                return;
+            default:
+                return;
+        }
+    }
+
+    /** Parse a full configuration descriptor blob: record the CDC-ACM comm
+     *  interface (class 0x02) and the CDC data interface's (class 0x0a) bulk
+     *  endpoints, mirroring the native script `cdc` lookup. */
+    private usbParseConfig(data: Uint8Array): void {
+        let ifaceClass = 0, ifaceSub = 0, ifaceNum = -1;
+        for (let off = 0; off + 2 <= data.length;) {
+            const len = data[off], kind = data[off + 1];
+            if (len < 2 || off + len > data.length) break;
+            if (kind === 4 && len >= 9) { // INTERFACE
+                ifaceNum = data[off + 2]; ifaceSub = data[off + 5]; ifaceClass = data[off + 6];
+                if (ifaceClass === 0x02 && ifaceSub === 0x02) this.usbCdcCommIface = ifaceNum;
+                else if (ifaceClass === 0x02 && this.usbCdcCommIface == null) this.usbCdcCommIface = ifaceNum;
+            } else if (kind === 5 && len >= 7 && ifaceClass === 0x0a) { // ENDPOINT on CDC data iface
+                const addr = data[off + 2], attrs = data[off + 3];
+                const mps = (data[off + 4] | (data[off + 5] << 8)) & 0x7ff;
+                if ((attrs & 3) === 2 && (addr & 0x80) !== 0 && !this.usbCdcInEp) this.usbCdcInEp = { addr, mps };
+                else if ((attrs & 3) === 2 && (addr & 0x80) === 0 && !this.usbCdcOutEp) this.usbCdcOutEp = { addr, mps };
+            }
+            off += len;
+        }
+    }
+
+    private stopUsb(): void {
+        try {
+            if (this.usbAttached && this.w && this.emu && typeof this.w.esp32sim_usb_port_op === 'function') {
+                this.w.esp32sim_usb_port_op(this.emu, 1); // VBUS off
+            }
+        } catch { /* ignore */ }
+        this.usbAttached = false;
+        this.usbEnabled = false;
+        this.usbEnumerated = false;
+        this.usbPending = null;
+        this.usbState = 'off';
+    }
+
     /** Opt-in frame-level link to the unified gateway (:5030).
      *  Board attrs `gateway:1` / `gatewayUrl` (or runner options) turn it on;
      *  absent attrs leave the engine's internal VirtualNet path untouched. */
@@ -795,7 +1766,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
             }
         } else {
             const ssid = String(attrs.ssid || 'ESP-GUEST').trim() || 'ESP-GUEST';
-            const spec = `ssid=${ssid}`;
+            // Board attr wifiMode appends mode=... (e.g. wpa2-ent for the
+            // RADIUS relay). Built-in AP branch only: the wifiSta spec above
+            // has no mode= key in the engine and would be refused.
+            const wifiMode = sanitizeWifiMode(attrs.wifiMode);
+            if (String(attrs.wifiMode || '').trim() && !wifiMode) {
+                console.warn('[Esp32ScRunner] ignoring unknown wifiMode attr', String(attrs.wifiMode));
+            }
+            const spec = `ssid=${ssid}` + (wifiMode ? `,mode=${wifiMode}` : '');
             if (this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
                 console.warn('[Esp32ScRunner] gateway AP config refused', spec);
                 return;
@@ -1024,7 +2002,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     if (!c) break;
                     const bp = Number(w.esp32sim_ble_ptr(this.emu)) || 0;
                     if (!bp) break;
-                    const line = dec.decode(new Uint8Array(w.memory.buffer, bp, c));
+                    const rawLine = dec.decode(new Uint8Array(w.memory.buffer, bp, c));
+                    // Engine kept-lines omit the "[ble] " prefix (wasm API contract);
+                    // normalize to the CLI format the host-truth needles expect.
+                    const line = rawLine.startsWith('[ble] ') ? rawLine : `[ble] ${rawLine}`;
                     if (this.bleLines.length < 64) this.bleLines.push(line);
                 }
                 // The virtual peer connects to the guest as soon as it advertises.
@@ -1085,6 +2066,54 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
     private withText(s: string, f: (ptr: number, len: number) => any): any {
         return this.withBytes(new TextEncoder().encode(s), f);
+    }
+
+    /** Field names of `esp32sim_jit_stats` in ABI order (docs/wasm.md;
+     *  `emu_core::JitStats::fields`). Shared shape with worker.js `stats` op. */
+    private static readonly JIT_STATS_FIELDS = ['jit_enabled', 'blocks_built', 'block_flushes',
+        'blocks_compiled', 'resident_blocks', 'translated_instructions', 'jit_retired_instructions',
+        'interpreted_instructions', 'fallbacks', 'cache_hits', 'code_bytes', 'fused_loop_fires',
+        'insn_count'];
+
+    /** Read the aggregated JIT/block counters once after boot and log them.
+     *  Telemetry only: a missing export or alloc failure logs nothing extra
+     *  and never breaks boot. Reset per loadFirmware via jitStatsLogged. */
+    private logJitStatsOnce(): void {
+        if (this.jitStatsLogged) return;
+        const w = this.w;
+        if (!w || !this.emu || typeof w.esp32sim_jit_stats !== 'function') return;
+        this.jitStatsLogged = true;
+        try {
+            const fields = Esp32ScRunner.JIT_STATS_FIELDS;
+            const p = Number(w.esp32sim_alloc(fields.length * 8)) || 0;
+            if (!p) return;
+            try {
+                const n = Number(w.esp32sim_jit_stats(this.emu, p, fields.length)) || 0;
+                const dv = new DataView((w.memory as WebAssembly.Memory).buffer, p, 8 * n);
+                const stats: Record<string, number> = {};
+                for (let i = 0; i < n; i++) stats[fields[i]] = Number(dv.getBigUint64(i * 8, true));
+                console.log('[Esp32ScRunner] jit stats', JSON.stringify({ chip: this.chip, ...stats }));
+            } finally { try { w.esp32sim_free(p, fields.length * 8); } catch { /* ignore */ } }
+        } catch { /* telemetry never breaks boot */ }
+    }
+
+    /** Deterministic 160x120 PPM (P6) host still for the ESP32-CAM camera
+     *  model: pixel p = [p&0xff, (p/160)&0xff, (p*7)&0xff], the same pattern
+     *  as the engine's classic-camera Rust fixture. Loaded with
+     *  esp32sim_load(kind=7); the board model converts it to the guest's
+     *  configured format (RGB565/YUV422/JPEG-verbatim). */
+    private makeCamStillPpm(): Uint8Array {
+        const w = 160, h = 120;
+        const head = new TextEncoder().encode(`P6\n${w} ${h}\n255\n`);
+        const out = new Uint8Array(head.length + w * h * 3);
+        out.set(head, 0);
+        let o = head.length;
+        for (let p = 0; p < w * h; p++) {
+            out[o++] = p & 0xff;
+            out[o++] = (p / w) & 0xff;
+            out[o++] = (p * 7) & 0xff;
+        }
+        return out;
     }
 
     private pinNumber(ref: string): number {
@@ -1453,7 +2482,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         if (slaves.length === 1) {
                             try {
                                 const inst = slaves[0];
-                                if ((inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
+                                // Mid-transaction slaves (SD block write / partial
+                                // command frame) must not see a synthesized CS
+                                // deassert+reassert between tick batches: the
+                                // reassert clears writeState/commandFrame and
+                                // corrupts multi-batch transactions (live-verified:
+                                // ESP32 SD-SPI payload byte 0x9F hit the legacy
+                                // probe after a mid-write synth cycle). The real
+                                // guest CS edge publishes after this block.
+                                const midTxn = !!inst.writeState || (Array.isArray(inst.commandFrame) && inst.commandFrame.length > 0);
+                                if (!midTxn && (inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';
                                     try { if (typeof inst.getCSPinName === 'function') pin = String(inst.getCSPinName()) || 'CS'; } catch { /* default */ }
                                     try { inst.onPinStateChange(pin, true, 0); } catch { /* ignore */ }
@@ -1589,6 +2627,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     return;
                 }
                 self.i2sFed = 0;
+                self.jitStatsLogged = false;
                 try { self.w.esp32sim_set_jit(self.emu, 1); } catch { /* JIT optional */ }
                 // Optional console-source choice (both default): stop ROM/USB mirror doubles.
                 try {
@@ -1602,6 +2641,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // WASM call at all when the board attrs do not request it.
                 try { self.startGateway(); } catch { /* net never breaks boot */ }
                 try { self.startThread(); } catch { /* thread never breaks boot */ }
+                // Opt-in CAN / RADIUS / USB-host relays. Each is a no-op (no
+                // socket, no ABI call) unless its board attrs ask for it.
+                // RADIUS runs after startGateway so an enterprise AP exists.
+                try { self.startCan(); } catch { /* can never breaks boot */ }
+                try { self.startRadius(); } catch { /* radius never breaks boot */ }
+                try { self.startUsb(); } catch { /* usb never breaks boot */ }
                 // Mask ROM ELF (kind 0).
                 if (romRes.ok) {
                     const rom = new Uint8Array(await romRes.arrayBuffer());
@@ -1666,6 +2711,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         console.warn('[Esp32ScRunner] MicroPython fetch failed', String(e));
                     }
                 }
+                // ESP32-CAM host still (kind 7, BMP/PPM or baseline JPEG):
+                // the ai-thinker-cam board model's OV2640/DVP path needs a
+                // host image before boot; absent one it delivers black
+                // frames. Non-cam chips pay no call at all.
+                if (self.chip === 'esp32cam') {
+                    try {
+                        const still = self.makeCamStillPpm();
+                        const rc = self.withBytes(still, (p, n) => Number(self.w.esp32sim_load(self.emu, 7, p, n)));
+                        console.log('[Esp32ScRunner] camera still', JSON.stringify({ rc, bytes: still.length }));
+                    } catch { /* camera still never breaks boot */ }
+                }
                 // BLE hooks must be installed before boot; default-off path adds
                 // no fetch and no ABI call at all.
                 try { await self.startBle(); } catch (e) { console.warn('[Esp32ScRunner] BLE setup', String(e)); }
@@ -1675,6 +2731,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.drainOut();
                 if (self.isMicroPython) self.pumpPythonInject();
                 console.log(`[Esp32ScRunner] boot rc=${self.bootRc} chip=${JSON.stringify(self.boards)} logs=${JSON.stringify(self.logs.slice(-3))}`);
+                try { self.logJitStatsOnce(); } catch { /* telemetry never breaks boot */ }
             },
 
             stepBudget(budget: number): number {
@@ -1685,7 +2742,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // Bounded slices: esp32sim_run takes a u32 cycle count and the
                 // proven harnesses use 1 M per call (pacing.mjs cap).
                 while (want > 0 && !self.runRc) {
-                    const maxSlice = self.spiDcEntries.length > 0 ? 8_000 : RUN_SLICE;
+                    // SPI-bridged runs also take micro-slices: replies are
+                    // exchanged between slices, so a 1M-cycle slice lets the
+                    // guest exhaust its poll timeouts on stale/empty replies
+                    // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
+                    const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
                     const slice = Math.min(maxSlice, want);
                     try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
                     catch { self.runRc = 1; break; }
@@ -1701,6 +2762,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // controller path pays nothing here.
                 self.pumpBleHci();
                 if (self.threadEnabled) { try { self.pumpThread(); } catch { /* thread never breaks a tick */ } }
+                if (self.canEnabled) { try { self.pumpCan(); } catch { /* can never breaks a tick */ } }
+                if (self.radiusEnabled) { try { self.pumpRadius(); } catch { /* radius never breaks a tick */ } }
+                if (self.usbEnabled) { try { self.pumpUsb(); } catch { /* usb never breaks a tick */ } }
                 return ran;
             },
 
@@ -1786,6 +2850,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
             close(): void {
                 self.stopGateway();
                 self.stopThread();
+                self.stopCan();
+                self.stopRadius();
+                self.stopUsb();
                 try { self.bleHciRelay(''); } catch { /* ignore */ }
                 if (self.w && self.emu) {
                     try { self.w.esp32sim_delete(self.emu); } catch { /* ignore */ }
@@ -1797,6 +2864,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
             resetEngine(): void {
                 self.stopGateway();
                 self.stopThread();
+                self.stopCan();
+                self.stopRadius();
+                self.stopUsb();
                 // Full reset: delete + recreate the machine with the same ROM
                 // and firmware payload is handled by the worker restart path;
                 // here report honestly instead of faking a reset vector.
@@ -1836,6 +2906,23 @@ export class Esp32ScRunner extends ArmRunnerBase {
                       pendingLastRc: this.threadPendingLastRc,
                       pendingLastAddr: this.threadPendingLastAddr,
                       pendingLastPending: this.threadPendingLastPending },
+            can: { enabled: this.canEnabled, up: this.canUp, url: this.canUrl, room: this.canRoom,
+                   ctrl: this.canCtrlDefault,
+                   framesOut: this.canFramesOut, framesIn: this.canFramesIn, rejects: this.canRejects,
+                   last: this.canLast },
+            usb: { enabled: this.usbEnabled, attached: this.usbAttached, enumerated: this.usbEnumerated,
+                   state: this.usbState, attachRc: this.usbAttachRc,
+                   vid: this.usbVid, pid: this.usbPid, mps0: this.usbMps0,
+                   port: this.usbPortStatus, config: this.usbConfigValue,
+                   cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
+                   control: this.usbControl, bulkOut: this.usbBulkOut, bulkIn: this.usbBulkIn,
+                   bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
+                   echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
+                   lines: this.usbLines.slice(-12), last: this.usbLast },
+            radius: { enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
+                      enableRc: this.radiusEnableRc,
+                      eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
+                      rejects: this.radiusRejects, last: this.radiusLast },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
                    forward: this.bleForward, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,

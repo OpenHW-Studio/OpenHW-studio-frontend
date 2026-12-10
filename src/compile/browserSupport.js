@@ -1,7 +1,7 @@
 /**
  * browserSupport.js — the browser compiler's honest coverage gate.
  *
- * A compile may run in the browser only when the FQBN is one of the 14 real
+ * A compile may run in the browser only when the FQBN is one of the 16 real
  * core packs and every requested library resolves to a PACKED catalog row for
  * that exact board. Anything else throws a BrowserCompileError; compileCode
  * turns that into a visible reason + backend fallback.
@@ -18,9 +18,11 @@ export const BROWSER_COMPILE_FQBNS = Object.freeze([
   'rp2040:rp2040:rpipico',
   'rp2040:rp2040:rpipicow',
   'rp2040:rp2040:rpipico2',
+  'rp2040:rp2040:rpipico2w',
   'rp2040:rp2040:rpipico2:arch=riscv',
   'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8',
   'STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F411RE',
+  'STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG',
   'esp32:esp32:esp32',
   'esp32:esp32:esp32s3',
   'esp32:esp32:esp32c3',
@@ -177,7 +179,16 @@ async function resolvePackedLibraries(board, payload, engine) {
   );
 
   const manifest = await loadLibraryManifest(board);
-  const rows = manifest.libraries || manifest.rows || [];
+  // Canonical merge (owner web/full-ui.js loadLibraryManifest): the 100-row
+  // catalog PLUS family `extensions` — core-bundled libraries that are not
+  // Library-Manager rows (RP2040 WiFi/Keyboard/lwIP_CYW43/tusb-hid, ESP32
+  // WiFi/HTTPClient, ...). Reading rows alone missed every packed extension
+  // row, so those libraries fell through to backend ZIPs whose sources lack
+  // the SDK include dirs their headers need (lwIP_CYW43.h, tusb-hid.h).
+  const rows = [
+    ...(manifest.libraries || manifest.rows || []),
+    ...(manifest.extensions || []),
+  ];
 
   const selectedKeys = [];
   for (const entry of requested) {

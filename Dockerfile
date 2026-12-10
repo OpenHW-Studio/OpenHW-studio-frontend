@@ -70,6 +70,7 @@ COPY --from=docs-builder /app/docs/.vitepress/dist /usr/share/nginx/html/docs
 COPY --from=compile-assets-builder /app/assets/compile-assets /usr/share/nginx/html/compile-assets
 
 # Custom nginx config to handle SPA routing and Reverse Proxy
+COPY OpenHW-studio-frontend/nginx-main.conf /etc/nginx/nginx.conf
 COPY OpenHW-studio-frontend/nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 80

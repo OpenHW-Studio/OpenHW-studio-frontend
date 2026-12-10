@@ -265,8 +265,15 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
     const requested = parseLibrariesTxt(effectiveLibrariesTxt);
     if (board && requested.length) {
       const manifest = await loadLibraryManifest(board).catch(() => null);
-      const rows = manifest?.libraries || manifest?.rows || [];
+      // Rows + family extensions (canonical merge, owner web/full-ui.js):
+      // core-bundled packs (RP2040 WiFi 6.0.0/Keyboard, ESP32 WiFi, ...)
+      // live in `extensions`, not the 100-row catalog.
+      const rows = [
+        ...(manifest?.libraries || manifest?.rows || []),
+        ...(manifest?.extensions || []),
+      ];
       const haveNames = new Set(mergedUploads.map((u) => String(u?.name || '').toLowerCase()).filter(Boolean));
+      const txtNames = new Set(requested.map((e) => e.name.toLowerCase()));
       for (const entry of requested) {
         const lower = entry.name.toLowerCase();
         // If autofill pinned a backend version (e.g. @1.12.6) that differs from
@@ -289,6 +296,47 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
           }
         }
         if (haveNames.has(lower)) continue;
+        // A packed EXTENSION row is the real core-bundled pack (RP2040
+        // WiFi 6.0.0, Keyboard 6.0.0; ESP32 WiFi 3.3.10): self-contained
+        // plan (SDK include dirs + dep objects bundled). Prefer it over
+        // the backend core ZIP below — ZIP sources lack those include
+        // dirs (lwIP_CYW43.h / tusb-hid.h not found). The anti-impostor
+        // ZIP preference still applies when no packed extension exists
+        // (the 100-row WiFi 1.2.7 row is the WiFiNINA shield driver).
+        const hasPackedExtension = rows.some(
+          (r) => r.extension === true
+            && String(r.name).toLowerCase() === lower
+            && r.status === 'packed' && r.pack
+            // Respect a USER @pin; an autofill pin (e.g. WiFi@1.2.7
+            // WiFiNINA) must not veto the packed core extension (6.0.0) —
+            // the pin-rewrite branch above already unpins those.
+            && (!userPinnedNames.has(lower)
+              || !entry.version || String(r.pack.version ?? '') === entry.version),
+        );
+        // ESP32 BLE packed-extension objects currently fail the link
+        // (ld.lld R_XTENSA_SLOT0_OP out of range in BLEService.cpp.o,
+        // esp32s3): keep BLE on the core-ZIP TU path until the pack is
+        // regenerated. A/B-verified in compile-audit-esp32 BLE cell.
+        const packedExtensionBlocked = board.family === 'esp32' && lower === 'ble';
+        if (hasPackedExtension && !packedExtensionBlocked) {
+          // Packed HTTPClient does not bundle its sibling headers
+          // (HTTPClient.h includes <NetworkClientSecure.h>); the lib
+          // indexes declare depends=[] for both, so autofill never
+          // adds it. Append packed siblings (same set the ZIP path
+          // fetched) so their packs mount alongside.
+          const PACKED_SIBLINGS = { httpclient: ['Network', 'NetworkClientSecure'] };
+          for (const sib of PACKED_SIBLINGS[lower] ?? []) {
+            const sibLower = sib.toLowerCase();
+            if (txtNames.has(sibLower)) continue;
+            const sibPacked = rows.some(
+              (r) => String(r.name).toLowerCase() === sibLower && r.status === 'packed' && r.pack,
+            );
+            if (!sibPacked) continue;
+            txtNames.add(sibLower);
+            effectiveLibrariesTxt = `${effectiveLibrariesTxt.replace(/\s+$/, '')}\n${sib}\n`;
+          }
+          continue;
+        }
         // Core-bundled libraries on ESP32/RP2040 (WiFi, BLE, HTTPClient,
         // Preferences, FS, USB...): the registry 'WiFi 1.2.7' row is the
         // WiFiNINA shield driver, a wrong-library impostor — prefer the

@@ -828,11 +828,12 @@ export interface InitOutput {
     readonly uart_rx_pending: (a: number) => number;
     readonly gpio_set_slew: (a: number) => void;
     readonly set_dbg_idcode: (a: number) => void;
-    readonly tick: () => void;
+    readonly finish_interrupt: (a: number) => void;
     readonly swd_resume: () => void;
     readonly set_intr_masks: (a: number, b: number) => void;
     readonly swd_jtag_ir: (a: number) => void;
     readonly swd_reg_read: (a: number) => number;
+    readonly tick: () => void;
     readonly swd_jtag_idcode: () => number;
     readonly periph_write: (a: number, b: number, c: number) => void;
     readonly rustcpu_fault_clear: () => void;
@@ -844,7 +845,6 @@ export interface InitOutput {
     readonly periph_read: (a: number, b: number) => number;
     readonly pwm_duty: (a: number, b: number) => number;
     readonly raise_fault: (a: number, b: number) => void;
-    readonly finish_interrupt: (a: number) => void;
     readonly rcc_mco_hz: () => number;
     readonly swd_reg_write: (a: number, b: number) => void;
     readonly rustcpu_set_pc: (a: number) => void;

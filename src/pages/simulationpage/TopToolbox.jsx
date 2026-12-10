@@ -15,22 +15,28 @@ const MenuDropdown = ({
   setActiveMenu,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState(null);
+  const [openIdx, setOpenIdx] = useState(null);
 
   useEffect(() => {
-    if (!visible) setHoveredIdx(null);
+    if (!visible) { setHoveredIdx(null); setOpenIdx(null); }
   }, [visible]);
 
   if (!visible) return null;
+
+  // Submenus fly out to the right on desktop; on phones they drop below
+  // the parent item instead (rightward would leave the viewport).
+  const compactDrop = isSubmenu && typeof window !== "undefined" && window.innerWidth < 600;
 
   return (
     <div
       style={{
         position: "absolute",
-        top: isSubmenu ? 0 : "100%",
-        left: isSubmenu ? "100%" : 0,
+        top: isSubmenu ? (compactDrop ? "100%" : 0) : "100%",
+        left: isSubmenu ? (compactDrop ? 0 : "100%") : 0,
+        right: compactDrop ? 0 : undefined,
         zIndex: 10000,
-        paddingTop: isSubmenu ? 0 : "4px",
-        paddingLeft: isSubmenu ? "4px" : 0,
+        paddingTop: isSubmenu ? (compactDrop ? "4px" : 0) : "4px",
+        paddingLeft: isSubmenu && !compactDrop ? "4px" : 0,
       }}
     >
       <div
@@ -42,7 +48,8 @@ const MenuDropdown = ({
           border: "1px solid var(--border)",
           borderRadius: "12px",
           boxShadow: "var(--shadow)",
-          minWidth: "200px",
+          minWidth: "min(200px, calc(100vw - 24px))",
+          maxWidth: "calc(100vw - 24px)",
           padding: "5px",
           transformOrigin: "top left",
           fontFamily: "'Space Grotesk', sans-serif",
@@ -88,6 +95,12 @@ const MenuDropdown = ({
                     setActiveMenu(null);
                   }
                 }}
+                onClick={(e) => {
+                  // Touch: tap toggles the submenu (hover-only was unreachable)
+                  e.stopPropagation();
+                  if (item.submenu) setOpenIdx((cur) => (cur === idx ? null : idx));
+                  else if (!item.disabled) { item.onClick?.(); setActiveMenu(null); }
+                }}
                 style={{
                   background: hoveredIdx === idx ? "var(--bg3)" : "none",
                   ...(item.style || {}),
@@ -123,7 +136,7 @@ const MenuDropdown = ({
                   </svg>
                 )}
               </button>
-              {item.submenu && hoveredIdx === idx && (
+              {item.submenu && (openIdx === idx || (hoveredIdx === idx && typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches)) && (
                 <MenuDropdown
                   items={item.submenu}
                   visible={true}
@@ -148,7 +161,9 @@ const MenuButton = ({
   setActiveMenu,
   theme,
   closeOnLeave = true,
-}) => (
+}) => {
+  const pressOpenedRef = React.useRef(false);
+  return (
   <div
     style={{ position: "relative", pointerEvents: "auto" }}
     onMouseLeave={() => { if (closeOnLeave) setActiveMenu(null); }}
@@ -157,13 +172,18 @@ const MenuButton = ({
       data-tour-id={`menu-${menuKey}`}
       onMouseDown={(e) => {
         e.stopPropagation();
-        setActiveMenu(activeMenu === menuKey ? null : menuKey);
+        // Remember whether THIS press opened the menu, so the click that
+        // follows doesn't immediately toggle it shut/open again.
+        pressOpenedRef.current = activeMenu !== menuKey;
+        if (activeMenu !== menuKey) setActiveMenu(menuKey);
       }}
       onClick={(e) => {
-        // Touch devices may not deliver the same hover/mousedown path in
-        // every WebView; click is the reliable activation fallback.
         e.stopPropagation();
-        if (activeMenu !== menuKey) setActiveMenu(menuKey);
+        const openedByThisPress = pressOpenedRef.current;
+        pressOpenedRef.current = false;
+        if (openedByThisPress) return; // this tap opened it — keep open
+        // Menu was already open before this press -> tap toggles it shut.
+        setActiveMenu(activeMenu === menuKey ? null : menuKey);
       }}
       style={{
         background: activeMenu === menuKey ? "var(--overlay-1)" : "none",
@@ -197,7 +217,8 @@ const MenuButton = ({
       setActiveMenu={setActiveMenu}
     />
   </div>
-);
+  );
+};
 
 const FloatingPanel = ({
   title, show, onClose, children, width = 350,
@@ -676,19 +697,16 @@ function TopToolboxInternal(props) {
           onClick={() => navigate("/")}
         />
         <div className="flex items-center gap-0.5" ref={menuRef} style={{ position: "relative", zIndex: 1500, flexShrink: 0 }}>
-          {/* One menu on compact: File / Tool / Help actions merged above,
-              panel actions below — keeps the bar to a single quiet row. */}
+          {/* One menu on compact: categories as submenus (tap to open),
+              reusing the exact desktop menu item arrays — one source. */}
           <MenuButton
             label="⋯"
             menuKey="overflow"
             items={[
-              ...fileMenuItems,
-              { type: "separator" },
-              ...toolMenuItems,
-              { type: "separator" },
-              ...compactOverflowItems,
-              { type: "separator" },
-              ...helpMenuItems,
+              { label: "File", submenu: fileMenuItems },
+              { label: "Tool", submenu: toolMenuItems },
+              { label: "Edit & view", submenu: compactOverflowItems },
+              { label: "Help", submenu: helpMenuItems },
             ]}
             activeMenu={activeMenu}
             setActiveMenu={setActiveMenu}
@@ -699,16 +717,42 @@ function TopToolboxInternal(props) {
         <div style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "14px", fontWeight: 600, color: "var(--text)", padding: "0 6px" }} title={projectName}>
           {projectName}
         </div>
-        <div data-tour-id="toolbar-run" style={{ display: "inline-flex", flexShrink: 0 }}>
-          <Btn
-            color={isRunning || isCompiling || isBooting ? (isPaused ? "var(--orange)" : "var(--green)") : "var(--green)"}
-            disabled={isRunning || isCompiling || isBooting}
-            onClick={!(isRunning || isCompiling || isBooting) ? handleRun : undefined}
-            title={isCompiling ? compileStatus?.detail || "Compiling…" : isBooting ? "Booting…" : isPaused ? "Paused" : isRunning ? "Running" : "Run"}
+        {user?.role && user.role !== "student" && (
+          <button
+            type="button"
+            onClick={handleShareSimulation}
+            disabled={isSharingSimulation}
+            title={isAuthenticated ? "Create a share link for this simulator page" : "Sign in to share this simulator page"}
+            aria-label={isSharingSimulation ? "Sharing simulation" : "Share simulation"}
+            style={{
+              width: 40, height: 40, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+              border: "1px solid var(--border)", borderRadius: 999, background: "var(--card)", color: "var(--green)", cursor: isSharingSimulation ? "wait" : "pointer",
+            }}
           >
-            {isRunning || isCompiling || isBooting ? (isCompiling ? "Compiling…" : "Running") : assessmentMode ? "Submit" : "▶ Run"}
-          </Btn>
-        </div>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            refreshProjectList?.();
+            setProjectsSidebarTab?.("projects");
+            setShowProjectsSidebar?.((v) => !v);
+          }}
+          title="View and manage your saved projects"
+          aria-label={isAuthenticated ? `Open ${user?.name || "User"} projects` : "Open local projects"}
+          style={{
+            width: 40, height: 40, flexShrink: 0, borderRadius: "50%", overflow: "hidden", padding: 0,
+            border: "1px solid var(--border)", background: "var(--accent)", color: "#fff", cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit", fontWeight: 700, fontSize: 13,
+          }}
+        >
+          {isAuthenticated && (user?.photoURL || user?.profileImage || user?.avatar) ? (
+            <img src={user.photoURL || user.profileImage || user.avatar} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          ) : (
+            (isAuthenticated ? (user?.name || "U").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() : "L")
+          )}
+        </button>
       </header>
     );
   }
@@ -1692,6 +1736,7 @@ function TopToolboxInternal(props) {
             {isSharingSimulation ? "Sharing..." : "Share"}
           </Btn>
         )}
+
 
         <Btn
           onClick={() => {

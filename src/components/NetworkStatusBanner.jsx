@@ -4,9 +4,47 @@ import axios from 'axios';
 /**
  * Non-blocking network status pill:
  * - Shows an offline warning when `navigator.onLine` is false (app continues from cache).
- * - Shows a slow/unstable network warning when API requests time out or fail without a response.
+ * - Shows a slow/unstable warning only after several *consecutive* network
+ *   failures against our own API (single blips, cancelled requests, compile
+ *   timeouts and third-party download failures never trigger it), and
+ *   auto-clears via a lightweight /api/health probe once the API responds.
  * - Shows a brief green "Network connected" alert when connectivity is restored.
  */
+
+// How many consecutive network-type failures (with no success in between)
+// before the slow-network warning appears. One transient failure on a
+// perfectly decent connection must not alarm the user.
+const SLOW_FAILURE_THRESHOLD = 3;
+const PROBE_INTERVAL_MS = 10000;
+const PROBE_TIMEOUT_MS = 4000;
+
+function isCountedNetworkFailure(error) {
+  if (!error) return false;
+  // Cancelled requests (unmount/navigation aborts) are not network problems.
+  if (error.code === 'ERR_CANCELED' || error.name === 'CanceledError') return false;
+  // Any HTTP response means the server was reachable.
+  if (error.response) return false;
+  const code = error.code;
+  if (code !== 'ECONNABORTED' && code !== 'ERR_NETWORK' && code !== undefined) return false;
+
+  // Only our own API counts: same hostname (any port — dev API is :5000
+  // behind the :5173 vite proxy). Third-party downloads (library CDNs,
+  // GitHub) failing must not blame the user's connection.
+  const rawUrl = `${error.config?.baseURL || ''}${error.config?.url || ''}`;
+  let pathname = rawUrl;
+  try {
+    const u = new URL(rawUrl, window.location.origin);
+    if (u.hostname !== window.location.hostname) return false;
+    pathname = u.pathname;
+  } catch {
+    return false;
+  }
+  // Compile timeouts mean the server is busy compiling, not that the
+  // network is slow — compile errors already surface in the UI/console.
+  if (pathname.includes('/compile')) return false;
+  return true;
+}
+
 export default function NetworkStatusBanner() {
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -16,6 +54,8 @@ export default function NetworkStatusBanner() {
   const [dismissed, setDismissed] = useState(false);
   const wasOfflineRef = useRef(!isOnline);
   const reconnectTimerRef = useRef(null);
+  const failureCountRef = useRef(0);
+  const probeTimerRef = useRef(null);
 
   useEffect(() => {
     const showReconnectedToast = () => {
@@ -26,17 +66,43 @@ export default function NetworkStatusBanner() {
       }, 4000);
     };
 
+    const stopProbe = () => {
+      if (probeTimerRef.current) {
+        clearInterval(probeTimerRef.current);
+        probeTimerRef.current = null;
+      }
+    };
+
+    const clearSlowState = () => {
+      failureCountRef.current = 0;
+      setIsSlowOrUnreachable(false);
+      setDismissed(false);
+      stopProbe();
+    };
+
+    // While the warning is visible page may make no API calls for minutes
+    // (e.g. idle simulator), so probe /api/health until it responds again.
+    const startProbe = () => {
+      if (probeTimerRef.current) return;
+      probeTimerRef.current = setInterval(async () => {
+        try {
+          const res = await fetch('/api/health', { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+          if (res.ok) clearSlowState();
+        } catch { /* still unreachable — keep warning, probe again */ }
+      }, PROBE_INTERVAL_MS);
+    };
+
     const handleOffline = () => {
       wasOfflineRef.current = true;
       setIsOnline(false);
       setIsSlowOrUnreachable(false);
       setDismissed(false);
+      stopProbe();
     };
 
     const handleOnline = () => {
       setIsOnline(true);
-      setIsSlowOrUnreachable(false);
-      setDismissed(false);
+      clearSlowState();
       if (wasOfflineRef.current) {
         wasOfflineRef.current = false;
         showReconnectedToast();
@@ -48,6 +114,7 @@ export default function NetworkStatusBanner() {
 
     const interceptor = axios.interceptors.response.use(
       (response) => {
+        failureCountRef.current = 0;
         setIsSlowOrUnreachable((prev) => (prev ? false : prev));
         if (wasOfflineRef.current && navigator.onLine) {
           wasOfflineRef.current = false;
@@ -61,13 +128,13 @@ export default function NetworkStatusBanner() {
           wasOfflineRef.current = true;
           setIsOnline(false);
           setDismissed(false);
-        } else if (
-          !error?.response ||
-          error?.code === 'ECONNABORTED' ||
-          error?.code === 'ERR_NETWORK'
-        ) {
-          setIsSlowOrUnreachable(true);
-          setDismissed(false);
+        } else if (isCountedNetworkFailure(error)) {
+          failureCountRef.current += 1;
+          if (failureCountRef.current >= SLOW_FAILURE_THRESHOLD) {
+            setIsSlowOrUnreachable(true);
+            setDismissed(false);
+            startProbe();
+          }
         }
         return Promise.reject(error);
       }
@@ -78,6 +145,7 @@ export default function NetworkStatusBanner() {
       window.removeEventListener('online', handleOnline);
       axios.interceptors.response.eject(interceptor);
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      stopProbe();
     };
   }, []);
 
@@ -106,6 +174,7 @@ export default function NetworkStatusBanner() {
       role="status"
       aria-live="polite"
       data-testid="network-status-banner"
+      className="network-status-banner"
       style={{
         position: 'fixed',
         bottom: 16,

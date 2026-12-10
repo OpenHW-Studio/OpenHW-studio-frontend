@@ -53,6 +53,16 @@ function findTargetBoard(candidates, plan) {
   );
 }
 import { COMPONENT_REGISTRY, LOCAL_PIN_DEFS } from "../utils/componentRegistry";
+import {
+  CREATE_COMPONENT_TYPE,
+  CREATE_COMPONENT_LABEL,
+  STARTER_W,
+  STARTER_H,
+  nextComponentFolder,
+  buildStarterProjectFiles,
+  COMPONENTS_ROOT,
+} from "../utils/componentCreatorStarter";
+import { useEditorStore } from "../store/useEditorStore";
 
 /**
  * Component-placement domain, extracted verbatim from SimulatorPage.jsx.
@@ -112,6 +122,105 @@ export function useComponentPlacement({
           window.alert("Only one BLE Network component can be added to the canvas.");
         }
         return;
+      }
+      // ── Component Creator starter ──────────────────────────────────────────
+      // Placing "Create Component" creates project/components/<folder>/ files
+      // (no naming prompt) through the same store setProjectFiles board
+      // folders use, places a placeholder instance bound via
+      // attrs.creatorFolder, then opens manifest.json (designer panel shows
+      // for any active file under the folder).
+      if (item?.type === CREATE_COMPONENT_TYPE) {
+        saveHistory();
+        const store = useEditorStore.getState();
+        const folder = nextComponentFolder(store.projectFiles || []);
+        const starterFiles = buildStarterProjectFiles(folder);
+        store.setProjectFiles((prev) => {
+          const existing = new Set(prev.map((f) => f.id));
+          const fresh = starterFiles.filter((f) => !existing.has(f.id));
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+        const usedIds = new Set((componentsRef.current || components).map((c) => String(c.id || "")));
+        const starterId = allocateComponentId(item.type, usedIds);
+        const starterComp = {
+          id: starterId,
+          type: CREATE_COMPONENT_TYPE,
+          label: CREATE_COMPONENT_LABEL,
+          x: snapToGrid(Math.max(8, x)),
+          y: snapToGrid(Math.max(8, y)),
+          w: STARTER_W,
+          h: STARTER_H,
+          attrs: { creatorFolder: folder },
+        };
+        setComponents((prev) => [...prev, starterComp]);
+        setSelected(starterId);
+        const manifestPath = `${COMPONENTS_ROOT}/${folder}/manifest.json`;
+        store.setShowCodeExplorer(true);
+        store.openCodeFile(manifestPath);
+        setCodeTab("code");
+        setIsPanelOpen(true);
+        appendConsoleEntry?.(
+          "info",
+          `Component Creator: created ${COMPONENTS_ROOT}/${folder}/ — edit the files, then Apply / Test in the designer panel.`,
+          "creator",
+        );
+        return;
+      }
+      // ── Creator Custom entry (place / resurrect) ─────────────────────────
+      // Catalog entries synced from project/components/<folder>/ manifests
+      // carry creatorFolder. CHOICE (Option A): before a successful Apply
+      // the type's registry entry is a placeholder (isCreatorPlaceholder),
+      // so placing this Custom entry places the bound starter placeholder
+      // (same as placing "Create Component"); after Apply the real type is
+      // registered and placement falls through to the normal path, keeping
+      // attrs.creatorFolder so Apply-swap/delete-everywhere can find it.
+      // Resurrecting after a canvas delete recreates the starter files only
+      // if the folder files are gone; an existing folder is never duplicated.
+      const creatorFolder =
+        item?.creatorFolder || COMPONENT_REGISTRY[item.type]?.creatorFolder || null;
+      if (creatorFolder && item?.type && item.type !== CREATE_COMPONENT_TYPE) {
+        const storeNow = useEditorStore.getState();
+        const folderPrefix = `${COMPONENTS_ROOT}/${creatorFolder}/`;
+        const folderPresent = (storeNow.projectFiles || []).some((f) =>
+          String(f?.path || f?.id || "").startsWith(folderPrefix),
+        );
+        if (!folderPresent) {
+          const existingIds = new Set((storeNow.projectFiles || []).map((f) => f.id));
+          const fresh = buildStarterProjectFiles(creatorFolder).filter(
+            (f) => !existingIds.has(f.id),
+          );
+          if (fresh.length) {
+            storeNow.setProjectFiles((prev) => [...prev, ...fresh]);
+          }
+        }
+        const regEntry = COMPONENT_REGISTRY[item.type];
+        const applied =
+          !!regEntry && !regEntry.isCreatorPlaceholder && !item.isCreatorPlaceholder;
+        if (!applied) {
+          saveHistory();
+          const usedIdsP = new Set(
+            (componentsRef.current || components).map((c) => String(c.id || "")),
+          );
+          const placeholderId = allocateComponentId(CREATE_COMPONENT_TYPE, usedIdsP);
+          const placeholderComp = {
+            id: placeholderId,
+            type: CREATE_COMPONENT_TYPE,
+            label: item.label || "My Component",
+            x: snapToGrid(Math.max(8, x)),
+            y: snapToGrid(Math.max(8, y)),
+            w: item.w || STARTER_W,
+            h: item.h || STARTER_H,
+            attrs: { creatorFolder },
+          };
+          setComponents((prev) => [...prev, placeholderComp]);
+          setSelected(placeholderId);
+          appendConsoleEntry?.(
+            "info",
+            `Component Creator: placed ${item.label || item.type} — not applied yet, placeholder bound to ${folderPrefix} (Apply / Test in the designer to register it).`,
+            "creator",
+          );
+          return;
+        }
+        item = { ...item, attrs: { ...(item.attrs || {}), creatorFolder } };
       }
       // The registry warms up asynchronously on mount. Defer the first add
       // instead of making the palette click pay for module loading.

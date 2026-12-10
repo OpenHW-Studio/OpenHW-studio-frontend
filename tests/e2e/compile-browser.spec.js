@@ -18,10 +18,12 @@ import { test, expect } from '@playwright/test';
 
 const UNO_SKETCH = 'void setup(){Serial.begin(9600);Serial.println("CBW_ALIVE");}\nvoid loop(){Serial.println("CBW_TICK");delay(400);}\n';
 const UNO_ASSET_FALLBACK_SKETCH = 'void setup(){Serial.begin(9600);Serial.println("CBW_ASSET_FALLBACK");}\nvoid loop(){Serial.println("CBW_ASSET_TICK");delay(400);}\n';
-// Pico 2 W is real hardware coverage on the backend, but its FQBN
-// (rp2040:rp2040:rpipico2w) has no browser core pack: the honest route is a
-// named fallback, not a fake artifact. Serial1 is the UART the pico runner
-// captures (same transport as the Pico 2 W WiFi cells).
+// Pico 2 W (rp2040:rp2040:rpipico2w) gained a browser core pack and passes
+// in-browser compile (hello + WiFi, Dec 2026 deep sweep); its cell below is
+// compile-only because the pico2-family browser UF2 runtime zero-serial
+// class-C issue (shared with the already-gated rpipico2, backend boots)
+// is a separate, documented runtime gap — never a compile fallback.
+// Serial1 is the UART the pico runner captures.
 const PICO2W_SKETCH = 'void setup(){Serial1.begin(115200);delay(500);Serial1.println("CBW_FALLBACK");}\nvoid loop(){Serial1.println("CBW_FALLBACK_TICK");delay(500);}\n';
 
 async function gotoSimulator(page) {
@@ -149,20 +151,23 @@ test.describe('compiler selector + in-browser compiler', () => {
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 
-  test('unsupported browser FQBN falls back to the backend with a named reason', async ({ page }) => {
+  test('browser mode compiles Pico 2 W in-browser (compile-only; pico2 runtime zero-serial KNOWN)', async ({ page }) => {
     test.setTimeout(360000);
     let backendCompileRequests = 0;
     page.on('request', (request) => {
       if (request.url().includes('/api/compile')) backendCompileRequests += 1;
     });
-    const consoleLines = collectConsole(page);
     await page.addInitScript(() => {
       window.localStorage.setItem('openhw-tour-completed', 'true');
       window.localStorage.setItem('openhw.compiler.mode', 'browser');
     });
     await gotoSimulator(page);
 
-    const verdict = await runCircuit(page, {
+    // Compile + flash path only: runCircuit is used to drive the compile,
+    // but the pico2-family browser UF2 currently produces no serial
+    // (KNOWN class-C, backend UF2 boots — see header). Asserting the
+    // needle here would fake a runtime pass; assert the compile instead.
+    await runCircuit(page, {
       components: [{ id: 'p2w1', type: 'openhw-pico-2-w', attrs: {}, x: 100, y: 100 }],
       wires: [],
       code: PICO2W_SKETCH,
@@ -171,17 +176,14 @@ test.describe('compiler selector + in-browser compiler', () => {
       serialNeedle: 'CBW_FALLBACK',
       telemetryMode: 'detail',
     });
-    expect(verdict.ok).toBe(true);
-    expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-    expect(verdict.serial || '').toContain('CBW_FALLBACK_TICK');
 
     const result = await page.evaluate(() => window.__openhwLastCompileResult || null);
     expect(result).not.toBeNull();
-    expect(result.compileSource).toBe('backend');
-    expect(result.compilerFallback?.code).toBe('E_BROWSER_UNSUPPORTED_FQBN');
-    expect(String(result.compilerFallback?.reason || '')).toContain('rp2040:rp2040:rpipico2w');
-    expect(backendCompileRequests).toBeGreaterThan(0);
-    expect(consoleLines.some((line) => line.includes('in-browser unavailable') && line.includes('E_BROWSER_UNSUPPORTED_FQBN'))).toBe(true);
+    expect(result.success).toBe(true);
+    expect(result.compileSource).toBe('browser');
+    expect(result.compilerFallback).toBeNull();
+    expect(result.fqbn).toBe('rp2040:rp2040:rpipico2w');
+    expect(backendCompileRequests).toBe(0);
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 

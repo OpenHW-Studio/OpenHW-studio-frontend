@@ -469,16 +469,42 @@ const DISPLAY_TYPE_MAP: Record<string, string> = {
     'openhw-ssd1306-oled': 'ssd1306',
 };
 
-const UNSAFE_DYNAMIC_CODE_PATTERN = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB)\b|(?:\bfetch\s*\()|(?:\beval\s*\()|(?:\bnew\s+Function\b)/i;
+// Keep in sync with src/pages/simulationpage/utils/dynamicModuleGuard.js
+// (callers scan Babel-transpiled output: bare case-insensitive `Function`,
+// `.constructor`, `getPrototypeOf`, `__proto__` false-positive on the
+// `function` keyword and Babel class helpers — see the shared guard note.)
+const UNSAFE_DYNAMIC_CODE_PATTERN = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval)\b|(?:\bimport\s*\()/i;
+const UNSAFE_FUNCTION_CTOR_PATTERN = /\bFunction\b/;
+const UNSAFE_NEW_FUNCTION_PATTERN = /\bnew\s+Function\b/;
+const UNSAFE_BRACKET_NAME_RE = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval|Function|constructor|__proto__|getPrototypeOf)\b/i;
+
+function foldGuardObfuscation(code: string): string {
+    let folded = String(code || '');
+    folded = folded.replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g, (m, cp, u4, x2) => {
+        try { return String.fromCodePoint(parseInt(cp || u4 || x2, 16)); } catch { return m; }
+    });
+    let prev = '';
+    do {
+        prev = folded;
+        folded = folded.replace(/(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\+\s*(['"])((?:(?!\3)[^\\]|\\.)*)\3/g,
+            (_m, q1, s1, _q2, s2) => `${q1}${s1}${s2}${q1}`);
+    } while (folded !== prev);
+    return folded;
+}
 
 function assertSafeDynamicModule(code: string, label: string) {
-    const cleanCode = String(code || '')
+    const folded = foldGuardObfuscation(code);
+    const cleanCode = folded
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/(?:^|[^:])\/\/[^\r\n]*/g, '')
         .replace(/'(?:[^'\\]|\\.)*'/g, '')
         .replace(/"(?:[^"\\]|\\.)*"/g, '')
         .replace(/`(?:[^`\\]|\\.)*`/g, '');
-    if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode)) {
+    if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode) || UNSAFE_FUNCTION_CTOR_PATTERN.test(cleanCode) || UNSAFE_NEW_FUNCTION_PATTERN.test(cleanCode)) {
+        throw new Error(`${label} uses blocked browser APIs in sandbox mode`);
+    }
+    const bracketContents = [...folded.matchAll(/\[\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\]/g)].map((m) => m[2]).join('\n');
+    if (bracketContents && UNSAFE_BRACKET_NAME_RE.test(bracketContents)) {
         throw new Error(`${label} uses blocked browser APIs in sandbox mode`);
     }
 }
@@ -889,8 +915,29 @@ function estimateComponentsBytes(components: any): number {
     } catch { return 0; }
 }
 
+const agentLastPinStates = new Map<string, boolean>();
 function postRunnerState(stateObj: any, boardId: string) {
     const resolvedBoardId = String(stateObj?.boardId || boardId || 'default').trim() || 'default';
+
+    // Agent trace pin tap (deduped): the legacy handleRecorderState tap only
+    // fires under isRecordingTrace, so agent.run traces saw no PinChange.
+    try {
+        const tapPins = (stateObj as any)?.pins;
+        if (tapPins && typeof tapPins === 'object' && agentRecorder.active) {
+            for (const pin of Object.keys(tapPins)) {
+                const v = !!tapPins[pin];
+                const key = `${resolvedBoardId}:${pin}`;
+                if (agentLastPinStates.get(key) !== v) {
+                    agentLastPinStates.set(key, v);
+                    agentRecorder.pushPinChange(
+                        resolvedBoardId, String(pin), v,
+                        Number((stateObj as any)?.cycles) || 0,
+                        Number((stateObj as any)?.simTimeMs) || 0,
+                    );
+                }
+            }
+        }
+    } catch { /* agent tap never breaks ingest */ }
 
     if (!dmaWarned && stateObj?.components && Array.isArray(stateObj.components)) {
         for (const comp of stateObj.components) {
@@ -1389,6 +1436,10 @@ const coreMessageHandler = async (e: MessageEvent) => {
 
                     const LogicClass = exportsObj[Object.keys(exportsObj)[0]] || exportsObj.default;
                     if (LogicClass) {
+                        // Tag dynamically-injected classes so runners can give
+                        // them generic pin re-propagation (no hardcoded branch
+                        // exists for arbitrary custom types).
+                        (LogicClass as any).__openhwCustomInjected = true;
                         LOGIC_REGISTRY[cl.type] = LogicClass;
                         COMPONENT_PINS[cl.type] = cl.pins;
                         console.log(`[Worker] Sandbox injected component logic for: ${cl.type}`);

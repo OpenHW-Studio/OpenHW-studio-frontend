@@ -96,7 +96,7 @@ export async function createEmulator(opts) {
         eth_note_tx,         eth_note_rx, eth_note_missed,
         eth_note_rx_stall, eth_rx_stall_clear, eth_note_jabber,
         eth_signal_rx_poll, eth_signal_tx_poll,
-        get_next_pending_interrupt, set_intr_pending, has_pending_interrupt, pwr_wakeup, pwr_enter_standby, pwr_wakeup_standby, uart_rx_byte,
+        get_next_pending_interrupt, set_intr_pending, has_pending_interrupt, pwr_wakeup, pwr_enter_standby, pwr_wakeup_standby, uart_rx_byte, systick_next_delta,
         flash_is_programming, flash_take_erase, flash_erase_applied,
         dma2d_take_job, dma2d_job_done, dma2d_convert, dma2d_blend,
         spi_tap, spi_take_events, spi_push_miso, add_spi_sd_card, spi_sd_load_image,
@@ -1483,6 +1483,13 @@ export async function createEmulator(opts) {
         const noMetaCache = typeof process !== 'undefined' && process.env && process.env.TB_NOMETACACHE;
         let tbFirstErr = '';
         let tbDeviceCalls = 0, tbDeviceNotDevice = 0, tbDeviceErr = 0, tbDeviceIrq = 0, tbDeviceReset = 0;
+        // TB frozen-clock flush accounting (A-narrow): executed_before
+        // values handed to tbDevice during the CURRENT translated run,
+        // and how much of the run's instruction count has already been
+        // ticked into the shared clock by an in-run flush. Reset at
+        // every tbExecDirect/flatTry entry; the run-exit tick_n adds
+        // only the remainder, so total added == insts exactly once.
+        let tbClockTicked = 0, tbClockFlushes = 0, tbClockFlushed = 0;
 
 
         let tbPagesIn = 0, tbPagesOut = 0;
@@ -1574,6 +1581,7 @@ export async function createEmulator(opts) {
             missDev: tbMissDev, missMem: tbMissMem,
             deviceCalls: tbDeviceCalls, deviceNotDevice: tbDeviceNotDevice, deviceErr: tbDeviceErr,
             deviceIrq: tbDeviceIrq, deviceReset: tbDeviceReset,
+            clockFlushes: tbClockFlushes, clockFlushed: tbClockFlushed,
             direct: tbDirect,
 
 
@@ -1698,14 +1706,28 @@ export async function createEmulator(opts) {
         };
         // One selector per translate entry point (direct ships as a set; a
         // mixed/older bundle simply keeps mirror mode via tbDirect).
-        const tbTrMeta = tbDirect ? bindings.tb_translate_meta_direct : bindings.tb_translate_meta;
-        const tbTrBytes = tbDirect ? bindings.tb_translate_direct : bindings.tb_translate;
-        const tbTrMetaAt = tbDirect
-            ? (bindings.tb_translate_meta_at_direct || bindings.tb_translate_meta_at)
-            : bindings.tb_translate_meta_at;
-        const tbTrBytesAt = tbDirect
-            ? (bindings.tb_translate_at_direct || bindings.tb_translate_at)
-            : bindings.tb_translate_at;
+        // Leaf-inline methods (WasmCpu): peek callee bytes from live
+        // memory and expand validated leaf calls (Arduino delay()'s
+        // BL yield / BL getCurrentMillis) inline. Preferred when the
+        // bundle has them; older bundles fall back to the pure forms.
+        const tbLeaf = typeof cpu.tb_translate_leaf === 'function'
+            && typeof cpu.tb_translate_leaf_meta === 'function';
+        const tbTrMeta = tbLeaf
+            ? (ops, segs, pc) => cpu.tb_translate_leaf_meta(ops, segs, pc >>> 0, pc >>> 0, tbDirect)
+            : (tbDirect ? bindings.tb_translate_meta_direct : bindings.tb_translate_meta);
+        const tbTrBytes = tbLeaf
+            ? (ops, segs, pc) => cpu.tb_translate_leaf(ops, segs, pc >>> 0, pc >>> 0, tbDirect)
+            : (tbDirect ? bindings.tb_translate_direct : bindings.tb_translate);
+        const tbTrMetaAt = tbLeaf
+            ? (ops, segs, top, pc) => cpu.tb_translate_leaf_meta(ops, segs, top >>> 0, pc >>> 0, tbDirect)
+            : (tbDirect
+                ? (bindings.tb_translate_meta_at_direct || bindings.tb_translate_meta_at)
+                : bindings.tb_translate_meta_at);
+        const tbTrBytesAt = tbLeaf
+            ? (ops, segs, top, pc) => cpu.tb_translate_leaf(ops, segs, top >>> 0, pc >>> 0, tbDirect)
+            : (tbDirect
+                ? (bindings.tb_translate_at_direct || bindings.tb_translate_at)
+                : bindings.tb_translate_at);
         // Host-side model service for peripheral-space accesses made by
         // translated blocks. Returns a packed i64: high 32 bits are
         // status flags (0x1 IRQ pending, 0x2 watchdog reset requested,
@@ -1717,10 +1739,38 @@ export async function createEmulator(opts) {
         // a watchdog reset returns with the status bits so the translated
         // block stops after the instruction — same boundary the
         // interpreter would have taken the exception at.
-        const tbDevice = (addr, width, mode, value) => {
+        // Time registers whose model reads derive from the shared
+        // instruction clock: DWT CYCCNT and the SysTick CSR/RVR/VAL/CALIB
+        // window. Only these flush (A-narrow): every other device access
+        // keeps the run-boundary clock, so ETH/USART poll loops pay no
+        // extra tick sweep, while micros()/delayMicroseconds and DHT
+        // WAKE/bit waits — which poll CYCCNT or SysTick VAL inside the
+        // translated loop — observe progressing time.
+        const tbIsTimeReg = (a) => (a >= 0xE0001004 && a <= 0xE0001007)
+            || (a >= 0xE000E010 && a <= 0xE000E01F);
+        const tbDevice = (addr, width, mode, value, executedBefore) => {
             const NOT_DEVICE = 0x8, IRQ = 0x1, RESET = 0x2, ERROR = 0x4;
             const pack = (v, st) => (BigInt(st >>> 0) << 32n) | BigInt(v >>> 0);
             tbDeviceCalls++;
+            // A-narrow flush: advance the shared clock to the exact
+            // executed prefix BEFORE the model access, so the read (or
+            // write stamp) sees mid-run time. executedBefore counts
+            // instructions completed before this item; the item itself
+            // is accounted by the run-exit remainder (or the native
+            // step(1) after a NOT_DEVICE/ERROR exit), never here — so
+            // the total ticked per run is exactly `insts`.
+            if (executedBefore !== undefined && tbIsTimeReg(addr >>> 0)) {
+                try {
+                    const target = Number(executedBefore);
+                    const delta = target - tbClockTicked;
+                    if (delta > 0) {
+                        tick_n(delta >>> 0);
+                        tbClockTicked = target;
+                        tbClockFlushes++;
+                        tbClockFlushed += delta;
+                    }
+                } catch {}
+            }
             try {
                 const kind = (typeof bindings.tb_mem_kind === 'function')
                     ? bindings.tb_mem_kind(addr >>> 0) : 0;
@@ -2161,6 +2211,7 @@ export async function createEmulator(opts) {
                 for (const [r, nm] of HI) ex[nm].value = regs[r];
                 ex.xpsr.value = xpsr;
                 ex.sp.value = sp;
+                tbClockTicked = 0; // fresh run: no in-run flush yet
                 const ret = ex.run(budget | 0);
                 const insts = Number(ret & 0xFFFFFFFFn);
                 const kind = Number(ret >> 32n);
@@ -2178,7 +2229,10 @@ export async function createEmulator(opts) {
                     cpu.set_xpsr(ex.xpsr.value);
                 }
                 if (insts > 0) {
-                    try { tick_n(insts); } catch {}
+                    // Remainder only: in-run time-register flushes already
+                    // ticked tbClockTicked of these insts (see tbDevice).
+                    const rem = insts - tbClockTicked;
+                    if (rem > 0) { try { tick_n(rem); } catch {} }
                     tbTranslated += insts;
                     e.run = ((e.run | 0) + 1) | 0;
                     e.runInst = ((e.runInst | 0) + insts) | 0;
@@ -2267,6 +2321,7 @@ export async function createEmulator(opts) {
                 ex.xpsr.value = xpsr;
                 ex.sp.value = sp;
                 ex.tbFuel.value = 4096; // wasm call-stack bound (blocks/run)
+                tbClockTicked = 0; // fresh run: no in-run flush yet
                 const ret = ex.run(pc >>> 0, budget | 0);
                 const insts = Number(ret & 0xFFFFFFFFn);
                 const kind = Number(ret >> 32n);
@@ -2291,7 +2346,12 @@ export async function createEmulator(opts) {
                     try { cpu.set_sp(ex.sp.value >>> 0); } catch {}
                 }
                 if (insts > 0) {
-                    try { tick_n(insts); } catch {}
+                    // Remainder only (see tbExecDirectInner): in-run
+                    // time-register flushes already ticked tbClockTicked.
+                    // The miss path's native step(1) below publishes its
+                    // own instruction, keeping the total exact.
+                    const rem = insts - tbClockTicked;
+                    if (rem > 0) { try { tick_n(rem); } catch {} }
                     tbTranslated += insts;
                     tbHits++;
                 }
@@ -2846,13 +2906,47 @@ export async function createEmulator(opts) {
                         standby = (cr & 0x2) !== 0;
                         if (standby && typeof pwr_enter_standby === 'function') pwr_enter_standby();
                     } catch {}
-                    try { tick_n(120000); } catch {}
-                    try { periph_read(0x40002800, 4); } catch {}
-                    // Sleep drain: force-deliver (no poll needed — the
-                    // guest can't re-arm while asleep). The stale-poll
-                    // drop above guarantees nothing was delivered early,
-                    // so the queued magic is still here for IRQ62.
-                    try { wDeliverRx(true); } catch {}
+                    // Fast-forward: jump the virtual clock straight to
+                    // the next SysTick fire (one tick_n) instead of
+                    // creeping in 120000-instruction slices — each slice
+                    // returned from step() and the harness paid a full
+                    // step round-trip per slice. Falls back to the
+                    // 120000 slice when SysTick is not armed (RTC-alarm
+                    // wakes still land via the per-chunk RTC read +
+                    // pending check). The FIRST chunk keeps the legacy
+                    // semantics exactly (unclamped by the step budget,
+                    // floored at 120000): shipped firmware proves real
+                    // sleep by CYCCNT > 50k across the WFI (eth_feat WOL
+                    // phase — an exact jump to a tick 20k cycles out, or
+                    // a budget-clamped 20k slice, fails that proof while
+                    // sleeping perfectly; the pre-existing branch ignored
+                    // `n` entirely). Later chunks jump to the tick
+                    // within the remaining budget.
+                    let sleepAdv = 0;
+                    while (true) {
+                        const first = sleepAdv === 0;
+                        if (!first && sleepAdv >= n) break;
+                        let chunk = first ? 120000 : Math.min(120000, n - sleepAdv);
+                        if (typeof systick_next_delta === 'function') {
+                            try {
+                                const sd = Number(systick_next_delta());
+                                if (sd >= 0) {
+                                    chunk = first
+                                        ? Math.max(sd, 120000)
+                                        : Math.min(Math.max(sd, 1), n - sleepAdv);
+                                }
+                            } catch {}
+                        }
+                        try { tick_n(chunk); } catch {}
+                        sleepAdv += chunk;
+                        try { periph_read(0x40002800, 4); } catch {}
+                        // Sleep drain: force-deliver (no poll needed — the
+                        // guest can't re-arm while asleep). The stale-poll
+                        // drop above guarantees nothing was delivered early,
+                        // so the queued magic is still here for IRQ62.
+                        try { wDeliverRx(true); } catch {}
+                        if (has_pending_interrupt()) break;
+                    }
                     if (has_pending_interrupt()) {
                         try {
                             if (((wread32(0xE000ED10) >>> 0) >> 2) & 1) {
@@ -2862,7 +2956,7 @@ export async function createEmulator(opts) {
                         } catch {}
                         try { cpu.wake(); } catch {}
                     } else {
-                        instCount += 120000;
+                        instCount += sleepAdv;
                         return { instCount, stopped: false, pc: cpu.get_pc() };
                     }
                 }

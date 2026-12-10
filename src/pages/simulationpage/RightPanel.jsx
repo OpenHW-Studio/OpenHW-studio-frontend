@@ -4,13 +4,16 @@ import { FileExplorerSidebar } from './components/FileExplorerSidebar';
 import { PlotterManager } from './components/PlotterManager';
 import { SerialTabBar, SerialOutputPane, SerialSendRow } from './components/SerialMonitor';
 import { DebugPanel } from './components/DebugPanel';
-import { AgentPanel } from '../../agent/panel.jsx';
 import { Btn } from './Btn';
 import { getBoardColors } from './projectUtils';
 import { fetchLibrariesInfo } from '../../services/simulatorService';
 import { fetchLibraryIndex, computeLibraryAutofill } from '../../compile/libraryAutofill.js';
 // Lazy-load the heavy Blockly editor to improve initial LCP metrics
 const BlocklyEditor = React.lazy(() => import('../../components/BlocklyEditor.jsx'));
+// Component Creator designer (Babel/preview) — lazy like Monaco/Blockly.
+const ComponentCreatorPanel = React.lazy(
+  () => import('./components/ComponentCreatorPanel.jsx'),
+);
 
 const DISABLED_FILE_SUFFIX = '.disabled';
 
@@ -33,6 +36,11 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     projectName,
     projectRootFiles,
     projectBoardFiles,
+    projectComponentFiles,
+    onApplyCreatorComponent,
+    onExportCreatorComponent,
+    onDeleteCreatorComponent,
+    appendConsoleEntry,
     activeCodeFileId,
     selected,
     setSelected,
@@ -54,6 +62,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     inoManualEditEnabled,
     setInoManualEditEnabled,
     onMouseDownExplorerResize,
+    onToggleCodeExplorer,
     libQuery,
     setLibQuery,
     handleSearchLibraries,
@@ -146,6 +155,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       projectName={projectName}
                       projectRootFiles={projectRootFiles}
                       projectBoardFiles={projectBoardFiles}
+                      projectComponentFiles={projectComponentFiles}
                       activeCodeFileId={activeCodeFileId}
                       selected={selected}
                       setSelected={setSelected}
@@ -343,6 +353,22 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
 
                   <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1, pointerEvents: editingDisabled ? 'none' : 'auto' }}>
                     <div className="panel-scroll hide-scrollbar" style={{ display: 'flex', gap: 0, overflowX: 'auto', borderBottom: theme === 'light' ? '1px solid #cbd5e1' : '1px solid #1e2d47', background: theme === 'light' ? '#e6e7eb' : '#0d1525', scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
+                      {isCompactPanel && onToggleCodeExplorer && (
+                        <button
+                          type="button"
+                          onClick={onToggleCodeExplorer}
+                          title={showCodeExplorer ? 'Hide explorer' : 'Show explorer'}
+                          aria-label={showCodeExplorer ? 'Hide explorer' : 'Show explorer'}
+                          aria-pressed={showCodeExplorer}
+                          style={{
+                            flex: '0 0 auto', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            border: 'none', borderRight: '1px solid var(--border)', background: showCodeExplorer ? 'var(--accent)' : 'transparent',
+                            color: showCodeExplorer ? '#fff' : 'var(--text3)', cursor: 'pointer',
+                          }}
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" /><line x1="9" y1="3" x2="9" y2="21" /></svg>
+                        </button>
+                      )}
                       {openFiles.map((file) => (
                         <div
                           key={file.id}
@@ -528,6 +554,19 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       />
                     </div>
                   </div>
+
+                    {/* Component Creator designer — shown while a file under
+                        project/components/<type>/ is active. */}
+                    {activeFile && /^project\/components\/[^/]+\//.test(activeFile.path || activeFile.id || '') && (
+                      <Suspense fallback={<div style={{ width: 380, flexShrink: 1, minWidth: 280, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderLeft: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text3)', fontSize: 12 }}>Loading designer…</div>}>
+                        <ComponentCreatorPanel
+                          projectFiles={projectFiles}
+                          activeCodeFileId={activeCodeFileId}
+                          onApplyComponent={onApplyCreatorComponent}
+                          appendConsoleEntry={appendConsoleEntry}
+                        />
+                      </Suspense>
+                    )}
                 </div>
 
                 {fileMenu && (() => {
@@ -647,6 +686,43 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       </div>
 
                       {(() => {
+                        if (folderMenu.kind === 'component') {
+                          const componentItems = [
+                            {
+                              label: 'Apply / Test',
+                              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>,
+                              color: 'var(--accent)',
+                              action: () => { onApplyCreatorComponent?.(folderMenu.componentFolder); },
+                            },
+                            {
+                              label: 'Export ZIP',
+                              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>,
+                              action: () => { onExportCreatorComponent?.(folderMenu.componentFolder); },
+                            },
+                            {
+                              label: 'Delete folder',
+                              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>,
+                              color: 'var(--red)',
+                              // Shared handler owns the confirm + the full
+                              // delete-everywhere cleanup (palette entry,
+                              // registration, canvas instances + wires).
+                              action: () => {
+                                onDeleteCreatorComponent?.(folderMenu.componentFolder);
+                              },
+                            },
+                          ];
+                          return componentItems.map((item) => (
+                            <button
+                              key={item.label}
+                              className="canvas-menu-item"
+                              onClick={() => { item.action(); setFolderMenu(null); }}
+                              style={{ color: item.color || 'var(--text2)' }}
+                            >
+                              {item.icon}
+                              {item.label}
+                            </button>
+                          ));
+                        }
                         const boardKind = serialBoardKinds?.[folderMenu.boardId] || 'arduino_uno';
                         const sourceMode = serialBoardSourceModes?.[folderMenu.boardId] || 'native';
                         const isPythonCapable = /(rp2040|esp32|pico)/i.test(boardKind) || /(rp2040|esp32|pico)/i.test(folderMenu.boardId);
@@ -776,12 +852,14 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
     onPointerMoveSerialResize,
     onPointerUpSerialResize,
     isSerialResizing,
+    isCompactPanel = false,
   } = props;
   return (
 
               <div id="serial-container" data-tour-step="serial" style={{ display: 'flex', flexDirection: 'column', flex: 1, background: 'var(--bg)', overflow: 'hidden', position: 'relative' }}>
-                {/* Topmost Header */}
-                <div style={{
+                {/* Topmost Header — compact phones get the same controls in the
+                    tab bar row below instead of a second 48px header. */}
+                {!isCompactPanel && <div style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
@@ -865,7 +943,46 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                       ))}
                     </select>
                   </div>
-                </div>
+                </div>}
+
+                {isCompactPanel && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '6px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)', flexShrink: 0 }}>
+                    <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 999, overflow: 'hidden' }} role="tablist" aria-label="Serial view">
+                      {['monitor', 'plotter'].map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="tab"
+                          aria-selected={serialViewMode === mode}
+                          onClick={() => setSerialViewMode(mode)}
+                          style={{
+                            minHeight: 36, padding: '6px 14px', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12, fontWeight: 650, textTransform: 'capitalize',
+                            background: serialViewMode === mode ? 'var(--accent)' : 'var(--card)', color: serialViewMode === mode ? '#fff' : 'var(--text2)',
+                          }}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text3)', fontWeight: 600 }}>
+                      Baud
+                      <select
+                        aria-label="Baud rate"
+                        value={serialBoardFilter === 'all' ? serialBaudRate : (boardBaudRates[serialBoardFilter] || serialBaudRate)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (serialBoardFilter === 'all') setSerialBaudRate(val);
+                          else setBoardBaudRates((prev) => ({ ...prev, [serialBoardFilter]: val }));
+                        }}
+                        style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--text2)', borderRadius: 8, padding: '8px 10px', fontSize: 12, fontWeight: 600, minHeight: 40 }}
+                      >
+                        {(serialBaudOptions && serialBaudOptions.length ? serialBaudOptions : ['9600', '19200', '38400', '57600', '115200']).map((baud) => (
+                          <option key={baud} value={baud}>{baud}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                )}
 
                 {/* Main Serial Content */}
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -922,7 +1039,7 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                           }}
                           isRunning={isRunning}
                           hardwareConnected={hardwareConnected}
-                          serialLineEnding={boardLineEndings[serialBoardFilter] || 'none'}
+                          serialLineEnding={boardLineEndings[serialBoardFilter] || serialLineEnding}
                           setSerialLineEnding={(val) => setBoardLineEndings(p => ({ ...p, [serialBoardFilter]: val }))}
                           serialBaudRate={boardBaudRates[serialBoardFilter] || serialBaudRate}
                           setSerialBaudRate={(val) => setBoardBaudRates(p => ({ ...p, [serialBoardFilter]: val }))}
@@ -1002,7 +1119,7 @@ const SerialTabPanel = React.memo(function SerialTabPanel(props) {
                             }}
                             isRunning={isRunning}
                             hardwareConnected={hardwareConnected}
-                            serialLineEnding={boardLineEndings[serialBoardFilter2] || 'none'}
+                            serialLineEnding={boardLineEndings[serialBoardFilter2] || serialLineEnding}
                             setSerialLineEnding={(val) => setBoardLineEndings(p => ({ ...p, [serialBoardFilter2]: val }))}
                             serialBaudRate={boardBaudRates[serialBoardFilter2] || serialBaudRate}
                             setSerialBaudRate={(val) => setBoardBaudRates(p => ({ ...p, [serialBoardFilter2]: val }))}
@@ -1060,9 +1177,11 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     hardwareConnected,
     plotterPaused, setPlotterPaused, plotDataRef, plotBoundsRef, selectedPlotPins, setSelectedPlotPins, serialPlotLabelsRef,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
+    components = [],
     selected, setSelected,
     blocklyDisabled, setBlocklyDisabled,
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
+    onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode = null,
     theme,
     projectName,
@@ -1432,10 +1551,46 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
       .sort((a, b) => a.path.localeCompare(b.path));
   }, [projectFiles]);
 
+  const activeFileForVisibility = React.useMemo(() => {
+    return (projectFiles || []).find((f) => f.id === activeCodeFileId) || null;
+  }, [projectFiles, activeCodeFileId]);
+
+  const projectComponentFiles = React.useMemo(() => {
+    // Explorer visibility only: a creator folder shows while at least one
+    // instance bound to it is on the canvas. Removing the last instance
+    // hides the folder (clean Explorer) but does NOT delete its files —
+    // projectFiles stays untouched, so re-placing from Custom restores the
+    // folder exactly as left. A folder whose file is currently open also
+    // stays visible so the editor never loses its context.
+    const visibleFolders = new Set();
+    for (const c of components || []) {
+      if (c?.attrs?.creatorFolder) visibleFolders.add(c.attrs.creatorFolder);
+    }
+    if (activeFileForVisibility && String(activeFileForVisibility.path || activeFileForVisibility.id || '').startsWith('project/components/')) {
+      const activeFolder = String(activeFileForVisibility.path || activeFileForVisibility.id).split('/')[2];
+      if (activeFolder) visibleFolders.add(activeFolder);
+    }
+    const grouped = new Map();
+    (projectFiles || [])
+      .filter((f) => f.path.startsWith('project/components/') && f.path.split('/').length >= 4)
+      .forEach((f) => {
+        const folderType = f.path.split('/')[2];
+        if (!visibleFolders.has(folderType)) return;
+        if (!grouped.has(folderType)) grouped.set(folderType, []);
+        grouped.get(folderType).push(f);
+      });
+    return [...grouped.keys()]
+      .sort((a, b) => a.localeCompare(b))
+      .map((folderType) => ({
+        boardId: folderType,
+        files: (grouped.get(folderType) || []).sort((a, b) => a.path.localeCompare(b.path)),
+      }));
+  }, [projectFiles, components, activeFileForVisibility]);
+
   const projectBoardFiles = React.useMemo(() => {
     const grouped = new Map();
     (projectFiles || [])
-      .filter((f) => f.path.startsWith('project/') && f.path.split('/').length >= 3)
+      .filter((f) => f.path.startsWith('project/') && !f.path.startsWith('project/components/') && f.path.split('/').length >= 3)
       .forEach((f) => {
         const boardId = f.path.split('/')[1];
         if (!grouped.has(boardId)) grouped.set(boardId, []);
@@ -1477,15 +1632,28 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     if (activeFileExt === '.py') return 'python';
     if (activeFileExt === '.json') return 'json';
     if (activeFileExt === '.xml') return 'xml';
+    if (activeFileExt === '.html' || activeFileExt === '.htm') return 'html';
+    if (activeFileExt === '.css') return 'css';
+    if (activeFileExt === '.ts' || activeFileExt === '.tsx' || activeFileExt === '.js' || activeFileExt === '.jsx' || activeFileExt === '.mts' || activeFileExt === '.cts') return 'typescript';
     if (activeFileExt === '.h' || activeFileExt === '.hpp' || activeFileExt === '.c' || activeFileExt === '.cpp' || activeFileExt === '.ino') return 'cpp';
     return 'cpp';
   }, [activeFileExt]);
 
   const highlightCode = React.useCallback((value) => {
-    if (editorLanguage === 'python') return Prism.highlight(value || '', Prism.languages.python, 'python');
-    if (editorLanguage === 'json') return Prism.highlight(value || '', Prism.languages.json, 'json');
-    if (editorLanguage === 'markup') return Prism.highlight(value || '', Prism.languages.markup, 'markup');
-    return Prism.highlight(value || '', Prism.languages.cpp, 'cpp');
+    const text = value || '';
+    if (editorLanguage === 'python' && Prism.languages.python) return Prism.highlight(text, Prism.languages.python, 'python');
+    if (editorLanguage === 'json' && Prism.languages.json) return Prism.highlight(text, Prism.languages.json, 'json');
+    if (editorLanguage === 'markup' && Prism.languages.markup) return Prism.highlight(text, Prism.languages.markup, 'markup');
+    if (editorLanguage === 'html' && Prism.languages.markup) return Prism.highlight(text, Prism.languages.markup, 'markup');
+    if (editorLanguage === 'typescript' && (Prism.languages.typescript || Prism.languages.javascript)) {
+      const grammar = Prism.languages.typescript || Prism.languages.javascript;
+      return Prism.highlight(text, grammar, 'typescript');
+    }
+    if (editorLanguage === 'cpp' && Prism.languages.cpp) return Prism.highlight(text, Prism.languages.cpp, 'cpp');
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }, [editorLanguage]);
 
   // Perf: memoize board-filtered histories so every 100ms serial flush does
@@ -1793,7 +1961,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
           {/* Code editor */}
           <div className="flex-1 flex flex-col overflow-hidden">
             <div style={{
-              display: 'flex',
+              display: isCompactPanel ? 'none' : 'flex',
               alignItems: 'center',
               borderBottom: '1px solid var(--border)',
               background: 'var(--bg2)',
@@ -1806,11 +1974,6 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
-                transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                width: codeTab === 'code' ? '120px' : '0px',
-                opacity: codeTab === 'code' ? 1 : 0,
-                overflow: 'hidden',
-                pointerEvents: codeTab === 'code' ? 'auto' : 'none',
               }}>
                 {onToggleCodeExplorer && (
                   <button
@@ -1838,7 +2001,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                       <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
                       <line x1="9" y1="3" x2="9" y2="21" />
                     </svg>
-                    <span className="hidden sm:inline">Explorer</span>
+                    <span>Explorer</span>
                   </button>
                 )}
                 <div style={{ height: 20, minWidth: 1, background: 'var(--border)', margin: '0 4px' }} />
@@ -1863,30 +2026,21 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     { id: 'serial', label: 'Serial', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></svg> },
                     ...(showDebugPanel ? [{ id: 'debug', label: 'Debug', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M2 12h3M19 12h3M12 2v3M12 19v3" /></svg> }] : []),
                   ];
-                  const activeIdx = Math.max(0, visibleTabs.findIndex((t) => t.id === codeTab));
                   return (
                     <>
-                      <div style={{
-                        position: 'absolute',
-                        top: '3px',
-                        bottom: '3px',
-                        left: '3px',
-                        width: `calc((100% - 6px - ${(visibleTabs.length - 1) * 4}px) / ${visibleTabs.length})`,
-                        background: 'var(--accent)',
-                        borderRadius: '6px',
-                        transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
-                        transform: `translateX(calc(${activeIdx} * (100% + 4px)))`,
-                        zIndex: 0
-                      }} />
                       {visibleTabs.map(({ id, label, icon }) => (
                   <button
                     key={id}
                     data-tour-id={`tab-${id}`}
+                    title={label}
+                    aria-label={label}
+                    aria-selected={codeTab === id}
                     onClick={() => setCodeTab(id)}
                     className="group"
                     style={{
-                      flex: 1,
-                      padding: '6px 4px',
+                      flex: '1 1 0',
+                      width: `calc((100% - 6px - ${(visibleTabs.length - 1) * 4}px) / ${visibleTabs.length})`,
+                      padding: '6px 12px',
                       borderRadius: '6px',
                       fontSize: 12,
                       fontWeight: 700,
@@ -1897,16 +2051,17 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                       justifyContent: 'center',
                       gap: 8,
                       transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-                      color: codeTab === id ? '#000' : 'var(--text3)',
-                      background: 'transparent',
+                      color: codeTab === id ? '#fff' : 'var(--text3)',
+                      background: codeTab === id ? 'var(--accent)' : 'transparent',
                       boxShadow: 'none',
                       fontFamily: 'inherit',
-                      minWidth: 0,
+                      minWidth: 36,
+                      minHeight: 36,
                       zIndex: 1,
                       position: 'relative'
                     }}
                   >
-                    <span style={{ opacity: codeTab === id ? 1 : 0.7, flexShrink: 0 }}>{icon}</span>
+                    <span style={{ opacity: codeTab === id ? 1 : 0.7, flexShrink: 0, display: 'flex' }}>{icon}</span>
                     <span style={{
                       display: 'inline-block',
                       overflow: 'hidden',
@@ -1930,6 +2085,11 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 projectName={projectName}
                 projectRootFiles={projectRootFiles}
                 projectBoardFiles={projectBoardFiles}
+                projectComponentFiles={projectComponentFiles}
+                onApplyCreatorComponent={onApplyCreatorComponent}
+                onExportCreatorComponent={onExportCreatorComponent}
+                onDeleteCreatorComponent={onDeleteCreatorComponent}
+                appendConsoleEntry={appendConsoleEntry}
                 activeCodeFileId={activeCodeFileId}
                 selected={selected}
                 setSelected={setSelected}
@@ -2008,9 +2168,8 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 demoEditorMode={demoEditorMode}
               />
             )}
-            {showDebugPanel && codeTab === 'debug' && (
-              <AgentPanel />
-            )}
+            {/* AI Agent lives in the standalone right drawer (SimulatorPage),
+                toggled by the toolbar avatar — not the debug tab. */}
             {showDebugPanel && codeTab === 'debug' && debugControls && (
               <DebugPanel
                 isRunning={isRunning}
@@ -2093,6 +2252,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 onPointerMoveSerialResize={onPointerMoveSerialResize}
                 onPointerUpSerialResize={onPointerUpSerialResize}
                 isSerialResizing={isSerialResizing}
+                isCompactPanel={isCompactPanel}
               />
             )}
 {codeTab === 'block' && editingDisabled && (
@@ -2215,7 +2375,9 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     plotterPaused, setPlotterPaused, plotDataRef, plotBoundsRef, selectedPlotPins, setSelectedPlotPins, serialPlotLabelsRef,
     isPlotterVisible,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
+    components = [],
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
+    onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode,
     editingDisabled,
     editingDisabledMessage,
@@ -2267,7 +2429,9 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     plotterPaused, setPlotterPaused, plotDataRef, plotBoundsRef, selectedPlotPins, setSelectedPlotPins, serialPlotLabelsRef,
     isPlotterVisible,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
+        components,
         boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
+        onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
         editingDisabled,
         editingDisabledMessage,
         boardLineEndings, setBoardLineEndings,

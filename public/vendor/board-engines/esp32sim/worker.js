@@ -18,9 +18,103 @@ function withBytes(bytes, f) { const p = put(bytes); try { return f(p, bytes.len
 const blockJit = createJitHost(() => wasm);
 let experiments = [], setupError = null, smoothDisplay = false, imuMotion = 0;
 let frameAck = false, framesInFlight = 0, pendingFrame = null;
+// The virtual BLE controller (`ble-virtual`): its [ble] lines go to the page as { ble }. `bleLink` is
+// the peer's link as those lines told it (`connected …` up, `disconnected` down).
+let bleVirtual = false, bleLink = false;
 const imports = { env: { ...blockJit.imports, host_log: (p, n) => postMessage({ log: dec.decode(mem().subarray(p, p + n)) }) } };
 
+function drainBle() {
+  for (let len; (len = wasm.esp32sim_ble_virtual_take(emu));) {
+    const p = wasm.esp32sim_ble_ptr(emu), line = dec.decode(mem().subarray(p, p + len));
+    const event = line.replace(/^t=\S+\s+/, '');
+    if (event.startsWith('connected ')) bleLink = true; else if (event === 'disconnected') bleLink = false;
+    postMessage({ ble: line });
+  }
+}
+// The C6's 802.15.4 radio (docs/wasm.md): frames the guest starts sending (guest TX and
+// hardware ACKs, PSDU without FCS) are posted as { radio154, radio154Ch } after each run
+// slice, and { op: 'radio154', data, rssi, lqi, ch } puts one PSDU on that air, answered
+// by { radio154Done: id, ok, rc }: rc 0 taken, 1 no such radio, 2 a bad frame, 3 offered
+// but the radio did not take it (not listening, filtered — normal on a real medium, so
+// not logged), 4 the frame is on another channel (likewise only in the answer). `ch`
+// omitted or 0 is any channel. Draining is always on, as the guest's TX queue is.
+function drainRadio154() {
+  if (!emu || !wasm.esp32sim_radio154_take) return;
+  const n = wasm.esp32sim_radio154_take(emu);
+  for (let i = 0; i < n; i++) {
+    const p = wasm.esp32sim_radio154_ptr(emu, i), len = wasm.esp32sim_radio154_len(emu, i);
+    const buf = new ArrayBuffer(len);
+    new Uint8Array(buf).set(mem().subarray(p, p + len));
+    const ch = wasm.esp32sim_radio154_chan ? wasm.esp32sim_radio154_chan(emu, i) : 0;
+    postMessage({ radio154: buf, radio154Ch: ch }, [buf]);
+  }
+}
+// The guest's TWAI/CAN controllers (docs/wasm.md): frames a controller starts sending are
+// posted as { can: [{ ctrl, id, ext, rtr, fd, brs, len, data }] } after each run slice
+// (data is the payload byte array, len its length), and { op: 'can', id, ctrl, canId,
+// flags, data } puts one frame on that controller's bus, answered by
+// { canDone: id, ok, rc }: rc 0 taken, 1 no such controller, 2 a bad frame (over-length,
+// identifier out of range, or an FD frame on a classic controller), 3 offered but the
+// controller did not take it (in reset mode, filtered, or RX FIFO full — likewise not
+// logged). flags: 1 extended ID, 2 remote frame, 4 CAN FD, 8 bit-rate switch; the
+// booleans ext/rtr/fd/brs are accepted instead of flags. ctrl defaults to 0.
+function drainCan() {
+  if (!emu || !wasm.esp32sim_can_take) return;
+  const n = wasm.esp32sim_can_take(emu);
+  if (!n) return;
+  const frames = [];
+  for (let i = 0; i < n; i++) {
+    const p = wasm.esp32sim_can_ptr(emu, i), len = wasm.esp32sim_can_len(emu, i);
+    const flags = wasm.esp32sim_can_flags(emu, i);
+    frames.push({
+      ctrl: wasm.esp32sim_can_ctrl(emu, i),
+      id: wasm.esp32sim_can_id(emu, i),
+      ext: !!(flags & 1), rtr: !!(flags & 2), fd: !!(flags & 4), brs: !!(flags & 8),
+      len,
+      data: [...mem().subarray(p, p + len)],
+    });
+  }
+  postMessage({ can: frames });
+}
+// The enterprise access point's EAP pass-through (docs/wasm.md, "WPA3 and Wi-Fi
+// Enterprise"): EAP packets from the station are posted as { radiusEap } after each run
+// slice while the relay is on; { op: 'wifi-radius-rx', data } hands one of the host's
+// answers back, and { op: 'wifi-radius-pmk', data } delivers the PMK/MSK from its
+// Access-Accept. The gateway outside speaks RADIUS; the emulator never sees the secret.
+function drainRadiusEap() {
+  if (!emu || !wasm.esp32sim_wifi_radius_take) return;
+  const n = wasm.esp32sim_wifi_radius_take(emu);
+  for (let i = 0; i < n; i++) {
+    const p = wasm.esp32sim_wifi_radius_ptr(emu, i), len = wasm.esp32sim_wifi_radius_len(emu, i);
+    const buf = new ArrayBuffer(len);
+    new Uint8Array(buf).set(mem().subarray(p, p + len));
+    postMessage({ radiusEap: buf }, [buf]);
+  }
+}
+// Aggregated JIT/block counters (docs/wasm.md `esp32sim_jit_stats` order, summed over
+// all cores): field names in ABI order. Read on demand by the `stats` op below; a
+// module without the export (or no emulator) reads null, never a guessed zero row.
+const JIT_STATS_FIELDS = ['jit_enabled', 'blocks_built', 'block_flushes', 'blocks_compiled',
+  'resident_blocks', 'translated_instructions', 'jit_retired_instructions',
+  'interpreted_instructions', 'fallbacks', 'cache_hits', 'code_bytes', 'fused_loop_fires',
+  'insn_count'];
+function readJitStats() {
+  if (!emu || !wasm || typeof wasm.esp32sim_jit_stats !== 'function') return null;
+  const p = wasm.esp32sim_alloc(JIT_STATS_FIELDS.length * 8);
+  if (!p) return null;
+  try {
+    const n = wasm.esp32sim_jit_stats(emu, p, JIT_STATS_FIELDS.length);
+    const dv = new DataView(mem().buffer, p, 8 * n);
+    const fields = {};
+    for (let i = 0; i < n; i++) fields[JIT_STATS_FIELDS[i]] = Number(dv.getBigUint64(i * 8, true));
+    return fields;
+  } finally { wasm.esp32sim_free(p, JIT_STATS_FIELDS.length * 8); }
+}
 function drain() {
+  if (bleVirtual) drainBle();
+  drainRadio154();
+  drainCan();
+  drainRadiusEap();
   const n = wasm.esp32sim_out_take(emu);
   for (let i = 0; i < n; i++) {
     const kind = wasm.esp32sim_out_kind(emu, i), p = wasm.esp32sim_out_ptr(emu, i), len = wasm.esp32sim_out_len(emu, i);
@@ -121,7 +215,7 @@ onmessage = async (ev) => {
       if (pendingFrame && framesInFlight < 2) { const message = pendingFrame; pendingFrame = null; framesInFlight++; postMessage(message, [message.bin]); }
       return;
     }
-    if (m.op === 'init') { frameAck = m.frameAck === true; traceEnabled = !!m.touchTrace; const r = await WebAssembly.instantiate(m.wasm, imports); wasm = r.instance.exports;  postMessage({ ready: true }); }
+    if (m.op === 'init') { bleVirtual = bleLink = false; frameAck = m.frameAck === true; traceEnabled = !!m.touchTrace; const r = await WebAssembly.instantiate(m.wasm, imports); wasm = r.instance.exports;  postMessage({ ready: true }); }
     else if (m.op === 'create') {
       running = false;
       // Keep credits for already posted frames until their ACKs arrive, but never send
@@ -134,8 +228,21 @@ onmessage = async (ev) => {
       if (emu !== 0) wasm.esp32sim_set_jit(emu, m.jit === false ? 0 : 1);
       setupError = null;
       experiments = m.experiments === undefined ? [] : m.experiments;
+      // Optional factory MAC and console source choice, both before load/boot: `mac` is
+      // "aa:bb:cc:dd:ee:ff" (esp32sim_set_mac), `console` is both|uart0|usb
+      // (esp32sim_set_console; default both, every tagged source as before).
+      if (emu !== 0 && m.mac !== undefined && wasm.esp32sim_set_mac) {
+        const hex = String(m.mac).replace(/[:-]/g, '');
+        if (/^[0-9a-fA-F]{12}$/.test(hex)) { const b = Uint8Array.from({ length: 6 }, (_, i) => parseInt(hex.substr(i * 2, 2), 16)); withBytes(b, (p, n) => wasm.esp32sim_set_mac(emu, p, n)); }
+        else setupError ||= 'invalid mac: ' + m.mac;
+      }
+      if (emu !== 0 && m.console !== undefined && wasm.esp32sim_set_console) {
+        const mode = { both: 0, uart0: 1, usb: 2 }[m.console];
+        if (mode === undefined || wasm.esp32sim_set_console(emu, mode) !== 0) setupError ||= 'invalid console: ' + m.console;
+      }
       smoothDisplay = m.smoothDisplay === true;
       imuMotion = m.imuMotion | 0;
+      bleVirtual = bleLink = false;
       if (emu !== 0 && wasm.esp32sim_cpu_hz) CPU_HZ = wasm.esp32sim_cpu_hz(emu);
       postMessage({ created: emu !== 0 });
     }
@@ -146,7 +253,75 @@ onmessage = async (ev) => {
       // the Network panel: the station's frames as type-5 messages (a module without the export has none)
       else if (m.netmon && wasm.esp32sim_netmon) wasm.esp32sim_netmon(emu);
     }
+    // The virtual BLE controller and its peer (docs/wasm.md): enabled from the application ELF before
+    // boot; `ble` gives the peer one command and answers { bleDone: id, ok }, the reason on `log`.
+    else if (m.op === 'ble-virtual') {
+      if (!emu) setupError ||= 'no emulator for the virtual BLE controller';
+      else if (withBytes(new Uint8Array(m.elf), (p, n) => wasm.esp32sim_ble_virtual(emu, p, n)) !== 0) setupError ||= 'cannot enable the virtual BLE controller (see console)';
+      else bleVirtual = true;
+    }
+    else if (m.op === 'ble') {
+      // Only a running guest answers. Without a link only `connect` (and `disconnect`, which the peer
+      // refuses then) goes in: the peer would queue anything else for the next link, ahead of that
+      // link's `connect`, which would then never run. What the command produced at once (a write
+      // command's line, a refusal's reason) goes out before the answer.
+      const command = String(m.command).trim();
+      let ok = false;
+      if (!emu || !bleVirtual || !running) postMessage({ log: `[worker] ble: "${command}" refused: the emulator is not running` });
+      else if (!bleLink && command !== 'connect' && command !== 'disconnect') postMessage({ log: `[worker] ble: "${command}" refused: no link` });
+      else { ok = withBytes(enc.encode(command), (p, n) => wasm.esp32sim_ble_virtual_command(emu, p, n)) === 0; drainBle(); }
+      postMessage({ bleDone: m.id, ok });
+    }
     else if (m.op === 'wifi-nearby') { if (withBytes(enc.encode(m.spec), (p, n) => wasm.esp32sim_wifi_nearby(emu, p, n)) !== 0) setupError ||= 'invalid networks around the station (see console)'; }
+    // The virtual station on the guest's own access point (docs/wasm.md, "Reaching the
+    // firmware's own access point"): answered { wifiStaDone: id, ok } in the ble style, the
+    // reason on `log` (from the ABI's host_log, or here for a module with no such export).
+    else if (m.op === 'wifi-sta') {
+      let ok = false;
+      if (!emu || !wasm.esp32sim_wifi_sta) postMessage({ log: '[worker] wifi-sta: no emulator with a virtual station' });
+      else ok = withBytes(enc.encode(String(m.spec ?? '')), (p, n) => wasm.esp32sim_wifi_sta(emu, p, n)) === 0;
+      postMessage({ wifiStaDone: m.id, ok });
+    }
+    // The enterprise access point's RADIUS relay (docs/wasm.md, "WPA3 and Wi-Fi
+    // Enterprise"): 'wifi-radius' switches it (spec as esp32sim_wifi_radius takes it),
+    // 'wifi-radius-rx' hands one EAP packet from the host's endpoint to the station,
+    // 'wifi-radius-pmk' delivers the PMK (32 bytes) or MSK (64) from an Access-Accept.
+    // Answered { wifiRadiusDone / wifiRadiusRxDone / wifiRadiusPmkDone: id, ok, rc }.
+    else if (m.op === 'wifi-radius') {
+      let ok = false;
+      if (!emu || !wasm.esp32sim_wifi_radius) postMessage({ log: '[worker] wifi-radius: no emulator or no such export' });
+      else ok = withBytes(enc.encode(String(m.spec ?? '')), (p, n) => wasm.esp32sim_wifi_radius(emu, p, n)) === 0;
+      postMessage({ wifiRadiusDone: m.id, ok });
+    }
+    else if (m.op === 'wifi-radius-rx') {
+      let rc = 1;
+      if (!emu || !wasm.esp32sim_wifi_radius_receive) postMessage({ log: '[worker] wifi-radius-rx: no emulator or no such export' });
+      else rc = withBytes(new Uint8Array(m.data), (p, n) => wasm.esp32sim_wifi_radius_receive(emu, p, n));
+      postMessage({ wifiRadiusRxDone: m.id, ok: rc === 0, rc });
+    }
+    else if (m.op === 'wifi-radius-pmk') {
+      let rc = 1;
+      if (!emu || !wasm.esp32sim_wifi_radius_pmk) postMessage({ log: '[worker] wifi-radius-pmk: no emulator or no such export' });
+      else rc = withBytes(new Uint8Array(m.data), (p, n) => wasm.esp32sim_wifi_radius_pmk(emu, p, n));
+      postMessage({ wifiRadiusPmkDone: m.id, ok: rc === 0, rc });
+    }
+    // Console source shown on the page (both|uart0|usb), esp32sim_set_console; answered
+    // { consoleDone: id, ok } in the ble style. Default (never called) is both, as before.
+    else if (m.op === 'console') {
+      const mode = { both: 0, uart0: 1, usb: 2 }[m.mode];
+      let ok = false;
+      if (!emu || !wasm.esp32sim_set_console || mode === undefined) postMessage({ log: '[worker] console: no emulator or bad mode' });
+      else ok = wasm.esp32sim_set_console(emu, mode) === 0;
+      postMessage({ consoleDone: m.id, ok });
+    }
+    // JIT/block counters on demand: answered { jitStats: {field: count} | null, id }
+    // in the `esp32sim_jit_stats` order above; null when no emulator/export (the
+    // reason is logged, so a null is never mistaken for all-zero counters).
+    else if (m.op === 'stats') {
+      const jitStats = readJitStats();
+      if (!jitStats) postMessage({ log: '[worker] stats: no emulator or no esp32sim_jit_stats export' });
+      postMessage({ jitStats, id: m.id });
+    }
     else if (m.op === 'start') {
       // Optional timing-model exports (`?timing=hw`), applied after the loads and before the first instruction.
       running = false;
@@ -160,6 +335,7 @@ onmessage = async (ev) => {
     else if (m.op === 'net-create') {
       setupError = null;
       running = false;
+      bleVirtual = bleLink = false;
       pendingFrame = null;
       if (net) { wasm.esp32sim_net_delete(net); net = 0; }
       if (emu) { wasm.esp32sim_delete(emu); emu = 0; }
@@ -197,6 +373,66 @@ onmessage = async (ev) => {
         return;
       }
       withBytes(data, (p, n) => wasm.esp32sim_in_bin(emu, p, n));
+    }
+    else if (m.op === 'radio154') {
+      const rssi = m.rssi === undefined ? -65 : Math.max(-128, Math.min(127, m.rssi | 0));
+      const lqi = m.lqi === undefined ? 255 : Math.max(0, Math.min(255, m.lqi | 0));
+      const ch = m.ch === undefined ? 0 : Math.max(0, m.ch | 0);
+      let rc = 1;
+      if (!emu || !wasm.esp32sim_radio154_receive) postMessage({ log: '[worker] radio154: no emulator with an 802.15.4 radio' });
+      else {
+        rc = wasm.esp32sim_radio154_receive_ch
+          ? withBytes(new Uint8Array(m.data), (p, n) => wasm.esp32sim_radio154_receive_ch(emu, p, n, rssi, lqi, ch))
+          : withBytes(new Uint8Array(m.data), (p, n) => wasm.esp32sim_radio154_receive(emu, p, n, rssi, lqi));
+        if (rc === 1) postMessage({ log: '[worker] radio154: this emulator has no 802.15.4 radio (ESP32-C6 only)' });
+        else if (rc === 2) postMessage({ log: '[worker] radio154: frame must be a 3..=125-byte PSDU without FCS' });
+      }
+      postMessage({ radio154Done: m.id, ok: rc === 0, rc });
+    }
+    else if (m.op === 'can') {
+      const ctrl = m.ctrl === undefined ? 0 : Math.max(0, m.ctrl | 0);
+      const flags = m.flags === undefined
+        ? (m.ext ? 1 : 0) | (m.rtr ? 2 : 0) | (m.fd ? 4 : 0) | (m.brs ? 8 : 0)
+        : Math.max(0, m.flags | 0);
+      let rc = 1;
+      if (!emu || !wasm.esp32sim_can_receive) postMessage({ log: '[worker] can: no emulator with a TWAI controller' });
+      else {
+        const data = new Uint8Array(m.data || new ArrayBuffer(0));
+        rc = withBytes(data, (p, n) => wasm.esp32sim_can_receive(emu, ctrl, p, n, Math.max(0, m.canId | 0), flags));
+        if (rc === 1) postMessage({ log: `[worker] can: this emulator has no TWAI controller ${ctrl}` });
+        else if (rc === 2) postMessage({ log: '[worker] can: bad frame (length, identifier range, or FD on a classic controller)' });
+      }
+      postMessage({ canDone: m.id, ok: rc === 0, rc });
+    }
+    // The page as the USB host on the guest's USB-OTG port (docs/wasm.md, "USB"): one host
+    // request at a time through esp32sim_usb_* — attach the cable, VBUS/reset/suspend ops,
+    // control and bulk transfers, then take the completion once the guest has run. Answered
+    // by { usbDone: id, ok, rc, ... }: attach/portOp/control/bulkIn/bulkOut rc codes are the
+    // ABI's (0 queued, 1 no host/no port, 2 bad arguments, 3 already attached or busy);
+    // 'status' adds { port } (packed bits, 0xffffffff = no host); 'take' adds { outcome,
+    // packets, naks, data } on success, or rc 6 = nothing finished yet.
+    else if (m.op === 'usb') {
+      let rc = 1, extra = {};
+      if (!emu || !wasm.esp32sim_usb_attach) postMessage({ log: '[worker] usb: no emulator with a USB-OTG port (S3, P4, S31)' });
+      else if (m.action === 'attach') rc = wasm.esp32sim_usb_attach(emu);
+      else if (m.action === 'status') { extra.port = wasm.esp32sim_usb_port(emu); rc = extra.port === 0xffffffff ? 1 : 0; }
+      else if (m.action === 'portOp') rc = wasm.esp32sim_usb_port_op(emu, m.op2 | 0);
+      else if (m.action === 'control') {
+        rc = withBytes(new Uint8Array(m.setup), (p) => withBytes(new Uint8Array(m.data || []), (d, n) => wasm.esp32sim_usb_submit_control(emu, p, d, n, m.mps || 64)));
+      } else if (m.action === 'bulkOut') {
+        rc = withBytes(new Uint8Array(m.data), (p, n) => wasm.esp32sim_usb_submit_bulk_out(emu, m.ep | 0, m.mps | 0, p, n));
+      } else if (m.action === 'bulkIn') rc = wasm.esp32sim_usb_submit_bulk_in(emu, m.ep | 0, m.mps | 0, m.len | 0);
+      else if (m.action === 'take') {
+        if (wasm.esp32sim_usb_take(emu)) {
+          const len = wasm.esp32sim_usb_len(emu);
+          const buf = new ArrayBuffer(len);
+          new Uint8Array(buf).set(mem().subarray(wasm.esp32sim_usb_ptr(emu), wasm.esp32sim_usb_ptr(emu) + len));
+          postMessage({ usbDone: m.id, ok: true, rc: 0, outcome: wasm.esp32sim_usb_outcome(emu), packets: wasm.esp32sim_usb_packets(emu), naks: wasm.esp32sim_usb_naks(emu), data: buf }, [buf]);
+          return;
+        }
+        rc = 6;
+      } else rc = 2;
+      postMessage({ usbDone: m.id, ok: rc === 0, rc, ...extra });
     }
   } catch (err) { postMessage({ log: '[worker] ' + (err && err.stack || err) }); running = false; if (m.op === 'start' || m.op === 'net-start') postMessage({ started: false, error: err.message || String(err) }); else postMessage({ stopped: 1 }); }
 };

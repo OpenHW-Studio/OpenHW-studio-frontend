@@ -71,7 +71,7 @@ WirePreviewPath.displayName = 'WirePreviewPath';
 // Hoisted out of the render body: the same function reference is reused
 // across renders, and all per-render values arrive through `ctx`.
 function renderSceneComponent(comp, ctx) {
-  const { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick } = ctx;
+  const { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompPointerDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick } = ctx;
   const pins = comp.pins || PIN_DEFS[comp.type] || COMPONENT_REGISTRY[comp.type]?.manifest?.pins || [];
   const hasError = errorCompIds.has(comp.id);
   const isSelected = selected === comp.id;
@@ -119,6 +119,7 @@ function renderSceneComponent(comp, ctx) {
         isSelected={isSelected}
         hasError={hasError}
         onMouseDown={e => onCompMouseDown(e, comp.id)}
+        onPointerDown={e => onCompPointerDown?.(e, comp.id)}
         onClick={e => onCompClick(e, comp.id)}
         getComponentStateAttrs={getComponentStateAttrs}
         COMPONENT_REGISTRY={COMPONENT_REGISTRY}
@@ -279,21 +280,31 @@ function renderSceneComponent(comp, ctx) {
               style={{
                 position: 'absolute',
                 left: pin.x, top: pin.y,
-                width: 8, height: 8,
-                background: pinColor === 'none' ? 'none' : pinColor,
-                border: pinBorder === 'none' ? 'none' : `1px solid ${pinBorder}`,
-                borderRadius: '2px',
+                width: 28, height: 28,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: 'transparent',
+                border: 'none',
                 cursor: 'crosshair',
                 zIndex: isHovered || isSuggested || isSnapping ? 30 : 20,
                 transform: `translate(-50%, -50%)${isHovered || isSuggested || isSnapping ? ' scale(1.8)' : ''}`,
                 transition: 'all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1)',
                 pointerEvents: 'all',
-                boxShadow: isHovered ? '0 0 12px var(--text3)' : (isSnapping ? '0 0 10px #2ecc71' : (isSuggested ? '0 0 8px #f1c40f' : 'none')),
               }}
               onMouseEnter={() => setHoveredPin(pinStrRef)}
               onMouseLeave={() => setHoveredPin(null)}
-              onClick={e => onPinClick(e, comp.id, pin.id, pin.description || pin.id)}
+              onPointerDown={e => { e.currentTarget.dataset.pressType = e.pointerType || "mouse"; }}
+              onClick={e => onPinClick(e, comp.id, pin.id, pin.description || pin.id, e.currentTarget.dataset.pressType || e.pointerType)}
+              onDoubleClick={(e) => { e.stopPropagation(); onPinClick(e, comp.id, pin.id, pin.description || pin.id, "mouse"); }}
             >
+              {/* Visual dot (8px) centered in the 28px touch target */}
+              <span aria-hidden="true" style={{
+                width: 8, height: 8, flexShrink: 0,
+                background: pinColor === 'none' ? 'none' : pinColor,
+                border: pinBorder === 'none' ? 'none' : `1px solid ${pinBorder}`,
+                borderRadius: '2px',
+                boxShadow: isHovered ? '0 0 12px var(--text3)' : (isSnapping ? '0 0 10px #2ecc71' : (isSuggested ? '0 0 8px #f1c40f' : 'none')),
+                pointerEvents: 'none',
+              }} />
               {isHovered && (() => {
                   let label = pin.description || pin.id;
                   // Show voltage-specific labels for breadboard power rails
@@ -381,6 +392,7 @@ function CanvasSceneLayerBase({
   serialBoardFilter,
   onCompContextMenu,
   onCompMouseDown,
+  onCompPointerDown,
   onCompClick,
   getLiveOopStateSnapshot,
   subscribeLiveOopState,
@@ -768,7 +780,7 @@ function CanvasSceneLayerBase({
 
       {/* Components (Layered: Breadboards on Bottom) */}
       {(() => {
-        const sceneCtx = { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick };
+        const sceneCtx = { PIN_DEFS, COMPONENT_REGISTRY, errorCompIds, selected, serialBoardFilter, onCompContextMenu, onCompMouseDown, onCompPointerDown, onCompClick, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, updateComponentAttr, neopixelRefs, isRunning, wires, isComponentDragging, components, hoveredPin, setHoveredPin, wireStart, snappingHoles, getPinCategory, hasCategoryIntersection, onPinClick };
 
         const breadboards = components.filter(c => c.type.startsWith('wokwi-breadboard') || c.type.startsWith('openhw-breadboard'));
         const others = components.filter(c => !c.type.startsWith('wokwi-breadboard') && !c.type.startsWith('openhw-breadboard'));

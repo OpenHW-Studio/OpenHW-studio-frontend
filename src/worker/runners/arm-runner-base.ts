@@ -89,17 +89,8 @@ export async function importEngine(bundlerSpec: string, vendorUrl: string): Prom
                 return await import('stm32f4-emu/stm32f4');
             case 'stm32f4-emu/site/vendor/stm32_periph_wasm.js':
                 return await import('stm32f4-emu/vendor');
-            case 'esp32-emu/dist/sab/worker-proxy.js':
-                // Vendor-first in every env: the proxy spawns
-                // ./worker-entry.js relatively, and the npm copy carries a
-                // static node:crypto import (1.2.0 partition-table) that
-                // vite externalizes for browsers. The /vendor mirror has
-                // the stub patch (custom-CSV partitions unsupported in
-                // browser; default merged-bin boot never hits it).
-                try {
-                    return await runtimeImport(vendorUrl);
-                } catch { /* fall through to bundler */ }
-                return await import('esp32-emu/dist/sab/worker-proxy.js');
+            // (esp32-emu case removed: the legacy SAB engine is retired;
+            // every ESP32 board boots on esp32sim via esp32sc-runner.)
             case '8086emu/multi_cpu_emu.js':
                 // wasm-bindgen ESM, no node: imports — safe in workers.
                 // NOTE: 1.6 bytes (ppi_set_input et al.) are staged for the
