@@ -1,154 +1,141 @@
-# HANDOVER — lane/pico-cov (Pico family peripheral coverage)
+# HANDOVER — lane/engine-bytes (build un-break + engine bytes pinned in-repo)
 
-## 1. Mission + status
+**Lane worktree:** `/home/danish1075/Documents/simulator/sim-engine-bytes` ·
+**branch:** `lane/engine-bytes` (from `md` @ `fc7bebf0`)
+**Lane port:** 5186 (own vite cache `.vite-cache-enginebytes`) — never touch
+:5173 or the other lanes.
+**Rule for this lane:** the engine repos (`rp2350/Pico-emu`, `esp32 emu`,
+`stm32 F4`, `stm32 emu blue pill`) are **READ-ONLY** — another agent is actively
+rebuilding them. Deliver engine changes as patch files, never in place.
 
-Close the Pico family's open peripheral columns (matrix.md) with **real live cells** for
-`openhw-pico` (M0+) and `openhw-pico-2` (M33): USB-DEV, 1-Wire, I2S, GPIO-in, EEPROM, SD,
-IR, Camera, PIO, DMA. Engine-side gaps are delivered as **patch files**, never as edits in
-the read-only engine repos.
+## 1. Mission
 
-**STATUS: IN PROGRESS (paused by the integrator — CI/engine-aliasing priority).**
-Done + green: PIO, DMA, EEPROM (both boards), USB-DEV (both boards) — 6 column-cells.
-Recorded as engine-blocked (NONE, with the reason + owner ask): GPIO-in, 1-Wire, IR
-(both boards), Camera (ABSENT — no DCMI silicon), M33 SHA-256, M33 WDT, EXTI, WFI.
-**Not started: SD (engine-side gap identified, not yet proven at runtime), I2S.**
-`matrix.md` is NOT yet updated in this lane — the successor should do it from §4/§5
-(the honest cell values are already decided there).
+1. **Un-break the build.** `npm run build` was RED: `vite.config.js` aliased
+   pico-emu + esp32-emu to absolute owner-folder paths, and the owner's
+   `esp32 emu/dist/` was deleted mid-session → `ENOENT` on
+   `worker-proxy.js`. In CI/Docker those folders do not exist at all, so the
+   deploy build was broken too, and the built Pico wasm asset carried an
+   absolute owner path.
+2. **Pin every engine's bytes in this repo** (the F1 pattern, applied to all
+   engines) so dev, the CI/Docker build and the runtime `/vendor` fallback
+   read the SAME files.
+3. **Close the matrix gap** the pico-cov lane left open (its rows were never
+   written) and remove a committed merge-conflict marker from `matrix.md`.
+4. Re-measure the **ESP32-CAM 2-board LAN** cell with the committed bytes.
 
-## 2. Repro commands
+## 2. Status
 
-```bash
-cd /home/danish1075/Documents/simulator/sim-pico-cov
-# dev server on its own port 5184 (never touch :5173 / other lanes)
-cp vite.config.js vite.agent.config.js          # then: server.port 5184 + strictPort: true
-cp playwright.config.js playwright.agent.config.js  # then: baseURL http://localhost:5184,
-                                                     #       webServer: undefined (the server is
-                                                     #       started detached, never by playwright)
-cp .env .env                                    # from the main tree — VITE_API_BASE_URL=http://localhost:5000/api
-                                                 # WITHOUT it /api/compile fails (vite proxies /api -> :5001,
-                                                 # the backend listens on :5000)
-(setsid nohup npx vite --config vite.agent.config.js --host 127.0.0.1 > /tmp/vite-picocov.log 2>&1 &)
-# the shared box kills the dev server: /tmp/picocov-vite-watchdog.sh re-launches it (checks :5184 every 8s)
+| item | result |
+|---|---|
+| `npm run build` | **GREEN** (was RED: ENOENT on the esp32 worker-proxy) |
+| owner paths in `dist/` | none (the absolute-path hazard is gone) |
+| `pico-usb` (M0+ + M33) | **2/2 green** — `USBCDC_ECHO:P` ×6, sink `enumState:active rxCount:6` |
+| `esp32-wifi-gateway` | **green** — `STATUS=3`, `IP=192.168.4.5` |
+| `esp32-cam-lan` | **2 of 3 green** — still flaky (see §5) |
+| `matrix.md` | conflict marker removed; Pico rows, USB row, system table and "Next to prove" updated |
 
-TMPDIR=$PWD/.tmp-vitest TEMP=$PWD/.tmp-vitest TMP=$PWD/.tmp-vitest \
-  npx playwright test --config=playwright.agent.config.js tests/e2e/<spec>.spec.js --workers=1 --reporter=line
-
-# diagnostic probes (NOT part of the main suite — separate config):
-TMPDIR=$PWD/.tmp-vitest TEMP=$PWD/.tmp-vitest TMP=$PWD/.tmp-vitest \
-  npx playwright test --config=playwright.probe.config.js --workers=1
-```
-node_modules is a SYMLINK to the main tree — never npm install/ci.
-`tickMHz` note: the Pico W/ETH cells need board attr `tickMHz:'125'` (at the 200 MHz M0
-default the guest outruns the wall DHCP timers and `begin()` never returns). WiFi needs no
-attr. The M33 arch default is 150 MHz, M0 is 200 MHz.
-
-## 3. Files created / changed in this lane
+## 3. What changed (branch `lane/engine-bytes`)
 
 | path | what |
 |---|---|
-| `src/pages/simulationpage/utils/genericBoardCompile.js` | **BUG FIX**: the Pico `Serial.`→`Serial1.` rewrite was missing the `g` flag — only the FIRST occurrence was rewritten, so every LATER print stayed on arduino-pico's USB CDC and the guest silently dropped it. Also: board attr `usbCdc` now SKIPS the rewrite (keeps the real CDC) and is part of the compile cache key. |
-| `src/worker/runners/pico-runner.ts` | USB-CDC mode (board attr `usbCdc`): host-injected bytes go to the CDC OUT endpoint (`_picoemu_write_usb`); new `pollPicoUsb()` reads `_picoemu_usb_state32()` and publishes the enumeration state to an `openhw-usb-device` sink. |
-| `src/pages/simulationpage/SimulatorPage.jsx` | e2e-only `OpenHWE2E.serialInput(text, boardId)` → posts the worker's `SERIAL_INPUT` (host→guest bytes). |
-| `tests/e2e/pico2-pio-dma.spec.js` | NEW: M33 PIO (WS2812/NeoPixel) + M33 DMA parity cells (firmware byte-identical to the proven M0+ cells). |
-| `tests/e2e/pico-usb.spec.js` | NEW: USB-DEV CDC loopback cells (M0+ + M33). |
-| `tests/e2e/probes/*.probe.js` + `playwright.probe.config.js` | NEW: diagnostic probes (serial capture, EEPROM bisect, compile body). `*.probe.js` is outside the default testMatch, so the main suite stays clean. |
-| `HANDOVER-LANE.md` | this file. |
+| `src/engines/pico-emu/{picoemu.wasm.js,picoemu.wasm.wasm,README.md}` | NEW — the Pico engine's matched glue+wasm pair, committed (md5 c3b784f0 / 0c74dffe, byte-equal to the owner's build of 2026-10-08) + provenance + refresh recipe |
+| `src/engines/esp32-emu/dist/sab/{worker-proxy.js,worker-entry.js,README.md}` | NEW — the ESP32 SAB entry points, committed (md5 3c5c1866 / 4afe24dd = the OpenHW-patched bytes: node:crypto stub, inline `CMD_GET_WIFI_STATS` + `CMD_GET_TWAI_TX` service while RUN=1) |
+| `vite.config.js` | the pico + esp32 aliases now point at `src/engines/…`; `OPENHW_ENGINE_FROM=owner` opts back into the owner's live folders for engine work (never in CI) |
+| `matrix.md` | conflict marker `>>>>>>> a7d38f0b` (line 190) removed; Pico PIO/DMA/EEPROM/USB-DEV → FULL with the lane's evidence; the engine-blocked columns → NONE **with the reason**; "Pico USB device" connectivity row → FULL; the system/crypto Pico row (WDT/EXTI/Sleep/Hash/Clocks) updated; "Next to prove" rewritten; the DEPLOY BUILD HAZARD note marked resolved |
+| `HANDOVER.md` | §1/§4/§7/§10 updated (engine bytes are repo-committed; build green; the F1 alignment item closed; the ESP32-CAM measurement) |
+| `HANDOVER-LANE-esp32cov.md` | the esp32-cov lane's handover, cherry-picked from `lane/esp32-cov` (it was only on a stale branch) |
+| `tests/e2e/esp32-cam-lan-diag.spec.js`, `patches/esp32-cov-diag-probe.patch`, `scripts/warm-vite-cache.mjs` | cherry-picked from `lane/esp32-cov` (the ESP32-CAM diagnosis tooling — it would otherwise have been lost with the deleted worktree) |
 
-`vite.agent.config.js` / `playwright.agent.config.js` are lane-local copies, excluded via
-`.git/info/exclude` (not committed — re-copy them, they drift).
+**No runner/engine source file was touched** — the change is resolution-level
+only, so the runtime behaviour of every board is unchanged.
 
-## 4. Cells — green / red + exact serial evidence
+## 4. Repro (this lane)
 
-GREEN (live, proven in this lane):
-- **M33 PIO (WS2812/NeoPixel)** — `pico2-pio-dma.spec.js`: `PICO2_PIO_SHOWN`; neopixel
-  telemetry `activePixels:3 totalPixels:3`, liveOop `pixels:[16711680, 65280, 255]` = R,G,B.
-- **M33 DMA** — `PICO2_DMA_CMP:PASS CK:80` (64 B mem-to-mem, byte-exact).
-- **M0+ EEPROM** — `PICO_EE_RB:ABCD` + `PICO_NVS_RB:1234` (flash-emul readback).
-- **M33 EEPROM** — `PICO2_EE_RB:ABCD` + `PICO2_NVS_RB:1234`.
-- **M0+ USB-DEV** — `USBCDC_ECHO:P` ×3; `openhw-usb-device` sink `enumState:"active" rxCount:3`.
-- **M33 USB-DEV** — `USBCDC_ECHO:P`; sink `enumState:"active" rxCount:1`.
-- Unblocked by the rewrite fix (also green now): M0+/M33 Clocks cells, M0+ TRNG, M0+ WDT.
+```bash
+W=/home/danish1075/Documents/simulator/sim-engine-bytes; cd $W
+# node_modules is a SYMLINK — never npm install/ci here
+cp vite.config.js vite.agent.config.js 2>/dev/null   # port 5186 + own cacheDir
+cp playwright.config.js playwright.agent.config.js 2>/dev/null   # baseURL 5186, webServer undefined
+(setsid nohup npx vite --config vite.agent.config.js --host 127.0.0.1 > /tmp/vite-enginebytes.log 2>&1 &)
+TMPDIR=$PWD/.tmp-vitest TEMP=$PWD/.tmp-vitest TMP=$PWD/.tmp-vitest \
+  npx playwright test --config=playwright.agent.config.js tests/e2e/<spec>.spec.js --workers=1 --reporter=line
+```
 
-RED (engine-side — see §5): GPIO-in (M0+ & M33), 1-Wire/DHT22 (M0+ & M33), IR (M0+ & M33),
-EXTI (M0+ & M33), M33 SHA-256, M33 WDT, WFI sleep (M0+ & M33).
-RED (silicone): Camera — RP2040/RP2350 have **no DCMI** → ABSENT, no cell possible.
+**Warm the dep cache before the first cell** — otherwise vite's first
+`optimized dependencies changed. reloading` kills the cell with "execution
+context was destroyed" (the documented environment artifact, not a product
+failure). Either load the page once by hand, or run the cell twice and treat
+the first result as the warm-up.
 
-## 5. Findings (root causes + evidence + engine-owner asks)
+## 5. Findings
 
-1. **Frontend bug (FIXED here — biggest finding of the lane)**: Pico `Serial.`→`Serial1.`
-   rewrite lacked the `g` flag (`genericBoardCompile.js:82`). Evidence: captured the real
-   /api/compile body — `"void setup(){Serial1.begin(9600);Serial.print(\"PICO_FCPU:\");Serial.println(F_CPU);…}"`.
-   arduino-pico's `SerialUSB::write` drops data while the CDC is not connected, so EVERY
-   Pico sketch lost its first output line, and the M33 EEPROM cell produced NO serial at
-   all (all its payload prints sat on the CDC). After the fix the probe prints
-   `AB\r\nLINE2\r\n…` (was `B\r\nLINE2\r\n…`). This one line unblocked 6+ cells.
-2. **Engine gap F2 (blocks 3 columns on BOTH boards)**: no runner→IN-latch inject export.
-   `_picoemu_set_gpio` writes the OUT latch only; the guest-visible IN latch stays
-   reset-default HIGH → GPIO-in reads stuck-at-1, DHT22 reads 0.00/inf, the IR loopback
-   never decodes, EXTI counts 0. Evidence: M33 DHT `PICO2_DHT_T:0.00 DHT_H:0.00`; M0+ DHT
-   `inf/inf`; IR `PICO_IR_TIMEOUT`; EXTI `PICO_EXT_CNT:0`; GPIO-in always `1`.
-   Ask: export one input-inject (e.g. `_picoemu_set_gpio_input` → `gpio_set_input_pin`).
-   The engine already HAS `gpio_set_input_pin` (fires IRQs) and `gpio_inject_level`.
-   Cells must stay RED until it lands (do NOT weaken them to HIGH-only).
-3. **SD: engine-side gap identified by CODE READING — not yet proven at runtime.**
-   `spi_device_cs()` is called ONLY from the RV32 path (`src/rp2350_rv/rv_membus.c:451`).
-   The ARM path (M0+/M33) never notifies an attached SPI device of CS assert/deassert, so
-   the SD card model's `cs_active` stays 0 and `sdcard_spi_xfer()` returns 0xFF forever
-   (`src/sdcard.c:379`); the engine's own unit tests set `sd.cs_active = 1` by hand
-   (`tests/test_suite.c:4596`), which confirms the ARM path never drives it.
-   The stale comment in `src/spi.c:112-116` already assumes such a watch exists
-   ("the board watches GPIO17/20 via the CS/RST edge path … Harmless for ARM: the gpio.c
-   watch dedups via edge memory") — but `src/gpio.c` has no SPI/CS watch.
-   Ask: call `spi_device_cs(spi_num, level)` from the ARM SIO GPIO write path (the guest's
-   CS pin), or make the SD model tolerate a missing CS edge.
-   NEXT STEP for the successor: the probe firmware is already compiled —
-   `/tmp/opencode/sdprobe.ino` + `/tmp/opencode/sdprobe.uf2` (raw-SPI SD bring-up, prints
-   `R0:`/`R8:`/`R41:`/`R58:`), and `/tmp/opencode/wasm-sd.mjs` boots it in the engine WASM
-   with `_picoemu_sdcard_load(<fat16.img>, len, 0)`. Run it once; if every response is 0xFF
-   the gap is proven at runtime and the SD column is recorded NONE (engine-side).
-4. **M33 SHA-256 = engine CSR-map bug (F1)**: engine `devtools.h` maps WDATA_RDY=bit0 /
-   SUM_VLD=bit1 / START=bit31; silicon is START=bit0 / WDATA_RDY=bit1 / SUM_VLD=bit2 →
-   `sha256_wait_valid_blocking()` never returns. Evidence: `PICO2_SHA_STARTRC:0` +
-   `PICO2_SHA_WRITTEN`, no DIGEST. The digest engine itself is proven real (headless:
-   direct CSR yields the FIPS vector). Ask: fix the CSR bit positions + honour the BSWAP
-   write.
-5. **M33 WDT = engine ROM-patch bug (F5)**: watchdog reboot → `reset_runtime_peripherals()`
-   → `rom_init()` restores the RP2040-format ROM without re-applying
-   `rom_patch_rp2350_arm()` → the guest dies on the unpatched ROM. Evidence: one
-   `PICO2_WDT_ARMED` then silence (M0+ reboots 121×). Ask: re-apply the patch in
-   `picoemu_watchdog_reboot`.
-6. **USB-DEV WORKS with arduino-pico** (good news for the owner): the engine's host-sim
-   enumerates arduino-pico's TinyUSB CDC to `active` in the WASM build the app uses; the
-   native CLI stalls at `SET_INTERFACE` (`enum=14 ctrl=5`), so the native path is the odd
-   one out. `_picoemu_write_usb` / `_picoemu_usb_active` / `_picoemu_usb_state32` all work.
-7. **I2S**: the engine has NO I2S peripheral (no I2S in `src/`), and the PIO-based path
-   would need a PIO-TX observe tap (`_picoemu_pio_tx_push` exists but is an INJECTION
-   path, not an observation of the BCLK/LRC/DIN edges). Not attempted.
+1. **The build was RED for a non-obvious reason.** The ESP32 owner folder was
+   rebuilt mid-session and its `dist/` disappeared, so the vite alias
+   pointed at a missing file → `npm run build` failed. The Pico alias was
+   "only" a deploy hazard (the build embedded an absolute owner path for the
+   wasm asset, so the deployed Pico would have 404'd on its engine).
+2. **The repo already carried every byte that was needed.** The Pico glue
+   (`public/vendor/board-engines/pico-emu/picoemu.wasm.js`) and wasm
+   (`public/wasm/picoemu.wasm.wasm`) were already committed and byte-equal
+   to the owner's folder; the ESP32 SAB pair was already committed in the
+   runtime-fallback mirror. The fix was therefore a **resolution change**,
+   not new bytes — nothing was invented.
+3. **The committed ESP32 bytes are BETTER than the owner's folder bytes.**
+   They carry the inline `CMD_GET_WIFI_STATS` / `CMD_GET_TWAI_TX` service
+   while `RUN=1` (the "OPENHW MIRROR PATCH (wifi-stats wedge fix)"). The
+   owner's `dist/` copy at the time of the last rebuild did not — which is
+   exactly what the esp32-cov lane diagnosed as the cause of the ESP32-CAM
+   LAN flakiness (the proxy busy-spins per CMD; an unserviced CMD wedges
+   the board worker's UART drain).
+4. **The ESP32-CAM LAN cell is still flaky: 2 of 3 runs green** (2026-10-20,
+   committed bytes). Two distinct signatures:
+   - the client stops after `CCLI-BEGUN` (the documented wedge signature),
+   - the **server never joins** (`CSRV-STATUS=3` missing) — a new signature
+     seen in run 3; not yet explained, so the cell stays FLAKY, not FULL.
+   Next step for a successor: run `tests/e2e/esp32-cam-lan-diag.spec.js`
+   (dumps the full serial + per-board counters) and
+   `patches/esp32-cov-diag-probe.patch` (per-board byte counters at parent
+   ingest / post / main receive) to find which side stops draining.
+5. **A merge-conflict marker was committed into `matrix.md` on `md`**
+   (`>>>>>>> a7d38f0b …`, line 190, from the W6300 merge). Removed here.
+6. **The gateway's DHCP-carried DNS is LIVE — the matrix says it is not.**
+   `matrix.md` (Pico-W v4 DNS row) still claims the lease-advertised
+   resolver "needs the gateway patch on branch `lane/net-dns` (not yet on
+   main)". That is stale: `openhw-unified-gateway` `main` carries
+   `3f8814b DHCP: advertise the gateway resolver (192.168.4.1) as the lease
+   DNS server` (verified with `git branch --contains`), and the running
+   binary (built 15:44, source @ `151927d`) has it.
+   Proof run here on 2026-10-20 with the committed engine bytes —
+   `tests/e2e/pico-wifi-dns.spec.js` with `DHCP_DNS=1`, i.e. the guest
+   does **not** call `WiFi.setDNS`:
+   `DNS-LINK=3`, `DNS-IP=192.168.4.2`, **`DNS-SERVER=192.168.4.1`** (the
+   resolver it took from the lease), `DNS-RC=1`,
+   `DNS-RESOLVED=104.20.23.154`, `DNS-DONE` → **2/2 green** (the explicit
+   `setDNS` variant resolved 172.66.147.243).
+   → The row can become FULL for the lease path, and the spec's
+   `test.skip(!process.env.DHCP_DNS, …)` opt-in can become unconditional
+   (the matrix + the spec comment are edited by the matrix lane — this lane
+   only recorded the evidence).
 
-## 6. What is left + hard rules for the successor
+## 6. Left / must-not-do
 
-TODO (in priority order):
-1. **SD column** — runtime-proof the §5.3 gap, then record NONE (engine-side) with the
-   reason, or (if the engine owner lands the CS watch) add the cell: runner must fetch
-   `/firmware/sd/fat16.img` and call `_picoemu_sdcard_load(ptr, len, spiNum)`.
-2. **matrix.md update** — Pico rows: PIO/DMA/EEPROM/USB-DEV → FULL (M0+ and M33 with the
-   evidence in §4); GPIO-in/1-Wire/IR/SD → NONE with the engine-side reason; Camera →
-   ABSENT (no DCMI); keep the existing ABSENT DAC/CAN-2.0/CAN-FD/RTC rows. List the new
-   spec names (pico2-pio-dma, pico-usb) next to the Pico spec list.
-3. **Engine patch file** — the IN-latch export ask (§5.2) and the SD CS ask (§5.3) as
-   patch files in this lane (`patches/` dir) + the diff in the report. The engine repos
-   are READ-ONLY: never edit them in place, never build in them, never commit there.
-4. Optional: I2S (engine has no I2S peripheral — needs an engine model first).
-
-HARD RULES: never edit ANY file while a cell runs (vite full-reload kills the page);
-`--workers=1`; re-run a failing cell once serially before calling it red (the box is
-shared and pace-fragile); never touch the main worktree or other `sim-*` lanes; never push
-`md`; the pico-emu / esp32-emu engine folders are read-only (deliver patches, never edit
-in place); `npm run build` must stay green and `public/version.json` noise must be
-reverted after builds.
+* **Left:** the ESP32-CAM LAN flakiness (see §5.4); the "Next to prove" list
+  in `matrix.md` is now the live queue (Pico IN-latch inject is the highest
+  leverage engine ask — it unblocks GPIO-in + 1-Wire + IR + EXTI on BOTH
+  Pico boards).
+* **Do NOT** edit/build/commit/checkout anything in an engine repo.
+* **Do NOT** `npm install`/`npm ci` in the lane (node_modules is a symlink);
+  do not touch the main worktree or the other lanes; do not restart backend
+  :5000 / gateway :5030 / host :8092 / main vite :5173.
+* **Do NOT** push `md` and do not merge into `md` yourself — the integrator
+  does that.
+* `npm run build` must stay green, and `public/version.json` (rewritten by
+  every build) must be reverted before committing.
 
 ## 7. Pointers
 
-Global handover: `/home/danish1075/Documents/simulator/HANDOVER.md` and
-`OpenHW-studio-frontend/HANDOVER.md` (on `md`). This file supplements them.
-Engine contract: `OpenHW-studio-frontend/vendor/emulator-hook-specs/pico-emu.md`.
+Global handover: `/home/danish1075/Documents/simulator/HANDOVER.md` (and
+`OpenHW-studio-frontend/HANDOVER.md` on `md`). Lane handovers:
+`HANDOVER-LANE-pico.md` (Pico coverage), `HANDOVER-LANE-f4.md` (F4 coverage),
+`HANDOVER-LANE-esp32cov.md` (ESP32-CAM diagnosis, cherry-picked here).
+Engine contract: `vendor/emulator-hook-specs/pico-emu.md`.
