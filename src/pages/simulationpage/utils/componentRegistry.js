@@ -142,6 +142,29 @@ export function injectComponentsIntoRegistry(comps) {
 
 
 
+// Remove a dynamically-registered component type everywhere it was
+// injected: live registry, pin defs and every catalog group. Builtins are
+// never passed here by callers (guarded there); BUILTIN_COMPONENT_TYPES is
+// left untouched. Returns true if anything was removed.
+export function removeComponentFromRegistry(type) {
+  if (!type) return false;
+  let removed = false;
+  if (COMPONENT_REGISTRY[type]) {
+    delete COMPONENT_REGISTRY[type];
+    removed = true;
+  }
+  if (LOCAL_PIN_DEFS[type]) {
+    delete LOCAL_PIN_DEFS[type];
+    removed = true;
+  }
+  for (const group of LOCAL_CATALOG) {
+    const before = group.items.length;
+    group.items = group.items.filter((i) => i.type !== type);
+    if (group.items.length !== before) removed = true;
+  }
+  return removed;
+}
+
 export function buildUiSourceFromRegistry(registryInfo, fallbackType) {
   if (registryInfo?.uiRaw) return registryInfo.uiRaw;
 

@@ -165,6 +165,63 @@ export function useComponentPlacement({
         );
         return;
       }
+      // ── Creator Custom entry (place / resurrect) ─────────────────────────
+      // Catalog entries synced from project/components/<folder>/ manifests
+      // carry creatorFolder. CHOICE (Option A): before a successful Apply
+      // the type's registry entry is a placeholder (isCreatorPlaceholder),
+      // so placing this Custom entry places the bound starter placeholder
+      // (same as placing "Create Component"); after Apply the real type is
+      // registered and placement falls through to the normal path, keeping
+      // attrs.creatorFolder so Apply-swap/delete-everywhere can find it.
+      // Resurrecting after a canvas delete recreates the starter files only
+      // if the folder files are gone; an existing folder is never duplicated.
+      const creatorFolder =
+        item?.creatorFolder || COMPONENT_REGISTRY[item.type]?.creatorFolder || null;
+      if (creatorFolder && item?.type && item.type !== CREATE_COMPONENT_TYPE) {
+        const storeNow = useEditorStore.getState();
+        const folderPrefix = `${COMPONENTS_ROOT}/${creatorFolder}/`;
+        const folderPresent = (storeNow.projectFiles || []).some((f) =>
+          String(f?.path || f?.id || "").startsWith(folderPrefix),
+        );
+        if (!folderPresent) {
+          const existingIds = new Set((storeNow.projectFiles || []).map((f) => f.id));
+          const fresh = buildStarterProjectFiles(creatorFolder).filter(
+            (f) => !existingIds.has(f.id),
+          );
+          if (fresh.length) {
+            storeNow.setProjectFiles((prev) => [...prev, ...fresh]);
+          }
+        }
+        const regEntry = COMPONENT_REGISTRY[item.type];
+        const applied =
+          !!regEntry && !regEntry.isCreatorPlaceholder && !item.isCreatorPlaceholder;
+        if (!applied) {
+          saveHistory();
+          const usedIdsP = new Set(
+            (componentsRef.current || components).map((c) => String(c.id || "")),
+          );
+          const placeholderId = allocateComponentId(CREATE_COMPONENT_TYPE, usedIdsP);
+          const placeholderComp = {
+            id: placeholderId,
+            type: CREATE_COMPONENT_TYPE,
+            label: item.label || "My Component",
+            x: snapToGrid(Math.max(8, x)),
+            y: snapToGrid(Math.max(8, y)),
+            w: item.w || STARTER_W,
+            h: item.h || STARTER_H,
+            attrs: { creatorFolder },
+          };
+          setComponents((prev) => [...prev, placeholderComp]);
+          setSelected(placeholderId);
+          appendConsoleEntry?.(
+            "info",
+            `Component Creator: placed ${item.label || item.type} — not applied yet, placeholder bound to ${folderPrefix} (Apply / Test in the designer to register it).`,
+            "creator",
+          );
+          return;
+        }
+        item = { ...item, attrs: { ...(item.attrs || {}), creatorFolder } };
+      }
       // The registry warms up asynchronously on mount. Defer the first add
       // instead of making the palette click pay for module loading.
       if (!emulatorReady && typeof ensureEmulatorRegistry === 'function') {

@@ -124,8 +124,9 @@ import {
   missingComponentFiles,
   registerComponentFromFiles,
   exportComponentFolderZip,
+  syncCreatorCatalogFromProjectFiles,
 } from "./utils/componentCreatorRegister";
-import { COMPONENTS_ROOT } from "./utils/componentCreatorStarter";
+import { COMPONENTS_ROOT, CREATE_COMPONENT_TYPE } from "./utils/componentCreatorStarter";
 import { useLiveMeeting } from "./hooks/useLiveMeeting";
 import { useEntryLoadEffects } from "./hooks/useEntryLoadEffects";
 import { useClassroomAssignment } from "./hooks/useClassroomAssignment";
@@ -222,6 +223,7 @@ import {
   buildValidationSourceFromRegistry,
   buildIndexSourceFromRegistry,
   sortCatalog,
+  removeComponentFromRegistry,
 } from "./utils/componentRegistry";
 
 import {
@@ -482,7 +484,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     setTheme(newTheme);
   }, []);
 
-  const [, setCustomCatalogCounter] = useState(0); // Trigger palette re-render on injection
+  const [customCatalogCounter, setCustomCatalogCounter] = useState(0); // Trigger palette re-render on injection
   const [previewBanner, setPreviewBanner] = useState(null); // { id, label } — set when opened from admin "Test in Simulator"
   const [lockToast, setLockToast] = useState(null);
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState(false);
@@ -2152,11 +2154,121 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     }
   }, [projectFiles, appendConsoleEntry]);
 
-  const handleDeleteCreatorComponent = useCallback((folderType) => {
-    const prefix = `${COMPONENTS_ROOT}/${folderType}/`;
-    setProjectFiles((prev) => prev.filter((f) => !(f?.path || f?.id || "").startsWith(prefix)));
-    appendConsoleEntry("info", `Component Creator: deleted ${prefix}`, "creator");
-  }, [setProjectFiles, appendConsoleEntry]);
+  // ── Component Creator lifecycle (Option A): ONE shared delete path ───────
+  // Palette right-click Delete (Custom entries) and Explorer "Delete folder"
+  // both call deleteCreatorComponentEverywhere so they cannot diverge. It
+  // owns the single confirm dialog and removes, together: the Custom palette
+  // entry + registration (unregistering the type when it was Applied from
+  // the folder; placeholder-only components just lose folder + bound
+  // instance placeholders), the Explorer folder files, and ALL canvas
+  // instances of the folder's type(s) (+ their wires). The argument is a
+  // folder name from Explorer, or a manifest type from the palette (ZIP
+  // customs have no folder — type-only deletion). Deleting a canvas instance
+  // (Del key / Delete selected) deliberately does NOT come through here: it
+  // removes only that instance + its wires, leaving entry + folder intact
+  // for resurrect-by-drag from Custom.
+  const deleteCreatorComponentEverywhere = useCallback((folderType) => {
+    if (!folderType) return;
+    const filesNow = projectFilesRef.current || projectFiles;
+    const hasFolderFiles = (folder) =>
+      filesNow.some((f) => String(f?.path || f?.id || "").startsWith(`${COMPONENTS_ROOT}/${folder}/`));
+
+    let folder = hasFolderFiles(folderType) ? folderType : null;
+    if (!folder) {
+      for (const g of LOCAL_CATALOG) {
+        const hit = g.items.find((i) => i.type === folderType && i.creatorFolder);
+        if (hit) { folder = hit.creatorFolder; break; }
+      }
+      if (!folder) folder = COMPONENT_REGISTRY[folderType]?.creatorFolder || null;
+    }
+
+    const types = new Set();
+    let displayName = null;
+    if (folder) {
+      const manifestFile = filesNow.find(
+        (f) => String(f?.path || f?.id || "") === `${COMPONENTS_ROOT}/${folder}/manifest.json`,
+      );
+      try {
+        const m = JSON.parse(manifestFile?.content || "");
+        if (m?.type) types.add(m.type);
+        displayName = m?.label || m?.type || null;
+      } catch { /* folder files without a parseable manifest still delete */ }
+      for (const g of LOCAL_CATALOG) {
+        for (const i of g.items) {
+          if (i?.creatorFolder === folder && i.type) types.add(i.type);
+        }
+      }
+      for (const [t, entry] of Object.entries(COMPONENT_REGISTRY)) {
+        if (entry?.creatorFolder === folder) types.add(t);
+      }
+    }
+    if (folderType !== folder) types.add(folderType);
+    for (const t of [...types]) {
+      if (BUILTIN_COMPONENT_TYPES.has(t) || t === CREATE_COMPONENT_TYPE) types.delete(t);
+    }
+    if (!displayName) displayName = types.values().next().value || folder || folderType;
+
+    const currentComponents =
+      componentsRef.current?.length ? componentsRef.current : components;
+    const doomed = currentComponents.filter(
+      (c) => (folder && c?.attrs?.creatorFolder === folder) || types.has(c?.type),
+    );
+    const folderFileCount = folder
+      ? filesNow.filter((f) =>
+          String(f?.path || f?.id || "").startsWith(`${COMPONENTS_ROOT}/${folder}/`),
+        ).length
+      : 0;
+
+    const confirmed = window.confirm(
+      `Delete "${displayName}" everywhere?\n\n` +
+        `This removes its Custom palette entry` +
+        (folder ? `, deletes ${folderFileCount} file(s) in project/components/${folder}/,` : ",") +
+        ` unregisters the component type${types.size ? ` (${[...types].join(", ")})` : ""}, ` +
+        `and removes ${doomed.length} canvas instance(s) and their wires.\n\nThis cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    const doomedIds = new Set(doomed.map((c) => c.id));
+    if (doomedIds.size) {
+      setComponents((prev) => prev.filter((c) => !doomedIds.has(c.id)));
+      setWires((prev) =>
+        prev.filter(
+          (w) =>
+            !doomedIds.has(String(w?.from || "").split(":")[0]) &&
+            !doomedIds.has(String(w?.to || "").split(":")[0]),
+        ),
+      );
+      if (selected && doomedIds.has(selected)) setSelected(null);
+    }
+    for (const t of types) removeComponentFromRegistry(t);
+    if (folder) {
+      const folderPrefix = `${COMPONENTS_ROOT}/${folder}/`;
+      setProjectFiles((prev) =>
+        prev.filter((f) => !String(f?.path || f?.id || "").startsWith(folderPrefix)),
+      );
+    }
+    setCustomCatalogCounter((c) => c + 1);
+    setCustomCatalogVersion((v) => v + 1);
+    appendConsoleEntry(
+      "info",
+      `Component Creator: deleted "${displayName}" everywhere (palette entry, ${folder ? `folder ${COMPONENTS_ROOT}/${folder}/, ` : ""}${doomed.length} canvas instance(s))`,
+      "creator",
+    );
+  }, [components, projectFiles, selected, appendConsoleEntry]);
+
+  // Keep Custom palette entries in sync with creator folders in
+  // projectFiles: placing "Create Component" (or loading a project that
+  // contains folders) registers the Custom entry immediately, and manifest
+  // type/label renames update it live on save. Keyed off folder files —
+  // never canvas instances — so deleting a canvas instance leaves the
+  // entry + folder intact for resurrect. emulatorReady re-runs the sync
+  // after the registry build replaces LOCAL_CATALOG.
+  useEffect(() => {
+    if (syncCreatorCatalogFromProjectFiles(projectFiles)) {
+      setCustomCatalogCounter((c) => c + 1);
+      setCustomCatalogVersion((v) => v + 1);
+    }
+  }, [projectFiles, emulatorReady, customCatalogVersion]);
 
   // ── Auto-load component from Component Editor ("Test in Simulator") ────────
   useEffect(() => {
@@ -2710,7 +2822,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       ...group,
       items: [...group.items],
     }));
-  }, [customCatalogVersion]);
+  }, [customCatalogVersion, customCatalogCounter, emulatorReady]);
   const PIN_DEFS = LOCAL_PIN_DEFS;
 
   // ── Static component descriptions ────────────────────────────────────────────
@@ -5984,7 +6096,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 openComponentEditor={openComponentEditor}
                 showLockToast={showLockToast}
                 isPaletteItemLocked={isPaletteItemLocked}
-                CATALOG={LOCAL_CATALOG}
+                CATALOG={CATALOG}
+                onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
                 GROUP_COLORS={GROUP_COLORS}
                 GROUP_ICON_SVG={GROUP_ICON_SVG}
                 COMPONENT_REGISTRY={COMPONENT_REGISTRY}
@@ -6502,7 +6615,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardSourceModes={serialBoardSourceModes}
                 onApplyCreatorComponent={handleApplyCreatorComponent}
                 onExportCreatorComponent={handleExportCreatorComponent}
-                onDeleteCreatorComponent={handleDeleteCreatorComponent}
+                onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
                 appendConsoleEntry={appendConsoleEntry}
                 updateComponentAttr={updateComponentAttr}
                 serialBaudRate={serialBaudRate}
