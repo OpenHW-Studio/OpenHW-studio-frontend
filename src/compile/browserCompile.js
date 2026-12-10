@@ -273,6 +273,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
         ...(manifest?.extensions || []),
       ];
       const haveNames = new Set(mergedUploads.map((u) => String(u?.name || '').toLowerCase()).filter(Boolean));
+      const txtNames = new Set(requested.map((e) => e.name.toLowerCase()));
       for (const entry of requested) {
         const lower = entry.name.toLowerCase();
         // If autofill pinned a backend version (e.g. @1.12.6) that differs from
@@ -312,7 +313,30 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
             && (!userPinnedNames.has(lower)
               || !entry.version || String(r.pack.version ?? '') === entry.version),
         );
-        if (hasPackedExtension) continue;
+        // ESP32 BLE packed-extension objects currently fail the link
+        // (ld.lld R_XTENSA_SLOT0_OP out of range in BLEService.cpp.o,
+        // esp32s3): keep BLE on the core-ZIP TU path until the pack is
+        // regenerated. A/B-verified in compile-audit-esp32 BLE cell.
+        const packedExtensionBlocked = board.family === 'esp32' && lower === 'ble';
+        if (hasPackedExtension && !packedExtensionBlocked) {
+          // Packed HTTPClient does not bundle its sibling headers
+          // (HTTPClient.h includes <NetworkClientSecure.h>); the lib
+          // indexes declare depends=[] for both, so autofill never
+          // adds it. Append packed siblings (same set the ZIP path
+          // fetched) so their packs mount alongside.
+          const PACKED_SIBLINGS = { httpclient: ['Network', 'NetworkClientSecure'] };
+          for (const sib of PACKED_SIBLINGS[lower] ?? []) {
+            const sibLower = sib.toLowerCase();
+            if (txtNames.has(sibLower)) continue;
+            const sibPacked = rows.some(
+              (r) => String(r.name).toLowerCase() === sibLower && r.status === 'packed' && r.pack,
+            );
+            if (!sibPacked) continue;
+            txtNames.add(sibLower);
+            effectiveLibrariesTxt = `${effectiveLibrariesTxt.replace(/\s+$/, '')}\n${sib}\n`;
+          }
+          continue;
+        }
         // Core-bundled libraries on ESP32/RP2040 (WiFi, BLE, HTTPClient,
         // Preferences, FS, USB...): the registry 'WiFi 1.2.7' row is the
         // WiFiNINA shield driver, a wrong-library impostor — prefer the
