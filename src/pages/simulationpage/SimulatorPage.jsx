@@ -136,7 +136,14 @@ import { useRunStop } from "./hooks/useRunStop";
 import { useRunControls } from "./hooks/useRunControls";
 import { useDebugControls } from "./hooks/useDebugControls";
 import { createAgentBackend, resolveAgentTrace } from "../../agent/backend.ts";
-import { createAgentBridge, isAgentBridgeEnabled } from "../../agent/bridge.ts";
+import { createAgentBridge, isAgentBridgeEnabled, resolveAgentRoom } from "../../agent/bridge.ts";
+import { AGENT_TOOLS_VERSION } from "../../agent/tools.schema.ts";
+import { defaultMcpUrl } from "../../agent/settings.js";
+// AI Agent drawer — lazy like Monaco/Blockly so the default simulator route
+// does not download the chat/provider code until the avatar is first used.
+const AgentDrawerLazy = React.lazy(() =>
+  import("../../agent/panel.jsx").then((m) => ({ default: m.AgentDrawer }))
+);
 import { AgentRecorder } from "../../agent/recorder.js";
 import { useRunTimingEffects } from "./hooks/useRunTimingEffects";
 import { useTeacherKeyCapture } from "./hooks/useTeacherKeyCapture";
@@ -4784,8 +4791,41 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   if (!agentRecorderRef.current) agentRecorderRef.current = new AgentRecorder();
   const agentBackendRef = useRef(null);
   const agentBridgeRef = useRef(null);
-  useEffect(() => {
-    if (!isAgentBridgeEnabled() || agentBackendRef.current) return;
+  const agentStubStateRef = useRef(null);
+  // AI Agent drawer + toolbar avatar status (AI Agent UI). The avatar is
+  // always visible; the backend lazily initializes on first drawer open,
+  // and the MCP bridge only dials when ?agent=1 / localStorage flag (auto)
+  // or the user clicks Connect in Settings (manual).
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentConnected, setAgentConnected] = useState(false);
+  const [agentRunningUi, setAgentRunningUi] = useState(false);
+  const setAgentStubHandle = () => {
+    const backend = agentBackendRef.current;
+    if (!backend) return;
+    if (!agentStubStateRef.current) {
+      agentStubStateRef.current = {
+        connected: false, helloAcked: false,
+        room: resolveAgentRoom(), url: defaultMcpUrl(),
+      };
+    }
+    try {
+      window.OpenHWAgent = {
+        call: (tool, args) => backend.call(tool, args || {}),
+        toolsVersion: AGENT_TOOLS_VERSION,
+        bridgeState: agentStubStateRef.current,
+        getCallLog: () => (typeof backend.getCallLog === 'function' ? backend.getCallLog() : []),
+        getUndoDepth: () => (typeof backend.getUndoDepth === 'function' ? backend.getUndoDepth() : 0),
+        getRegistryProbe: () => (typeof backend.getRegistryProbe === 'function'
+          ? backend.getRegistryProbe()
+          : Promise.resolve({ dynamicTypes: [], catalogTypes: [], catalogCount: 0 })),
+      };
+    } catch { /* ignore */ }
+  };
+  const ensureAgentBackend = () => {
+    if (agentBackendRef.current) {
+      if (!window.OpenHWAgent) setAgentStubHandle();
+      return agentBackendRef.current;
+    }
     try {
       // runFnRef is declared below (teacher-key hook) — declare the binding
       // here so the backend always sees the LIVE handleRun identity even
@@ -4823,14 +4863,49 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         fileStoreRef: { get current() { return useEditorStore.getState(); } },
         onComponentApplied: () => setCustomCatalogCounter((c) => c + 1),
       });
-      agentBridgeRef.current = createAgentBridge({ backend: agentBackendRef.current });
+      setAgentStubHandle();
+    } catch { /* agent backend must never break the page */ }
+    return agentBackendRef.current;
+  };
+  const connectAgentMcp = ({ url, room, token } = {}) => {
+    const backend = ensureAgentBackend();
+    if (!backend) return { ok: false, error: 'agent backend unavailable' };
+    try {
+      try { agentBridgeRef.current?.stop?.(); } catch { /* prior bridge */ }
+      agentBridgeRef.current = createAgentBridge({ backend, relayUrl: url || undefined, room: room || undefined, token: token || undefined });
       agentBridgeRef.current.start();
-    } catch { /* agent bridge must never break the page */ }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  };
+  const disconnectAgentMcp = () => {
+    try { agentBridgeRef.current?.stop?.(); } catch { /* ignore */ }
+    agentBridgeRef.current = null;
+    // Keep the local backend handle alive (panel tools/BYOK keep working).
+    setAgentStubHandle();
+  };
+  useEffect(() => {
+    // ?agent=1 auto-connect behavior intact (greetings/room precedence live
+    // in bridge.ts). Without the flag nothing dials until Settings → Connect.
+    if (isAgentBridgeEnabled()) {
+      try { connectAgentMcp({}); } catch { /* never break the page */ }
+    }
     return () => {
       try { agentBridgeRef.current?.stop?.(); } catch { /* ignore */ }
-      agentBackendRef.current = null;
       agentBridgeRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    const id = setInterval(() => {
+      try {
+        const bs = window.OpenHWAgent?.bridgeState || {};
+        setAgentConnected(!!(bs.connected && bs.helloAcked));
+        setAgentRunningUi(!!window.__openhwAgentRunning);
+      } catch { /* ignore */ }
+    }, 700);
+    return () => clearInterval(id);
   }, []);
 
   // ── window.OpenHWE2E: one-call local loop ─────────────────────────────
@@ -5809,6 +5884,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             onReportFrontendBug={() => setFrontendBugModalOpen(true)}
             returnTo={location.search.includes("returnTo") ? new URLSearchParams(location.search).get("returnTo") : null}
             code={code}
+            agentOpen={agentOpen}
+            onToggleAgent={() => setAgentOpen((v) => !v)}
+            agentConnected={agentConnected}
+            agentRunning={agentRunningUi}
           />
         )}
 
@@ -6551,6 +6630,20 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 setSerialBoardFilter2={setSerialBoardFilter2}
                 debugControls={debugControls}
               />
+
+              {/* AI Agent drawer (standalone right overlay, lazy-loaded).
+                  Opening it lazily inits the local backend; it never forces
+                  an MCP relay connection by itself. */}
+              {agentOpen && (
+                <React.Suspense fallback={null}>
+                  <AgentDrawerLazy
+                    onClose={() => setAgentOpen(false)}
+                    ensureBackend={ensureAgentBackend}
+                    connectMcp={connectAgentMcp}
+                    disconnectMcp={disconnectAgentMcp}
+                  />
+                </React.Suspense>
+              )}
 
               <ProjectsSidebarChrome
                 showProjectsSidebar={showProjectsSidebar}
