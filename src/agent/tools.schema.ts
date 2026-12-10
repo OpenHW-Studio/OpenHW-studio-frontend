@@ -54,7 +54,7 @@ export const BROWSER_TOOLS = [
 ];
 
 // Human-readable one-liners (panel tool palette + MCP discovery aid).
-export const TOOL_DESCRIPTIONS = {
+export const TOOL_DESCRIPTIONS: Record<string, string> = {
   'agent.getProject': 'Canvas model: components, wires, boards',
   'agent.place': 'Place a component by type at x,y',
   'agent.move': 'Move a component to x,y',
@@ -86,12 +86,12 @@ export const TOOL_DESCRIPTIONS = {
   'agent.telemetrySummary': 'Compact per-component telemetry + pins + serial tail (bounded)',
   'agent.memoryRead': 'Read project/.agent/memory.md (agent-maintained notes)',
   'agent.memoryWrite': 'Write/append project/.agent/memory.md (32KB cap)',
-  'agent.undoLast': 'Restore the pre-mutation snapshot (components/wires/files)',
+  'agent.undoLast': 'Restore the pre-mutation snapshot (components/wires/files + component-registry injections)',
 };
 
 // JSON-schema params per tool (subset of full JSON Schema: type/properties/
 // required/enum/default — relay validates args against these).
-export const TOOL_SCHEMAS = {
+export const TOOL_SCHEMAS: Record<string, any> = {
   'agent.getProject': {
     type: 'object', properties: {}, additionalProperties: false,
   },
@@ -336,17 +336,75 @@ export const TRACE_CAPS = {
   maxPayloadBytes: 1024 * 1024,
 };
 
-export function validateToolCall(tool, args) {
-  if (!BROWSER_TOOLS.includes(tool)) {
-    return { ok: false, error: `unknown tool: ${tool}` };
+// Arg validation against TOOL_SCHEMAS (subset JSON Schema: type/properties/
+// required/enum/items/additionalProperties). The relay enforces this before
+// forwarding; the frontend bridge re-checks (defense in depth, and the
+// in-browser panel calls validate directly). COPIED verbatim into
+// openhw-studio-agent-relay/src/schema.ts — keep both in sync (the relay
+// refuses to start on AGENT_TOOLS_VERSION mismatch; schema edits must land
+// in the same change on both sides).
+function argTypeOf(v: any): string {
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return 'array';
+  return typeof v;
+}
+function matchesArgType(v: any, t: string): boolean {
+  switch (t) {
+    case 'string': return typeof v === 'string';
+    case 'number': return typeof v === 'number' && Number.isFinite(v);
+    case 'integer': return Number.isInteger(v);
+    case 'boolean': return typeof v === 'boolean';
+    case 'array': return Array.isArray(v);
+    case 'object': return v !== null && typeof v === 'object' && !Array.isArray(v);
+    default: return true;
   }
-  const schema = TOOL_SCHEMAS[tool];
-  if (schema?.required) {
-    for (const key of schema.required) {
-      if (args?.[key] === undefined) {
-        return { ok: false, error: `missing required arg: ${key}` };
+}
+export function validateArgValue(value: any, schema: any, path: string, errors: string[]): void {
+  if (!schema || typeof schema !== 'object') return;
+  if (Array.isArray(schema.enum)) {
+    const hit = schema.enum.some((e: any) => JSON.stringify(e) === JSON.stringify(value));
+    if (!hit) errors.push(`${path}: must be one of ${JSON.stringify(schema.enum)} (got ${JSON.stringify(value)})`);
+  }
+  if (schema.type && !matchesArgType(value, schema.type)) {
+    errors.push(`${path}: must be of type ${schema.type} (got ${argTypeOf(value)})`);
+    return;
+  }
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    if (Array.isArray(schema.required)) {
+      for (const key of schema.required) {
+        if (value[key] === undefined) errors.push(`missing required arg: ${path}.${key}`);
+      }
+    }
+    if (schema.properties && typeof schema.properties === 'object') {
+      for (const [key, propSchema] of Object.entries(schema.properties)) {
+        if (value[key] !== undefined) validateArgValue(value[key], propSchema, `${path}.${key}`, errors);
+      }
+      if (schema.additionalProperties === false) {
+        for (const key of Object.keys(value)) {
+          if (!(key in schema.properties)) errors.push(`${path}.${key}: unexpected arg`);
+        }
       }
     }
   }
-  return { ok: true };
+  if (Array.isArray(value) && schema.items) {
+    value.forEach((item: any, i: number) => validateArgValue(item, schema.items, `${path}[${i}]`, errors));
+  }
+}
+export function validateToolArgs(tool: string, args: any) {
+  if (!BROWSER_TOOLS.includes(tool)) {
+    return { ok: false, error: `unknown tool: ${tool}`, errors: [`unknown tool: ${tool}`] };
+  }
+  const effective = args === undefined || args === null ? {} : args;
+  if (typeof effective !== 'object' || Array.isArray(effective)) {
+    const error = `args for ${tool} must be an object (got ${argTypeOf(effective)})`;
+    return { ok: false, error, errors: [error] };
+  }
+  const errors: string[] = [];
+  validateArgValue(effective, TOOL_SCHEMAS[tool] || { type: 'object' }, 'args', errors);
+  if (errors.length) return { ok: false, error: errors.join('; '), errors };
+  return { ok: true, errors: [] as string[] };
+}
+export function validateToolCall(tool: string, args: any) {
+  const r = validateToolArgs(tool, args);
+  return r.ok ? { ok: true } : { ok: false, error: r.error };
 }

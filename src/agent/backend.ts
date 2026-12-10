@@ -11,6 +11,10 @@ const MUTATING_TOOLS = new Set([
   'agent.place', 'agent.move', 'agent.delete', 'agent.setAttr', 'agent.wire',
   'agent.unwire', 'agent.writeFile', 'agent.patchFile', 'agent.deleteFile',
   'agent.createComponent', 'agent.memoryWrite',
+  // applyComponent mutates the component registry (injects a type), so it
+  // must snapshot like every other mutation — otherwise undoLast could
+  // never unregister what it injected.
+  'agent.applyComponent',
 ]);
 
 /**
@@ -107,13 +111,107 @@ export function createAgentBackend(ctx) {
   };
   const undoStack = [];
   const callLog = [];
-  const pushUndo = (label) => {
+  // ── Registry snapshot/restore (v1 fix: undo must revert injection) ──
+  // A pre-mutation snapshot captures the dynamically-injected registry
+  // surface: for every non-builtin COMPONENT_REGISTRY type, the live entry
+  // object + pin-defs (+ raw source) BY REFERENCE (injection replaces these
+  // objects wholesale, it does not mutate them, so refs stay valid), plus a
+  // JSON clone of LOCAL_CATALOG (plain manifest data). Undo unregisters
+  // exactly the dynamic types added since the snapshot, restores prior
+  // entries that were overwritten/removed, and restores the catalog clone.
+  let registryModPromise = null;
+  const loadRegistry = () => {
+    if (!registryModPromise) {
+      registryModPromise = import('../pages/simulationpage/utils/componentRegistry.js');
+    }
+    return registryModPromise;
+  };
+  const captureRegistryState = async () => {
+    try {
+      const reg = await loadRegistry();
+      const dynamic = {};
+      for (const t of Object.keys(reg.COMPONENT_REGISTRY || {})) {
+        if (reg.BUILTIN_COMPONENT_TYPES?.has(t)) continue;
+        // Builtin wokwi-*/openhw-* aliases carry hiddenAlias and are not
+        // in BUILTIN_COMPONENT_TYPES — exclude them from "dynamic" too.
+        if (reg.COMPONENT_REGISTRY[t]?.manifest?.hiddenAlias) continue;
+        dynamic[t] = {
+          entry: reg.COMPONENT_REGISTRY[t],
+          pinDefs: reg.LOCAL_PIN_DEFS?.[t],
+          raw: reg.COMPONENT_RAW_SOURCES?.[t],
+        };
+      }
+      return { dynamic, catalog: cloneSafe(reg.LOCAL_CATALOG || []) };
+    } catch {
+      return null; // registry unavailable — undo still restores the rest
+    }
+  };
+  const restoreRegistryState = async (snapState) => {
+    const unregistered = [];
+    const restored = [];
+    if (!snapState) return { unregistered, restored };
+    try {
+      const reg = await loadRegistry();
+      const before = new Set(Object.keys(snapState.dynamic || {}));
+      for (const t of Object.keys(reg.COMPONENT_REGISTRY || {})) {
+        if (reg.BUILTIN_COMPONENT_TYPES?.has(t)) continue;
+        if (reg.COMPONENT_REGISTRY[t]?.manifest?.hiddenAlias) continue;
+        if (!before.has(t)) {
+          reg.removeComponentFromRegistry(t);
+          unregistered.push(t);
+        }
+      }
+      for (const [t, saved] of Object.entries(snapState.dynamic || {})) {
+        if (reg.COMPONENT_REGISTRY[t] !== saved.entry) {
+          reg.COMPONENT_REGISTRY[t] = saved.entry;
+          if (saved.pinDefs !== undefined) reg.LOCAL_PIN_DEFS[t] = saved.pinDefs;
+          else delete reg.LOCAL_PIN_DEFS[t];
+          if (saved.raw !== undefined) reg.COMPONENT_RAW_SOURCES[t] = saved.raw;
+          else delete reg.COMPONENT_RAW_SOURCES[t];
+          restored.push(t);
+        }
+      }
+      // An empty snapshot catalog means "registry not loaded yet when the
+      // snapshot was taken" (the builtin catalog is built atomically), not
+      // "catalog was empty" — restoring it would wipe the builtin palette.
+      if (Array.isArray(snapState.catalog) && snapState.catalog.length > 0) {
+        reg.LOCAL_CATALOG.length = 0;
+        for (const g of cloneSafe(snapState.catalog) || []) reg.LOCAL_CATALOG.push(g);
+        try { reg.sortCatalog(reg.LOCAL_CATALOG); } catch { /* catalog order is cosmetic */ }
+      }
+      if (unregistered.length || restored.length) {
+        // Palette/catalog UI keys off this counter (SimulatorPage bump).
+        try { onComponentApplied?.(); } catch { /* cosmetic */ }
+      }
+      return { unregistered, restored };
+    } catch (err) {
+      return { unregistered, restored, error: String(err?.message || err) };
+    }
+  };
+  // Panel/test probe (not an MCP tool): which dynamic types + catalog
+  // entries currently exist. Used to verify undo unregisters injections.
+  const getRegistryProbe = async () => {
+    try {
+      const reg = await loadRegistry();
+      const dynamicTypes = Object.keys(reg.COMPONENT_REGISTRY || {})
+        .filter((t) => !reg.BUILTIN_COMPONENT_TYPES?.has(t) && !reg.COMPONENT_REGISTRY[t]?.manifest?.hiddenAlias);
+      const catalogTypes = [];
+      for (const g of reg.LOCAL_CATALOG || []) {
+        for (const i of g.items || []) if (i?.type) catalogTypes.push(i.type);
+      }
+      return { dynamicTypes, catalogTypes, catalogCount: catalogTypes.length };
+    } catch (err) {
+      return { dynamicTypes: [], catalogTypes: [], catalogCount: 0, error: String(err?.message || err) };
+    }
+  };
+  const pushUndo = async (label) => {
     try {
       const snap = {
         label,
         components: cloneSafe(componentsRef.current || []),
         wires: cloneSafe(wiresRef.current || []),
         projectFiles: cloneSafe(fileStore().projectFiles || []),
+        registry: await captureRegistryState(),
       };
       if (snap.components && snap.wires && snap.projectFiles) {
         undoStack.push(snap);
@@ -334,8 +432,13 @@ export function createAgentBackend(ctx) {
     // caller (place/wire/setFirmware or the OpenHWE2E harness); here we arm
     // the worker recorder + main-thread telemetry, run the REAL handleRun,
     // wait, then return worker trace + main-thread telemetry + pins + serial.
-    'agent.run': async (args) => {
-      const budgetMs = Math.max(500, Math.min(30000, Number(args?.capture?.budgetMs) || Number(args?.forMs) || 3000));
+    'agent.run': async (args, opts) => {
+      const emitProgress = (pct, note) => { try { opts?.onProgress?.({ pct, note }); } catch { /* progress is cosmetic */ } };
+      emitProgress(10, 'run: arming capture');
+      // Cap raised 30s -> 180s: the relay now keeps long calls alive with
+      // tools/progress heartbeats (overall cap 10 min), so a 35s+ budget
+      // is legitimate; 180s stays a sane absolute ceiling for one run.
+      const budgetMs = Math.max(500, Math.min(180000, Number(args?.capture?.budgetMs) || Number(args?.forMs) || 3000));
       const watch = args?.capture?.watch || {};
       const selectIds = Array.isArray(args?.selectTelemetry)
         ? args.selectTelemetry
@@ -374,6 +477,7 @@ export function createAgentBackend(ctx) {
       await new Promise((r) => setTimeout(r, 1500));
       const serialMark = serialHistoryRef?.current?.length || 0;
       const t0 = Date.now();
+      emitProgress(40, 'run: starting simulator (compile + boot can take a while)');
       try {
         await runFn({});
       } catch (err) {
@@ -386,7 +490,9 @@ export function createAgentBackend(ctx) {
       try {
         workerRef?.current?.postMessage({ type: 'AGENT_START_CAPTURE', watch });
       } catch { /* ignore */ }
+      emitProgress(60, `run: capturing for ${budgetMs}ms budget`);
       await new Promise((r) => setTimeout(r, budgetMs));
+      emitProgress(90, 'run: budget elapsed, collecting trace + telemetry');
       const traceRes = await requestWorkerTrace(workerRef, { sinceSeq: 0, limit: 500 });
       const serialNew = (serialHistoryRef?.current || [])
         .slice(serialMark)
@@ -577,13 +683,19 @@ export function createAgentBackend(ctx) {
       return { ok: true, deleted: f.path || f.id };
     },
 
-    'agent.compile': async (args) => {
+    'agent.compile': async (args, opts) => {
+      // Progress phases: the bridge forwards these as tools/progress so the
+      // relay heartbeat keeps cold compiles (ESP32 can take minutes) alive
+      // well past the old 30s ceiling.
+      const emitProgress = (pct, note) => { try { opts?.onProgress?.({ pct, note }); } catch { /* progress is cosmetic */ } };
+      emitProgress(10, 'compile: locating board');
       const comps = componentsRef.current || [];
       const boards = comps.filter((c) => /arduino|pico|esp32|nano|mega|attiny|stm32|rp2040|microbit|nrf52/i.test(String(c.type || '')));
       const boardId = args?.boardId || boards[0]?.id;
       const boardComp = comps.find((c) => String(c.id) === String(boardId));
       if (!boardComp) return { ok: false, error: `board not found: ${boardId || '(none on canvas)'}` };
       try {
+        emitProgress(25, 'compile: gathering board files');
         const [{ getBoardCompileFiles }, { resolveBoardFqbnForComponent, normalizeBoardKind }, { compileCode }] = await Promise.all([
           import('../utils/projectCompilerUtils.js'),
           import('../pages/simulationpage/utils/hardwareUtils.js'),
@@ -593,7 +705,9 @@ export function createAgentBackend(ctx) {
           { projectFiles: fileStore().projectFiles || [], components: comps },
           String(boardId),
         );
+        emitProgress(40, `compile: board files gathered (${unit?.mainFilePath || 'no main file'})`);
         const fqbn = resolveBoardFqbnForComponent(boardComp, normalizeBoardKind(boardComp.type || ''));
+        emitProgress(55, `compile: compiling for ${fqbn}`);
         if (!String(unit?.mainCode || '').trim()) {
           return {
             ok: false, boardId: String(boardId), fqbn, compileSource: null,
@@ -610,6 +724,7 @@ export function createAgentBackend(ctx) {
           target: normalizeBoardKind(boardComp.type || ''),
           artifacts: ['hex', 'elf'],
         });
+        emitProgress(90, 'compile: compiler returned, shaping result');
         const artifactType = result?.hex ? 'hex' : (result?.buildId ? 'buildId' : null);
         return {
           ok: !!artifactType,
@@ -793,7 +908,14 @@ export function createAgentBackend(ctx) {
         const store = fileStore();
         store.setProjectFiles(cloneSafe(snap.projectFiles) || []);
         try { if (store.activeCodeFileId) store.openCodeFile(store.activeCodeFileId); } catch { /* ignore */ }
-        return { ok: true, restored: snap.label, depth: undoStack.length };
+        // Registry/catalog: unregister types injected since the snapshot
+        // (e.g. by agent.applyComponent) and restore any it overwrote.
+        const reg = await restoreRegistryState(snap.registry);
+        return {
+          ok: true, restored: snap.label, depth: undoStack.length,
+          unregisteredTypes: reg.unregistered, restoredTypes: reg.restored,
+          ...(reg.error ? { registryError: reg.error } : {}),
+        };
       } catch (err) {
         return { ok: false, error: String(err?.message || err) };
       }
@@ -804,7 +926,7 @@ export function createAgentBackend(ctx) {
     }),
   };
 
-  const call = async (tool, args) => {
+  const call = async (tool, args, opts = {}) => {
     const t0 = Date.now();
     const v = validateToolCall(tool, args || {});
     if (!v.ok) {
@@ -812,9 +934,10 @@ export function createAgentBackend(ctx) {
       return { ok: false, error: v.error };
     }
     // Snapshot before mutating batches so agent.undoLast can restore.
-    if (MUTATING_TOOLS.has(tool)) pushUndo(tool);
+    // Awaited: the snapshot must capture registry state BEFORE injection.
+    if (MUTATING_TOOLS.has(tool)) await pushUndo(tool);
     try {
-      const r = await tools[tool](args || {});
+      const r = await tools[tool](args || {}, opts || {});
       const out = r && typeof r.ok === 'boolean' ? r : { ok: true, result: r };
       callLog.push({ t: t0, tool, ok: !!out.ok, ms: Date.now() - t0 });
       if (callLog.length > 100) callLog.shift();
@@ -831,5 +954,6 @@ export function createAgentBackend(ctx) {
     call, tools, recorder: rec, getProject, validateCircuit: validate,
     getCallLog: () => [...callLog],
     getUndoDepth: () => undoStack.length,
+    getRegistryProbe,
   };
 }
