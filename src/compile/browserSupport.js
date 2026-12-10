@@ -1,7 +1,7 @@
 /**
  * browserSupport.js — the browser compiler's honest coverage gate.
  *
- * A compile may run in the browser only when the FQBN is one of the 15 real
+ * A compile may run in the browser only when the FQBN is one of the 16 real
  * core packs and every requested library resolves to a PACKED catalog row for
  * that exact board. Anything else throws a BrowserCompileError; compileCode
  * turns that into a visible reason + backend fallback.
@@ -22,6 +22,7 @@ export const BROWSER_COMPILE_FQBNS = Object.freeze([
   'rp2040:rp2040:rpipico2:arch=riscv',
   'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8',
   'STMicroelectronics:stm32:Nucleo_64:pnum=NUCLEO_F411RE',
+  'STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG',
   'esp32:esp32:esp32',
   'esp32:esp32:esp32s3',
   'esp32:esp32:esp32c3',
