@@ -156,6 +156,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
       if (panelEl) panelEl.style.pointerEvents = '';
@@ -163,9 +164,15 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
     document.body.style.cursor = 'nwse-resize';
     document.body.style.userSelect = 'none';
     if (panelEl) panelEl.style.pointerEvents = 'none';
+    // Capture the pointer on the grip so pointerup/pointercancel are always
+    // delivered even if the drag ends outside the browser window — without
+    // this, a missed pointerup left the panel stuck at pointer-events:none
+    // (panel visible but completely unclickable, clicks fell to the canvas).
+    try { event.currentTarget?.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
   };
   const [tab, setTab] = useState('chat');
   const [settings, setSettings] = useState(() => loadAgentSettings());
