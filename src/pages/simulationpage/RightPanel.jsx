@@ -558,7 +558,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                     {/* Component Creator designer — shown while a file under
                         project/components/<type>/ is active. */}
                     {activeFile && /^project\/components\/[^/]+\//.test(activeFile.path || activeFile.id || '') && (
-                      <Suspense fallback={<div style={{ width: 380, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderLeft: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text3)', fontSize: 12 }}>Loading designer…</div>}>
+                      <Suspense fallback={<div style={{ width: 380, flexShrink: 1, minWidth: 280, maxWidth: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderLeft: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text3)', fontSize: 12 }}>Loading designer…</div>}>
                         <ComponentCreatorPanel
                           projectFiles={projectFiles}
                           activeCodeFileId={activeCodeFileId}

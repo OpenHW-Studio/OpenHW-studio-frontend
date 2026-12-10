@@ -40,6 +40,27 @@ function useDebouncedValue(value, delay = 300) {
   return debounced;
 }
 
+// Designer panel width: fixed 380px by default, drag-resizable by its left
+// edge (persisted). Height always stretches the full editor area.
+const CREATOR_PANEL_WIDTH_KEY = 'openhw.componentCreatorPanelWidth';
+const CREATOR_PANEL_DEFAULT_WIDTH = 380;
+const CREATOR_PANEL_MIN_WIDTH = 280;
+const CREATOR_PANEL_MAX_WIDTH = 760;
+
+function loadCreatorPanelWidth() {
+  try {
+    const raw = Number(window.localStorage.getItem(CREATOR_PANEL_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw > 0) return clampCreatorPanelWidth(raw);
+  } catch { /* ignore */ }
+  return CREATOR_PANEL_DEFAULT_WIDTH;
+}
+
+function clampCreatorPanelWidth(w) {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const max = Math.max(CREATOR_PANEL_MIN_WIDTH, Math.min(CREATOR_PANEL_MAX_WIDTH, vw - 320));
+  return Math.min(Math.max(CREATOR_PANEL_MIN_WIDTH, w), max);
+}
+
 const inputStyle = {
   background: 'var(--bg)',
   border: '1px solid var(--border)',
@@ -291,6 +312,60 @@ export default function ComponentCreatorPanel({
   const [busyAction, setBusyAction] = useState(null);
   const [actionMsg, setActionMsg] = useState(null);
   const stageInnerRef = useRef(null);
+  const panelRef = useRef(null);
+  const [panelWidth, setPanelWidth] = useState(() => loadCreatorPanelWidth());
+  const panelWidthRef = useRef(panelWidth);
+  panelWidthRef.current = panelWidth;
+
+  const persistPanelWidth = (next) => {
+    panelWidthRef.current = next;
+    try { window.localStorage.setItem(CREATOR_PANEL_WIDTH_KEY, String(next)); } catch { /* ignore */ }
+  };
+
+  // Drag the panel's left edge to resize its width. Pointer capture + blur
+  // backstop so a release outside the window can't leave a stuck drag
+  // (same lesson as the AI Agent panel resize).
+  const startPanelWidthResize = (event) => {
+    if (event.button !== 0) return;
+    // NOTE: no preventDefault() here — preventing pointerdown suppresses the
+    // compatibility mousedown, which breaks document-level mousedown
+    // handlers (e.g. palette context-menu dismissal) for clicks on the grip.
+    // Text selection during the drag is already blocked via userSelect below.
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = panelWidthRef.current;
+    const onMove = (moveEvent) => {
+      // Cap by the space actually available inside the Right Panel: parent
+      // row width minus the Explorer sidebar (first child). The editor
+      // column can shrink to 0, but the designer must never overflow the
+      // aside's right edge (clipped off-screen).
+      const parent = panelRef.current?.parentElement;
+      let avail = CREATOR_PANEL_MAX_WIDTH;
+      if (parent) {
+        const explorerW = parent.firstElementChild?.getBoundingClientRect().width || 260;
+        avail = Math.max(CREATOR_PANEL_MIN_WIDTH, parent.clientWidth - explorerW);
+      }
+      const cap = Math.min(CREATOR_PANEL_MAX_WIDTH, avail);
+      const next = Math.min(Math.max(CREATOR_PANEL_MIN_WIDTH, startWidth + (startX - moveEvent.clientX)), cap);
+      setPanelWidth(next);
+      persistPanelWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    try { event.currentTarget?.setPointerCapture?.(event.pointerId); } catch { /* ignore */ }
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
+  };
 
   const activeFile = useMemo(
     () => (projectFiles || []).find((f) => f.id === activeCodeFileId) || null,
@@ -680,9 +755,23 @@ export default function ComponentCreatorPanel({
 
   return (
     <div
+      ref={panelRef}
       data-testid="component-creator-panel"
-      style={{ width: 380, flexShrink: 0, display: 'flex', flexDirection: 'column', minHeight: 0, background: 'var(--bg2)', borderLeft: '1px solid var(--border)' }}
+      style={{ position: 'relative', width: panelWidth, flexShrink: 1, minWidth: CREATOR_PANEL_MIN_WIDTH, maxWidth: '100%', display: 'flex', flexDirection: 'column', minHeight: 0, background: 'var(--bg2)', borderLeft: '1px solid var(--border)' }}
     >
+      <div
+        data-testid="component-creator-panel-resize-handle"
+        aria-label="Resize Component Designer panel"
+        title="Drag to resize (double-click to reset)"
+        onPointerDown={startPanelWidthResize}
+        onDoubleClick={() => { setPanelWidth(CREATOR_PANEL_DEFAULT_WIDTH); persistPanelWidth(CREATOR_PANEL_DEFAULT_WIDTH); }}
+        style={{
+          position: 'absolute', left: -5, top: 0, bottom: 0, width: 10, zIndex: 20,
+          cursor: 'col-resize', touchAction: 'none', display: 'flex', justifyContent: 'center',
+        }}
+      >
+        <div style={{ width: 3, background: 'var(--border)', opacity: 0.7 }} />
+      </div>
       <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 0.8 }}>
