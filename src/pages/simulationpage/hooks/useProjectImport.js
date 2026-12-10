@@ -232,7 +232,12 @@ export function useProjectImport({
       if (lastCompiledRef) lastCompiledRef.current = null;
       setShowProjectsSidebar(false);
       if (canvasOnly && typeof window !== "undefined") {
-        window.parent?.postMessage({ type: "circuit-ready" }, "*");
+        // SECURITY: deliver only to the embedder origin, not '*'.
+        let readyTarget = window.location.origin;
+        try {
+          if (document.referrer) readyTarget = new URL(document.referrer).origin;
+        } catch { /* keep same-origin fallback */ }
+        window.parent?.postMessage({ type: "circuit-ready" }, readyTarget);
       }
       appendConsoleEntry(
         "info",

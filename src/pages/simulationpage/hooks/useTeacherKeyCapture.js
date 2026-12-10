@@ -32,6 +32,11 @@ export function useTeacherKeyCapture({
     runFnRef.current = handleRun
     useEffect(() => {
       const handler = (e) => {
+        // SECURITY: only the embedding page itself (same origin, or a
+        // synthetic same-window event with empty origin) may drive the
+        // simulator. Without this check any website/frame that can reach
+        // this window could post RUN_SIMULATION and burn compiles.
+        if (e.origin && e.origin !== window.location.origin) return;
         if (e.data?.type === 'RUN_SIMULATION') {
           runFnRef.current?.()
         }
@@ -52,7 +57,13 @@ export function useTeacherKeyCapture({
         if (history.length > lastRelayedLengthRef.current) {
           const newEntries = history.slice(lastRelayedLengthRef.current)
           lastRelayedLengthRef.current = history.length
-          window.parent?.postMessage({ type: 'serial-entry', entries: newEntries }, '*')
+          // SECURITY: never broadcast serial output to '*' — deliver only
+          // to the embedder origin (referrer) or our own origin.
+          let relayTarget = window.location.origin;
+          try {
+            if (document.referrer) relayTarget = new URL(document.referrer).origin;
+          } catch { /* keep same-origin fallback */ }
+          window.parent?.postMessage({ type: 'serial-entry', entries: newEntries }, relayTarget)
         }
       }, 200)
       return () => clearInterval(timer)
