@@ -53,6 +53,16 @@ function findTargetBoard(candidates, plan) {
   );
 }
 import { COMPONENT_REGISTRY, LOCAL_PIN_DEFS } from "../utils/componentRegistry";
+import {
+  CREATE_COMPONENT_TYPE,
+  CREATE_COMPONENT_LABEL,
+  STARTER_W,
+  STARTER_H,
+  nextComponentFolder,
+  buildStarterProjectFiles,
+  COMPONENTS_ROOT,
+} from "../utils/componentCreatorStarter";
+import { useEditorStore } from "../store/useEditorStore";
 
 /**
  * Component-placement domain, extracted verbatim from SimulatorPage.jsx.
@@ -111,6 +121,48 @@ export function useComponentPlacement({
         if (typeof window !== "undefined" && typeof window.alert === "function") {
           window.alert("Only one BLE Network component can be added to the canvas.");
         }
+        return;
+      }
+      // ── Component Creator starter ──────────────────────────────────────────
+      // Placing "Create Component" creates project/components/<folder>/ files
+      // (no naming prompt) through the same store setProjectFiles board
+      // folders use, places a placeholder instance bound via
+      // attrs.creatorFolder, then opens manifest.json (designer panel shows
+      // for any active file under the folder).
+      if (item?.type === CREATE_COMPONENT_TYPE) {
+        saveHistory();
+        const store = useEditorStore.getState();
+        const folder = nextComponentFolder(store.projectFiles || []);
+        const starterFiles = buildStarterProjectFiles(folder);
+        store.setProjectFiles((prev) => {
+          const existing = new Set(prev.map((f) => f.id));
+          const fresh = starterFiles.filter((f) => !existing.has(f.id));
+          return fresh.length ? [...prev, ...fresh] : prev;
+        });
+        const usedIds = new Set((componentsRef.current || components).map((c) => String(c.id || "")));
+        const starterId = allocateComponentId(item.type, usedIds);
+        const starterComp = {
+          id: starterId,
+          type: CREATE_COMPONENT_TYPE,
+          label: CREATE_COMPONENT_LABEL,
+          x: snapToGrid(Math.max(8, x)),
+          y: snapToGrid(Math.max(8, y)),
+          w: STARTER_W,
+          h: STARTER_H,
+          attrs: { creatorFolder: folder },
+        };
+        setComponents((prev) => [...prev, starterComp]);
+        setSelected(starterId);
+        const manifestPath = `${COMPONENTS_ROOT}/${folder}/manifest.json`;
+        store.setShowCodeExplorer(true);
+        store.openCodeFile(manifestPath);
+        setCodeTab("code");
+        setIsPanelOpen(true);
+        appendConsoleEntry?.(
+          "info",
+          `Component Creator: created ${COMPONENTS_ROOT}/${folder}/ — edit the files, then Apply / Test in the designer panel.`,
+          "creator",
+        );
         return;
       }
       // The registry warms up asynchronously on mount. Defer the first add

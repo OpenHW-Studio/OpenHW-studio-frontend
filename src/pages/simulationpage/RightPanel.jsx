@@ -11,6 +11,10 @@ import { fetchLibrariesInfo } from '../../services/simulatorService';
 import { fetchLibraryIndex, computeLibraryAutofill } from '../../compile/libraryAutofill.js';
 // Lazy-load the heavy Blockly editor to improve initial LCP metrics
 const BlocklyEditor = React.lazy(() => import('../../components/BlocklyEditor.jsx'));
+// Component Creator designer (Babel/preview) — lazy like Monaco/Blockly.
+const ComponentCreatorPanel = React.lazy(
+  () => import('./components/ComponentCreatorPanel.jsx'),
+);
 
 const DISABLED_FILE_SUFFIX = '.disabled';
 
@@ -33,6 +37,11 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     projectName,
     projectRootFiles,
     projectBoardFiles,
+    projectComponentFiles,
+    onApplyCreatorComponent,
+    onExportCreatorComponent,
+    onDeleteCreatorComponent,
+    appendConsoleEntry,
     activeCodeFileId,
     selected,
     setSelected,
@@ -147,6 +156,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       projectName={projectName}
                       projectRootFiles={projectRootFiles}
                       projectBoardFiles={projectBoardFiles}
+                      projectComponentFiles={projectComponentFiles}
                       activeCodeFileId={activeCodeFileId}
                       selected={selected}
                       setSelected={setSelected}
@@ -545,6 +555,19 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       />
                     </div>
                   </div>
+
+                    {/* Component Creator designer — shown while a file under
+                        project/components/<type>/ is active. */}
+                    {activeFile && /^project\/components\/[^/]+\//.test(activeFile.path || activeFile.id || '') && (
+                      <Suspense fallback={<div style={{ width: 380, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderLeft: '1px solid var(--border)', background: 'var(--bg2)', color: 'var(--text3)', fontSize: 12 }}>Loading designer…</div>}>
+                        <ComponentCreatorPanel
+                          projectFiles={projectFiles}
+                          activeCodeFileId={activeCodeFileId}
+                          onApplyComponent={onApplyCreatorComponent}
+                          appendConsoleEntry={appendConsoleEntry}
+                        />
+                      </Suspense>
+                    )}
                 </div>
 
                 {fileMenu && (() => {
@@ -664,6 +687,42 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       </div>
 
                       {(() => {
+                        if (folderMenu.kind === 'component') {
+                          const componentItems = [
+                            {
+                              label: 'Apply / Test',
+                              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>,
+                              color: 'var(--accent)',
+                              action: () => { onApplyCreatorComponent?.(folderMenu.componentFolder); },
+                            },
+                            {
+                              label: 'Export ZIP',
+                              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>,
+                              action: () => { onExportCreatorComponent?.(folderMenu.componentFolder); },
+                            },
+                            {
+                              label: 'Delete folder',
+                              icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>,
+                              color: 'var(--red)',
+                              action: () => {
+                                if (window.confirm(`Delete component folder "${folderMenu.componentFolder}" and all its files?`)) {
+                                  onDeleteCreatorComponent?.(folderMenu.componentFolder);
+                                }
+                              },
+                            },
+                          ];
+                          return componentItems.map((item) => (
+                            <button
+                              key={item.label}
+                              className="canvas-menu-item"
+                              onClick={() => { item.action(); setFolderMenu(null); }}
+                              style={{ color: item.color || 'var(--text2)' }}
+                            >
+                              {item.icon}
+                              {item.label}
+                            </button>
+                          ));
+                        }
                         const boardKind = serialBoardKinds?.[folderMenu.boardId] || 'arduino_uno';
                         const sourceMode = serialBoardSourceModes?.[folderMenu.boardId] || 'native';
                         const isPythonCapable = /(rp2040|esp32|pico)/i.test(boardKind) || /(rp2040|esp32|pico)/i.test(folderMenu.boardId);
@@ -1121,6 +1180,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     selected, setSelected,
     blocklyDisabled, setBlocklyDisabled,
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
+    onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode = null,
     theme,
     projectName,
@@ -1490,10 +1550,27 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
       .sort((a, b) => a.path.localeCompare(b.path));
   }, [projectFiles]);
 
+  const projectComponentFiles = React.useMemo(() => {
+    const grouped = new Map();
+    (projectFiles || [])
+      .filter((f) => f.path.startsWith('project/components/') && f.path.split('/').length >= 4)
+      .forEach((f) => {
+        const folderType = f.path.split('/')[2];
+        if (!grouped.has(folderType)) grouped.set(folderType, []);
+        grouped.get(folderType).push(f);
+      });
+    return [...grouped.keys()]
+      .sort((a, b) => a.localeCompare(b))
+      .map((folderType) => ({
+        boardId: folderType,
+        files: (grouped.get(folderType) || []).sort((a, b) => a.path.localeCompare(b.path)),
+      }));
+  }, [projectFiles]);
+
   const projectBoardFiles = React.useMemo(() => {
     const grouped = new Map();
     (projectFiles || [])
-      .filter((f) => f.path.startsWith('project/') && f.path.split('/').length >= 3)
+      .filter((f) => f.path.startsWith('project/') && !f.path.startsWith('project/components/') && f.path.split('/').length >= 3)
       .forEach((f) => {
         const boardId = f.path.split('/')[1];
         if (!grouped.has(boardId)) grouped.set(boardId, []);
@@ -1535,15 +1612,28 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     if (activeFileExt === '.py') return 'python';
     if (activeFileExt === '.json') return 'json';
     if (activeFileExt === '.xml') return 'xml';
+    if (activeFileExt === '.html' || activeFileExt === '.htm') return 'html';
+    if (activeFileExt === '.css') return 'css';
+    if (activeFileExt === '.ts' || activeFileExt === '.tsx' || activeFileExt === '.js' || activeFileExt === '.jsx' || activeFileExt === '.mts' || activeFileExt === '.cts') return 'typescript';
     if (activeFileExt === '.h' || activeFileExt === '.hpp' || activeFileExt === '.c' || activeFileExt === '.cpp' || activeFileExt === '.ino') return 'cpp';
     return 'cpp';
   }, [activeFileExt]);
 
   const highlightCode = React.useCallback((value) => {
-    if (editorLanguage === 'python') return Prism.highlight(value || '', Prism.languages.python, 'python');
-    if (editorLanguage === 'json') return Prism.highlight(value || '', Prism.languages.json, 'json');
-    if (editorLanguage === 'markup') return Prism.highlight(value || '', Prism.languages.markup, 'markup');
-    return Prism.highlight(value || '', Prism.languages.cpp, 'cpp');
+    const text = value || '';
+    if (editorLanguage === 'python' && Prism.languages.python) return Prism.highlight(text, Prism.languages.python, 'python');
+    if (editorLanguage === 'json' && Prism.languages.json) return Prism.highlight(text, Prism.languages.json, 'json');
+    if (editorLanguage === 'markup' && Prism.languages.markup) return Prism.highlight(text, Prism.languages.markup, 'markup');
+    if (editorLanguage === 'html' && Prism.languages.markup) return Prism.highlight(text, Prism.languages.markup, 'markup');
+    if (editorLanguage === 'typescript' && (Prism.languages.typescript || Prism.languages.javascript)) {
+      const grammar = Prism.languages.typescript || Prism.languages.javascript;
+      return Prism.highlight(text, grammar, 'typescript');
+    }
+    if (editorLanguage === 'cpp' && Prism.languages.cpp) return Prism.highlight(text, Prism.languages.cpp, 'cpp');
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
   }, [editorLanguage]);
 
   // Perf: memoize board-filtered histories so every 100ms serial flush does
@@ -1981,6 +2071,11 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 projectName={projectName}
                 projectRootFiles={projectRootFiles}
                 projectBoardFiles={projectBoardFiles}
+                projectComponentFiles={projectComponentFiles}
+                onApplyCreatorComponent={onApplyCreatorComponent}
+                onExportCreatorComponent={onExportCreatorComponent}
+                onDeleteCreatorComponent={onDeleteCreatorComponent}
+                appendConsoleEntry={appendConsoleEntry}
                 activeCodeFileId={activeCodeFileId}
                 selected={selected}
                 setSelected={setSelected}
@@ -2268,6 +2363,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     isPlotterVisible,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
+    onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode,
     editingDisabled,
     editingDisabledMessage,
@@ -2320,6 +2416,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     isPlotterVisible,
     showConnectionsPanel, wires, updateWireColor, deleteWire,
         boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
+        onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
         editingDisabled,
         editingDisabledMessage,
         boardLineEndings, setBoardLineEndings,
