@@ -962,6 +962,14 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
   // empty for TU compiles in this build. Placement semantics differ
   // (RAM instead of flash) — compile-audit level honesty: this only
   // affects ZIP-library TUs on AVR, packed objects are untouched.
+  // The shim must NOT overlay the pack's own
+  // /include/system/avr/pgmspace.h: that VFS path is the ONLY copy of
+  // the real header, so replacing it leaves #include_next with nothing
+  // to find ('avr/pgmspace.h' file not found on every AVR ZIP build).
+  // Mount it in its own include dir PREPENDED to the plan dirs (below),
+  // so #include_next reaches the pack header in include/system.
+  // Under /inc/zip/ so the TU pool's extraFiles shipping includes it.
+  const avrShimIncludes = [];
   if (cfg.family === 'avr' && (cfg.zips ?? []).length) {
     const shim = [
       '#pragma once',
@@ -972,7 +980,8 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
       '#define __ATTR_PROGMEM__',
       '',
     ].join('\n');
-    state.files.set('/include/system/avr/pgmspace.h', ctx.enc.encode(shim));
+    state.files.set('/inc/zip/__avr_progmemo_shim__/avr/pgmspace.h', ctx.enc.encode(shim));
+    avrShimIncludes.push('inc/zip/__avr_progmemo_shim__');
     state.steps.push({
       name: 'avr PROGMEM shim overlay (ZIP builds)', tool: 'js', argv: [], exit: 0,
       trapped: false, thrown: null, stdout: '', stderr: '',
@@ -994,6 +1003,9 @@ async function planBuild(ctx, state, cfg, corePacks, libPacks) {
     }
   }
   const includeTokens = [...new Set([
+    // AVR PROGMEM shim dir first (see above): #include_next must fall
+    // through to the pack's include/system header, not shadow it.
+    ...avrShimIncludes,
     ...(plan.includeDirs ?? []),
     ...(plan.includes ?? []).map((d) => String(d).replace(/^-I/, '')),
     ...libPacks.flatMap((l) => l.plan.includeDirs ?? []),
