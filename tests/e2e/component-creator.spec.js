@@ -394,4 +394,123 @@ test.describe('Component Creator', () => {
 
     expect(pageErrors, `page errors: ${pageErrors.join('\n')}`).toEqual([]);
   });
+
+  test('canvas-direct editing: bounds resize + pin move/add on canvas, exit cleanly', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+    page.on('dialog', async (dialog) => { await dialog.accept(); });
+
+    await page.addInitScript(() => {
+      try { window.localStorage.setItem('openhw-tour-completed', 'true'); } catch { /* sandboxed frame */ }
+      try { window.localStorage.setItem('openhw.agentBridge', '1'); } catch { /* sandboxed frame */ }
+    });
+    await page.route('**/api/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/compile')) return route.continue();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+
+    const readProjectFile = (path) => page.evaluate(async (p) => {
+      const r = await window.OpenHWAgent?.call('agent.readFile', { path: p });
+      return r?.ok ? r.content : null;
+    }, path);
+    const masterPos = () => page.evaluate(() => {
+      const el = document.querySelector('[id^="comp-master-"]');
+      return el ? { left: el.style.left, top: el.style.top } : null;
+    });
+    const zoomLabel = () => page.locator('button').filter({ hasText: /^\d+%$/ }).first().innerText();
+
+    await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForSelector('[data-tour-id="palette-panel"]', { timeout: 60000 });
+    await expect(page.locator('[data-tour-id="palette-panel"]')).toHaveAttribute('aria-busy', 'false', { timeout: 60000 });
+    await page.locator('[data-tour-id="palette-panel"]').hover();
+    await page.waitForTimeout(400);
+    await page.locator('[data-tour-type="openhw-create-component"]').first().click();
+    const panel = page.locator('[data-testid="component-creator-panel"]');
+    await expect(panel).toBeVisible({ timeout: 30000 });
+    await expect(panel).toContainText('my-component', { timeout: 30000 });
+
+    const posBefore = await masterPos();
+    const zoomBefore = await zoomLabel();
+    const uiBefore = await readProjectFile('project/components/my-component/ui.tsx');
+    expect(uiBefore).toContain('BOUNDS = { x: 6, y: 6, w: 128, h: 84 }');
+
+    // ── Enter canvas edit mode ──────────────────────────────────────────────
+    await panel.locator('[data-testid="creator-edit-on-canvas"]').click();
+    const overlay = page.locator('[data-testid="creator-canvas-edit-overlay"]');
+    await expect(overlay, 'canvas edit overlay missing').toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-testid="creator-canvas-bounds-box"]')).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('[data-testid="creator-canvas-pin-dot"]')).toHaveCount(2, { timeout: 15000 });
+    await expect(page.locator('[data-testid="creator-canvas-edit-toolbar"]')).toBeVisible({ timeout: 15000 });
+
+    // ── Drag the bounds SE handle (-24,-24 at 100% zoom) ────────────────────
+    // Panel-consistent GRID snap: {6,6,128,84} -24/-24 → snap {0,0,104,60} →
+    // snapped {0,0,96,72}. Settle first (canvas slide transition after the
+    // palette hover can stale the measured handle box), poll via the file.
+    await page.waitForTimeout(700);
+    const readBoundsLine = async () => {
+      const ui = await readProjectFile('project/components/my-component/ui.tsx');
+      return ui?.match(/BOUNDS = \{[^}]+\}/)?.[0] || '';
+    };
+    let boundsLine = await readBoundsLine();
+    for (let attempt = 0; attempt < 3 && boundsLine === 'BOUNDS = { x: 6, y: 6, w: 128, h: 84 }'; attempt += 1) {
+      const se = page.locator('[data-testid="creator-canvas-bounds-handle-se"]').first();
+      const seBox = await se.boundingBox();
+      await page.mouse.move(seBox.x + seBox.width / 2, seBox.y + seBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(seBox.x + seBox.width / 2 - 24, seBox.y + seBox.height / 2 - 24, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      boundsLine = await readBoundsLine();
+    }
+    expect(boundsLine, 'bounds resize did not write ui.tsx BOUNDS').toBe('BOUNDS = { x: 0, y: 0, w: 96, h: 72 }');
+    // Panel preview reflects the same source live.
+    await expect(panel).toContainText('BOUNDS 0,0 96×72', { timeout: 15000 });
+
+    // ── Drag the IN pin dot (+24,+24) ───────────────────────────────────────
+    let inPos = null;
+    for (let attempt = 0; attempt < 3 && !inPos; attempt += 1) {
+      const dot = page.locator('[data-testid="creator-canvas-pin-dot"][data-pin-id="IN"]').first();
+      const dotBox = await dot.boundingBox();
+      await page.mouse.move(dotBox.x + dotBox.width / 2, dotBox.y + dotBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(dotBox.x + dotBox.width / 2 + 24, dotBox.y + dotBox.height / 2 + 24, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      const man = JSON.parse(await readProjectFile('project/components/my-component/manifest.json'));
+      const pin = man.pins.find((p) => p.id === 'IN');
+      if (pin && !(pin.x === 0 && pin.y === 48)) inPos = [pin.x, pin.y];
+    }
+    expect(inPos, 'IN pin did not move on canvas drag').toEqual([24, 72]);
+
+    // ── Add Pin on canvas: toolbar Add Pin, click component centre ──────────
+    await page.locator('[data-testid="creator-canvas-tool-addpin"]').click();
+    const ovBox = await overlay.boundingBox();
+    await page.mouse.click(ovBox.x + ovBox.width / 2, ovBox.y + ovBox.height / 2);
+    await page.waitForTimeout(500);
+    const manAfterAdd = JSON.parse(await readProjectFile('project/components/my-component/manifest.json'));
+    expect(manAfterAdd.pins.map((pin) => pin.id)).toContain('P3');
+    await expect(page.locator('[data-testid="creator-canvas-pin-dot"]')).toHaveCount(3, { timeout: 15000 });
+
+    // ── Overlay drags must not pan the canvas or zoom it ────────────────────
+    expect(await masterPos(), 'canvas instance moved during overlay drags').toEqual(posBefore);
+    await page.mouse.move(ovBox.x + ovBox.width / 2, ovBox.y + ovBox.height / 2);
+    await page.mouse.wheel(0, -500);
+    await page.waitForTimeout(400);
+    expect(await zoomLabel(), 'wheel over overlay zoomed the canvas').toBe(zoomBefore);
+    expect(await masterPos()).toEqual(posBefore);
+
+    // ── Exit via Done, re-enter, exit via ESC ───────────────────────────────
+    await page.locator('[data-testid="creator-canvas-tool-done"]').click();
+    await page.waitForTimeout(400);
+    await expect(overlay, 'overlay still present after Done').toHaveCount(0, { timeout: 15000 });
+    await panel.locator('[data-testid="creator-edit-on-canvas"]').click();
+    await expect(overlay).toBeVisible({ timeout: 15000 });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    await expect(overlay, 'overlay still present after ESC').toHaveCount(0, { timeout: 15000 });
+
+    expect(pageErrors, `page errors: ${pageErrors.join('\n')}`).toEqual([]);
+  });
+
 });

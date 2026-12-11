@@ -2283,6 +2283,26 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     );
   }, [components, projectFiles, selected, appendConsoleEntry]);
 
+  // ── Component Creator: canvas-direct editing placement ──────────────────
+  // "Edit on canvas" with no bound instance placed reuses the normal
+  // palette placement path (handlePaletteAdd → useComponentPlacement:
+  // pre-Apply bound placeholder, post-Apply real instance) — no parallel
+  // placement machinery. The catalog item is found by creatorFolder.
+  const handlePlaceCreatorFolder = useCallback((folderType) => {
+    if (!folderType) return Promise.resolve();
+    let item = null;
+    for (const g of LOCAL_CATALOG) {
+      const hit = (g.items || []).find((i) => i?.creatorFolder === folderType);
+      if (hit) { item = { ...hit }; break; }
+    }
+    if (!item) {
+      const reg = Object.values(COMPONENT_REGISTRY).find((e) => e?.creatorFolder === folderType);
+      if (reg?.manifest) item = { ...reg.manifest, creatorFolder: folderType };
+    }
+    if (!item) return Promise.resolve();
+    return handlePaletteAdd(item);
+  }, []);
+
   // ── Component Creator: palette Edit → Duplicate into Custom ─────────────
   // Creates a NEW creator folder (unique `<base>-duplicate[-n]` type) and
   // opens the Component Designer on it; the source component/folder is
@@ -6856,6 +6876,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardKinds={serialBoardKinds}
                 serialBoardSourceModes={serialBoardSourceModes}
                 onApplyCreatorComponent={handleApplyCreatorComponent}
+                onPlaceCreatorComponent={handlePlaceCreatorFolder}
                 onExportCreatorComponent={handleExportCreatorComponent}
                 onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
                 onEditDuplicateCreatorComponent={duplicateComponentIntoCustom}
