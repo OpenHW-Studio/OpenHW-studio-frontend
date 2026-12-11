@@ -1088,6 +1088,16 @@ export function getInternalBridgesForComponent(compId: string, type: string): st
                 bridges.push([`${compId}:${rail}_${i}`, `${compId}:${rail}_${i + 1}`]);
             }
         }
+    } else if (type === 'openhw-arduino-sensor-shield' || type === 'wokwi-arduino-sensor-shield') {
+        // Shield pass-throughs: bottom header pins (Dx_IN/Ax_IN) land on
+        // the top signal rows (S_x/S_Ax). Power/ground rows are rails the
+        // builder wires explicitly; signal continuity is the shield's job.
+        for (let n = 0; n <= 13; n++) {
+            bridges.push([`${compId}:D${n}_IN`, `${compId}:S_${n}`]);
+        }
+        for (let n = 0; n <= 5; n++) {
+            bridges.push([`${compId}:A${n}_IN`, `${compId}:S_A${n}`]);
+        }
     }
     return bridges;
 }
@@ -1149,8 +1159,13 @@ export function collectConnectedComponentPins(
     }
 
     for (const [id, inst] of instances.entries()) {
-        if (inst.type === 'openhw-resistor' || inst.type === 'wokwi-resistor') {
-            connect(`${id}:p1`, `${id}:p2`);
+        // Internal bridges (resistor bodies, breadboard hole rows): the
+        // ARM runners' pin-voltage fan-out resolves endpoints through
+        // this walk, so anything not bridged here never energizes
+        // downstream parts (breadboard LED chains stayed dark while
+        // pinToNet merged the nets — F4 sweep misc2).
+        for (const bridge of getInternalBridgesForComponent(id, String((inst as any)?.type || ''))) {
+            if (bridge?.length >= 2) connect(String(bridge[0]), String(bridge[1]));
         }
     }
 
@@ -1173,6 +1188,13 @@ export function collectConnectedComponentPins(
         const node = queue.shift()!;
         for (const n of adjacency.get(node) || []) {
             if (visited.has(n)) continue;
+            // Board pins are net TERMINALS, not transit: walking through
+            // a GND/5V board node would merge every net sharing that
+            // physical pin (e.g. PA0's publish energizing LED cathodes
+            // wired to GND.1 via a resistor bridge — F4 sweep misc-power:
+            // led2 K sat at 3.3V, differential zero, LED dark).
+            const [nComp] = String(n).split(':');
+            if (nComp === boardId) continue;
             visited.add(n);
             queue.push(n);
         }

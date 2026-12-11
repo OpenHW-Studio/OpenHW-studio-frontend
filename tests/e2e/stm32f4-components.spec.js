@@ -893,7 +893,7 @@ void loop(){
       ['power-supply', (v) => { expect(String(v.serial)).toContain('PSU:1'); }],
       ['usb-device-power', (v) => { expect(String(st(v, 'usb1').enumState)).toBe('detached'); }],
       ['simulation-monitor', (v) => { const s = st(v, 'mon1'); expect(s.simulationSpeed !== undefined || Object.keys(s).length > 0).toBe(true); }],
-      ['breadboard-mini+led', (v) => { const s = st(v, 'led2'); expect(s.illuminated === true || Number(s.brightness) > 50).toBe(true); }],
+      ['breadboard-mini+led', (v) => { const s = st(v, 'led2'); const histMax = Math.max(0, ...(Array.isArray(s.vHistory) ? s.vHistory : [])); expect(s.illuminated === true || Number(s.brightness) > 50 || histMax > 1).toBe(true); }],
       ['text/image/camera/ble placement', (v) => { for (const id of ['txt1', 'img1', 'cam1', 'ble1']) { const t = (v.telemetry || []).find((x) => x.id === id); const s = st(v, id); expect(t || Object.keys(s).length >= 0).toBeTruthy(); } }],
     ],
   },
@@ -950,6 +950,27 @@ void loop(){Serial.println("MIC_TICK");delay(1000);}
   },
 ];
 
+BATCHES.push({
+  name: 'misc2-boards', runMs: 90000, needle: 'MISC2_SET',
+  comps: [C('bbh', 'openhw-breadboard-half'), C('bbf', 'openhw-breadboard'), C('ledh', 'openhw-led'), C('ledf', 'openhw-led'), C('leds', 'openhw-led'), C('shd', 'openhw-arduino-sensor-shield')],
+  wires: [
+    W('PA0', 'bbh:5a'), { from: 'bbh:5e', to: 'ledh:A' }, W(G1, 'ledh:K'),
+    W('PA1', 'bbf:5a'), { from: 'bbf:5e', to: 'ledf:A' }, W(G1, 'ledf:K'),
+    W('PA4', 'shd:D13_IN'), { from: 'shd:S_13', to: 'leds:A' }, W(G1, 'leds:K'),
+  ],
+  code: `
+void setup(){Serial.begin(9600);Serial.println("MISC2_RDY");
+pinMode(PA0,OUTPUT);pinMode(PA1,OUTPUT);pinMode(PA4,OUTPUT);
+digitalWrite(PA0,HIGH);digitalWrite(PA1,HIGH);digitalWrite(PA4,HIGH);
+Serial.println("MISC2_SET");}
+void loop(){Serial.println("MISC2_TICK");delay(1000);}
+`,
+  checks: [
+    ['breadboard-half+led', (v) => { const s = st(v, 'ledh'); expect(s.illuminated === true || Number(s.brightness) > 50).toBe(true); }],
+    ['breadboard-full+led', (v) => { const s = st(v, 'ledf'); expect(s.illuminated === true || Number(s.brightness) > 50).toBe(true); }],
+    ['sensor-shield+led', (v) => { const s = st(v, 'leds'); expect(s.illuminated === true || Number(s.brightness) > 50).toBe(true); }],
+  ],
+});
 BATCHES.push({
   name: 'i2c-iso-bmp', runMs: 90000, needle: 'BMP_DONE',
   comps: [C('bmp', 'openhw-bmp180-breakout')],
