@@ -1107,6 +1107,26 @@ export function getInternalBridgesForComponent(compId: string, type: string): st
                 bridges.push([`${compId}:${rail}_${i}`, `${compId}:${rail}_${i + 1}`]);
             }
         }
+    } else if (type === 'openhw-arduino-sensor-shield' || type === 'wokwi-arduino-sensor-shield') {
+        // Stacked shield: each *_IN header pin is hard-wired on the PCB to
+        // its S/V/G header pins. Without these bridges a shield stacked on
+        // the Uno is electrically inert (only manual jumpers conduct).
+        const channels: Array<[string, string]> = [];
+        for (let i = 0; i <= 13; i++) channels.push([`D${i}_IN`, `S_${i}`]);
+        for (let i = 0; i <= 5; i++) channels.push([`A${i}_IN`, `S_A${i}`]);
+        channels.push(['AREF_IN', 'S_AREF']);
+        for (const [inputPin, signalPin] of channels) {
+            bridges.push([`${compId}:${inputPin}`, `${compId}:${signalPin}`]);
+        }
+        const powerPins: string[] = [];
+        for (let i = 0; i <= 13; i++) powerPins.push(`V_${i}`, `G_${i}`);
+        for (let i = 0; i <= 5; i++) powerPins.push(`V_A${i}`, `G_A${i}`);
+        powerPins.push('V_AREF', 'G_AREF');
+        for (const p of powerPins) {
+            bridges.push(p.startsWith('V_')
+                ? [`${compId}:5V_IN`, `${compId}:${p}`]
+                : [`${compId}:GND1_IN`, `${compId}:${p}`]);
+        }
     }
     return bridges;
 }
