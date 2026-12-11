@@ -1688,6 +1688,35 @@ define('iso-tm1637', {
   },
 });
 
+define('iso-hp4067', {
+  forMs: 20000, needle: 'MUX_A:',
+  comps: [{ id: 'mux1', type: 'openhw-hp4067' }],
+  wires: [
+    { from: 'esp1:14', to: 'mux1:S0' }, { from: 'esp1:15', to: 'mux1:S1' },
+    { from: 'esp1:GND', to: 'mux1:S2' }, { from: 'esp1:GND', to: 'mux1:S3' },
+    { from: 'esp1:16', to: 'mux1:C0' }, { from: 'esp1:17', to: 'mux1:C1' },
+    { from: 'esp1:34', to: 'mux1:SIG' }, { from: 'esp1:GND', to: 'mux1:EN' },
+    { from: 'esp1:3V3', to: 'mux1:VCC' }, { from: 'esp1:GND', to: 'mux1:GND' },
+  ],
+  code: [
+    'void setup(){ Serial.begin(115200); Serial.println("MUX_RDY"); analogReadResolution(12);',
+    ' pinMode(14,OUTPUT); pinMode(15,OUTPUT); pinMode(16,OUTPUT); pinMode(17,OUTPUT);',
+    ' digitalWrite(15,LOW); digitalWrite(16,HIGH); digitalWrite(17,LOW); delay(300); }',
+    'void loop(){ digitalWrite(14,LOW); delay(250); int a=analogRead(34);',
+    ' digitalWrite(14,HIGH); delay(250); int b=analogRead(34);',
+    ' Serial.print("MUX_A:"); Serial.print(a); Serial.print(" MUX_B:"); Serial.println(b); delay(500); }',
+  ].join('\n'),
+  check: (ctx) => {
+    const a = [...ctx.serial.matchAll(/MUX_A:(\d+)/g)].map((m) => Number(m[1]));
+    const b = [...ctx.serial.matchAll(/MUX_B:(\d+)/g)].map((m) => Number(m[1]));
+    expect(a.length).toBeGreaterThan(2);
+    expect(a.at(-1)).toBeGreaterThan(3500);
+    expect(b.at(-1)).toBeLessThan(500);
+    // activeChannel at snapshot time depends on loop phase (0 or 1); the
+    // A/B value swing above is the channel-selection proof.
+  },
+});
+
 // ── T28: BLE advertise smoke ──────────────────────────────────────────────
 define('lib-ble', {
   forMs: 25000, needle: 'BLE_DONE',
