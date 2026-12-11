@@ -125,6 +125,18 @@ function extractInoPrototypesAndRewrite(inoTabs) {
       pending = [];
     };
 
+    // Every `continue` below must still track brace depth: a line such as
+    // `void setup(){ Serial.begin(115200);` opens a brace AND ends with
+    // `;`, so the declaration-flush branch used to skip counting and the
+    // whole function body was then misread as top-level declarations
+    // (clang: "a type specifier is required for all declarations").
+    const countBraces = (line) => {
+      for (const ch of line) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}' && braceDepth > 0) braceDepth--;
+      }
+    };
+
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
       const trimmed = line.trim();
@@ -146,6 +158,7 @@ function extractInoPrototypesAndRewrite(inoTabs) {
           ifStack.pop();
         }
         outLines.push(line);
+        countBraces(line);
         continue;
       }
 
@@ -154,6 +167,7 @@ function extractInoPrototypesAndRewrite(inoTabs) {
         if (trimmed.startsWith('#') || (!pending.length && !trimmed)) {
           flushPending();
           outLines.push(line);
+          countBraces(line);
           continue;
         }
 
@@ -163,6 +177,7 @@ function extractInoPrototypesAndRewrite(inoTabs) {
         // If statement ended with `;` (declaration, typedef, struct forward, etc.), flush
         if (/;\s*$/.test(joined)) {
           flushPending();
+          countBraces(line);
           continue;
         }
 
