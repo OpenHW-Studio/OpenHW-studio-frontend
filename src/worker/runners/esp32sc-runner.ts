@@ -2362,6 +2362,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             this.bridgeStats.gpioEdges++;
                             if (this.spiDcEntries.length === 1) {
                                 this.spiEdgeStash.push({ gpio: pin, high });
+                                // Track DC level every tick, not only in slices
+                                // that drain SPI txns: guest delays between
+                                // phases span many slices, and the carry used
+                                // to go stale (later data phases replayed with
+                                // the previous command-phase DC=LOW).
+                                if (this.spiDcEntries[0].dcGpios.has(pin)) this.spiDcCarry = !!high;
                             }
                             if (deferGpioForSpi) {
                                 deferredGpioEdges.push({ pin, high, cycles });
@@ -2524,7 +2530,18 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 // probe after a mid-write synth cycle). The real
                                 // guest CS edge publishes after this block.
                                 const midTxn = !!inst.writeState || (Array.isArray(inst.commandFrame) && inst.commandFrame.length > 0);
-                                if (!midTxn && (inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
+                                // DC-mapped display slaves: the real CS rising
+                                // edge was already published during this slice's
+                                // GPIO drain (before the SPI exchange), so it
+                                // flushed an empty frame and flipped csActive
+                                // false — the synth below then skipped and the
+                                // batched pixels never committed (ILI9341/
+                                // ST7735 writeCount stayed 0). If the edge
+                                // stash shows a real CS rise this slice, repeat
+                                // the deassert after the exchange regardless.
+                                const dcEnt = this.spiDcEntries.length === 1 ? this.spiDcEntries[0] : null;
+                                const csRose = !!dcEnt && this.spiEdgeStash.some((e) => dcEnt.csGpios.has(e.gpio) && e.high);
+                                if ((!midTxn || csRose) && (csRose || (inst.csActive ?? inst.state?.csActive)) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';
                                     try { if (typeof inst.getCSPinName === 'function') pin = String(inst.getCSPinName()) || 'CS'; } catch { /* default */ }
                                     try { inst.onPinStateChange(pin, true, 0); } catch { /* ignore */ }
