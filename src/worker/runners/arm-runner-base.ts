@@ -202,6 +202,20 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * push these: it re-asserts the same level every tick, which cancels the
      * solve's boot-time edge (see solveInputNets). */
     private solveOwnedPins = new Set<string>();
+    /** Last DC-solve voltage per solve-net id (fixed nets + solutions), for
+     * runners whose ADC inject must read the solved wiper voltage rather
+     * than an arbitrary component pin voltage on the bridged pinToNet net
+     * (Pico GP26-28: resistor p1 reads 0 while the solved p2 net is 3.3V). */
+    protected solvedNetVolts = new Map<number, number>();
+    /** Solved voltage for the solve-net holding a board pin, if solved. */
+    protected solvedVoltageForBoardPin(pinId: string): number | null {
+        try {
+            const net = this.inputSolveNetOf.get(`${this.boardId}:${pinId}`);
+            if (net === undefined) return null;
+            const v = this.solvedNetVolts.get(net);
+            return (v !== undefined && Number.isFinite(v)) ? v : null;
+        } catch { return null; }
+    }
 
     protected readonly onStateUpdate: (state: any) => void;
     protected readonly onByteTransmitCb?: (payload: { boardId: string; value: number; char: string; source?: string }) => void;
@@ -1191,6 +1205,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         this.netRailVolts.clear();
         this.inputSolveNetOf.clear();
         this.solveOwnedPins.clear();
+        this.solvedNetVolts.clear();
         const railVolts = (pin: string): number | null => {
             if (/^(GND|AGND)([._]?\d*)?$/i.test(pin)) return 0;
             if (/^(3V3|3\.3V|VCC|VDD)([._]?\d*)?$/i.test(pin)) return 3.3;
@@ -1355,7 +1370,37 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 netIndex.set(net, netIndex.size);
             }
             const n = netIndex.size;
-            if (n < 1 || n > 24) continue;
+            // Record fixed-net voltages for ADC injects (see solvedNetVolts).
+            for (const node of group.nodes) {
+                const net0 = this.inputSolveNetOf.get(node);
+                if (net0 === undefined) continue;
+                const fv = fixedVolts(net0);
+                if (Number.isFinite(fv)) this.solvedNetVolts.set(net0, fv);
+            }
+            if (n < 1) {
+                // Source-only group (every net fixed — e.g. a GPIO driving a
+                // resistor end): no unknowns to solve, but the component
+                // pins on those nets still need the driven level written
+                // back. The legacy pump skips solve-owned pins, so without
+                // this the far pin reads the stale 0 forever (Pico resistor
+                // p1 mirror stuck at 0 while GP16 is HIGH).
+                for (const node of group.nodes) {
+                    const net0 = this.inputSolveNetOf.get(node);
+                    if (net0 === undefined) continue;
+                    const v = fixedVolts(net0);
+                    if (!Number.isFinite(v)) continue;
+                    const sep = node.indexOf(':');
+                    if (sep < 0) continue;
+                    const compId = node.slice(0, sep), pinId = node.slice(sep + 1);
+                    if (compId === this.boardId) continue;
+                    const inst = this.instances.get(compId) as any;
+                    if (!inst || typeof inst.setPinVoltage !== 'function') continue;
+                    if (inst._drivingBus === true) continue;
+                    try { inst.setPinVoltage(pinId, Math.max(0, v)); } catch { /* ignore */ }
+                }
+                continue;
+            }
+            if (n > 24) continue;
             const G = new Float64Array(n * n);
             const I = new Float64Array(n);
             const stamp = (na: string, nb: string, g: number) => {
@@ -1401,6 +1446,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // solved level never reached the guest on its own).
             const netVolts = new Map<number, number>();
             for (const [net, k] of netIndex) netVolts.set(net, sol[k]);
+            for (const [net, v] of netVolts) this.solvedNetVolts.set(net, v);
             const drivenNets = new Set<number>();
             for (const node of group.nodes) {
                 const sp = node.indexOf(':');
