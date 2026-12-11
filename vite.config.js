@@ -97,7 +97,10 @@ export default defineConfig(({ mode }) => {
       wasm(),
       compileAssetsPlugin(),
       react({
-        exclude: [/src[\\\/]worker[\\\/].*/, /openhw-studio-emulator[\\\/].*/],
+        // wt-esp32-emu: isolated emulator worktree used by the ESP32
+        // component sweep lane (same sources, different checkout path);
+        // without this the refresh preamble leaks into worker modules.
+        exclude: [/src[\\\/]worker[\\\/].*/, /openhw-studio-emulator[\\\/].*/, /wt-esp32-emu[\\\/].*/],
       }),
       {
         name: 'version-generator',
