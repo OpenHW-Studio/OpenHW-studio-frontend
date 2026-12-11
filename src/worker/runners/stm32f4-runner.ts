@@ -1458,6 +1458,9 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 }
                             } catch { /* one instance never breaks pwm */ }
                         }
+                        // PWMProtocol-class consumers on TIM3_CH1 (PA6) get
+                        // the same tap as settled meta (pulseUs derived).
+                        try { (self as any).f4FeedTapPwm?.(Math.max(0, Math.min(1, duty)), freqTrue); } catch { /* ignore */ }
                     }
                 } catch { /* PWM observe never breaks the drain */ }
                 // Per-tick ADC inject (facade setAdcChannel, raw 12-bit):
@@ -2168,6 +2171,92 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 if (typeof u === 'function') unsubs.push(u);
             } catch { /* skip missing pin */ }
         }
+    }
+
+    // PWM edge measurement for PWMProtocol-class consumers (servo, buzzer,
+    // speaker, tb6612): the base dispatchOptionalProtocols funnel calls
+    // onPWM(pin, {boardPin, isHigh}) with NO freq/duty/pulseUs, which
+    // PWMProtocol can never settle on (proven live: servo/buzzer/speaker
+    // pinToggles advance while pwmFrequencyHz/pulseUs stay 0). Measure
+    // real edges here instead: hook stamps are simCycleCount-domain, and
+    // slice quantization is absorbed by averaging the last 8 periods
+    // before feeding settled meta (the protocol's own 4-sample stability
+    // window then sees <5% jitter on a steady signal). Timer-AF outputs
+    // (analogWrite) produce no GPIO change hooks at all — those pins are
+    // served by the TIM3 tap extension (f4FeedTapPwm) when they land on
+    // TIM3_CH1 (PA6), the one timer the engine tap reports.
+    private f4PwmEdges = new Map<string, { level: boolean; lastRise: number; lastFall: number; pulses: number[]; periods: number[] }>();
+
+    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
+        try { this.f4MeasurePwmEdge(pinId, !!isHigh, Number.isFinite(stampOverride as number) ? Math.floor(stampOverride as number) : Math.floor(Number((this as any).simCycleCount) || 0)); } catch { /* measurement never breaks publishing */ }
+        super.publishGpio(pinId, isHigh, analogV, stampOverride);
+    }
+
+    private f4MeasurePwmEdge(pinId: string, isHigh: boolean, stamp: number): void {
+        if (!Number.isFinite(stamp)) return;
+        let e = this.f4PwmEdges.get(pinId);
+        if (!e) { e = { level: isHigh, lastRise: -1, lastFall: -1, pulses: [], periods: [] }; this.f4PwmEdges.set(pinId, e); return; }
+        if (e.level === isHigh) return; // same-level re-delivery (publishGpio dedups identically)
+        e.level = isHigh;
+        if (isHigh) {
+            if (e.lastRise >= 0) {
+                const period = stamp - e.lastRise;
+                if (period > 0) { e.periods.push(period); if (e.periods.length > 8) e.periods.shift(); }
+                if (e.lastFall > e.lastRise) {
+                    const pulse = e.lastFall - e.lastRise;
+                    if (pulse > 0) { e.pulses.push(pulse); if (e.pulses.length > 8) e.pulses.shift(); }
+                }
+            }
+            e.lastRise = stamp;
+        } else {
+            if (e.lastRise >= 0 && stamp > e.lastRise) {
+                e.pulses.push(stamp - e.lastRise);
+                if (e.pulses.length > 8) e.pulses.shift();
+            }
+            e.lastFall = stamp;
+        }
+        if (e.pulses.length < 2 || e.periods.length < 2) return;
+        const perUs = Math.max(1, Number(this.cyclesPerMicrosecond()) || 168);
+        const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+        const periodUs = avg(e.periods) / perUs;
+        const pulseUs = avg(e.pulses) / perUs;
+        if (!(periodUs > 1) || !(pulseUs >= 1) || pulseUs >= periodUs) return;
+        const frequencyHz = 1e6 / periodUs;
+        if (!(frequencyHz > 0) || frequencyHz > 1e6) return;
+        const dutyCycle = pulseUs / periodUs;
+        for (const ep of this.getProtocolEndpointsForPin(pinId)) {
+            try {
+                const inst: any = ep.inst as any;
+                if (typeof inst?.onPWM !== 'function' || typeof inst?.getPWMPinNames !== 'function') continue;
+                const names = (inst.getPWMPinNames() as any[]).map((n) => String(n).toUpperCase());
+                if (!names.includes(String(ep.pinId).toUpperCase())) continue;
+                inst.onPWM(ep.pinId, { frequencyHz, dutyCycle, pulseUs, periodUs, widthExact: true, cycles: stamp });
+            } catch { /* one instance never breaks pwm measurement */ }
+        }
+    }
+
+    /** TIM3-tap extension: feed PWMProtocol-class endpoints wired to a
+     *  TIM3_CH1 board pin (PA6) from the engine buzzer tap's freq/duty
+     *  (pulseUs derived duty×period — the tap reports the modeled timer
+     *  regs, so this is measured, not synthesized). */
+    private f4FeedTapPwm(duty: number, freqTrue: number): void {
+        try {
+            if (!(duty > 0) || !(freqTrue > 0)) return;
+            const periodUs = 1e6 / freqTrue;
+            const pulseUs = duty * periodUs;
+            if (!(pulseUs >= 1)) return;
+            for (const pinId of ['PA6']) {
+                for (const ep of this.getProtocolEndpointsForPin(pinId)) {
+                    try {
+                        const inst: any = ep.inst as any;
+                        if (typeof inst?.onPWM !== 'function' || typeof inst?.getPWMPinNames !== 'function') continue;
+                        const names = (inst.getPWMPinNames() as any[]).map((n) => String(n).toUpperCase());
+                        if (!names.includes(String(ep.pinId).toUpperCase())) continue;
+                        inst.onPWM(ep.pinId, { frequencyHz: freqTrue, dutyCycle: duty, pulseUs, periodUs, widthExact: true });
+                    } catch { /* ignore */ }
+                }
+            }
+        } catch { /* tap feed never breaks the drain */ }
     }
 
     // Closed-loop pace state (runner-local; the shared base governor in
