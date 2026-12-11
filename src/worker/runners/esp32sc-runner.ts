@@ -2186,7 +2186,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
             this.spiBridge = createSPIBridge(ctx);
             this.buildSpiDcMap();
             for (const host of [2, 3]) {
-                this.withBytes(new Uint8Array(16).fill(0xff), (p, n) => this.w.esp32sim_bridge_spi_set(this.emu, host, p, n));
+                // Seed exactly one idle byte: the slot must exist so the
+                // bridge records txns, but a 16-byte 0xFF seed permanently
+                // misaligned the reply stream (append-behind-tail keeps
+                // unconsumed seeds ahead of staged exchange replies, so
+                // guest register reads returned 0xFF for many bursts).
+                this.withBytes(new Uint8Array([0xff]), (p, n) => this.w.esp32sim_bridge_spi_set(this.emu, host, p, n));
             }
         }
         void self;
