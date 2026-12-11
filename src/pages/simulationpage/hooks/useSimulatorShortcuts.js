@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { removeCodeSnippet } from '../projectUtils';
+import { allocateComponentId } from '../utils/simulatorUtils';
 
 /**
  * Custom hook to manage global keyboard shortcuts for the Simulator.
@@ -243,7 +244,7 @@ export function useSimulatorShortcuts({
 
         const newComp = {
           type: 'openhw-text',
-          id: `openhw-text-${Date.now()}`,
+          id: allocateComponentId('openhw-text', new Set((components || []).map((c) => String(c.id || '')))),
           x: centerX - 30 + offset,
           y: centerY - 15 + offset,
           attrs: {}
@@ -269,7 +270,7 @@ export function useSimulatorShortcuts({
 
         const newComp = {
           type: 'openhw-image',
-          id: `openhw-image-${Date.now()}`,
+          id: allocateComponentId('openhw-image', new Set((components || []).map((c) => String(c.id || '')))),
           x: centerX - 75 + offset,
           y: centerY - 75 + offset,
           attrs: {}

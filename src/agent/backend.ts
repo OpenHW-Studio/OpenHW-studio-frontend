@@ -111,6 +111,11 @@ export function createAgentBackend(ctx) {
   };
   const undoStack = [];
   const callLog = [];
+  // Ids handed out by agent.place this session. Unioned into place's
+  // used-set so back-to-back place calls (before componentsRef mirrors the
+  // previous setComponents) can never allocate the same id twice — the
+  // instance id must be unique in the project (type ≠ id).
+  const allocatedPlaceIds = new Set();
   // ── Registry snapshot/restore (v1 fix: undo must revert injection) ──
   // A pre-mutation snapshot captures the dynamically-injected registry
   // surface: for every non-builtin COMPONENT_REGISTRY type, the live entry
@@ -306,10 +311,14 @@ export function createAgentBackend(ctx) {
       const { COMPONENT_REGISTRY } = await import('../pages/simulationpage/utils/componentRegistry.js');
       const item = COMPONENT_REGISTRY[args.type];
       if (!item) return { ok: false, error: `unknown type: ${args.type}` };
-      const usedIds = new Set((componentsRef.current || []).map((c) => String(c.id || '')));
+      const usedIds = new Set([
+        ...(componentsRef.current || []).map((c) => String(c.id || '')),
+        ...allocatedPlaceIds,
+      ]);
       let n = 1;
       while (usedIds.has(`${args.type}-${n}`)) n += 1;
       const id = `${args.type}-${n}`;
+      allocatedPlaceIds.add(id);
       const comp = {
         id,
         type: args.type,

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { getRotatedPoint, calculateProjectPlanApplication, mergeCodeSnippet } from "../projectUtils";
 import { snapToGrid } from "../utils/snappingUtils";
 import { autoConnectPowerRails } from "../utils/powerRails";
@@ -55,11 +55,12 @@ function findTargetBoard(candidates, plan) {
 import { COMPONENT_REGISTRY, LOCAL_PIN_DEFS } from "../utils/componentRegistry";
 import {
   CREATE_COMPONENT_TYPE,
-  CREATE_COMPONENT_LABEL,
+  CREATE_WASM_COMPONENT_TYPE,
   STARTER_W,
   STARTER_H,
   nextComponentFolder,
   buildStarterProjectFiles,
+  buildWasmStarterProjectFiles,
   COMPONENTS_ROOT,
 } from "../utils/componentCreatorStarter";
 import { useEditorStore } from "../store/useEditorStore";
@@ -110,6 +111,22 @@ export function useComponentPlacement({
   emulatorReady,
   ensureEmulatorRegistry,
 }) {
+  // Every id this hook has handed out this session, unioned into each
+  // allocation's used-set: two placements fired before componentsRef has
+  // mirrored the previous setComponents (back-to-back palette clicks, or a
+  // second placement during the async autowiring await below) can then
+  // never be allocated the same id.
+  const allocatedIdsRef = useRef(new Set());
+  const allocateIdFor = useCallback((type, pool) => {
+    const used = new Set([
+      ...(pool || []).map((c) => String(c.id || "")),
+      ...allocatedIdsRef.current,
+    ]);
+    const id = allocateComponentId(type, used);
+    allocatedIdsRef.current.add(id);
+    return id;
+  }, []);
+
   // ── Component addition with autonomous WASM setup ───────────────────────────
   const addComponentInternal = useCallback(
     async (item, x, y) => {
@@ -129,26 +146,31 @@ export function useComponentPlacement({
       // folders use, places a placeholder instance bound via
       // attrs.creatorFolder, then opens manifest.json (designer panel shows
       // for any active file under the folder).
-      if (item?.type === CREATE_COMPONENT_TYPE) {
+      if (item?.type === CREATE_COMPONENT_TYPE || item?.type === CREATE_WASM_COMPONENT_TYPE) {
+        const isWasmStarter = item.type === CREATE_WASM_COMPONENT_TYPE;
         saveHistory();
         const store = useEditorStore.getState();
-        const folder = nextComponentFolder(store.projectFiles || []);
-        const starterFiles = buildStarterProjectFiles(folder);
+        const folder = nextComponentFolder(
+          store.projectFiles || [],
+          isWasmStarter ? 'wasm-component' : 'my-component',
+        );
+        const starterFiles = isWasmStarter
+          ? buildWasmStarterProjectFiles(folder)
+          : buildStarterProjectFiles(folder);
         store.setProjectFiles((prev) => {
           const existing = new Set(prev.map((f) => f.id));
           const fresh = starterFiles.filter((f) => !existing.has(f.id));
           return fresh.length ? [...prev, ...fresh] : prev;
         });
-        const usedIds = new Set((componentsRef.current || components).map((c) => String(c.id || "")));
-        const starterId = allocateComponentId(item.type, usedIds);
+        const starterId = allocateIdFor(item.type, componentsRef.current || components);
         const starterComp = {
           id: starterId,
-          type: CREATE_COMPONENT_TYPE,
-          label: CREATE_COMPONENT_LABEL,
+          type: item.type,
+          label: item.label || (isWasmStarter ? 'Create WASM Component' : 'Create Component'),
           x: snapToGrid(Math.max(8, x)),
           y: snapToGrid(Math.max(8, y)),
-          w: STARTER_W,
-          h: STARTER_H,
+          w: item.w || STARTER_W,
+          h: item.h || STARTER_H,
           attrs: { creatorFolder: folder },
         };
         setComponents((prev) => [...prev, starterComp]);
@@ -185,9 +207,12 @@ export function useComponentPlacement({
         );
         if (!folderPresent) {
           const existingIds = new Set((storeNow.projectFiles || []).map((f) => f.id));
-          const fresh = buildStarterProjectFiles(creatorFolder).filter(
-            (f) => !existingIds.has(f.id),
-          );
+          // Resurrect a WASM folder with the WASM starter, not the JS one.
+          const fresh = (
+            COMPONENT_REGISTRY[item.type]?.manifest?.logicKind === 'wasm'
+              ? buildWasmStarterProjectFiles(creatorFolder)
+              : buildStarterProjectFiles(creatorFolder)
+          ).filter((f) => !existingIds.has(f.id));
           if (fresh.length) {
             storeNow.setProjectFiles((prev) => [...prev, ...fresh]);
           }
@@ -197,10 +222,7 @@ export function useComponentPlacement({
           !!regEntry && !regEntry.isCreatorPlaceholder && !item.isCreatorPlaceholder;
         if (!applied) {
           saveHistory();
-          const usedIdsP = new Set(
-            (componentsRef.current || components).map((c) => String(c.id || "")),
-          );
-          const placeholderId = allocateComponentId(CREATE_COMPONENT_TYPE, usedIdsP);
+          const placeholderId = allocateIdFor(CREATE_COMPONENT_TYPE, componentsRef.current || components);
           const placeholderComp = {
             id: placeholderId,
             type: CREATE_COMPONENT_TYPE,
@@ -236,8 +258,7 @@ export function useComponentPlacement({
         console.warn(`[Component Warning] ${item.label || item.type}: ${warningMsg}`);
       }
 
-      const usedIds = new Set(components.map((c) => String(c.id || "")));
-      const id = allocateComponentId(item.type, usedIds);
+      const id = allocateIdFor(item.type, componentsRef.current || components);
       const pins = LOCAL_PIN_DEFS[item.type] || [];
       const anchorPin = pins[0];
       let initialX = Math.max(8, x);
@@ -369,7 +390,7 @@ export function useComponentPlacement({
                     const fromEndpoint = `${compId}:${fromPin}`;
 
                     if (conn.via) {
-                      const viaId = `${conn.via}_${Date.now()}_${ci}`;
+                      const viaId = allocateIdFor(conn.via, newComponents);
                       const viaType = conn.via;
                       const viaComp = {
                         id: viaId,
@@ -565,7 +586,7 @@ export function useComponentPlacement({
                   target = resolveRetroWiringTarget(target, boardComp, boardPins);
                 }
                 if (conn.via) {
-                  const viaId = `${conn.via}_${Date.now()}_${ci}`;
+                  const viaId = allocateIdFor(conn.via, fallbackComps);
                   const viaComp = {
                     id: viaId, type: conn.via, label: 'Resistor',
                     x: newCompBase.x + 60 + ci * 30, y: newCompBase.y + 20 + ci * 20,
@@ -609,6 +630,7 @@ export function useComponentPlacement({
       }
     },
     [
+      allocateIdFor,
       liveEditingDisabled,
       emulatorReady,
       ensureEmulatorRegistry,

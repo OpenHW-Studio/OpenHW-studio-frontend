@@ -5,6 +5,14 @@
 
 export const CREATE_COMPONENT_TYPE = 'openhw-create-component';
 export const CREATE_COMPONENT_LABEL = 'Create Component';
+export const CREATE_WASM_COMPONENT_TYPE = 'openhw-create-wasm-component';
+export const CREATE_WASM_COMPONENT_LABEL = 'Create WASM Component';
+
+// The two palette "create" action tiles are not components: they never get
+// Edit-duplicate/Delete context-menu items and never register as types.
+export function isCreateStarterType(type) {
+  return type === CREATE_COMPONENT_TYPE || type === CREATE_WASM_COMPONENT_TYPE;
+}
 export const STARTER_W = 140;
 export const STARTER_H = 96;
 export const COMPONENTS_ROOT = 'project/components';
@@ -25,19 +33,32 @@ export function parseComponentFolderPath(filePath) {
 }
 
 // my-component, my-component-2, ... first name not present in existing paths.
-export function nextComponentFolder(existingPaths) {
+// baseName defaults to 'my-component' (normal starter); the WASM starter
+// passes 'wasm-component'.
+export function nextComponentFolder(existingPaths, baseName = 'my-component') {
+  const base = String(baseName || 'my-component').trim() || 'my-component';
   const taken = new Set();
   for (const p of existingPaths || []) {
     const folder = parseComponentFolderPath(p?.path || p?.id || p);
     if (folder) taken.add(folder);
   }
-  let candidate = 'my-component';
+  let candidate = base;
   let i = 2;
   while (taken.has(candidate)) {
-    candidate = `my-component-${i}`;
+    candidate = `${base}-${i}`;
     i += 1;
   }
   return candidate;
+}
+
+// Folder-safe slug for a component type ('OpenHW LED!' → 'openhw-led').
+export function sanitizeFolderBase(value) {
+  const out = String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/-{2,}/g, '-');
+  return out || 'component';
 }
 
 function escapeTemplateLiteral(value) {
@@ -172,6 +193,66 @@ export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; i
 `;
 }
 
+// ── Manifest-adapted stubs (palette Edit→Duplicate of builtins without
+// harvested raw sources) ────────────────────────────────────────────────────
+// A stub UI/logic pair generated from the source manifest: pin ids are the
+// builtin's own (so wiring names match), logic passes the first input-ish
+// pin through to the first output-ish pin. These are NOT copies of builtin
+// logic/UI — callers must not claim otherwise.
+export function manifestStubUiCode(folderType, manifest) {
+  const name = toPascalCase(folderType);
+  const w = Math.max(24, Number(manifest?.w) || STARTER_W);
+  const h = Math.max(24, Number(manifest?.h) || STARTER_H);
+  const label = String(manifest?.label || 'Component').replace(/[<>&"]/g, '');
+  const pinIds = (manifest?.pins || []).map((p) => String(p?.id || '')).filter(Boolean);
+  return `import React from 'react';
+
+export const BOUNDS = { x: 6, y: 6, w: ${Math.max(10, Math.round(w) - 12)}, h: ${Math.max(10, Math.round(h) - 12)} };
+
+// Stub UI generated from the source component's manifest (palette
+// Edit→Duplicate). Replace with your own drawing in ui.tsx.
+export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => (
+    <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, boxSizing: 'border-box', border: '2px solid #38bdf8', borderRadius: 6, background: '#1e293b', color: '#e2e8f0', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, padding: 4, fontFamily: 'monospace' }}>
+        <div style={{ fontSize: 11, fontWeight: 700 }}>{${JSON.stringify(label)}}</div>
+        <div style={{ fontSize: 9, color: '#94a3b8' }}>{${JSON.stringify(pinIds.join(' · ') || 'no pins')}}</div>
+    </div>
+);
+`;
+}
+
+export function manifestStubLogicCode(folderType, manifest) {
+  const name = toPascalCase(folderType);
+  const pins = (manifest?.pins || []).filter((p) => p?.id);
+  const inPin = pins.find((p) => ['input', 'inout'].includes(String(p.direction || '').toLowerCase())) || pins[0] || null;
+  const outPin =
+    pins.find((p) => String(p.direction || '').toLowerCase() === 'output') ||
+    pins.find((p) => String(p.direction || '').toLowerCase() === 'inout' && p !== inPin) ||
+    (pins.length > 1 && pins[pins.length - 1] !== inPin ? pins[pins.length - 1] : null);
+  const body =
+    inPin && outPin
+      ? `        const v = this.getPinVoltage('${inPin.id}') || 0;\n        this.state = { input: v };\n        this.setPinVoltage('${outPin.id}', v);`
+      : `        this.state = {};`;
+  return `import { BaseComponent } from '../BaseComponent';
+
+// Stub logic generated from the source component's manifest (palette
+// Edit→Duplicate): passes the first input pin through to the first output
+// pin. Replace with the real behaviour in logic.ts.
+export class ${name}Logic extends BaseComponent {
+    private state: any = {};
+
+    reset() { this.state = {}; }
+
+    getSyncState() { return this.state; }
+
+    update(cpuCycles: number, wires: any[], allInstances: any[]) {
+${body}
+    }
+
+    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
+}
+`;
+}
+
 export function starterLogicCode(folderType) {
   const name = toPascalCase(folderType);
   return `import { BaseComponent } from '../BaseComponent';
@@ -194,174 +275,25 @@ export class ${name}Logic extends BaseComponent {
 `;
 }
 
-// ── Designer templates (examples gallery, like Wokwi/Velxio custom-chip
-// starters). Applying one rewrites logic.ts + ui.tsx and merges the
-// template manifest (pins/attrs/controls/logicKind) into manifest.json.
-// 'wasm' demonstrates the WebAssembly logic path: a minimal hand-built
-// module exporting and2(i32,i32)->i32, instantiated by the logic class
-// with a pure-JS fallback until/if instantiation succeeds.
+// ── WASM starter (the "Create WASM Component" palette tile) ───────────────
+// A minimal hand-built WebAssembly module exports and2(i32,i32)->i32; the
+// logic class instantiates it asynchronously and uses it when available,
+// with a pure-JS fallback computed inline until/if instantiation succeeds.
+// This is the former 'wasm-and' designer template, kept as the WASM tile's
+// starter (the templates gallery UI itself was removed).
 const WASM_AND2_B64 = 'AGFzbQEAAAABBwFgAn9/AX8DAgEABwgBBGFuZDIAAAoJAQcAIAAgAXEL';
 
-function ledLogicCode(folderType) {
+function wasmLogicCode(folderType) {
   const name = toPascalCase(folderType);
   return `import { BaseComponent } from '../BaseComponent';
 
-export class ${name}Logic extends BaseComponent {
-    private state: any = { illuminated: false, brightness: 0 };
-
-    reset() { this.state = { illuminated: false, brightness: 0 }; }
-
-    getSyncState() { return this.state; }
-
-    update(cpuCycles: number, wires: any[], allInstances: any[]) {
-        const v = Math.max(0, (this.getPinVoltage('A') || 0) - (this.getPinVoltage('K') || 0));
-        const on = v >= 2.0;
-        this.state = { illuminated: on, brightness: on ? Math.min(255, Math.round((v / 5) * 255)) : 0 };
-    }
-
-    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
-}
-`;
-}
-
-function ledUiCode(folderType) {
-  const name = toPascalCase(folderType);
-  return `import React from 'react';
-
-export const BOUNDS = { x: 6, y: 6, w: 108, h: 84 };
-
-export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => (
-    <div style={{ pointerEvents: 'none', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ textAlign: 'center' }}>
-            <svg width="48" height="48" viewBox="0 0 48 48">
-                <circle cx="24" cy="24" r="18" fill={state?.illuminated ? (attrs?.color || '#ef4444') : '#374151'} stroke="#111827" strokeWidth="2" />
-                <circle cx="17" cy="17" r="5" fill="#ffffff" opacity={state?.illuminated ? 0.5 : 0.15} />
-            </svg>
-            <div style={{ color: '#e5e7eb', fontSize: 11, fontFamily: 'monospace' }}>{state?.illuminated ? 'ON' : 'OFF'}</div>
-        </div>
-    </div>
-);
-`;
-}
-
-function pushbuttonLogicCode(folderType) {
-  const name = toPascalCase(folderType);
-  return `import { BaseComponent } from '../BaseComponent';
-
-export class ${name}Logic extends BaseComponent {
-    private state: any = { pressed: false };
-
-    reset() { this.state = { pressed: false }; }
-
-    getSyncState() { return this.state; }
-
-    onEvent(event: any) {
-        if (event && event.type === 'press') this.state = { pressed: !!event.value };
-    }
-
-    update(cpuCycles: number, wires: any[], allInstances: any[]) {
-        this.setPinVoltage('OUT', this.state.pressed ? (this.getPinVoltage('IN') || 0) : 0);
-    }
-
-    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
-}
-`;
-}
-
-function pushbuttonUiCode(folderType) {
-  const name = toPascalCase(folderType);
-  return `import React from 'react';
-
-export const BOUNDS = { x: 6, y: 6, w: 108, h: 84 };
-
-export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => (
-    <div style={{ pointerEvents: isRunning ? 'auto' : 'none', position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div
-            onPointerDown={(e: any) => { e.stopPropagation(); attrs?.onInteract?.({ type: 'press', value: true }); }}
-            onPointerUp={(e: any) => { e.stopPropagation(); attrs?.onInteract?.({ type: 'press', value: false }); }}
-            onPointerLeave={() => attrs?.onInteract?.({ type: 'press', value: false })}
-            style={{ width: 64, height: 40, borderRadius: 8, background: state?.pressed ? '#f59e0b' : '#334155', color: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 700, fontFamily: 'monospace', cursor: isRunning ? 'pointer' : 'default', userSelect: 'none', border: '2px solid #0f172a' }}
-        >
-            {state?.pressed ? 'PRESSED' : 'PUSH'}
-        </div>
-    </div>
-);
-`;
-}
-
-function potentiometerLogicCode(folderType) {
-  const name = toPascalCase(folderType);
-  return `import { BaseComponent } from '../BaseComponent';
-
-export class ${name}Logic extends BaseComponent {
-    private state: any = { value: 50 };
-
-    reset() { this.state = { value: Number(this.attrs?.value ?? 50) }; }
-
-    getSyncState() { return this.state; }
-
-    onEvent(event: any) {
-        if (event && event.type === 'input') {
-            const v = Math.max(0, Math.min(100, Number(event.value) || 0));
-            this.state = { value: v };
-        }
-    }
-
-    update(cpuCycles: number, wires: any[], allInstances: any[]) {
-        const frac = (Number(this.state.value) || 0) / 100;
-        const gnd = this.getPinVoltage('GND') || 0;
-        const vccRaw = this.getPinVoltage('VCC');
-        const vcc = vccRaw === null || vccRaw === undefined ? 5 : vccRaw;
-        this.setPinVoltage('SIG', gnd + (vcc - gnd) * frac);
-    }
-
-    onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
-}
-`;
-}
-
-function potentiometerUiCode(folderType) {
-  const name = toPascalCase(folderType);
-  return `import React from 'react';
-
-export const BOUNDS = { x: 6, y: 6, w: 108, h: 108 };
-
-export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; isRunning:boolean }) => {
-    const value = Math.max(0, Math.min(100, Number(state?.value ?? attrs?.value ?? 50) || 0));
-    return (
-        <div style={{ pointerEvents: isRunning ? 'auto' : 'none', position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-            <div style={{ width: 44, height: 44, borderRadius: '50%', background: '#1f2937', border: '2px solid #4b5563', position: 'relative' }}>
-                <div style={{ position: 'absolute', left: '50%', top: '50%', width: 3, height: 16, background: '#f59e0b', transformOrigin: '50% 0', transform: 'translateX(-50%) rotate(' + (-135 + value * 2.7) + 'deg)' }} />
-            </div>
-            <input
-                type="range" min={0} max={100} step={1} value={value}
-                onChange={(e: any) => attrs?.onInteract?.({ type: 'input', value: Number(e.target.value) })}
-                style={{ width: 96, pointerEvents: isRunning ? 'auto' : 'none' }}
-            />
-            <div style={{ color: '#e5e7eb', fontSize: 11, fontFamily: 'monospace' }}>{Math.round(value)}%</div>
-        </div>
-    );
-};
-`;
-}
-
-function andGateLogicCode(folderType, useWasm) {
-  const name = toPascalCase(folderType);
-  const wasmPrelude = useWasm
-    ? `
 const WASM_B64 = '${WASM_AND2_B64}';
 let wasmExports: any = null;
 try {
     const bytes = Uint8Array.from(atob(WASM_B64), (c: string) => c.charCodeAt(0));
     WebAssembly.instantiate(bytes).then((r: any) => { wasmExports = r.instance.exports; }).catch(() => { wasmExports = null; });
 } catch (e) { wasmExports = null; }
-`
-    : '';
-  const compute = useWasm
-    ? 'const out = wasmExports?.and2 ? !!wasmExports.and2(a ? 1 : 0, b ? 1 : 0) : (a && b);'
-    : 'const out = a && b;';
-  return `import { BaseComponent } from '../BaseComponent';
-${wasmPrelude}
+
 export class ${name}Logic extends BaseComponent {
     private state: any = { a: false, b: false, y: false };
 
@@ -372,7 +304,7 @@ export class ${name}Logic extends BaseComponent {
     update(cpuCycles: number, wires: any[], allInstances: any[]) {
         const a = (this.getPinVoltage('A') || 0) >= 2.5;
         const b = (this.getPinVoltage('B') || 0) >= 2.5;
-        ${compute}
+        const out = wasmExports?.and2 ? !!wasmExports.and2(a ? 1 : 0, b ? 1 : 0) : (a && b);
         this.state = { a, b, y: out };
         this.setPinVoltage('Y', out ? 5 : 0);
     }
@@ -382,11 +314,8 @@ export class ${name}Logic extends BaseComponent {
 `;
 }
 
-function andGateUiCode(folderType, useWasm) {
+function wasmUiCode(folderType) {
   const name = toPascalCase(folderType);
-  const badge = useWasm
-    ? `<div style={{ color: '#7dd3fc', fontSize: 9, fontFamily: 'monospace', fontWeight: 700 }}>WASM</div>`
-    : '';
   return `import React from 'react';
 
 export const BOUNDS = { x: 6, y: 6, w: 132, h: 84 };
@@ -401,103 +330,29 @@ export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; i
             </div>
             <div style={{ width: 44, height: 52, borderRadius: '0 22px 22px 0', background: '#1e293b', border: '2px solid #38bdf8', color: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 800, fontFamily: 'monospace' }}>&amp;</div>
             <div style={dot(state?.y)} />
-            ${badge}
+            <div style={{ color: '#7dd3fc', fontSize: 9, fontFamily: 'monospace', fontWeight: 700 }}>WASM</div>
         </div>
     );
 };
 `;
 }
 
-export const COMPONENT_TEMPLATES = [
-  {
-    id: 'blank',
-    label: 'Blank',
-    blurb: 'IN → OUT passthrough starter',
-    manifest: (folderType) => starterManifest(folderType),
-    logicCode: starterLogicCode,
-    uiCode: starterUiCode,
-  },
-  {
-    id: 'led',
-    label: 'LED',
-    blurb: 'Lights when A−K ≥ 2V (color attr)',
-    manifest: (folderType) => ({
-      type: folderType, label: 'LED', description: 'LED template: anode A, cathode K.', group: 'Custom',
-      w: 120, h: 96, attrs: { color: 'red' },
-      pins: [
-        { id: 'A', x: 0, y: 48, type: 'analog', direction: 'input', description: 'Anode' },
-        { id: 'K', x: 120, y: 48, type: 'power', direction: 'input', description: 'Cathode (GND)' },
-      ],
-    }),
-    logicCode: ledLogicCode,
-    uiCode: ledUiCode,
-  },
-  {
-    id: 'pushbutton',
-    label: 'Pushbutton',
-    blurb: 'Momentary switch — press it live in the canvas UI',
-    manifest: (folderType) => ({
-      type: folderType, label: 'Pushbutton', description: 'Pushbutton template: hold to pass IN to OUT.', group: 'Custom',
-      w: 120, h: 96,
-      pins: [
-        { id: 'IN', x: 0, y: 48, type: 'digital', direction: 'input', description: 'Input' },
-        { id: 'OUT', x: 120, y: 48, type: 'digital', direction: 'output', description: 'Output (to load)' },
-      ],
-    }),
-    logicCode: pushbuttonLogicCode,
-    uiCode: pushbuttonUiCode,
-  },
-  {
-    id: 'potentiometer',
-    label: 'Potentiometer',
-    blurb: 'Live slider control drives SIG between GND and VCC',
-    manifest: (folderType) => ({
-      type: folderType, label: 'Potentiometer', description: 'Potentiometer template with a live range control.', group: 'Custom',
-      w: 120, h: 120, attrs: { value: 50 },
-      controls: [{ id: 'value', label: 'Position %', type: 'range', min: 0, max: 100, step: 1, default: 50 }],
-      pins: [
-        { id: 'VCC', x: 0, y: 24, type: 'power', direction: 'input', description: 'Positive supply' },
-        { id: 'GND', x: 0, y: 96, type: 'power', direction: 'input', description: 'Ground' },
-        { id: 'SIG', x: 120, y: 60, type: 'analog', direction: 'output', description: 'Wiper output' },
-      ],
-    }),
-    logicCode: potentiometerLogicCode,
-    uiCode: potentiometerUiCode,
-  },
-  {
-    id: 'and-gate',
-    label: 'AND Gate',
-    blurb: 'Digital logic: Y = A AND B',
-    manifest: (folderType) => ({
-      type: folderType, label: 'AND Gate', description: 'AND gate template: Y = A AND B.', group: 'Custom',
-      w: 144, h: 96,
-      pins: [
-        { id: 'A', x: 0, y: 24, type: 'digital', direction: 'input', description: 'Input A' },
-        { id: 'B', x: 0, y: 72, type: 'digital', direction: 'input', description: 'Input B' },
-        { id: 'Y', x: 144, y: 48, type: 'digital', direction: 'output', description: 'Output Y' },
-      ],
-    }),
-    logicCode: (f) => andGateLogicCode(f, false),
-    uiCode: (f) => andGateUiCode(f, false),
-  },
-  {
-    id: 'wasm-and',
-    label: 'WASM AND',
-    blurb: 'Same AND gate, computed by an embedded WebAssembly module',
-    manifest: (folderType) => ({
-      type: folderType, label: 'WASM AND Gate', description: 'AND gate whose logic runs in WebAssembly (embedded and2 module, JS fallback).', group: 'Custom',
-      logicKind: 'wasm',
-      w: 144, h: 96,
-      pins: [
-        { id: 'A', x: 0, y: 24, type: 'digital', direction: 'input', description: 'Input A' },
-        { id: 'B', x: 0, y: 72, type: 'digital', direction: 'input', description: 'Input B' },
-        { id: 'Y', x: 144, y: 48, type: 'digital', direction: 'output', description: 'Output Y' },
-      ],
-    }),
-    logicCode: (f) => andGateLogicCode(f, true),
-    uiCode: (f) => andGateUiCode(f, true),
-  },
-];
+export function wasmStarterManifest(folderType) {
+  return {
+    type: folderType,
+    label: 'WASM AND Gate',
+    description: 'AND gate whose logic runs in WebAssembly (embedded and2 module, JS fallback).',
+    group: 'Custom',
+    logicKind: 'wasm',
+    w: 144,
+    h: 96,
+    pins: [
+      { id: 'A', x: 0, y: 24, type: 'digital', direction: 'input', description: 'Input A' },
+      { id: 'B', x: 0, y: 72, type: 'digital', direction: 'input', description: 'Input B' },
+      { id: 'Y', x: 144, y: 48, type: 'digital', direction: 'output', description: 'Output Y' },
+    ],
+  };
+}
 
 export function starterValidationCode() {
   return `// Return { pass: true } for OK, { pass: false, message: '...' } for an error.
@@ -596,9 +451,27 @@ export function buildStarterFiles(folderType) {
   ];
 }
 
-// projectFiles-shaped records for a fresh folder (id === path, like board files).
-export function buildStarterProjectFiles(folderType) {
-  return buildStarterFiles(folderType).map(({ relativePath, content }) => {
+// [{ relativePath, content }] for a fresh WASM component folder (the
+// "Create WASM Component" tile): logicKind:'wasm' manifest + embedded-WASM
+// AND-gate logic with JS fallback.
+export function buildWasmStarterFiles(folderType) {
+  const manifest = wasmStarterManifest(folderType);
+  return [
+    { relativePath: 'manifest.json', content: `${JSON.stringify(manifest, null, 2)}\n` },
+    { relativePath: 'ui.tsx', content: wasmUiCode(folderType) },
+    { relativePath: 'logic.ts', content: wasmLogicCode(folderType) },
+    { relativePath: 'validation.ts', content: starterValidationCode() },
+    { relativePath: 'index.ts', content: starterIndexCode(folderType) },
+    { relativePath: 'schematic.ts', content: starterSchematicCode() },
+    { relativePath: 'doc/index.html', content: starterDocCode(folderType, manifest) },
+  ];
+}
+
+// [{ relativePath, content }] → projectFiles-shaped records for a folder
+// (id === path, like board files). Used by both starters and by palette
+// Edit→Duplicate (copied/generated file sets for the new folder).
+export function filesToProjectFiles(folderType, files) {
+  return (files || []).map(({ relativePath, content }) => {
     const path = `${COMPONENTS_ROOT}/${folderType}/${relativePath}`;
     return {
       id: path,
@@ -606,8 +479,16 @@ export function buildStarterProjectFiles(folderType) {
       name: relativePath.split('/').pop(),
       kind: 'code',
       componentFolder: folderType,
-      content,
+      content: String(content ?? ''),
       dirty: true,
     };
   });
+}
+
+export function buildStarterProjectFiles(folderType) {
+  return filesToProjectFiles(folderType, buildStarterFiles(folderType));
+}
+
+export function buildWasmStarterProjectFiles(folderType) {
+  return filesToProjectFiles(folderType, buildWasmStarterFiles(folderType));
 }

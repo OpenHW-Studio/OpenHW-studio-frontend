@@ -14,7 +14,6 @@ import {
   clampBoundsToCanvas,
   extractSvgFromUiSource,
   svgToFluid,
-  COMPONENT_TEMPLATES,
 } from '../utils/componentCreatorStarter';
 import {
   collectComponentFolderFiles,
@@ -210,6 +209,31 @@ function DragResizeBox({ bx = 0, by = 0, bw = 100, bh = 100, scale = 1, color = 
   );
 }
 
+// A ui.tsx whose component throws at RENDER time (not eval time) must show
+// an inline preview error — never white-screen the whole simulator.
+class UiPreviewErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  componentDidCatch(error) {
+    this.props.onError?.(error);
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{ position: 'absolute', inset: 0, background: 'rgba(255,68,68,.08)', border: '1px solid rgba(255,68,68,.35)', padding: 8, fontSize: 10, color: '#ff6b6b', overflow: 'auto', fontFamily: 'monospace', borderRadius: 4, lineHeight: 1.5 }}>
+          <strong>Preview error:</strong><br />{this.state.error.message}
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // ── Live preview of the current ui.tsx ───────────────────────────────────────
 function UiPreview({ uiSource, compW, compH, scale }) {
   const debounced = useDebouncedValue(uiSource, 300);
@@ -279,7 +303,9 @@ function UiPreview({ uiSource, compW, compH, scale }) {
   if (reactEl) {
     return (
       <div style={{ position: 'absolute', top: 0, left: 0, width: compW, height: compH, transform: `scale(${scale})`, transformOrigin: 'top left', pointerEvents: 'none' }}>
-        {reactEl}
+        <UiPreviewErrorBoundary key={debounced} onError={(e) => setErr(e.message)}>
+          {reactEl}
+        </UiPreviewErrorBoundary>
       </div>
     );
   }
@@ -470,28 +496,7 @@ export default function ComponentCreatorPanel({
     });
   }, [updateManifest]);
 
-  // ── Templates (examples gallery) + live Controls (Wokwi-style sliders) ──
-  const applyTemplate = useCallback((tpl) => {
-    if (!folderType || !manifestObj) return;
-    const ok = typeof window === 'undefined' || window.confirm(
-      `Replace logic.ts, ui.tsx and the manifest pins/attrs/controls with the "${tpl.label}" template?\n\nYour current logic.ts/ui.tsx edits will be overwritten.`,
-    );
-    if (!ok) return;
-    const logicId = fileIdForLeaf('logic.ts');
-    const uiId = fileIdForLeaf('ui.tsx');
-    if (logicId) setFileContent(logicId, tpl.logicCode(folderType));
-    if (uiId) setFileContent(uiId, tpl.uiCode(folderType));
-    const tplManifest = tpl.manifest(folderType);
-    writeManifest({
-      ...manifestObj,
-      ...tplManifest,
-      type: manifestObj.type || tplManifest.type,
-      label: manifestObj.label || tplManifest.label,
-      group: manifestObj.group || tplManifest.group || 'Custom',
-    });
-    setActionMsg({ kind: 'ok', text: `Template "${tpl.label}" applied — Run Checks, then Apply / Test.` });
-  }, [folderType, manifestObj, fileIdForLeaf, setFileContent, writeManifest]);
-
+  // ── Live Controls (Wokwi-style sliders) ──
   const updateControl = useCallback((idx, patch) => {
     updateManifest((m) => {
       const nextControls = (m.controls || []).map((c, i) => (i === idx ? { ...c, ...patch } : c));
@@ -892,27 +897,6 @@ export default function ComponentCreatorPanel({
 
         {tab === 'visual' && (
           <>
-            <div>
-              <div style={labelStyle}>Start from template</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {COMPONENT_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    data-testid={`creator-template-${tpl.id}`}
-                    title={tpl.blurb}
-                    onClick={() => applyTemplate(tpl)}
-                    style={btnStyle(false)}
-                  >
-                    {tpl.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
-                Rewrites logic.ts, ui.tsx and manifest pins/attrs/controls. The WASM template
-                runs its gate logic in a WebAssembly module (JS fallback included).
-              </div>
-            </div>
             {previewStage(null)}
             {zoomBar}
             <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 }}>
@@ -1109,7 +1093,7 @@ export default function ComponentCreatorPanel({
             </div>
             {controls.length === 0 ? (
               <div style={{ padding: 12, textAlign: 'center', color: 'var(--text3)', fontSize: 12 }}>
-                No controls yet — Add Control, or apply the Potentiometer template.
+                No controls yet — click Add Control to create one.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

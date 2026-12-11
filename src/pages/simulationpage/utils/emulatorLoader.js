@@ -37,6 +37,8 @@ import React from 'react';
 import {
   CREATE_COMPONENT_TYPE,
   CREATE_COMPONENT_LABEL,
+  CREATE_WASM_COMPONENT_TYPE,
+  CREATE_WASM_COMPONENT_LABEL,
   STARTER_W,
   STARTER_H,
 } from './componentCreatorStarter';
@@ -204,10 +206,11 @@ export function buildRegistryInto(EmulatorComponents, rawSources, slots, groupMa
   registerCreateComponentStarter(slots);
 }
 
-// Built-in palette starter: placing it creates a project/components/<type>/
-// folder (see useComponentPlacement). Its UI is a dashed placeholder box;
+// Built-in palette starters: placing one creates a project/components/<type>/
+// folder (see useComponentPlacement). Their UI is a dashed placeholder box;
 // Apply/Test in the designer swaps the placed instance to the real type.
-function CreateComponentStarterUI() {
+function makeCreateStarterUI(label) {
+  return function CreateStarterUI() {
   return React.createElement(
     'div',
     {
@@ -237,40 +240,58 @@ function CreateComponentStarterUI() {
     React.createElement(
       'span',
       { style: { fontSize: 11, fontWeight: 700, letterSpacing: 0.3 } },
-      CREATE_COMPONENT_LABEL,
+      label,
     ),
   );
+  };
 }
 
-export function registerCreateComponentStarter(slots) {
+function registerCreateStarterTile(slots, { type, label, description, w, h }) {
   const { COMPONENT_REGISTRY: registry, LOCAL_PIN_DEFS: pinDefs, LOCAL_CATALOG: catalog } = slots;
-  if (registry[CREATE_COMPONENT_TYPE]) return;
+  if (registry[type]) return;
   const manifest = {
-    type: CREATE_COMPONENT_TYPE,
-    label: CREATE_COMPONENT_LABEL,
-    description: 'Place to start a new custom component in project/components/.',
+    type,
+    label,
+    description,
     group: 'Custom',
-    w: STARTER_W,
-    h: STARTER_H,
+    w,
+    h,
     pins: [],
   };
-  registry[CREATE_COMPONENT_TYPE] = {
+  registry[type] = {
     manifest,
-    UI: CreateComponentStarterUI,
-    BOUNDS: { x: 4, y: 4, w: STARTER_W - 8, h: STARTER_H - 8 },
+    UI: makeCreateStarterUI(label),
+    BOUNDS: { x: 4, y: 4, w: Math.max(10, w - 8), h: Math.max(10, h - 8) },
     isStarter: true,
   };
-  pinDefs[CREATE_COMPONENT_TYPE] = [];
+  pinDefs[type] = [];
   let group = catalog.find((g) => g.group === 'Custom');
   if (!group) {
     group = { group: 'Custom', items: [] };
     catalog.push(group);
   }
-  if (!group.items.some((i) => i.type === CREATE_COMPONENT_TYPE)) {
+  if (!group.items.some((i) => i.type === type)) {
     const { pins: _pins, group: _g, ...catalogItem } = manifest;
     group.items.push(catalogItem);
   }
-  sortCatalog(catalog);
+}
+
+export function registerCreateComponentStarter(slots) {
+  registerCreateStarterTile(slots, {
+    type: CREATE_COMPONENT_TYPE,
+    label: CREATE_COMPONENT_LABEL,
+    description: 'Place to start a new custom component in project/components/.',
+    w: STARTER_W,
+    h: STARTER_H,
+  });
+  registerCreateStarterTile(slots, {
+    type: CREATE_WASM_COMPONENT_TYPE,
+    label: CREATE_WASM_COMPONENT_LABEL,
+    description: 'Place to start a new WebAssembly-logic custom component in project/components/.',
+    w: 144,
+    h: 96,
+  });
+  sortCatalog(slots.LOCAL_CATALOG);
 }
 
 // Local catalog builder (groupMapping passed in from simulatorConstants so
