@@ -414,6 +414,7 @@ void dat5110(uint8_t d){digitalWrite(PB13,HIGH);digitalWrite(PB12,LOW);SPI.trans
 void setup(){Serial.begin(9600);Serial.println("SPI1_RDY");
 SPI.begin();SPI.beginTransaction(SPISettings(4000000,MSBFIRST,SPI_MODE0));
 pinMode(PA4,OUTPUT);pinMode(PB12,OUTPUT);pinMode(PB13,OUTPUT);pinMode(PB14,OUTPUT);pinMode(PB15,OUTPUT);pinMode(PC6,OUTPUT);pinMode(PC7,OUTPUT);
+delay(300);
 mxwr(0x0C,0x01);mxwr(0x0A,0x08);mxwr(0x0B,0x07);mxwr(0x01,0x7E);mxwr(0x02,0x30);Serial.println("MX_DRAWN");
 digitalWrite(PB14,HIGH);delay(60);digitalWrite(PB14,LOW);delay(60);digitalWrite(PB14,HIGH);delay(60);
 cmd5110(0x21);cmd5110(0xC0);cmd5110(0x06);cmd5110(0x13);cmd5110(0x20);cmd5110(0x0C);
@@ -430,13 +431,13 @@ void loop(){Serial.println("SPI1_TICK");delay(1000);}
 `,
     checks: [
       ['max7219', (v) => { const c = custom(v, 'mx'); const s = st(v, 'mx'); expect(c.shutdown === false || s.shutdown === false).toBe(true); const m = c.matrix || s.matrix || []; expect(m[0]).toBe(0x7e); expect(m[1]).toBe(0x30); }],
-      ['nokia5110', (v) => { const c = custom(v, 'n51'); const fill = Number(c.fillPercent ?? NaN); const fb = String(st(v, 'n51').fbStr || ''); expect(Number.isFinite(fill) && fill > 90 || fb.length === 1008).toBe(true); }],
+      ['nokia5110', (v) => { const c = custom(v, 'n51'); const fill = Number(c.fillPercent ?? NaN); const fb = String(st(v, 'n51').fbStr || ''); expect(Number.isFinite(fill) && fill > 90).toBe(true); expect(fb).toContain('ff'); }],
       ['74hc595', (v) => { expect(Number(st(v, 's59').shiftReg)).toBe(0x81); expect(Number(st(v, 's59').storageReg)).toBe(0x81); expect(Number(st(v, 's59').outputs)).toBe(0x81); }],
       ['nlsf595', (v) => { const c = custom(v, 'nls'); expect(String(c.latchRegisterHex)).toBe('0x000004'); expect(c.rOutput).toBe('HIGH'); }],
     ],
   },
   {
-    name: 'spi2', runMs: 120000, needle: 'SPI2_DONE',
+    name: 'spi2', runMs: 180000, needle: 'SPI2_DONE',
     comps: [C('ili', 'openhw-ili9341'), C('st7', 'openhw-st7735'), C('epd', 'openhw-ePaperDisplay')],
     wires: [
       W('PA7', 'ili:MOSI'), W('PA5', 'ili:SCK'), W('PB12', 'ili:CS'), W('PB13', 'ili:DC'), W('PB14', 'ili:RESET'), W(V3, 'ili:VCC'), W(G1, 'ili:GND'),
@@ -449,7 +450,7 @@ void icmd(uint8_t cs,uint8_t dc,uint8_t c){digitalWrite(dc,LOW);digitalWrite(cs,
 void setup(){Serial.begin(9600);Serial.println("SPI2_RDY");
 SPI.begin();SPI.beginTransaction(SPISettings(4000000,MSBFIRST,SPI_MODE0));
 pinMode(PB12,OUTPUT);pinMode(PB13,OUTPUT);pinMode(PB14,OUTPUT);pinMode(PB15,OUTPUT);pinMode(PC6,OUTPUT);pinMode(PC7,OUTPUT);pinMode(PD12,OUTPUT);pinMode(PD13,OUTPUT);pinMode(PD14,OUTPUT);
-digitalWrite(PB12,HIGH);digitalWrite(PB15,HIGH);digitalWrite(PD12,HIGH);
+digitalWrite(PB12,HIGH);digitalWrite(PB15,HIGH);digitalWrite(PD12,HIGH);delay(300);
 icmd(PB12,PB13,0x2A);digitalWrite(PB13,HIGH);delay(80);digitalWrite(PB12,LOW);SPI.transfer(0);SPI.transfer(0);SPI.transfer(0);SPI.transfer(0x0F);digitalWrite(PB12,HIGH);
 icmd(PB12,PB13,0x2B);digitalWrite(PB13,HIGH);delay(80);digitalWrite(PB12,LOW);SPI.transfer(0);SPI.transfer(0);SPI.transfer(0);SPI.transfer(0x0F);digitalWrite(PB12,HIGH);
 icmd(PB12,PB13,0x2C);digitalWrite(PB13,HIGH);delay(80);digitalWrite(PB12,LOW);

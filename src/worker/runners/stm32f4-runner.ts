@@ -358,24 +358,26 @@ export class Stm32f4Runner extends ArmRunnerBase {
             let lastMs = -1e9;
             // CS discovery (generic): the engine only frames transfers
             // between CS edges (parseSpi needs the assert to enter the
-            // transfer; without cs the byte stream is dropped). Trace the
-            // SPI peripheral model's CS pin net to the board pin label.
-            let csPin: string | null = null;
+            // transfer; without cs the byte stream is dropped). Trace each
+            // SPI peripheral model's CS pin net to its board pin label.
+            // One tap spec PER DISTINCT CS pin (shared bridge below gates
+            // per-instance by its own CS level): the previous singleton
+            // spec framed only the first device's window, starving every
+            // other SPI device on the bus (F4 sweep spi1/spi2 batches:
+            // Nokia/ILI/ST7735/ePaper received ~nothing).
+            const csPins: string[] = [];
             try {
                 for (const inst of this.instances.values()) {
                     if (typeof (inst as any)?.onSPIByte !== 'function'
                         && typeof (inst as any)?.onSPIByteExchange !== 'function') continue;
                     const pins: string[] = [];
                     try {
-                        const def = (this as any).compAttrById?.get?.(String((inst as any)?.id));
-                        void def;
-                    } catch { /* ignore */ }
-                    try {
                         const p = (inst as any)?.pins;
                         if (p && typeof p === 'object') pins.push(...Object.keys(p));
                     } catch { /* ignore */ }
-                    const cands = pins.filter((p) => /^(CS|CSN|NSS|SS|STE)$/i.test(String(p || '').trim()));
-                    for (const cp of [...cands, 'CS']) {
+                    const cands = pins.filter((p) => /^(CS|CSN|NSS|SS|STE|SCE)$/i.test(String(p || '').trim()));
+                    let found: string | null = null;
+                    for (const cp of [...cands, 'CS', 'CSN', 'SCE']) {
                         try {
                             const net = (this as any).pinToNet?.get?.(`${(inst as any)?.id}:${cp}`);
                             if (net === undefined) continue;
@@ -384,18 +386,16 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 const sep = node.indexOf(':');
                                 if (sep < 0) continue;
                                 if (node.slice(0, sep) !== this.boardId) continue;
-                                csPin = node.slice(sep + 1).toUpperCase();
+                                found = node.slice(sep + 1).toUpperCase();
                                 break;
                             }
                         } catch { /* ignore */ }
-                        if (csPin) break;
+                        if (found) break;
                     }
-                    if (csPin) break;
+                    if (found && !csPins.includes(found)) csPins.push(found);
                 }
             } catch { /* discovery never breaks boot */ }
-            withAssets.spi = [{
-                peripheral: 'SPI1',
-                ...(csPin ? { cs: csPin } : {}),
+            const spiHandlers = {
                 onTransfer: (_ch: string, _tx: number[], _rx: number[]) => {
                     // Frame close only: bytes already flowed per-byte
                     // through onByte below (single feed, no doubling).
@@ -426,7 +426,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (!live) { try { respond(r & 0xff); } catch { /* ignore */ } }
                     } catch { /* byte never breaks the tick */ }
                 },
-            }];
+            };
+            withAssets.spi = (csPins.length ? csPins.slice(0, 8) : [null]).map((csPin) => ({
+                peripheral: 'SPI1',
+                ...(csPin ? { cs: csPin } : {}),
+                onTransfer: spiHandlers.onTransfer,
+                onByte: spiHandlers.onByte,
+            }));
         }
     }
 
