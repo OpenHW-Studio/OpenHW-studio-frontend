@@ -714,13 +714,17 @@ export class AVRRunner {
             }
             return null;
         }
-        const num = parseInt(clean, 10);
-        if (!isNaN(num)) {
+        // Rail names must NOT resolve to GPIO bits: parseInt('5V')===5 and
+        // parseInt('3V3')===3 aliased the 5V/3V3 rails onto PD5/PD3, so rail
+        // propagation (which runs last) forced those pins HIGH every pass
+        // and digitalRead(3)/(5) could never read external lows.
+        if (/^\d+$/.test(clean)) {
+            const num = parseInt(clean, 10);
             if (num >= 8 && num <= 13) return { port: this.portB, bit: num - 8 };
             if (num >= 0 && num <= 7) return { port: this.portD, bit: num };
             return null;
         }
-        if (clean.startsWith('A')) {
+        if (/^A\d+$/i.test(clean)) {
             const bit = parseInt(clean.slice(1), 10);
             if (!isNaN(bit)) return { port: this.portC, bit };
         }
