@@ -166,8 +166,39 @@ function extractInoPrototypesAndRewrite(inoTabs) {
           continue;
         }
 
-        // Check if we have a complete `<ret> <name>(<params>) [const] {`
-        const m = /^([A-Za-z_][\w:<>,\s*&*]*?)\s+([A-Za-z_]\w*)\s*\(([\s\S]*)\)\s*(const)?\s*\{/.exec(joined);
+        // Check if we have a complete `<ret> <name>(<params>) [const] {`.
+        // Balanced-paren scan for the parameter list: a greedy regex spans
+        // into single-line bodies (`void f(int x) { for (;;) { ... } }`)
+        // and mangles the generated prototype (and definition) — the
+        // matching close paren is the end of the parameter list.
+        let m = null;
+        {
+          const head = /^([A-Za-z_][\w:<>,\s*&*]*?)\s+([A-Za-z_]\w*)\s*\(/.exec(joined);
+          if (head) {
+            let depth = 0;
+            let inStr = null;
+            let close = -1;
+            for (let ci = head[0].length - 1; ci < joined.length; ci++) {
+              const ch = joined[ci];
+              if (inStr) {
+                if (ch === inStr && joined[ci - 1] !== '\\') inStr = null;
+                continue;
+              }
+              if (ch === '"' || ch === "'") { inStr = ch; continue; }
+              if (ch === '(') depth++;
+              else if (ch === ')') {
+                depth--;
+                if (depth === 0) { close = ci; break; }
+              }
+            }
+            if (close > 0) {
+              const tail = /^\s*(const)?\s*\{/.exec(joined.slice(close + 1));
+              if (tail) {
+                m = [joined.slice(0, close + 1), head[1], head[2], joined.slice(head[0].length, close), tail[1]];
+              }
+            }
+          }
+        }
         if (m) {
           const [, ret, name, rawParams, isConst] = m;
           const isSkipped = /template\s*<|class\s+|struct\s+|namespace\s+/.test(joined) || CONTROL_KW.test(ret.trim());
