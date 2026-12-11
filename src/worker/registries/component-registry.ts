@@ -1,4 +1,10 @@
-import { BaseComponent, HD44780Controller } from '@openhw/emulator';
+// Direct subpath imports (not the package root): the root index re-exports
+// ~160 components via `export *`, and in the worker bundle the
+// HD44780Controller binding from that star re-export does not resolve, so
+// Lcd2004ParallelLogic construction threw and the instance was skipped
+// silently (openhw-lcd2004 parallel showed empty state on every runner).
+import { BaseComponent } from '@openhw/emulator/src/components/BaseComponent';
+import { HD44780Controller } from '@openhw/emulator/src/protocol-handlers/hd44780-controller';
 // Micro:bit v2 board shell: edge-connector pins only (the nRF52833 core
 // is driven by MicrobitRunner; this shell carries pin state for wiring
 // + board telemetry like matrixLit). No package changes needed.
@@ -188,6 +194,23 @@ import { HP4067Logic } from '@openhw/emulator/src/components/openhw-hp4067/logic
 import { ADXL345Logic } from '@openhw/emulator/src/components/openhw-adxl345/logic';
 import { CC1101Logic } from '@openhw/emulator/src/components/openhw-cc1101/logic';
 import { NRF24L01Logic } from '@openhw/emulator/src/components/openhw-nrf24l01/logic';
+// ESP32 catalog sweep (2026-12): these emulator components shipped without
+// worker registration, so instantiateComponents skipped them silently
+// (empty state, dead pins) on every board runner.
+import { BufferGateLogic } from '@openhw/emulator/src/components/logic-buffer-gate/logic';
+import { HC138Logic } from '@openhw/emulator/src/components/openhw-74hc138/logic';
+import { ADS1115Logic } from '@openhw/emulator/src/components/openhw-ads1115/logic';
+import { BH1750Logic } from '@openhw/emulator/src/components/openhw-bh1750/logic';
+import { DS3231Logic } from '@openhw/emulator/src/components/openhw-ds3231/logic';
+import { INA219Logic } from '@openhw/emulator/src/components/openhw-ina219/logic';
+import { MCP23017Logic } from '@openhw/emulator/src/components/openhw-mcp23017/logic';
+import { MCP3008Logic } from '@openhw/emulator/src/components/openhw-mcp3008/logic';
+import { PCF8574Logic } from '@openhw/emulator/src/components/openhw-pcf8574/logic';
+import { SHT31Logic } from '@openhw/emulator/src/components/openhw-sht31/logic';
+import { ST7735Logic } from '@openhw/emulator/src/components/openhw-st7735/logic';
+import { TB6612FNGLogic } from '@openhw/emulator/src/components/openhw-tb6612fng/logic';
+import { TTP223Logic } from '@openhw/emulator/src/components/openhw-ttp223/logic';
+import { ULN2003Logic } from '@openhw/emulator/src/components/openhw-uln2003/logic';
 
 import { UNO_ANALOG_PINS, UNO_BOARD_PINS, UNO_DIGITAL_PINS } from '../board-profiles';
 import { MICROBIT_EDGE_PINS } from '../board-profiles';
@@ -325,8 +348,8 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'openhw-a4988': A4988Logic,
     'wokwi-cd74hc4067': BaseComponent,
     'openhw-cd74hc4067': BaseComponent,
-    'wokwi-logic-analyzer': SimulationMonitorLogic,
-    'openhw-logic-analyzer': SimulationMonitorLogic,
+    'wokwi-logic-analyzer': LogicAnalyzerLogic,
+    'openhw-logic-analyzer': LogicAnalyzerLogic,
     'openhw-ks2e-m-dc5': Ks2eLogic,
 
     // I2S Audio Components: real logic classes so frames decode to pins
@@ -397,6 +420,33 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'wokwi-mfrc522': MFRC522Logic,
     'openhw-mfrc522': MFRC522Logic,
     'openhw-mcp2518fd': Mcp2518fdLogic,
+    'logic-buffer-gate': BufferGateLogic,
+    'openhw-74hc138': HC138Logic,
+    'wokwi-74hc138': HC138Logic,
+    'openhw-ads1115': ADS1115Logic,
+    'wokwi-ads1115': ADS1115Logic,
+    'openhw-bh1750': BH1750Logic,
+    'wokwi-bh1750': BH1750Logic,
+    'openhw-ds3231': DS3231Logic,
+    'wokwi-ds3231': DS3231Logic,
+    'openhw-ina219': INA219Logic,
+    'wokwi-ina219': INA219Logic,
+    'openhw-mcp23017': MCP23017Logic,
+    'wokwi-mcp23017': MCP23017Logic,
+    'openhw-mcp3008': MCP3008Logic,
+    'wokwi-mcp3008': MCP3008Logic,
+    'openhw-pcf8574': PCF8574Logic,
+    'wokwi-pcf8574': PCF8574Logic,
+    'openhw-sht31': SHT31Logic,
+    'wokwi-sht31': SHT31Logic,
+    'openhw-st7735': ST7735Logic,
+    'wokwi-st7735': ST7735Logic,
+    'openhw-tb6612fng': TB6612FNGLogic,
+    'wokwi-tb6612fng': TB6612FNGLogic,
+    'openhw-ttp223': TTP223Logic,
+    'wokwi-ttp223': TTP223Logic,
+    'openhw-uln2003': ULN2003Logic,
+    'wokwi-uln2003': ULN2003Logic,
 };
 
 // Per-type pin lists so every component's pins are registered correctly.
@@ -489,7 +539,7 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-l293d': [{ id: 'EN1,2', type: 'digital' }, { id: 'IN1', type: 'digital' }, { id: 'OUT1', type: 'digital' }, { id: 'GND1', type: 'power' }, { id: 'GND2', type: 'power' }, { id: 'OUT2', type: 'digital' }, { id: 'IN2', type: 'digital' }, { id: 'VCC2', type: 'power' }, { id: 'VCC1', type: 'power' }, { id: 'IN4', type: 'digital' }, { id: 'OUT4', type: 'digital' }, { id: 'GND4', type: 'power' }, { id: 'GND3', type: 'power' }, { id: 'OUT3', type: 'digital' }, { id: 'IN3', type: 'digital' }, { id: 'EN3,4', type: 'digital' }],
     'openhw-lcd1602': [{ id: 'VSS', type: 'power' }, { id: 'VDD', type: 'power' }, { id: 'V0', type: 'analog' }, { id: 'RS', type: 'digital' }, { id: 'RW', type: 'digital' }, { id: 'E', type: 'digital' }, { id: 'D0', type: 'digital' }, { id: 'D1', type: 'digital' }, { id: 'D2', type: 'digital' }, { id: 'D3', type: 'digital' }, { id: 'D4', type: 'digital' }, { id: 'D5', type: 'digital' }, { id: 'D6', type: 'digital' }, { id: 'D7', type: 'digital' }, { id: 'A', type: 'power' }, { id: 'K', type: 'power' }],
     'openhw-lcd1602-i2c': [{ id: 'GND', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'SDA', type: 'bidi' }, { id: 'SCL', type: 'bidi' }],
-    'openhw-lcd2004': [{ id: 'VSS' }, { id: 'VDD' }, { id: 'V0' }, { id: 'RS' }, { id: 'RW' }, { id: 'E' }, { id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'A' }, { id: 'K' }],
+    'openhw-lcd2004': [{ id: 'VSS', type: 'power' }, { id: 'VDD', type: 'power' }, { id: 'V0', type: 'analog' }, { id: 'RS', type: 'digital' }, { id: 'RW', type: 'digital' }, { id: 'E', type: 'digital' }, { id: 'D0', type: 'digital' }, { id: 'D1', type: 'digital' }, { id: 'D2', type: 'digital' }, { id: 'D3', type: 'digital' }, { id: 'D4', type: 'digital' }, { id: 'D5', type: 'digital' }, { id: 'D6', type: 'digital' }, { id: 'D7', type: 'digital' }, { id: 'A', type: 'power' }, { id: 'K', type: 'power' }],
     'openhw-lcd2004-i2c': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SDA' }, { id: 'SCL' }],
     'openhw-ldr-module': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'DO', type: 'output' }, { id: 'AO', type: 'analog' }],
     'openhw-led': [{ id: 'A', type: 'input' }, { id: 'K', type: 'input' }],
@@ -579,7 +629,7 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'wokwi-slide-potentiometer': [{ id: 'GND' }, { id: 'SIG' }, { id: 'VCC' }], // ORPHAN: no manifest — hand-checked
     'wokwi-lcd2004-i2c': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SDA' }, { id: 'SCL' }], // ORPHAN: no manifest — hand-checked
     'wokwi-lcd1602': [{ id: 'VSS' }, { id: 'VDD' }, { id: 'V0' }, { id: 'RS' }, { id: 'RW' }, { id: 'E' }, { id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'A' }, { id: 'K' }], // ORPHAN: no manifest — hand-checked
-    'wokwi-lcd2004': [{ id: 'VSS' }, { id: 'VDD' }, { id: 'V0' }, { id: 'RS' }, { id: 'RW' }, { id: 'E' }, { id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'A' }, { id: 'K' }], // ORPHAN: no manifest — hand-checked
+    'wokwi-lcd2004': [{ id: 'VSS', type: 'power' }, { id: 'VDD', type: 'power' }, { id: 'V0', type: 'analog' }, { id: 'RS', type: 'digital' }, { id: 'RW', type: 'digital' }, { id: 'E', type: 'digital' }, { id: 'D0', type: 'digital' }, { id: 'D1', type: 'digital' }, { id: 'D2', type: 'digital' }, { id: 'D3', type: 'digital' }, { id: 'D4', type: 'digital' }, { id: 'D5', type: 'digital' }, { id: 'D6', type: 'digital' }, { id: 'D7', type: 'digital' }, { id: 'A', type: 'power' }, { id: 'K', type: 'power' }], // ORPHAN: no manifest — hand-checked
     'wokwi-lcd1602-i2c': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SDA' }, { id: 'SCL' }], // ORPHAN: no manifest — hand-checked
     'wokwi-ssd1306-oled': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SCL' }, { id: 'SDA' }], // ORPHAN: no manifest — hand-checked
     'wokwi-max7219': [{ id: 'VCC' }, { id: 'GND' }, { id: 'DIN' }, { id: 'CS' }, { id: 'CLK' }, { id: 'VCC_OUT' }, { id: 'GND_OUT' }, { id: 'DOUT' }, { id: 'CS_OUT' }, { id: 'CLK_OUT' }], // ORPHAN: no manifest — hand-checked
@@ -629,7 +679,21 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'MQ-2 Gas Sensor': [{ id: 'VCC' }, { id: 'GND' }, { id: 'DO' }, { id: 'AO' }], // ORPHAN: no manifest — hand-checked
     'openhw-pir-motion-sensor': [{ id: 'VCC' }, { id: 'OUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked
     'wokwi-raindrop-module': [{ id: 'VCC' }, { id: 'GND' }, { id: 'DO' }, { id: 'AO' }, { id: 'PAD+' }, { id: 'PAD-' }], // ORPHAN: no manifest — hand-checked
-    'wokwi-raindrop-pad': [{ id: 'AOUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked
+    'wokwi-raindrop-pad': [{ id: 'AOUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked,
+    'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
+    'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+    'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+    'openhw-ble-network': [],
+    'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+    'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+    'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+    'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+    'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+    'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
+    'openhw-st7735': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CS', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'DC', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'SCK', type: 'input' }, { id: 'LED', type: 'power' }],
+    'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+    'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+    'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
 };
 
 export type RP2040ExecutableRangeInput =
@@ -1091,6 +1155,18 @@ export function collectConnectedComponentPins(
     for (const [id, inst] of instances.entries()) {
         if (inst.type === 'openhw-resistor' || inst.type === 'wokwi-resistor') {
             connect(`${id}:p1`, `${id}:p2`);
+        }
+    }
+
+    // Breadboard internal bridges are ideal conductors: without them the
+    // GPIO fan-out stopped at the first breadboard hole, so parts wired
+    // through a breadboard row/rail never saw board pin levels (observed:
+    // LEDs through breadboards stayed dark on ESP32 in the catalog sweep).
+    for (const [id, inst] of instances.entries()) {
+        const t = String((inst as any)?.type || '');
+        if (!t.includes('breadboard')) continue;
+        for (const bridge of getInternalBridgesForComponent(id, t)) {
+            if (bridge?.[0] && bridge?.[1]) connect(bridge[0], bridge[1]);
         }
     }
 
