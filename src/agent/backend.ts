@@ -649,13 +649,33 @@ export function createAgentBackend(ctx) {
       } catch { /* fallback is best-effort */ }
       try {
         const tele = (typeof window !== 'undefined' && window.OpenHWTelemetry?.getLatestTelemetry?.()) || [];
+        const wiresNow = wiresRef?.current || [];
         for (const e of Array.isArray(tele) ? tele : []) {
           const av = e?.details?.state?.analogVoltages;
-          if (av && typeof av === 'object') {
-            const bid = String(e.id || 'default');
-            pinFallback[bid] = pinFallback[bid] || {};
-            for (const [pin, v] of Object.entries(av)) {
-              if (typeof v === 'number') pinFallback[bid][String(pin)] = v;
+          if (!av || typeof av !== 'object') continue;
+          const bid = String(e.id || 'default');
+          pinFallback[bid] = pinFallback[bid] || {};
+          for (const [pin, v] of Object.entries(av)) {
+            if (typeof v === 'number') pinFallback[bid][String(pin)] = v;
+          }
+          // Wire-aware sense-pin resolution: ARM runners never publish
+          // input/sense pins into pinStates (no trace events, empty render
+          // pins), but the wired component's pin voltage is observable in
+          // its telemetry analogVoltages. Map boardPin -> componentPin
+          // through the wire list so PinChange expectations on sense pins
+          // evaluate against the driving component's actual voltage.
+          const entryId = String(e.id || '');
+          for (const w of wiresNow) {
+            const from = String(w?.from || ''); const to = String(w?.to || '');
+            const fromComp = from.split(':')[0]; const fromPin = from.split(':').slice(1).join(':');
+            const toComp = to.split(':')[0]; const toPin = to.split(':').slice(1).join(':');
+            if (fromComp === entryId && typeof av[fromPin] === 'number') {
+              pinFallback[toComp] = pinFallback[toComp] || {};
+              pinFallback[toComp][toPin] = av[fromPin];
+            }
+            if (toComp === entryId && typeof av[toPin] === 'number') {
+              pinFallback[fromComp] = pinFallback[fromComp] || {};
+              pinFallback[fromComp][fromPin] = av[toPin];
             }
           }
         }

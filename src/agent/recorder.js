@@ -22,12 +22,23 @@
  */
 export const AGENT_TRACE_CAP = 500;
 
+/** Bare numeric identity for pin labels: GPIO13/GP13/D13/13 → '13'. */
+export function normPinId(p) {
+  const s = String(p ?? '').toUpperCase();
+  const m = s.match(/^(?:GPIO|GP|D)?(\d+)$/);
+  return m ? m[1] : s;
+}
+
 export class AgentRecorder {
   constructor(cap = AGENT_TRACE_CAP) {
     this.cap = Math.max(16, Number(cap) || AGENT_TRACE_CAP);
     const c = this.cap;
     this.quotas = {
-      SerialOutput: c * 2,
+      // Serial is per-byte: a chatty sketch (or ESP32 ROM boot banner +
+      // a few KB of prints) exceeds 2*cap on its own. 8*cap (~4000 small
+      // events worst case) keeps early lines (READY) retainable for a
+      // whole run while remaining strictly bounded.
+      SerialOutput: c * 8,
       PinChange: Math.max(16, Math.ceil(c / 2)),
       ComponentState: Math.max(16, Math.ceil(c / 2)),
       RunEvent: 64,
@@ -84,7 +95,11 @@ export class AgentRecorder {
 
   pushPinChange(boardId, pin, state, cycles, simTimeMs) {
     if (!this.active) return;
-    if (this.watch.pins.length > 0 && !this.watch.pins.includes(String(pin))) return;
+    // Watch lists use canvas pin ids ('13'); runner taps may report engine
+    // forms ('GPIO13', 'GP13', 'D13'). Match on the bare numeric identity
+    // so GPIOxx-labelled taps are not silently filtered out (ESP32/Pico
+    // sense pins saw zero PinChange events before this).
+    if (this.watch.pins.length > 0 && !this.watch.pins.some((w) => normPinId(w) === normPinId(pin))) return;
     this.push('PinChange', { boardId: String(boardId || 'default'), pin: String(pin), state: !!state }, cycles, simTimeMs);
   }
 
@@ -148,7 +163,7 @@ export function evaluateAssertions(assertions, trace, pinFallback) {
     let t0 = 0;
     if (when && when.pin !== undefined) {
       const hit = events.find(
-        (e) => e.kind === 'PinChange' && String(e.pin) === String(when.pin)
+        (e) => e.kind === 'PinChange' && normPinId(e.pin) === normPinId(when.pin)
           && (when.state === undefined || !!e.state === !!when.state),
       );
       if (!hit) {
@@ -166,16 +181,19 @@ export function evaluateAssertions(assertions, trace, pinFallback) {
 function lookupPinFallback(pinFallback, want) {
   if (!pinFallback || typeof pinFallback !== 'object' || want.pin === undefined) return undefined;
   const pin = String(want.pin);
+  const forms = [pin, normPinId(pin), `GPIO${normPinId(pin)}`, `GP${normPinId(pin)}`, `D${normPinId(pin)}`];
+  const inMap = (m) => { for (const f of forms) if (f in m) return m[f]; return undefined; };
   if (want.boardId !== undefined && pinFallback[want.boardId]) {
     const m = pinFallback[want.boardId];
-    if (m && typeof m === 'object' && pin in m) return m[pin];
+    if (m && typeof m === 'object') { const v = inMap(m); if (v !== undefined) return v; }
   }
   // flat map { pin: value }
-  if (pin in pinFallback && (typeof pinFallback[pin] !== 'object' || pinFallback[pin] === null)) return pinFallback[pin];
+  const flat = inMap(pinFallback);
+  if (flat !== undefined && (typeof flat !== 'object' || flat === null)) return flat;
   // any-board search
   for (const bid of Object.keys(pinFallback)) {
     const m = pinFallback[bid];
-    if (m && typeof m === 'object' && pin in m) return m[pin];
+    if (m && typeof m === 'object') { const v = inMap(m); if (v !== undefined) return v; }
   }
   return undefined;
 }
@@ -223,7 +241,7 @@ function findExpectation(expect, events, t0, withinMs, pinFallback) {
     const want = expect.PinChange;
     const hit = events.find(
       (e) => e.kind === 'PinChange'
-        && (want.pin === undefined || String(e.pin) === String(want.pin))
+        && (want.pin === undefined || normPinId(e.pin) === normPinId(want.pin))
         && (want.state === undefined || !!e.state === !!want.state)
         && (Number(e.simTimeMs) || 0) >= t0
         && (Number(e.simTimeMs) || 0) <= t0 + withinMs,
