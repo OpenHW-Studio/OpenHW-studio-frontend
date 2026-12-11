@@ -634,9 +634,53 @@ export function createAgentBackend(ctx) {
 
     'agent.assert': async (args) => {
       // Assert against the WORKER trace (authoritative, cycle-stamped).
-      const t = await requestWorkerTrace(workerRef, { sinceSeq: 0, limit: 500 });
-      const trace = t?.events !== undefined ? t : rec.getTrace(0, 500);
-      const verdicts = evaluateAssertions(args.assertions || [], trace);
+      const t = await requestWorkerTrace(workerRef, { sinceSeq: 0, limit: 2000 });
+      const trace = t?.events !== undefined ? t : rec.getTrace(0, 2000);
+      // Pin-state fallback for expectations with no PinChange event()
+      // (constant-HIGH pins, analog-valued pins, sense/input pins the trace
+      // tap never emits): snapshot render pins (booleans), enriched with
+      // numeric analogVoltages from board telemetry when present.
+      const pinFallback = {};
+      try {
+        const rp = renderPinsByBoardRef?.current || {};
+        for (const [bid, pins] of Object.entries(rp)) {
+          if (pins && typeof pins === 'object') pinFallback[String(bid)] = { ...(pinFallback[String(bid)] || {}), ...pins };
+        }
+      } catch { /* fallback is best-effort */ }
+      try {
+        const tele = (typeof window !== 'undefined' && window.OpenHWTelemetry?.getLatestTelemetry?.()) || [];
+        const wiresNow = wiresRef?.current || [];
+        for (const e of Array.isArray(tele) ? tele : []) {
+          const av = e?.details?.state?.analogVoltages;
+          if (!av || typeof av !== 'object') continue;
+          const bid = String(e.id || 'default');
+          pinFallback[bid] = pinFallback[bid] || {};
+          for (const [pin, v] of Object.entries(av)) {
+            if (typeof v === 'number') pinFallback[bid][String(pin)] = v;
+          }
+          // Wire-aware sense-pin resolution: ARM runners never publish
+          // input/sense pins into pinStates (no trace events, empty render
+          // pins), but the wired component's pin voltage is observable in
+          // its telemetry analogVoltages. Map boardPin -> componentPin
+          // through the wire list so PinChange expectations on sense pins
+          // evaluate against the driving component's actual voltage.
+          const entryId = String(e.id || '');
+          for (const w of wiresNow) {
+            const from = String(w?.from || ''); const to = String(w?.to || '');
+            const fromComp = from.split(':')[0]; const fromPin = from.split(':').slice(1).join(':');
+            const toComp = to.split(':')[0]; const toPin = to.split(':').slice(1).join(':');
+            if (fromComp === entryId && typeof av[fromPin] === 'number') {
+              pinFallback[toComp] = pinFallback[toComp] || {};
+              pinFallback[toComp][toPin] = av[fromPin];
+            }
+            if (toComp === entryId && typeof av[toPin] === 'number') {
+              pinFallback[fromComp] = pinFallback[fromComp] || {};
+              pinFallback[fromComp][fromPin] = av[toPin];
+            }
+          }
+        }
+      } catch { /* fallback is best-effort */ }
+      const verdicts = evaluateAssertions(args.assertions || [], trace, pinFallback);
       return { ok: true, verdicts, dropped: trace.dropped, source: t?.events !== undefined ? 'worker' : 'main-fallback' };
     },
 
