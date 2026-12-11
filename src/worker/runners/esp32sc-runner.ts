@@ -2474,6 +2474,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         // Driven by real guest read records, not a synthetic poll.
                         for (const [addr, reply] of staged) {
                             if (!reply.length) continue;
+                            // Register-file slaves are served synchronously by
+                            // the engine shadow; staging a reply via i2c_set
+                            // would switch the slot back to queue mode
+                            // (set_queue clears the regfile), losing the
+                            // guest pointer and corrupting the next reads.
+                            if (this.regfileSlaves.some((s) => s.addr === addr)) continue;
                             this.bridgeStats.i2cReadBytes += reply.length;
                             try {
                                 this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr, rp, rn));
