@@ -208,7 +208,6 @@ import { BufferGateLogic } from '@openhw/emulator/src/components/logic-buffer-ga
 import { HC138Logic } from '@openhw/emulator/src/components/openhw-74hc138/logic';
 import { MCP23017Logic } from '@openhw/emulator/src/components/openhw-mcp23017/logic';
 import { PCF8574Logic } from '@openhw/emulator/src/components/openhw-pcf8574/logic';
-import { MAX30102Logic } from '@openhw/emulator/src/components/max30102/logic';
 import { ADS1115Logic } from '@openhw/emulator/src/components/openhw-ads1115/logic';
 import { BH1750Logic } from '@openhw/emulator/src/components/openhw-bh1750/logic';
 import { DS3231Logic } from '@openhw/emulator/src/components/openhw-ds3231/logic';
@@ -429,7 +428,6 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'wokwi-mcp23017': MCP23017Logic,
     'openhw-pcf8574': PCF8574Logic,
     'wokwi-pcf8574': PCF8574Logic,
-    'max30102': MAX30102Logic,
     'openhw-ads1115': ADS1115Logic,
     'wokwi-ads1115': ADS1115Logic,
     'openhw-bh1750': BH1750Logic,

@@ -217,11 +217,29 @@ export class Stm32f4Runner extends ArmRunnerBase {
             withAssets.i2c = addrs.slice(0, 8).filter((a) => !rtcAddrs.has(a & 0x7f)).map((a) => ({
                 peripheral: 'I2C1',
                 address: a,
-                onStart: () => { try { br.start(a, false); } catch { /* ignore */ } },
+                // Claim read-mode on EVERY start: the facade fires onStart
+                // for write and repeated-start-read alike (parseI2c passes
+                // false always), and I2CProtocol only drains the pointer
+                // write + fills its read queue when claimed with read=true.
+                // Claiming false starved every bridge-served read (queue
+                // never filled -> 0xFF; F4 sweep i2c1: BMP_ID:FF, ADXL:0).
+                // On a plain write START the pending buffer is empty and
+                // the stop-commit path is unchanged.
+                onStart: () => { try { br.start(a, true); } catch { /* ignore */ } },
                 onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
-                onRead: () => { try { return [br.read() & 0xff]; } catch { return [0xff]; } },
+                // One marker per read transaction (facade push_rx FIFO):
+                // return the model's whole queued chunk, not one byte.
+                onRead: () => { try { return br.readChunk(32); } catch { return [0xff]; } },
                 onStop: () => { try { br.stop(); } catch { /* ignore */ } },
             }));
+            // Fine stepping while tap-served I2C devices exist: the facade
+            // drains bus events (fills) once per execute() call, so with
+            // SysTick-sized coarse slices a whole read transaction completes
+            // inside one slice and the guest consumes the PREVIOUS fill
+            // (shift-by-one-transaction: BMP ID read FF, UT read the ID
+            // bytes — facade doc prescribes small budgets around reads).
+            // stepCoarseChunked caps its slice at 4096 while this is set.
+            try { (this as any).f4I2cFine = withAssets.i2c.length > 0; } catch { /* ignore */ }
             // Virtual slaves (bus progress): the core stalls transactions
             // with no device attached, so attach the package's own devices
             // at the owned addresses — OLED pairs get oled, everything else
@@ -244,7 +262,11 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     ext.oled = { i2c: 'I2C1', addr: oled[0] };
                 }
                 if (sinks.length > 0) {
-                    ext.regfile = sinks.slice(0, 4).map((address) => ({
+                    // All tap addresses (was slice(0,4)): addresses past the
+                    // cap had no attached device and the core NACKed the
+                    // address outright (F4 sweep: BH1750/SHT31/ADS1115
+                    // endTransmission=3 at 0x23/0x44/0x48).
+                    ext.regfile = sinks.slice(0, 8).map((address) => ({
                         peripheral: 'I2C1', address, size: 256, init: [],
                     }));
                 }
@@ -582,6 +604,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 }
             }
         } catch { /* default slice stands */ }
+        // I2C tap reads need small budgets (see buildBusSpecs): fills land
+        // per execute() call, so coarse slices shift every read by one
+        // transaction. 4096 keeps SysTick delivery (engine accumulates
+        // instCount across calls) at ~40% facade overhead worst-case,
+        // paid only on boots with tap-served I2C devices.
+        try { if ((this as any).f4I2cFine) slice = Math.min(slice, 4096); } catch { /* ignore */ }
         let done = 0;
         let remaining = Math.max(1, Math.floor(total));
         let guard = 0;

@@ -27,7 +27,7 @@ async function runBatch(page, context, b) {
   }, browserMode);
   page.on('console', (msg) => {
     const t = msg.text();
-    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
+    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
   });
   page.on('pageerror', (e) => console.log(`F4COMP ${b.name} PAGEERR: ${String(e.message).slice(0, 300)}`));
   page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
@@ -125,7 +125,7 @@ void loop(){Serial.println("B1_TICK");delay(1000);}
     ],
   },
   {
-    name: 'gpio-out2', runMs: 120000, needle: 'B2_SET',
+    name: 'gpio-out2', runMs: 120000, needle: 'B2_SET', librariesTxt: 'Servo\n',
     comps: [C('buz1', 'openhw-buzzer'), C('spk1', 'openhw-5w-speaker'), C('sv1', 'openhw-servo'), C('stp1', 'openhw-stepper-motor'), C('bia1', 'openhw-biaxial-stepper'), C('npn1', 'openhw-npn-transistor')],
     wires: [
       W('PA6', 'buz1:SIG'), W(G1, 'buz1:GND'),
@@ -136,19 +136,19 @@ void loop(){Serial.println("B1_TICK");delay(1000);}
       W('PA0', 'npn1:B'), W('PA1', 'npn1:C'), W(G1, 'npn1:E'),
     ],
     code: `
+#include <Servo.h>
+Servo sv;
 int sp[4]={PA4,PA5,PB12,PB8};int sq[4][4]={{1,0,1,0},{0,1,1,0},{0,1,0,1},{1,0,0,1}};
 void setup(){Serial.begin(9600);Serial.println("B2_RDY");
 analogWrite(PA6,128);
 tone(PB13,2000);
-pinMode(PB14,OUTPUT);
+sv.attach(PB14);sv.write(90);
 for(int i=0;i<4;i++)pinMode(sp[i],OUTPUT);
 pinMode(PD12,OUTPUT);pinMode(PD13,OUTPUT);pinMode(PD14,OUTPUT);pinMode(PD15,OUTPUT);
 pinMode(PA0,OUTPUT);pinMode(PA1,INPUT);
 Serial.println("B2_SET");}
 int bi=0, lvl=0;
-void svcPulse(){digitalWrite(PB14,HIGH);delayMicroseconds(1500);digitalWrite(PB14,LOW);delay(18);}
 void loop(){
-  svcPulse();svcPulse();svcPulse();
   for(int s=0;s<4;s++){for(int i=0;i<4;i++){digitalWrite(sp[i],sq[s][i]);} int bp[4]={PD12,PD13,PD14,PD15};for(int i=0;i<4;i++)digitalWrite(bp[i],sq[s][i]);delay(30);}
   Serial.println("STEP_TICK");
   lvl=!lvl; digitalWrite(PA0,lvl?HIGH:LOW); delay(60);
@@ -267,7 +267,7 @@ Wire.beginTransmission(0x23);Wire.endTransmission(false);Wire.requestFrom(0x23,(
 int lx=Wire.available()?(Wire.read()<<8|Wire.read()):-1;Serial.print("BH_LUXRAW:");Serial.println(lx);Serial.print("BH_E:");Serial.println(e1);
 Wire.beginTransmission(0x44);Wire.write(0x2C);Wire.write(0x06);int e2=Wire.endTransmission();delay(200);
 Wire.beginTransmission(0x44);Wire.endTransmission(false);Wire.requestFrom(0x44,(uint8_t)6);
-int tmsb=Wire.available()?Wire.read():0,Wire.read(),tlsb=Wire.available()?Wire.read():0;
+int tmsb=Wire.available()?Wire.read():0;Wire.read();int tlsb=Wire.available()?Wire.read():0;
 Serial.print("SHT_E:");Serial.print(e2);Serial.print(" SHT_T:");Serial.println(tmsb<<8|tlsb);
 Wire.beginTransmission(0x48);Wire.write(0x01);Wire.write(0xC3);Wire.write(0x83);int e3=Wire.endTransmission();delay(150);
 Wire.beginTransmission(0x48);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x48,(uint8_t)2);
@@ -307,6 +307,7 @@ void setup(){Serial.begin(9600);Serial.println("I2C2_RDY");
 Wire.setSDA(PB7);Wire.setSCL(PB6);Wire.begin();
 lcd.init();lcd.backlight();lcd.setCursor(0,0);lcd.print("OpenHW");lcd.setCursor(0,1);lcd.print("F4");
 Serial.println("LCD_SET");
+Wire.beginTransmission(0x68);Wire.write(0x00);Wire.write(0x56);Wire.write(0x34);Wire.write(0x12);Wire.write(0x01);Wire.write(0x01);Wire.write(0x01);Wire.write(0x24);Wire.endTransmission();delay(60);
 Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)7);
 int s=bcd(Wire.read()),m=bcd(Wire.read()),h=bcd(Wire.read());Wire.read();
 int d=bcd(Wire.read()),mo=bcd(Wire.read()),y=bcd(Wire.read());
@@ -377,6 +378,7 @@ void loop(){Serial.println("I2C3_TICK");delay(1000);}
 uint8_t bcd(uint8_t v){return (v>>4)*10+(v&0x0F);}
 void setup(){Serial.begin(9600);Serial.println("I2C4_RDY");
 Wire.setSDA(PB7);Wire.setSCL(PB6);Wire.begin();
+Wire.beginTransmission(0x68);Wire.write(0x00);Wire.write(0x56);Wire.write(0x34);Wire.write(0x12);Wire.write(0x01);Wire.write(0x01);Wire.write(0x01);Wire.write(0x24);Wire.endTransmission();delay(60);
 Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)7);
 int s=bcd(Wire.read()),m=bcd(Wire.read()),h=bcd(Wire.read());Wire.read();
 int d=bcd(Wire.read()),mo=bcd(Wire.read()),y=bcd(Wire.read());
@@ -946,6 +948,27 @@ void loop(){Serial.println("MIC_TICK");delay(1000);}
     ],
   },
 ];
+
+BATCHES.push({
+  name: 'i2c-iso-bmp', runMs: 90000, needle: 'BMP_DONE',
+  comps: [C('bmp', 'openhw-bmp180-breakout')],
+  wires: [W('PB7', 'bmp:SDA'), W('PB6', 'bmp:SCL'), W(V3, 'bmp:VIN'), W(G1, 'bmp:GND')],
+  code: `
+#include <Wire.h>
+uint8_t rd8(uint8_t r){Wire.beginTransmission(0x77);Wire.write(r);Wire.endTransmission(false);Wire.requestFrom(0x77,(uint8_t)1);return Wire.available()?Wire.read():0xEE;}
+void setup(){Serial.begin(9600);Serial.println("BMP_RDY");
+Wire.setSDA(PB7);Wire.setSCL(PB6);Wire.begin();
+Serial.print("BMP_ID:");Serial.println(rd8(0xD0),HEX);
+Wire.beginTransmission(0x77);Wire.write(0xF4);Wire.write(0x2E);int e=Wire.endTransmission();Serial.print("BMP_E:");Serial.println(e);delay(60);
+Wire.beginTransmission(0x77);Wire.write(0xF6);Wire.endTransmission(false);Wire.requestFrom(0x77,(uint8_t)2);
+int ut=Wire.read()<<8|Wire.read();Serial.print("BMP_UT:");Serial.println(ut);
+Serial.println("BMP_DONE");}
+void loop(){Serial.println("BMP_TICK");delay(1000);}
+`,
+  checks: [
+    ['bmp180', (v) => { expect(String(v.serial)).toContain('BMP_ID:55'); const u = vals(v, /BMP_UT:(\d+)/g); expect(u.length).toBeGreaterThan(0); expect(u[u.length - 1] > 30000 && u[u.length - 1] < 42000).toBe(true); }],
+  ],
+});
 
 const only = String(process.env.F4_COMP_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const selected = BATCHES.filter((b) => !only.length || only.includes(b.name));
