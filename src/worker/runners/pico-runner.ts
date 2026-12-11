@@ -1465,7 +1465,13 @@ export class PicoRunner extends ArmRunnerBase {
                             || /tm1637/i.test(String((inst as any).type || ''))
                             // Parallel HD44780 LCDs decode GPIO strobes
                             // (RS/E/D4-D7) that collapse in a coarse tick.
-                            || /^openhw-lcd(1602|2004)$/i.test(String((inst as any).type || ''))) return true;
+                            || /^openhw-lcd(1602|2004)$/i.test(String((inst as any).type || ''))
+                            // Dynamically injected custom components (MCP
+                            // createComponent / Creator / ZIP upload) decode
+                            // GPIO edges in onPinStateChange (e.g. bit-banged
+                            // 74HC595 SRCLK at 200us pulses collapse in one
+                            // coarse tick) — same fine-replay requirement.
+                            || (inst as any).constructor?.__openhwCustomInjected) return true;
                     }
                 } catch { /* no instances yet */ }
                 return false;
