@@ -321,7 +321,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
         // include <FS.h>, which the pack does not mount (clang: FS.h not
         // found) — keep them on the core-ZIP path too, where the FS
         // sibling fetch below mounts the core FS library alongside.
-        const packedExtensionBlocked = board.family === 'esp32' && (lower === 'ble' || lower === 'spiffs' || lower === 'sd');
+        const packedExtensionBlocked = board.family === 'esp32' && (lower === 'ble' || lower === 'spiffs' || lower === 'sd' || lower === 'webserver');
         if (hasPackedExtension && !packedExtensionBlocked) {
           // Packed HTTPClient does not bundle its sibling headers
           // (HTTPClient.h includes <NetworkClientSecure.h>); the lib
@@ -353,7 +353,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
             haveNames.add(lower);
             // Core-bundled siblings: ESP32 3.x WiFi includes <Network.h>
             // (WiFiGeneric.h) — the Network library is a separate core dir.
-            const SIBLINGS = { wifi: ['Network'], network: [], ble: ['Preferences'], httpclient: ['Network', 'NetworkClientSecure'], spiffs: ['FS'], sd: ['FS', 'SPI'] };
+            const SIBLINGS = { wifi: ['Network'], network: [], ble: ['Preferences'], httpclient: ['Network', 'NetworkClientSecure'], spiffs: ['FS'], sd: ['FS', 'SPI'], webserver: ['FS', 'Hash'] };
             for (const sib of SIBLINGS[lower] ?? []) {
               if (!haveNames.has(sib.toLowerCase())) {
                 const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);
@@ -375,7 +375,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
           haveNames.add(lower);
           // Same core-sibling rule as the preference branch (WiFi ->
           // Network, HTTPClient -> Network + NetworkClientSecure).
-          const SIBLINGS = { wifi: ['Network'], ble: ['Preferences'], httpclient: ['Network', 'NetworkClientSecure'], spiffs: ['FS'], sd: ['FS', 'SPI'] };
+          const SIBLINGS = { wifi: ['Network'], ble: ['Preferences'], httpclient: ['Network', 'NetworkClientSecure'], spiffs: ['FS'], sd: ['FS', 'SPI'], webserver: ['FS', 'Hash'] };
           for (const sib of SIBLINGS[lower] ?? []) {
             if (!haveNames.has(sib.toLowerCase())) {
               const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);
