@@ -388,7 +388,20 @@ export function createAgentBackend(ctx) {
     'agent.readComponent': async (args) => {
       try {
         const ns = await ensureEmulatorRegistry();
-        const entry = Object.values(ns).find((e) => e?.manifest?.type === args.type);
+        let entry = Object.values(ns).find((e) => e?.manifest?.type === args.type);
+        if (!entry) {
+          // Dynamically created/applied components (agent.createComponent +
+          // agent.applyComponent) live in COMPONENT_REGISTRY, not in the
+          // emulator bundle namespace — without this fallback readComponent
+          // reports every custom type as unknown.
+          try {
+            const { COMPONENT_REGISTRY } = await import('../pages/simulationpage/utils/componentRegistry.js');
+            const dyn = COMPONENT_REGISTRY[args.type];
+            if (dyn?.manifest) {
+              entry = { manifest: dyn.manifest, LogicClass: dyn.LogicClass || dyn.logicCode, validation: dyn.validation };
+            }
+          } catch { /* fall through to unknown type */ }
+        }
         if (!entry) return { ok: false, error: `unknown type: ${args.type}` };
         return {
           ok: true,
@@ -410,7 +423,15 @@ export function createAgentBackend(ctx) {
         const ns = await ensureEmulatorRegistry();
         const out = [];
         for (const type of args.types || []) {
-          const entry = Object.values(ns).find((e) => e?.manifest?.type === type);
+          let entry = Object.values(ns).find((e) => e?.manifest?.type === type);
+          if (!entry) {
+            // Same dynamic-registry fallback as agent.readComponent.
+            try {
+              const { COMPONENT_REGISTRY } = await import('../pages/simulationpage/utils/componentRegistry.js');
+              const dyn = COMPONENT_REGISTRY[type];
+              if (dyn?.manifest) entry = { manifest: dyn.manifest, LogicClass: dyn.LogicClass || dyn.logicCode };
+            } catch { /* fall through */ }
+          }
           if (!entry) { out.push({ type, manifestOk: false, errors: ['not in registry'] }); continue; }
           const r = validateComponentManifest(entry.manifest || {});
           out.push({
@@ -785,7 +806,13 @@ export function createAgentBackend(ctx) {
       const prefix = `${COMPONENTS_ROOT}/${folder}/`;
       const all = fileStore().projectFiles || [];
       const pick = (...leaves) => {
-        const f = all.find((x) => leaves.includes(String(x.path || x.id || '').slice(prefix.length)));
+        // Must require the folder prefix: slicing by length alone also
+        // matches same-length sibling folders (e.g. applying folder
+        // "mcp-wasm-xform" picked mcp-pushbutton's files, both 14 chars).
+        const f = all.find((x) => {
+          const p = String(x.path || x.id || '');
+          return p.startsWith(prefix) && leaves.includes(p.slice(prefix.length));
+        });
         return f ? String(f.content || '') : null;
       };
       const manifestStr = pick('manifest.json');
