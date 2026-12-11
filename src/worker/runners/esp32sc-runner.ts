@@ -2305,14 +2305,27 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 const gpio = this.adcGpio(String(node).slice(sep + 1));
                 if (gpio < 0) continue;
                 let volts: number | null = null;
-                for (const [node2, net2] of (this as any).pinToNet) {
-                    if (net2 !== netId) continue;
-                    const s2 = String(node2).indexOf(':');
-                    if (s2 < 0 || String(node2).slice(0, s2) === this.boardId) continue;
-                    const inst = this.instances.get(String(node2).slice(0, s2));
-                    const v = Number((inst as any)?.getPinVoltage?.(String(node2).slice(s2 + 1)));
-                    if (Number.isFinite(v)) { volts = v; break; }
-                }
+                // Prefer the member on the same wire-only solve net as the
+                // board pin: pinToNet bridges passive bodies (resistors,
+                // breadboard rows), so the first bridged member can be the
+                // far side of a divider (0 V) while the node itself sits at
+                // mid-rail — analogRead then wrongly returns 0 (observed:
+                // 10k/10k divider node read 0 on ESP32).
+                const solveNetOf = (this as any).inputSolveNetOf as Map<string, number> | undefined;
+                const mySolveNet = solveNetOf?.get(node);
+                const memberVolts = (sameSolveNet: boolean): number | null => {
+                    for (const [node2, net2] of (this as any).pinToNet) {
+                        if (net2 !== netId) continue;
+                        const s2 = String(node2).indexOf(':');
+                        if (s2 < 0 || String(node2).slice(0, s2) === this.boardId) continue;
+                        if (sameSolveNet && (mySolveNet === undefined || solveNetOf?.get(node2) !== mySolveNet)) continue;
+                        const inst = this.instances.get(String(node2).slice(0, s2));
+                        const v = Number((inst as any)?.getPinVoltage?.(String(node2).slice(s2 + 1)));
+                        if (Number.isFinite(v)) return v;
+                    }
+                    return null;
+                };
+                volts = memberVolts(true) ?? memberVolts(false);
                 if (volts === null) continue;
                 const raw = Math.max(0, Math.min(4095, Math.round((volts / 3.3) * 4095)));
                 if (w.esp32sim_bridge_adc_set(this.emu, gpio, raw) === 0) this.bridgeStats.adcSets++;
@@ -2362,6 +2375,21 @@ export class Esp32ScRunner extends ArmRunnerBase {
         // byte heuristics are needed: each record is one guest Wire transaction
         // with the exact bytes it wrote or received.
         if (this.i2cBridge) {
+            // Refresh slave addresses each tick: strap-addressed devices
+            // (MCP23017/PCF8574 A0-A2, ADXL345 SDO) resolve their address
+            // from live pin voltages, which are only seeded after the first
+            // tick — collecting once at start permanently mis-attached them
+            // at their default address.
+            try {
+                const prev = new Set(this.i2cAddrs);
+                this.i2cAddrs = this.i2cAddresses();
+                for (const a of this.i2cAddrs.slice(0, 8)) {
+                    if (prev.has(a)) continue;
+                    try {
+                        this.withBytes(new Uint8Array(32).fill(0xff), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, a & 0x7f, rp, rn));
+                    } catch { /* seed never breaks a tick */ }
+                }
+            } catch { /* address refresh never breaks a tick */ }
             const cap = 32768;
             const p = Number(w.esp32sim_alloc(cap)) || 0;
             if (p) {

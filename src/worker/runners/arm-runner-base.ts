@@ -1220,6 +1220,21 @@ export abstract class ArmRunnerBase implements BoardRunner {
             for (const wire of this.currentWires) {
                 if (wire?.from && wire?.to) union(String(wire.from), String(wire.to));
             }
+            // Breadboard internal bridges are ideal conductors (rows a-e /
+            // f-j and power rails), unlike resistor bodies which must stay
+            // separate nets for the divider math below. Without them a
+            // board→breadboard→LED path never conducts in the solve (LEDs
+            // through breadboards stayed dark on ESP32; observed in the
+            // ESP32 catalog sweep, breadboards test).
+            try {
+                for (const [compId, inst] of this.instances) {
+                    const t = String((inst as any)?.type || '');
+                    if (!t.includes('breadboard')) continue;
+                    for (const bridge of getInternalBridgesForComponent(compId, t)) {
+                        if (bridge?.[0] && bridge?.[1]) union(bridge[0], bridge[1]);
+                    }
+                }
+            } catch { /* breadboard unions never block the solve cache */ }
             const netIds = new Map<string, number>();
             for (const node of parent.keys()) {
                 const root = find(node);
