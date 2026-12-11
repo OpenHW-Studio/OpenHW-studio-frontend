@@ -9,15 +9,31 @@
  *     RunEvent{code,message?} }
  *
  * Rules: watch-scoped (unwatched = zero cost), sim-time stamped, lossy ring
- * (overwrite-oldest, dropped counter), capped (default 500 events).
+ * (overwrite-oldest, dropped counter), capped per event kind (below).
  * getTrace pages by seq; snapshot stays a full-fidelity postMessage path
  * owned by the caller (grading), never this ring.
+ *
+ * Retention policy (per-kind sub-rings, merged by seq on read): a single
+ * shared 500-event ring let PinChange floods (fast bit-bang sketches emit
+ * thousands of pin events) evict early SerialOutput (e.g. the READY banner
+ * every assert keys on). Kind quotas guarantee SerialOutput is never
+ * evicted by other kinds. Worst-case retained memory is bounded by the
+ * quota sum (~1.7k small events ≈ well under 1 MB in the worker).
  */
 export const AGENT_TRACE_CAP = 500;
 
 export class AgentRecorder {
   constructor(cap = AGENT_TRACE_CAP) {
     this.cap = Math.max(16, Number(cap) || AGENT_TRACE_CAP);
+    const c = this.cap;
+    this.quotas = {
+      SerialOutput: c * 2,
+      PinChange: Math.max(16, Math.ceil(c / 2)),
+      ComponentState: Math.max(16, Math.ceil(c / 2)),
+      RunEvent: 64,
+    };
+    this.defaultQuota = Math.max(16, Math.ceil(c / 2));
+    this.queues = { SerialOutput: [], PinChange: [], ComponentState: [], RunEvent: [] };
     this.events = [];
     this.seq = 0;
     this.dropped = 0;
@@ -35,6 +51,7 @@ export class AgentRecorder {
         ? watch.components.map((c) => ({ id: String(c?.id || ''), keys: Array.isArray(c?.keys) ? c.keys.map(String) : [] }))
         : [],
     };
+    this.queues = { SerialOutput: [], PinChange: [], ComponentState: [], RunEvent: [] };
     this.events = [];
     this.seq = 0;
     this.dropped = 0;
@@ -56,11 +73,13 @@ export class AgentRecorder {
       kind,
       ...payload,
     };
-    if (this.events.length >= this.cap) {
-      this.events.shift();
+    const q = this.queues[kind] || (this.queues[kind] = []);
+    const quota = this.quotas[kind] ?? this.defaultQuota;
+    if (q.length >= quota) {
+      q.shift();
       this.dropped += 1;
     }
-    this.events.push(evt);
+    q.push(evt);
   }
 
   pushPinChange(boardId, pin, state, cycles, simTimeMs) {
@@ -93,8 +112,14 @@ export class AgentRecorder {
 
   getTrace(sinceSeq = 0, limit = 500) {
     const since = Math.max(0, Number(sinceSeq) || 0);
-    const n = Math.max(1, Math.min(500, Number(limit) || 500));
-    const events = this.events.filter((e) => e.seq >= since).slice(0, n);
+    const n = Math.max(1, Math.min(2000, Number(limit) || 500));
+    const merged = [];
+    for (const k of Object.keys(this.queues)) {
+      for (const e of this.queues[k]) if (e.seq >= since) merged.push(e);
+    }
+    merged.sort((a, b) => a.seq - b.seq);
+    const events = merged.slice(0, n);
+    this.events = events;
     return {
       events,
       dropped: this.dropped,
@@ -111,7 +136,7 @@ export class AgentRecorder {
  *   ComponentState|RunEvent}, withinMs }]
  * Returns [{ id, pass, actual, atSimTimeMs, detail }].
  */
-export function evaluateAssertions(assertions, trace) {
+export function evaluateAssertions(assertions, trace, pinFallback) {
   const events = Array.isArray(trace?.events) ? trace.events : [];
   const out = [];
   for (const a of assertions || []) {
@@ -132,13 +157,30 @@ export function evaluateAssertions(assertions, trace) {
       }
       t0 = Number(hit.simTimeMs) || 0;
     }
-    const match = findExpectation(expect, events, t0, withinMs);
+    const match = findExpectation(expect, events, t0, withinMs, pinFallback);
     out.push({ id, ...match });
   }
   return out;
 }
 
-function findExpectation(expect, events, t0, withinMs) {
+function lookupPinFallback(pinFallback, want) {
+  if (!pinFallback || typeof pinFallback !== 'object' || want.pin === undefined) return undefined;
+  const pin = String(want.pin);
+  if (want.boardId !== undefined && pinFallback[want.boardId]) {
+    const m = pinFallback[want.boardId];
+    if (m && typeof m === 'object' && pin in m) return m[pin];
+  }
+  // flat map { pin: value }
+  if (pin in pinFallback && (typeof pinFallback[pin] !== 'object' || pinFallback[pin] === null)) return pinFallback[pin];
+  // any-board search
+  for (const bid of Object.keys(pinFallback)) {
+    const m = pinFallback[bid];
+    if (m && typeof m === 'object' && pin in m) return m[pin];
+  }
+  return undefined;
+}
+
+function findExpectation(expect, events, t0, withinMs, pinFallback) {
   // SerialOutput { contains } — match against the accumulated serial stream
   // in the window (worker taps are per-byte, so a multi-char needle spans
   // events). Single-event matches are a subset of the joined stream.
@@ -187,6 +229,20 @@ function findExpectation(expect, events, t0, withinMs) {
         && (Number(e.simTimeMs) || 0) <= t0 + withinMs,
     );
     if (hit) return { pass: true, actual: { pin: hit.pin, state: hit.state }, atSimTimeMs: hit.simTimeMs, detail: `pin ${hit.pin}=${hit.state}` };
+    // Fallback: pins that never change (constant-HIGH), analog-valued pins, and
+    // sense/input pins may legitimately produce no PinChange event. Evaluate
+    // the expectation against the snapshot pin state instead (boolean state,
+    // or voltage with digital-high = >= 2.0V). A genuinely wrong level still
+    // fails here — the fallback only supplies the missing observation.
+    const fb = lookupPinFallback(pinFallback, want);
+    if (fb !== undefined && fb !== null) {
+      const fbHigh = typeof fb === 'number' ? fb >= 2.0 : !!fb;
+      const atMs = events.length ? (Number(events[events.length - 1].simTimeMs) || null) : null;
+      if (want.state === undefined || fbHigh === !!want.state) {
+        return { pass: true, actual: { pin: String(want.pin ?? '*'), state: fbHigh, fallback: fb }, atSimTimeMs: atMs, detail: `pin ${want.pin}=${fbHigh} (snapshot fallback, no PinChange event)` };
+      }
+      return { pass: false, actual: { pin: String(want.pin ?? '*'), state: fbHigh, fallback: fb }, atSimTimeMs: atMs, detail: `PinChange ${want.pin} expected ${!!want.state}, snapshot pin state is ${fbHigh}` };
+    }
     return { pass: false, actual: null, atSimTimeMs: null, detail: `PinChange ${want.pin ?? '*'} not observed within ${withinMs}ms` };
   }
   // RunEvent { code }
