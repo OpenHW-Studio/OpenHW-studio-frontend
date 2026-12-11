@@ -93,6 +93,7 @@ export function createAgentBackend(ctx) {
     setSelectedTelemetryComponentIds,
     setComponentTelemetryEnabled,
     setTelemetryMode,
+    setTelemetryWatchedParamsMap,
     // File tools (v1): live editor-store binding (SimulatorPage passes a
     // getter ref like handleRunRef; fallback = the zustand singleton).
     fileStoreRef,
@@ -494,6 +495,22 @@ export function createAgentBackend(ctx) {
       try {
         if (selectIds.length && typeof setSelectedTelemetryComponentIds === 'function') {
           setSelectedTelemetryComponentIds(selectIds);
+        }
+        // Seed watched params for the selection (default ['all'] only where
+        // unset — mirrors the e2e harness in SimulatorPage): the worker
+        // reads these keys at SAB-shrink time to decide which components
+        // keep full rich frames. Without this, selected components freeze
+        // at their hydration-frame telemetry for the whole run.
+        if (selectIds.length && typeof setTelemetryWatchedParamsMap === 'function') {
+          try {
+            setTelemetryWatchedParamsMap((prev) => {
+              const m = { ...(prev || {}) };
+              for (const id of selectIds) {
+                if (m[id] === undefined) m[id] = ['all'];
+              }
+              return m;
+            });
+          } catch { /* telemetry seeding never blocks the run */ }
         }
         if (typeof setComponentTelemetryEnabled === 'function') setComponentTelemetryEnabled(true);
         if (mode && typeof setTelemetryMode === 'function') setTelemetryMode(mode);

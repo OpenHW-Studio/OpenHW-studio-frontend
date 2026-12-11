@@ -5136,6 +5136,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         setSelectedTelemetryComponentIds,
         setComponentTelemetryEnabled,
         setTelemetryMode,
+        setTelemetryWatchedParamsMap,
         // v1 file/component tools: live editor-store binding (same pattern
         // as handleRunRef) + catalog bump after in-memory injection.
         fileStoreRef: { get current() { return useEditorStore.getState(); } },
