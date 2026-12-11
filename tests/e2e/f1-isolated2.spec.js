@@ -584,4 +584,68 @@ test.describe('STM32F1 isolated cells 2', () => {
     console.log('J22 chg custom:', JSON.stringify(custom(telem(verdict, 'chg1'))).slice(0, 300), 'bat live:', JSON.stringify((verdict.liveOop || {}).bat1).slice(0, 300));
     expect(Number(/BATPA0:(\d+)/.exec(verdict.serial || '')?.[1] ?? 0)).toBeGreaterThan(800);
   });
+
+  test('J23 Raindrop pad analog', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'rp1', type: 'openhw-raindrop-pad', attrs: {}, x: 400, y: 120 },
+      ],
+      wires: [
+        { from: 'rp1:AOUT', to: 'bp1:PA0' }, { from: 'rp1:GND', to: `bp1:${GND}` },
+      ],
+      code: [
+        'void setup() { Serial.begin(9600); Serial.println("J23_READY"); analogReadResolution(10); delay(500); Serial.print("PAD:"); Serial.println(analogRead(PA0)); }',
+        'void loop() { delay(1000); }',
+      ].join('\n'),
+    });
+    const { verdict } = await runAndReport(page, 'J23', { forMs: 10000, selectTelemetry: ['rp1'], serialNeedle: 'J23_READY', telemetryMode: 'detail' });
+    const v = Number(/PAD:(\d+)/.exec(verdict.serial || '')?.[1] ?? NaN);
+    console.log('J23 pad live:', JSON.stringify((verdict.liveOop || {}).rp1).slice(0, 400));
+    expect(v).toBeGreaterThanOrEqual(0); expect(v).toBeLessThanOrEqual(1023);
+  });
+
+  test('J24 TB6612FNG solo DC drive', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'tb1', type: 'openhw-tb6612fng', attrs: {}, x: 400, y: 120 },
+      ],
+      wires: [
+        { from: `bp1:${V3}`, to: 'tb1:VM' }, { from: `bp1:${V3}`, to: 'tb1:VCC' }, { from: `bp1:${GND}`, to: 'tb1:GND' },
+        { from: 'bp1:PB10', to: 'tb1:STBY' }, { from: 'bp1:PB11', to: 'tb1:PWMA' }, { from: 'bp1:PB12', to: 'tb1:AIN1' },
+        { from: `bp1:${GND}`, to: 'tb1:AIN2' }, { from: 'tb1:AO1', to: 'bp1:PA1' }, { from: 'tb1:AO2', to: 'bp1:PA2' },
+      ],
+      code: [
+        'void setup() { Serial.begin(9600); Serial.println("J24_READY"); analogReadResolution(10); pinMode(PB10, OUTPUT); pinMode(PB11, OUTPUT); pinMode(PB12, OUTPUT); digitalWrite(PB10, HIGH); analogWrite(PB11, 255); digitalWrite(PB12, HIGH); delay(1500); pinMode(PA1, INPUT); pinMode(PA2, INPUT); Serial.print("AO1:"); Serial.println(analogRead(PA1)); Serial.print("AO2:"); Serial.println(analogRead(PA2)); Serial.println("J24_DONE"); }',
+        'void loop() { delay(1000); }',
+      ].join('\n'),
+    });
+    const { verdict } = await runAndReport(page, 'J24', { forMs: 12000, selectTelemetry: ['tb1'], serialNeedle: 'J24_READY', telemetryMode: 'detail' });
+    console.log('J24 tb live:', JSON.stringify((verdict.liveOop || {}).tb1).slice(0, 600));
+    expect(Number(/AO1:(\d+)/.exec(verdict.serial || '')?.[1] ?? 0)).toBeGreaterThan(800);
+  });
+
+  test('J25 L298N motor-driver + DC motor solo', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'md1', type: 'openhw-motor-driver', attrs: {}, x: 400, y: 120 },
+        { id: 'mot1', type: 'openhw-motor', attrs: {}, x: 560, y: 120 },
+      ],
+      wires: [
+        { from: 'bp1:PB12', to: 'md1:ENA' }, { from: 'bp1:PB13', to: 'md1:IN1' }, { from: 'bp1:PB14', to: 'md1:IN2' },
+        { from: 'bp1:PB15', to: 'md1:IN3' }, { from: 'bp1:PA8', to: 'md1:IN4' }, { from: 'bp1:PA9', to: 'md1:ENB' },
+        { from: 'bp1:5V', to: 'md1:12V' }, { from: `bp1:${GND}`, to: 'md1:GND' }, { from: `bp1:${V3}`, to: 'md1:5V' },
+        { from: 'md1:OUT1', to: 'mot1:1' }, { from: 'md1:OUT2', to: 'mot1:2' }, { from: 'md1:OUT1', to: 'bp1:PA0' },
+      ],
+      code: [
+        'void setup() { Serial.begin(9600); Serial.println("J25_READY"); analogReadResolution(10); pinMode(PB12, OUTPUT); pinMode(PB13, OUTPUT); pinMode(PB14, OUTPUT); digitalWrite(PB12, HIGH); digitalWrite(PB13, HIGH); digitalWrite(PB14, LOW); delay(1500); pinMode(PA0, INPUT); Serial.print("OUT1:"); Serial.println(analogRead(PA0)); Serial.println("J25_DONE"); }',
+        'void loop() { delay(1000); }',
+      ].join('\n'),
+    });
+    const { verdict } = await runAndReport(page, 'J25', { forMs: 12000, selectTelemetry: ['md1', 'mot1'], serialNeedle: 'J25_READY', telemetryMode: 'detail' });
+    console.log('J25 md live:', JSON.stringify((verdict.liveOop || {}).md1).slice(0, 500), 'mot:', JSON.stringify((verdict.liveOop || {}).mot1).slice(0, 300));
+    expect(Number(/OUT1:(\d+)/.exec(verdict.serial || '')?.[1] ?? 0)).toBeGreaterThan(400);
+  });
 });
