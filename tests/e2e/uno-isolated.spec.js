@@ -528,7 +528,7 @@ test.describe('Uno isolated diagnoses', () => {
         // Waveform probe: manual read slots sampling DQ at +13/+33/+73us (scratchpad bit4 should read 1)
         'ow.reset();ow.write(0xCC);ow.write(0xBE);',
         'Serial.print("WAVE:");',
-        'for(int i=0;i<8;i++){int mode=(i<4)?INPUT:INPUT_PULLUP;pinMode(2,OUTPUT);digitalWrite(2,LOW);delayMicroseconds(3);pinMode(2,mode);delayMicroseconds(10);int a=digitalRead(2);delayMicroseconds(20);int b=digitalRead(2);delayMicroseconds(40);int c=digitalRead(2);Serial.print(a);Serial.print(b);Serial.print(c);Serial.print(" ");delayMicroseconds(60);}',
+        'for(int i=0;i<8;i++){pinMode(2,OUTPUT);digitalWrite(2,LOW);delayMicroseconds(3);pinMode(2,INPUT);delayMicroseconds(10);int a=digitalRead(2);delayMicroseconds(17);int b=digitalRead(2);delayMicroseconds(20);int c=digitalRead(2);Serial.print(a);Serial.print(b);Serial.print(c);Serial.print(" ");delayMicroseconds(30);}',
         'Serial.println();',
         // Manual triplet walk for the first byte (family 0x28 = bits 0,0,0,1,0,1,0,0)
         'ow.reset();ow.write(0xF0);',
@@ -685,6 +685,154 @@ test.describe('Uno isolated diagnoses', () => {
     expect(verdict.serial).toContain('J8_OK');
     expect(num(verdict.serial, 'TB_AO1:(\\d+)')).toBeGreaterThan(400);
     expect(num(verdict.serial, 'TB_AO2:(\\d+)')).toBeLessThan(100);
+  });
+
+  test('J9 full breadboard + resistor + LED solo', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 60, y: 100 },
+        { id: 'bb1', type: 'openhw-breadboard', attrs: {}, x: 400, y: 80 },
+        { id: 'r1', type: 'openhw-resistor', attrs: { value: '220' }, x: 480, y: 80 },
+        { id: 'led1', type: 'openhw-led', attrs: { color: 'red' }, x: 560, y: 80 },
+      ],
+      wires: [
+        { from: 'uno1:8', to: 'bb1:1a' }, { from: 'bb1:1e', to: 'r1:p1' }, { from: 'r1:p2', to: 'led1:A' }, { from: 'led1:K', to: 'uno1:gnd_1' },
+      ],
+      code: 'void setup(){Serial.begin(9600);Serial.println("J9_READY");pinMode(8,OUTPUT);digitalWrite(8,HIGH);}\nvoid loop(){delay(3000);}\n',
+    });
+    const { verdict } = await run(page, 'J9', { forMs: 9000, selectTelemetry: ['led1', 'bb1'], serialNeedle: 'J9_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    console.log('J9 led live:', JSON.stringify((verdict.liveOop || {}).led1));
+    expect((verdict.liveOop || {}).led1?.illuminated).toBe(true);
+  });
+
+  test('J10 sensor-shield stacked LED solo', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 60, y: 100 },
+        { id: 'sh1', type: 'openhw-arduino-sensor-shield', attrs: {}, x: 400, y: 80 },
+        { id: 'r1', type: 'openhw-resistor', attrs: { value: '220' }, x: 480, y: 80 },
+        { id: 'led1', type: 'openhw-led', attrs: { color: 'yellow' }, x: 560, y: 80 },
+      ],
+      wires: [
+        { from: 'uno1:9', to: 'sh1:D2_IN' }, { from: 'sh1:S_2', to: 'r1:p1' }, { from: 'r1:p2', to: 'led1:A' }, { from: 'led1:K', to: 'uno1:gnd_1' },
+        { from: 'uno1:5V', to: 'sh1:5V_IN' }, { from: 'uno1:gnd_1', to: 'sh1:GND1_IN' },
+      ],
+      code: 'void setup(){Serial.begin(9600);Serial.println("J10_READY");pinMode(9,OUTPUT);digitalWrite(9,HIGH);}\nvoid loop(){delay(3000);}\n',
+    });
+    const { verdict } = await run(page, 'J10', { forMs: 9000, selectTelemetry: ['led1', 'sh1'], serialNeedle: 'J10_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    console.log('J10 led live:', JSON.stringify((verdict.liveOop || {}).led1), 'sh live:', JSON.stringify((verdict.liveOop || {}).sh1).slice(0, 300));
+    expect((verdict.liveOop || {}).led1?.illuminated).toBe(true);
+  });
+
+  test('J11 NPN transistor + diode series LED solos', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 40, y: 80 },
+        { id: 'npn1', type: 'openhw-npn-transistor', attrs: {}, x: 360, y: 60 },
+        { id: 'rb1', type: 'openhw-resistor', attrs: { value: '1000' }, x: 300, y: 60 },
+        { id: 'r3', type: 'openhw-resistor', attrs: { value: '220' }, x: 440, y: 60 },
+        { id: 'led2', type: 'openhw-led', attrs: { color: 'green' }, x: 520, y: 60 },
+        { id: 'd1', type: 'openhw-diode', attrs: {}, x: 360, y: 200 },
+        { id: 'r1', type: 'openhw-resistor', attrs: { value: '220' }, x: 300, y: 200 },
+        { id: 'led1', type: 'openhw-led', attrs: { color: 'red' }, x: 440, y: 200 },
+      ],
+      wires: [
+        { from: 'uno1:7', to: 'rb1:p1' }, { from: 'rb1:p2', to: 'npn1:B' }, { from: 'uno1:5V', to: 'npn1:C' },
+        { from: 'npn1:E', to: 'r3:p1' }, { from: 'r3:p2', to: 'led2:A' }, { from: 'led2:K', to: 'uno1:gnd_1' },
+        { from: 'uno1:6', to: 'r1:p1' }, { from: 'r1:p2', to: 'led1:A' }, { from: 'led1:K', to: 'd1:A' }, { from: 'd1:C', to: 'uno1:gnd_1' },
+      ],
+      code: 'void setup(){Serial.begin(9600);Serial.println("J11_READY");pinMode(7,OUTPUT);pinMode(6,OUTPUT);digitalWrite(6,HIGH);digitalWrite(7,LOW);delay(400);Serial.print("NPN_OFF_A:");Serial.println(analogRead(A0));digitalWrite(7,HIGH);delay(400);Serial.print("NPN_ON_E:");Serial.println(analogRead(A1));}\nvoid loop(){delay(3000);}\n',
+    });
+    const { verdict } = await run(page, 'J11', { forMs: 10000, selectTelemetry: ['led1', 'led2', 'npn1', 'd1'], serialNeedle: 'J11_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    console.log('J11 led1(diode):', JSON.stringify((verdict.liveOop || {}).led1), 'led2(npn):', JSON.stringify((verdict.liveOop || {}).led2), 'npn:', JSON.stringify((verdict.liveOop || {}).npn1).slice(0, 300), 'diode:', JSON.stringify((verdict.liveOop || {}).d1).slice(0, 200));
+    expect((verdict.liveOop || {}).led1?.illuminated).toBe(true);
+    expect((verdict.liveOop || {}).led2?.illuminated).toBe(true);
+  });
+
+  test('J12 LDR-module + photoresistor dividers track lux (pollADCChannels)', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 40, y: 80 },
+        { id: 'ldr1', type: 'openhw-ldr-module', attrs: { lux: '200' }, x: 340, y: 40 },
+        { id: 'ldr2', type: 'openhw-ldr-module', attrs: { lux: '200' }, x: 340, y: 120 },
+        { id: 'rdiv1', type: 'openhw-resistor', attrs: { value: '10000' }, x: 420, y: 120 },
+        { id: 'ph1', type: 'openhw-photoresistor', attrs: { lux: '200' }, x: 340, y: 200 },
+        { id: 'rdiv2', type: 'openhw-resistor', attrs: { value: '10000' }, x: 420, y: 200 },
+        { id: 'pot1', type: 'openhw-potentiometer', attrs: { value: '50' }, x: 340, y: 280 },
+      ],
+      wires: [
+        // A0: LDR1 AO direct (reference). A1: LDR2 AO + 10k pull-up divider node.
+        { from: 'uno1:5V', to: 'ldr1:VCC' }, { from: 'uno1:gnd_1', to: 'ldr1:GND' }, { from: 'ldr1:AO', to: 'uno1:A0' },
+        { from: 'uno1:5V', to: 'ldr2:VCC' }, { from: 'uno1:gnd_1', to: 'ldr2:GND' }, { from: 'ldr2:AO', to: 'uno1:A1' },
+        { from: 'uno1:5V', to: 'rdiv1:p1' }, { from: 'rdiv1:p2', to: 'uno1:A1' },
+        // A2: photoresistor divider 5V -10k- node(A2) -photo- GND (lux 200)
+        { from: 'uno1:5V', to: 'rdiv2:p1' }, { from: 'rdiv2:p2', to: 'uno1:A2' }, { from: 'uno1:A2', to: 'ph1:p2' }, { from: 'ph1:p1', to: 'uno1:gnd_1' },
+        // A3: potentiometer regression (direct SIG)
+        { from: 'uno1:5V', to: 'pot1:1' }, { from: 'uno1:gnd_1', to: 'pot1:2' }, { from: 'pot1:SIG', to: 'uno1:A3' },
+      ],
+      code: 'void setup(){Serial.begin(9600);Serial.println("J12_READY");delay(600);Serial.print("LDR_DIRECT:");Serial.println(analogRead(A0));Serial.print("LDR_DIV:");Serial.println(analogRead(A1));Serial.print("PHOTO_DIV:");Serial.println(analogRead(A2));Serial.print("POT:");Serial.println(analogRead(A3));}\nvoid loop(){delay(3000);}\n',
+    });
+    const { verdict } = await run(page, 'J12', { forMs: 9000, selectTelemetry: ['ldr1', 'ldr2', 'ph1', 'pot1'], serialNeedle: 'J12_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    const s = verdict.serial || '';
+    console.log('J12 serial:', s.slice(0, 400));
+    // LDR direct lux200 -> ~200; divider (AO held by driven output) must
+    // also read ~200, not the ~819 resistor-traverse artifact or 1023.
+    expect(num(s, 'LDR_DIV:(\\d+)')).toBeGreaterThan(120);
+    expect(num(s, 'LDR_DIV:(\\d+)')).toBeLessThan(320);
+    // Photoresistor divider lux200 -> ~200, not the ~819 resistor artifact
+    expect(num(s, 'PHOTO_DIV:(\\d+)')).toBeGreaterThan(120);
+    expect(num(s, 'PHOTO_DIV:(\\d+)')).toBeLessThan(320);
+    // Potentiometer regression: mid ~512
+    expect(num(s, 'POT:(\\d+)')).toBeGreaterThan(420);
+    expect(num(s, 'POT:(\\d+)')).toBeLessThan(600);
+  });
+
+  test('J13 servo telemetry priming from imported robots circuit (24-parking)', async ({ page }) => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const file = JSON.parse(fs.readFileSync(path.join(process.cwd(), '..', 'ble-workflows', '24-automated-parking-system.json'), 'utf8'));
+    const ino = (file.projectFiles || []).find((f) => String(f.path || '').endsWith('.ino'));
+    const libTxt = (file.projectFiles || []).find((f) => String(f.path || '').endsWith('library.txt'));
+    await boot(page, {
+      components: file.components,
+      wires: file.connections,
+      code: ino?.content || file.code || '',
+      librariesTxt: libTxt?.content || null,
+    });
+    const { verdict } = await run(page, 'J13', { forMs: 12000, selectTelemetry: ['servo1'], serialNeedle: 'R24:BOOT', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    const sv = telem(verdict, 'servo1');
+    console.log('J13 servo custom:', JSON.stringify(custom(sv)).slice(0, 300), 'live:', JSON.stringify((verdict.liveOop || {}).servo1).slice(0, 300));
+    const freq = parseFloat(String(custom(sv).frequencyHz || '0'));
+    expect(freq).toBeGreaterThan(40);
+  });
+
+  test('J14 PIR motion_start/stop headless', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 },
+        { id: 'pir1', type: 'wokwi-pir-motion-sensor', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'uno1:2', to: 'pir1:OUT' }, { from: 'uno1:5V', to: 'pir1:VCC' }, { from: 'uno1:gnd_1', to: 'pir1:GND' },
+      ],
+      code: 'int last=0;\nvoid setup(){Serial.begin(9600);Serial.println("J14_READY");pinMode(2,INPUT);}\nvoid loop(){int v=digitalRead(2);if(v!=last){Serial.print("MOTION:");Serial.println(v);last=v;}delay(100);}\n',
+    });
+    const { verdict } = await run(page, 'J14', {
+      forMs: 14000, selectTelemetry: ['pir1'], serialNeedle: 'J14_READY', telemetryMode: 'detail',
+      events: [
+        { compId: 'pir1', afterMs: 3000, event: { type: 'motion_start' } },
+        { compId: 'pir1', afterMs: 8000, event: { type: 'motion_stop' } },
+      ],
+    });
+    expect(verdict.pass).toBe(true);
+    console.log('J14 pir live:', JSON.stringify((verdict.liveOop || {}).pir1));
+    expect(verdict.serial).toContain('MOTION:1');
+    expect(verdict.serial).toContain('MOTION:0');
   });
 
   test('J3 HX711_50 solo', async ({ page }) => {

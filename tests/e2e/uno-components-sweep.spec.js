@@ -295,7 +295,7 @@ test.describe('Uno catalog sweep', () => {
         'pinMode(4,OUTPUT);pinMode(3,OUTPUT);pinMode(2,OUTPUT);digitalWrite(2,LOW);delay(10);digitalWrite(2,HIGH);nkcmd(0x21);nkcmd(0xB8);nkcmd(0x04);nkcmd(0x14);nkcmd(0x20);nkcmd(0x0C);digitalWrite(3,HIGH);digitalWrite(4,LOW);for(int i=0;i<504;i++)SPI.transfer(0xFF);digitalWrite(4,HIGH);Serial.println("NK_DONE");',
         'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A2,LOW);delay(10);digitalWrite(A2,HIGH);wcmd(0x24);for(int i=0;i<64;i++)wdat(0x00);Serial.println("EP_DONE");',
         'pinMode(A3,OUTPUT);pinMode(A4,OUTPUT);tmstart();bb(0x40);tmstop();tmstart();bb(0xC0);bb(0x3F);bb(0x06);bb(0x5B);bb(0x4F);tmstop();tmstart();bb(0x8F);tmstop();Serial.println("TM_DONE");',
-        'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A0,LOW);digitalWrite(A1,LOW);digitalWrite(A2,LOW);delay(5);Serial.print("HP_CH0:");Serial.println(analogRead(A5));digitalWrite(A0,HIGH);delay(5);Serial.print("HP_CH1:");Serial.println(analogRead(A5));digitalWrite(A0,LOW);digitalWrite(A1,HIGH);delay(5);Serial.print("HP_CH2:");Serial.println(analogRead(A5));',
+        'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A0,LOW);digitalWrite(A1,LOW);digitalWrite(A2,LOW);delay(40);Serial.print("HP_CH0:");Serial.println(analogRead(A5));digitalWrite(A0,HIGH);delay(40);Serial.print("HP_CH1:");Serial.println(analogRead(A5));digitalWrite(A0,LOW);digitalWrite(A1,HIGH);delay(40);Serial.print("HP_CH2:");Serial.println(analogRead(A5));',
         'Serial.println("T4_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
