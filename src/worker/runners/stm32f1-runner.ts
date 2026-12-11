@@ -149,6 +149,9 @@ export class Stm32f1Runner extends ArmRunnerBase {
         rails: Array<{ inst: any; nm: string; netId: number | undefined; volts: number; hi5: boolean }>;
     } | null = null;
     private f1PwmInsts: any[] | null = null;
+    // Per-pin TIM -> onPWMSignal endpoints (servo/RGB/buzzer/TB6612):
+    // board pin (upper-case, e.g. 'PA8') -> wired component PWM pins.
+    private f1PwmEndpoints: Map<string, Array<{ inst: any; pinId: string }>> | null = null;
     private f1DhtPresent: boolean | null = null;
     private f1TickDiv = 0;
     private f1TickRaw = 0;
@@ -1095,7 +1098,10 @@ export class Stm32f1Runner extends ArmRunnerBase {
                             // (legacy path runs the sweep).
                             let cachedListeners: any[] | null = null;
                             try { cachedListeners = self.f1PwmInsts; } catch { cachedListeners = null; }
-                            if (cachedListeners !== null && cachedListeners.length === 0) {
+                            let cachedEndpoints: Map<string, Array<{ inst: any; pinId: string }>> | null = null;
+                            try { cachedEndpoints = self.f1PwmEndpoints; } catch { cachedEndpoints = null; }
+                            if (cachedListeners !== null && cachedListeners.length === 0
+                                && cachedEndpoints !== null && cachedEndpoints.size === 0) {
                                 // No consumer — skip the sweep this round.
                             } else {
                             const mcu = self.mcu as any;
@@ -1108,6 +1114,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
                                 // land. Servos keep the bit-bang path below.
                                 let best = 0;
                                 let bestFreq = 0;
+                                const chans: Array<{ pinName: string; duty01: number; freq: number }> = [];
                                 for (let n = 1; n <= 7; n++) {
                                     const tim = mcu[`tim${n}`];
                                     if (!tim || typeof tim.enabled !== 'function') continue;
@@ -1120,6 +1127,12 @@ export class Stm32f1Runner extends ArmRunnerBase {
                                         try {
                                             const d = Number(tim.duty(ch));
                                             if (Number.isFinite(d) && d > best) { best = d; bestFreq = freq; }
+                                            if (Number.isFinite(d) && d > 0 && typeof tim.pin === 'function') {
+                                                const pp = tim.pin(ch);
+                                                if (pp && pp.port && Number.isFinite(Number(pp.pin))) {
+                                                    chans.push({ pinName: `P${pp.port}${Number(pp.pin)}`, duty01: Math.max(0, Math.min(1, d / 100)), freq });
+                                                }
+                                            }
                                         } catch { /* ignore */ }
                                     }
                                 }
@@ -1144,6 +1157,24 @@ export class Stm32f1Runner extends ArmRunnerBase {
                                             }
                                         } catch { /* one instance never breaks pwm */ }
                                     }
+                                    // Per-pin TIM -> onPWMSignal (servo/RGB/
+                                    // buzzer/TB6612 models only implement
+                                    // onPWMSignal; the LED path above is
+                                    // global-best-duty and pin-name blind).
+                                    try {
+                                        const endpoints = self.f1PwmEndpoints;
+                                        if (endpoints && endpoints.size > 0) {
+                                            for (const c of chans) {
+                                                const eps = endpoints.get(c.pinName.toUpperCase());
+                                                if (!eps) continue;
+                                                const fTrue = tdiv > 1 ? c.freq / tdiv : c.freq;
+                                                const pulseUs = fTrue > 0 ? (c.duty01 / fTrue) * 1e6 : 0;
+                                                for (const ep of eps) {
+                                                    try { (ep.inst as any).onPWMSignal(ep.pinId, fTrue, c.duty01, pulseUs); } catch { /* ignore */ }
+                                                }
+                                            }
+                                        }
+                                    } catch { /* per-pin pwm never breaks the drain */ }
                                 }
                             }
                             }
@@ -1490,7 +1521,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
             try {
                 const h = this.mcu.gpio.pin(port, pin);
                 const u = h.on('change', (high: boolean, tcount?: number) => {
-                    this.publishGpio(`P${port}${pin}`, !!high);
+                    this.publishGpio(`P${port}${pin}`, !!high, undefined, tcount);
                     // SoftSerial TX arm (decode itself is poll-driven while
                     // armed — see softSerial fields): a driven falling edge
                     // on PB7 while idle means a start bit began somewhere in
@@ -1907,8 +1938,64 @@ export class Stm32f1Runner extends ArmRunnerBase {
      * F1 softserial RX never fires). Change hooks quantize edges to
      * ~20K batches — in-frame exactness comes from softSerialForwardRx
      * below; this covers idle levels and coarse ticks. */
-    protected override publishGpio(pinId: string, isHigh: boolean): void {
-        try { super.publishGpio(pinId, isHigh); } catch { /* never break propagation */ }
+    // Edge-measurement state for software PWM (Servo/tone bit-bang the
+    // pin from a timer ISR on STM32duino — no TIM PWM channel exists for
+    // the duty observer to read, but edges reach publishGpio).
+    private f1PwmEdges: Map<string, { level: boolean; rise: number; fall: number }> = new Map();
+
+    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
+        // NOTE: stampOverride (engine tcount) is for the local PWM edge
+        // measurement below only — component fan-out stamps must stay in
+        // the simCycleCount domain (DHT/OneWire slot timing depends on
+        // it; feeding tcount broke DHT22 reads).
+        try { super.publishGpio(pinId, isHigh, analogV); } catch { /* never break propagation */ }
+        // Measure software-PWM edges for onPWM/onPWMSignal endpoints
+        // (servo/buzzer/TB6612): hardware-TIM PWM has no GPIO edges and
+        // is covered by the TIM observer in the drain instead.
+        try {
+            const endpoints = this.f1PwmEndpoints;
+            if (endpoints && endpoints.size > 0) {
+                const key = pinId.toUpperCase();
+                const eps = endpoints.get(key);
+                if (eps && eps.length > 0) {
+                    // Engine pin-event stamps (tcount) are exact; the
+                    // runner cycle counter only advances per batch, which
+                    // quantizes µs pulses into ~batch-size buckets.
+                    const now = Number.isFinite(Number(stampOverride)) ? Number(stampOverride) : (Number(this.simCycleCount) || 0);
+                    const prev = this.f1PwmEdges.get(key);
+                    if (isHigh && !(prev?.level ?? false) && prev && prev.rise > 0) {
+                        const periodCycles = now - prev.rise;
+                        const highCycles = prev.fall > prev.rise ? prev.fall - prev.rise : 0;
+                        if (periodCycles > 0 && highCycles > 0) {
+                            const perUs = Math.max(1, Number(this.cyclesPerMicrosecond()) || 72);
+                            const periodUs = periodCycles / perUs;
+                            const pulseUs = highCycles / perUs;
+                            const meta = {
+                                frequencyHz: periodUs > 0 ? 1e6 / periodUs : 0,
+                                dutyCycle: periodCycles > 0 ? highCycles / periodCycles : 0,
+                                pulseUs,
+                                periodUs,
+                                cycles: now,
+                            };
+                            for (const ep of eps) {
+                                try {
+                                    if (typeof (ep.inst as any)?.onPWM === 'function') {
+                                        (ep.inst as any).onPWM(ep.pinId, meta);
+                                    } else if (typeof (ep.inst as any)?.onPWMSignal === 'function') {
+                                        (ep.inst as any).onPWMSignal(ep.pinId, meta.frequencyHz, meta.dutyCycle, meta.pulseUs);
+                                    }
+                                } catch { /* ignore */ }
+                            }
+                        }
+                    }
+                    const st = prev || { level: false, rise: 0, fall: 0 };
+                    if (isHigh && !st.level) st.rise = now;
+                    if (!isHigh && st.level) st.fall = now;
+                    st.level = !!isHigh;
+                    this.f1PwmEdges.set(key, st);
+                }
+            }
+        } catch { /* pwm edge measurement never breaks propagation */ }
         try {
             const net = this.pinToNet.get(`${this.boardId}:${pinId}`);
             if (net === undefined) return;
@@ -2207,6 +2294,48 @@ export class Stm32f1Runner extends ArmRunnerBase {
             }
             this.f1PwmInsts = pwm;
             this.f1DhtPresent = dht;
+            // Per-pin PWM endpoints for onPWMSignal models (servo, RGB LED,
+            // buzzer, TB6612): board pin -> wired component pins that
+            // receive TIM channel duty. Pin-name filtered via the model's
+            // getPWMPinNames when present (models without it self-filter).
+            try {
+                const endpoints = new Map<string, Array<{ inst: any; pinId: string }>>();
+                const boardPinOfNet = new Map<number, string[]>();
+                for (const [node, netId] of this.pinToNet as Map<string, number>) {
+                    try {
+                        const sep = node.indexOf(':');
+                        if (sep < 0) continue;
+                        if (node.slice(0, sep) !== this.boardId) continue;
+                        const bp = node.slice(sep + 1).toUpperCase();
+                        let arr = boardPinOfNet.get(netId);
+                        if (!arr) { arr = []; boardPinOfNet.set(netId, arr); }
+                        arr.push(bp);
+                    } catch { /* ignore */ }
+                }
+                for (const [node, netId] of this.pinToNet as Map<string, number>) {
+                    try {
+                        const sep = node.indexOf(':');
+                        if (sep < 0) continue;
+                        const id = node.slice(0, sep);
+                        if (id === this.boardId) continue;
+                        const inst = this.instances.get(id);
+                        if (!inst || typeof (inst as any)?.onPWMSignal !== 'function') continue;
+                        const pn = node.slice(sep + 1);
+                        try {
+                            if (typeof (inst as any)?.getPWMPinNames === 'function') {
+                                const names = ((inst as any).getPWMPinNames() || []).map((s: string) => String(s).toUpperCase());
+                                if (!names.includes(pn.toUpperCase())) continue;
+                            }
+                        } catch { /* ignore */ }
+                        for (const bp of boardPinOfNet.get(netId) || []) {
+                            let arr = endpoints.get(bp);
+                            if (!arr) { arr = []; endpoints.set(bp, arr); }
+                            arr.push({ inst, pinId: pn });
+                        }
+                    } catch { /* ignore */ }
+                }
+                this.f1PwmEndpoints = endpoints;
+            } catch { this.f1PwmEndpoints = null; }
             // Leveling gate (F4 f4NeedsLevel parity): a net is actionable
             // only when no board node touches it AND at least one component
             // member is voltage-capable. Same predicate the drain call
