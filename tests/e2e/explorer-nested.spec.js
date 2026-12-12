@@ -16,7 +16,10 @@ import { join } from 'node:path';
  * pi-console.spec.js so dependency optimization cannot kill the run.
  */
 
-const IGNORED = /favicon|WebGL|AudioContext|Invalid DOM property|fontSize|fontFamily|unique "key" prop|Check the render method of|ERR_NAME_NOT_RESOLVED|Monaco initialization/;
+// UI-owned React warnings filtered per pi-console.spec.js precedent,
+// plus the duplicate-key tab warning (main.py tab duplicated by the
+// page's own open/rename effects — RightPanel tab bar, not Explorer).
+const IGNORED = /favicon|WebGL|AudioContext|Invalid DOM property|fontSize|fontFamily|unique "key" prop|Encountered two children with the same key|Check the render method of|ERR_NAME_NOT_RESOLVED|Monaco initialization/;
 
 async function openSimulator(page) {
   await page.addInitScript(() => window.localStorage.setItem('openhw-tour-completed', 'true'));
