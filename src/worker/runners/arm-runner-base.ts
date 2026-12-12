@@ -1367,7 +1367,20 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 netIndex.set(net, netIndex.size);
             }
             const n = netIndex.size;
-            if (n < 1 || n > 24) continue;
+            if (n > 24) continue;
+            // Seed writeback with fixed nets (rails + firmware-driven
+            // pins): component pins on those nets must still receive
+            // their voltages even when no unknowns remain to solve
+            // (e.g. KS2E relay: COIL1 rail 5V / COIL2 driven LOW are
+            // both fixed — skipping writeback left both at model
+            // defaults and the coil never energized).
+            const netVolts = new Map<number, number>();
+            for (const node of group.nodes) {
+                const net = this.inputSolveNetOf.get(node);
+                if (net === undefined || netVolts.has(net)) continue;
+                const fv = fixedVolts(net);
+                if (Number.isFinite(fv)) netVolts.set(net, fv);
+            }
             const G = new Float64Array(n * n);
             const I = new Float64Array(n);
             const stamp = (na: string, nb: string, g: number) => {
@@ -1405,13 +1418,12 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // Leak to ground keeps an isolated terminal (a button's far
             // contact) a defined row instead of a singular matrix.
             for (let k = 0; k < n; k++) G[k * n + k] += 1e-12;
-            const sol = ArmRunnerBase.linearSolve(G, I, n);
+            const sol = n >= 1 ? ArmRunnerBase.linearSolve(G, I, n) : [];
             if (!sol) continue;
             // The solve owns these nets end to end: write the levels onto the
             // component pins and push the board pins (the legacy pump skips
             // nets with an engine sampler / driven pins, which is why the
             // solved level never reached the guest on its own).
-            const netVolts = new Map<number, number>();
             for (const [net, k] of netIndex) netVolts.set(net, sol[k]);
             const drivenNets = new Set<number>();
             for (const node of group.nodes) {

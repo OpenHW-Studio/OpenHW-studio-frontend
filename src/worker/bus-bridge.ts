@@ -55,6 +55,11 @@ export interface I2CBridge {
      *  single byte otherwise). For facades that ask once per read
      *  transaction instead of per byte (stm32f4 marker queue). */
     readChunk(max: number): number[];
+    /** Bytes buffered since the last START/STOP (pointer writes in
+     *  flight). Runners use this at repeated START: pending bytes mean
+     *  the START is a repeated-start read, so the claim must be
+     *  read-mode (drains the pointer) not write-mode (resets it). */
+    pendingBytes(): number;
     stop(): void;
 }
 
@@ -120,6 +125,9 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
                 }
             } catch { /* read faults return idle */ }
             return 0xff;
+        },
+        pendingBytes(): number {
+            return buf.length;
         },
         readChunk(max: number): number[] {
             try {

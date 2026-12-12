@@ -355,7 +355,7 @@ void loop(){Serial.println("I2C2_TICK");delay(1000);}
   },
   {
     name: 'i2c3', runMs: 120000, needle: 'I2C3_DONE', librariesTxt: 'LiquidCrystal I2C\n',
-    comps: [C('lcd', 'openhw-lcd2004-i2c'), C('mpu', 'openhw-mpu6050'), C('ina', 'openhw-ina219'), C('pc6', 'openhw-pca9865', { i2cAddress: '0x40' })],
+    comps: [C('lcd', 'openhw-lcd2004-i2c'), C('mpu', 'openhw-mpu6050'), C('ina', 'openhw-ina219', { address: 65 }), C('pc6', 'openhw-pca9865', { i2cAddress: '0x40' })],
     wires: [
       W('PB7', 'lcd:SDA'), W('PB6', 'lcd:SCL'), W(V3, 'lcd:VCC'), W(G1, 'lcd:GND'),
       W('PB7', 'mpu:SDA'), W('PB6', 'mpu:SCL'), W(V3, 'mpu:VCC'), W(G1, 'mpu:GND'),
@@ -758,6 +758,7 @@ void loop(){Serial.println("DHT_TICK");delay(2000);}
       W('PB12', 'ds1:DQ'), W(V3, 'ds1:VCC'), W(G1, 'ds1:GND'),
     ],
     code: `
+#include <Arduino.h>
 static void md(uint32_t us){uint32_t t0=micros();while((micros()-t0)<us){}}
 void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(PA7,LOW);digitalWrite(PB8,(b>>i)&1);md(50);digitalWrite(PA7,HIGH);md(50);}digitalWrite(PA7,LOW);pinMode(PB8,INPUT);digitalWrite(PA7,HIGH);md(50);pinMode(PB8,OUTPUT);digitalWrite(PA7,LOW);}
 void start(){digitalWrite(PA7,HIGH);digitalWrite(PB8,HIGH);md(50);digitalWrite(PB8,LOW);md(50);}

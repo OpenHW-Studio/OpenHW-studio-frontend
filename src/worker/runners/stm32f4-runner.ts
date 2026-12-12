@@ -228,11 +228,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // Facade now passes the matched address: only the owning
                 // spec claims (other specs' starts would clobber the
                 // bridge's active slave with the wrong model). Claim
-                // write-mode at START (pointer bytes must land as
-                // register-select for custom models like ADXL345 whose
-                // expectingRegister resets on read-claims), then re-claim
-                // read-mode at the marker (fills protocol queues).
-                onStart: (addr: number) => { if (addr && addr !== a) return; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, false); } catch { /* ignore */ } },
+                // mode by pending state: a repeated START with pointer
+                // bytes buffered is a read (drain+fill); a fresh START
+                // is a write (pointer bytes must land as register-select
+                // for custom models like ADXL345 whose expectingRegister
+                // resets on read-claims). Marker re-claims read-mode.
+                onStart: (addr: number) => { if (addr && addr !== a) return; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, br.pendingBytes() > 0); } catch { /* ignore */ } },
                 onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
                 // One marker per read transaction (facade push_rx FIFO):
                 // return the model's whole queued chunk, not one byte.
