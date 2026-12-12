@@ -87,6 +87,8 @@ export async function importEngine(bundlerSpec: string, vendorUrl: string): Prom
                 return await import('stm32f1-emu/emulator');
             case 'stm32f4-emu/site/stm32f4.js':
                 return await import('stm32f4-emu/stm32f4');
+            case 'uno-r4-emulator':
+                return await import('uno-r4-emulator');
             case 'stm32f4-emu/site/vendor/stm32_periph_wasm.js':
                 return await import('stm32f4-emu/vendor');
             // (esp32-emu case removed: the legacy SAB engine is retired;
@@ -720,6 +722,28 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 if (!(inst as any)._boardCyclesPerUs) {
                     (inst as any)._boardCyclesPerUs = () => this.cyclesPerMicrosecond();
                 }
+                if (!(inst as any)._boardPinFor) {
+                    // pinToNet-based board-pin lookup (wire+bridge netlist):
+                    // unlike _boardNetOf (solve map, wire-only nets), this
+                    // resolves pins on active-component nets too — models
+                    // driving outputs (74HC165 Q7) need their MCU pin even
+                    // when the net isn't solve-owned.
+                    (inst as any)._boardPinFor = (componentPin: string): string | null => {
+                        try { return this.boardPinForComponentPin(cDef.id, String(componentPin)); } catch { return null; }
+                    };
+                }
+                // NeoPixelProtocol freq detection defaults non-Pico/ESP32
+                // boards to 16MHz (bit threshold 9 cycles) — preset the
+                // runner's real cycles/us so WS2812 decode thresholds
+                // match the stamp domain on STM32F1/F4 (72/84-180MHz).
+                // (Emulator-package detection now prefers the service too;
+                // this keeps older bundles correct via freqDetected.)
+                if (typeof (inst as any)?.onNeoPixelFrame === 'function' && !(inst as any)?.freqDetected) {
+                    try {
+                        (inst as any).cpuFreqMHz = this.cyclesPerMicrosecond();
+                        (inst as any).freqDetected = true;
+                    } catch { /* preset never breaks boot */ }
+                }
                 if (!(inst as any)._boardNetOf) {
                     (inst as any)._boardNetOf = (componentPin: string): string | null => {
                         try {
@@ -940,7 +964,14 @@ export abstract class ArmRunnerBase implements BoardRunner {
     /** Dispatch optional protocol callbacks for a pin edge (PWM/OneWire…). */
     protected dispatchOptionalProtocols(pinId: string, isHigh: boolean, cycles?: number): void {
         try { this.dispatchBitBangI2C(pinId, isHigh); } catch { /* never break tick */ }
+        // Dedupe by instance: endpoint BFS traverses pull-up resistors
+        // into power rails, so the same instance can appear twice for
+        // one pin (e.g. DS18B20 via DQ and via VCC through the 4.7k
+        // pull-up to 3V3). Protocol handlers must fire once per edge.
+        const seenInst = new Set<any>();
         for (const endpoint of this.getProtocolEndpointsForPin(pinId)) {
+            if (seenInst.has(endpoint.inst)) continue;
+            seenInst.add(endpoint.inst);
             try {
                 invokeOptional(endpoint.inst as any, ['onPWM', 'onPwm', 'onPWMSignal'], [endpoint.pinId, { boardPin: pinId, isHigh }]);
             } catch { /* ignore */ }
@@ -1137,7 +1168,16 @@ export abstract class ArmRunnerBase implements BoardRunner {
         const nowUs = (typeof cycles === 'number' && Number.isFinite(cycles))
             ? cycles / cpus
             : performance.now() * 1000;
-        const endpoints = this.getProtocolEndpointsForPin(pinId);
+        // Dedupe by instance (BFS can reach the same part via a pull-up
+        // into the power rail, e.g. DS18B20 DQ + VCC): protocol hooks
+        // must fire once per edge, not once per reachable pin.
+        const rawEndpoints = this.getProtocolEndpointsForPin(pinId);
+        const seenOw = new Set<any>();
+        const endpoints = rawEndpoints.filter((e: any) => {
+            if (seenOw.has(e.inst)) return false;
+            seenOw.add(e.inst);
+            return true;
+        });
         const hasOneWire = endpoints.some((e: any) => {
             const inst = e?.inst as any;
             return inst && (typeof inst.onOneWireReset === 'function' || typeof inst.onOnewireReset === 'function'
@@ -1147,6 +1187,29 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 || typeof inst.onOneWirePulseLow === 'function' || typeof inst.onPulseHigh === 'function'
                 || typeof inst.onDigitalPulseHigh === 'function' || typeof inst.onOneWirePulseHigh === 'function');
         });
+        // Model-driven DQ edges (presence/read-slot releases replayed by
+        // poll publishes) must not enter slot timing at all: they would
+        // clobber the guest fall stamp and re-fire bogus resets measured
+        // from presence edges. Models with pending own-release echoes
+        // consume them here (one credit per hook dispatch).
+        if (hasOneWire && endpoints.length > 0 && endpoints.every((e: any) => {
+            const inst = e?.inst as any;
+            if (typeof inst?.consumeOwnReleaseEcho !== 'function') return false;
+            // Drain ALL pending echo credits for this edge (the model
+            // arms 2 — one per hook dispatch — but this gate replaces
+            // both hook calls with a single skip).
+            let consumed = false;
+            while (inst.consumeOwnReleaseEcho()) consumed = true;
+            return consumed;
+        })) {
+            // Own-release echo: swallow the edge entirely, including
+            // slot-timing state — otherwise the presence fall stamp
+            // lingers and pairs with the next guest rise as a bogus
+            // multi-second low pulse (spurious resets mid-transaction).
+            state.lowStartUs = null;
+            state.highStartUs = nowUs;
+            return;
+        }
         if (!hasOneWire) {
             if (isHigh) { state.lowStartUs = null; state.highStartUs = nowUs; }
             else { state.highStartUs = null; state.lowStartUs = nowUs; }
@@ -1184,7 +1247,11 @@ export abstract class ArmRunnerBase implements BoardRunner {
             return;
         }
         if (lowUs >= 1 && lowUs <= 120) {
-            const bit = lowUs < 20 ? 1 : 0;
+            // Threshold 30 (was 20): F1 edge stamps quantize to slice
+            // boundaries (~7µs), stretching true ~10µs write-1 lows to
+            // ~24µs worst-case; write-0 lows are ~60µs. AVR stamps are
+            // exact, so 30µs separates identically there.
+            const bit = lowUs < 30 ? 1 : 0;
             const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'slot', bit };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onOneWireWriteBit', 'onOnewireWriteBit'], [endpoint.pinId, bit, meta]);
@@ -1416,6 +1483,14 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 continue;
             }
             if (n > 24) continue;
+            const netVolts = new Map<number, number>();
+            for (const node of group.nodes) {
+                const net = this.inputSolveNetOf.get(node);
+                if (net === undefined || netVolts.has(net)) continue;
+                const fv = fixedVolts(net);
+                if (Number.isFinite(fv)) netVolts.set(net, fv);
+            }
+
             const G = new Float64Array(n * n);
             const I = new Float64Array(n);
             const stamp = (na: string, nb: string, g: number) => {
@@ -1453,13 +1528,12 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // Leak to ground keeps an isolated terminal (a button's far
             // contact) a defined row instead of a singular matrix.
             for (let k = 0; k < n; k++) G[k * n + k] += 1e-12;
-            const sol = ArmRunnerBase.linearSolve(G, I, n);
+            const sol = n >= 1 ? ArmRunnerBase.linearSolve(G, I, n) : [];
             if (!sol) continue;
             // The solve owns these nets end to end: write the levels onto the
             // component pins and push the board pins (the legacy pump skips
             // nets with an engine sampler / driven pins, which is why the
             // solved level never reached the guest on its own).
-            const netVolts = new Map<number, number>();
             for (const [net, k] of netIndex) netVolts.set(net, sol[k]);
             for (const [net, v] of netVolts) this.solvedNetVolts.set(net, v);
             const drivenNets = new Set<number>();

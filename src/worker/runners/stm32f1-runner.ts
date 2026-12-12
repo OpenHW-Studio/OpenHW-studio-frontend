@@ -152,7 +152,23 @@ export class Stm32f1Runner extends ArmRunnerBase {
     // Per-pin TIM -> onPWMSignal endpoints (servo/RGB/buzzer/TB6612):
     // board pin (upper-case, e.g. 'PA8') -> wired component PWM pins.
     private f1PwmEndpoints: Map<string, Array<{ inst: any; pinId: string }>> | null = null;
+    // Exact engine edge stamps (tcount) per component pin (comp:pin),
+    // served to models via _boardEdgeCycle for µs pulse decoding
+    // (NeoPixel WS2812 bits are far below tick-batch stamp resolution).
+    private f1EdgeTcounts: Map<string, number> = new Map();
     private f1DhtPresent: boolean | null = null;
+    private f1OneWirePresent = false;
+    // HX711-class bit-bang (model-driven DT pin + SCK clocking): guest
+    // samples DT ~5µs after each SCK rising edge, below the 512-instr
+    // (~7µs) fine slice — needs 32-instr slices while engaged.
+    private f1HxPresent = false;
+    // OneWire activity window (simCycleCount domain): refreshed on
+    // every DQ edge publish; while open, stepDhtFine's post-guard tail
+    // keeps 512-cycle poll cadence instead of one coarse execute —
+    // a guest release landing in a coarse tail otherwise publishes
+    // ~276ms late (rest of the 20M tick budget), so presence/sample
+    // windows are missed deterministically by batch phase.
+    private f1OwWindowUntil = 0;
     private f1TickDiv = 0;
     private f1TickRaw = 0;
     private f1TickApplied = 0;
@@ -171,6 +187,20 @@ export class Stm32f1Runner extends ArmRunnerBase {
     private f1NeedsLevel: boolean | null = null;
     private f1SpiCsPins: string[] | null = null;
     private f1BoardPinsByNet: Map<number, string[]> | null = null;
+    // SPI DC board pins (display D/C lines) + CS/DC edge timeline:
+    // pin publishes drain per batch while transfers drain per DR
+    // write, so without stamps the model sees end-of-batch DC for
+    // every byte. Timeline entries carry exact edge stamps; the
+    // transfer stamp (engine SpiTransfer) replays level-at-transfer.
+    private f1SpiDcPins: string[] | null = null;
+    private f1SpiPinTimeline: Array<{ pin: string; high: boolean; stamp: number }> = [];
+    // Buffered CS/DC publishes: pin events drain per batch BEFORE that
+    // batch's SPI transfers, so a CS deassert stamped AFTER the batch's
+    // last transfer reached the model before those transfers (SD
+    // write-state wiped mid-payload, proven). Queue edges here and
+    // flush interleaved by stamp at onTransfer / tick end instead.
+    private f1SpiPinBuffer: Array<{ pin: string; high: boolean; stamp: number }> = [];
+    private f1FlushingSpiPins = false;
 
     // SoftSerial TX observer — PB7 @ 9600 baud (documented convention, shared
     // with tests/e2e/stm32-softserial.spec.js whose firmware bit-bangs
@@ -294,6 +324,17 @@ export class Stm32f1Runner extends ArmRunnerBase {
                 let writeSeen = false; // a pointer byte arrived this transfer
                 let evCount = 0;    // I2cRead events this transfer (takes-1)
                 const learned: Record<string, number> = {}; // key -> takes
+                // Deferred depth finalization: at a read STOP drain the
+                // tail READ_EV(s) (bytes read after STOP, HAL BTF tail)
+                // have not drained yet, so evCount undercounts takes by
+                // the tail length. Record the key at STOP and finalize
+                // (correct depth + re-stage) at the NEXT START, before
+                // evCount resets. Write-only STOPs must not clobber a
+                // read-learned depth with evCount==0 -> 1 (bare-read
+                // loops alternate write-STOP/read-STOP on the same key).
+                let pendingLearnKey = '';
+                let pendingLearnAddr = 0;
+                let pendingLearnPtr = 0;
                 const COLD_STAGE = 4; // first-of-pointer depth (today's BURST)
                 const BURST = 4;
                 const hasClear = typeof mcu.i2c1.clearRx === 'function';
@@ -359,7 +400,8 @@ export class Stm32f1Runner extends ArmRunnerBase {
                         let outstanding = injected - readEvents - 1;
                         if (outstanding < 0) outstanding = 0;
                         while (outstanding < BURST) {
-                            mcu.i2c1.injectRx([br.read() & 0xff]);
+                            const tb = br.read() & 0xff;
+                            mcu.i2c1.injectRx([tb]);
                             injected++; outstanding++;
                         }
                     } catch { /* prefill never breaks the bus */ }
@@ -388,8 +430,26 @@ export class Stm32f1Runner extends ArmRunnerBase {
                         topUp();
                     } catch { /* prefill never breaks the bus */ }
                 };
-                try { mcu.i2c1.onStart = (addr: number) => { try {
-                    const readPhase = !busIdle;
+                try { mcu.i2c1.onStart = (addr: number, readFlag?: boolean) => { try {
+                    // Engine now carries the R/W bit on I2cStart events;
+                    // bare reads after STOP (PCF8574/SHT31) must not be
+                    // misclassified as write phases by bus-idle inference.
+                    const readPhase = typeof readFlag === 'boolean' ? readFlag : !busIdle;
+                    // Finalize deferred depth learning (see pendingLearn*):
+                    // evCount now holds the finished read's TOTAL events
+                    // (tail reads drained after its STOP). Correct the
+                    // depth and re-stage at full depth before this
+                    // START resets the counters.
+                    if (pendingLearnKey) {
+                        try {
+                            const pk = pendingLearnKey;
+                            learned[pk] = Math.max(1, Math.min(64, evCount + 1));
+                            if (servedAt(pendingLearnAddr) && hasClear && learned[pk] > 3) {
+                                stageImage(pendingLearnAddr, pendingLearnPtr, pk);
+                            }
+                        } catch { /* finalization never breaks starts */ }
+                        pendingLearnKey = '';
+                    }
                     br.start(Number(addr) & 0x7f, readPhase);
                     busIdle = false;
                     lastAddr = Number(addr) & 0x7f;
@@ -501,6 +561,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     };
                 } catch { /* ignore */ }
                 try { mcu.i2c1.onStop = () => { try {
+                    const endedRead = readActive;
                     br.stop(); busIdle = true; readActive = false;
                     try { (this as any).f1I2cReadActive = false; } catch { /* ignore */ }
                     // Learn + pre-stage: takes this transfer = reload
@@ -512,13 +573,42 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     try {
                         const kp = writeSeen ? (pointerBytes[0] & 0xff) : -1;
                         const key = `${lastAddr}:${kp}`;
-                        learned[key] = Math.max(1, Math.min(64, evCount + 1));
-                        if (servedAt(lastAddr) && hasClear && learned[key] > 3) {
+                        // Write-only STOP (evCount==0, not a read): do not
+                        // clobber a read-learned depth with 1 — bare-read
+                        // loops STOP-separate write+read on the same key,
+                        // and the write STOP would erase the read depth
+                        // every iteration (long reads never stage).
+                        if (endedRead || evCount > 0) {
+                            learned[key] = Math.max(1, Math.min(64, evCount + 1));
+                        }
+                        if (endedRead) {
+                            pendingLearnKey = writeSeen ? key : `${lastAddr}:-1`;
+                            pendingLearnAddr = lastAddr;
+                            pendingLearnPtr = writeSeen ? (pointerBytes[0] & 0xff) : 0;
+                        }
+                        const sKey = writeSeen ? key : `${lastAddr}:-1`;
+                        if (servedAt(lastAddr) && hasClear && (learned[key] || 0) > 3 && stagedKey !== sKey) {
                             const ptr0 = writeSeen ? (pointerBytes[0] & 0xff) : 0;
-                            stageImage(lastAddr, ptr0, writeSeen ? key : `${lastAddr}:-1`);
+                            stageImage(lastAddr, ptr0, sKey);
+                        } else if (servedAt(lastAddr) && hasClear && (learned[key] || 0) > 3 && stagedKey === sKey) {
+                            // Keep the already-staged image: re-peeking now
+                            // can capture a not-ready/conversion-in-flight
+                            // frame (SHT31: command bytes arrived at this
+                            // write STOP -> ready=false -> all-0xFF peek
+                            // would poison the staged queue). The next
+                            // START's finalization re-stages at full depth.
                         } else {
                             stagedKey = '';
-                            safeClear();
+                            // Tail-pending read: HAL programs STOP before
+                            // the DR read (N=1). If this STOP drains in a
+                            // batch before the guest's tail read, clearing
+                            // here wipes the queued byte 0 the tail is
+                            // about to take (bare-read 0x00 — proven at
+                            // register level). Keep the queue; the next
+                            // START's arm/stage clears or replaces it.
+                            // Harmless when the tail read already ran in
+                            // this batch (engine consumed first).
+                            if (!(endedRead && evCount === 0)) safeClear();
                         }
                     } catch { try { safeClear(); } catch { /* ignore */ } }
                 } catch { /* ignore */ } }; } catch { /* ignore */ }
@@ -540,65 +630,39 @@ export class Stm32f1Runner extends ArmRunnerBase {
                 const br = this.spiBridge;
                 const self = this;
                 try {
-                    mcu.spi1.onTransfer = (ch: number, tx: number[], _rx: number[]) => {
+                    mcu.spi1.onTransfer = (ch: number, tx: number[], _rx: number[], spiStamp?: number) => {
                         void ch; void _rx;
                         try {
-                            // Core-CS pre-publish: transfer callbacks fire
-                            // DURING execute() while GPIO change events
-                            // dispatch after it, so model CS reads stale HIGH
-                            // mid-transfer (assert lands late and wipes the
-                            // accumulated frame). Sample the FRESH core level
-                            // per slave CS net and publish ahead of the bytes:
-                            // assert(empty, harmless) → bytes → late LOW
-                            // dedup-skipped → late HIGH closes the frame.
-                            // Board-pin set is per-boot cached (f1SpiCsPins,
-                            // same net-membership predicate as the legacy
-                            // scan below — nets/pins are constructor-fixed);
-                            // fail-open to the legacy full scan while null.
+                            // Flush buffered CS/DC edges up to this
+                            // transfer's stamp (interleaved ordering).
+                            try { if (typeof spiStamp === 'number' && Number.isFinite(spiStamp)) self.flushSpiPins(spiStamp); } catch { /* ignore */ }
+                            // Transfer-time CS/DC replay: pin publishes
+                            // drained per batch (end-of-batch levels) while
+                            // this transfer fired at its stamp mid-batch.
+                            // Replay the latest timeline level ≤ stamp so
+                            // the model classifies command vs data bytes
+                            // by the DC level at the transfer, not at the
+                            // batch end (ILI9341 init commands read as
+                            // data without this — proven vramFill 0).
                             try {
-                                let csPins: string[] | null = null;
-                                try { csPins = self.f1SpiCsPins; } catch { csPins = null; }
-                                if (!csPins) {
-                                    const found: string[] = [];
-                                    const seenCs = new Set<string>();
-                                    for (const inst of self.instances.values()) {
-                                        if (typeof (inst as any)?.onSPIByte !== 'function'
-                                            && typeof (inst as any)?.onSPIByteExchange !== 'function') continue;
-                                        const pins = (inst as any)?.pins || {};
-                                        for (const nm of Object.keys(pins)) {
-                                            if (!/^(cs|ss|ssel|nss|cs_n|nce|sda|ce)$/i.test(nm)) continue;
-                                            const net = self.pinToNet.get(`${(inst as any)?.id}:${nm}`);
-                                            if (net === undefined) continue;
-                                            for (const [node, netId] of self.pinToNet) {
-                                                if (netId !== net) continue;
-                                                const sep = node.indexOf(':');
-                                                if (sep < 0) continue;
-                                                if (node.slice(0, sep) !== self.boardId) continue;
-                                                const bp = node.slice(sep + 1);
-                                                const [port] = portPinFor(bp);
-                                                if (!port) continue;
-                                                if (!seenCs.has(bp)) { seenCs.add(bp); found.push(bp); }
-                                            }
+                                if (typeof spiStamp === 'number' && Number.isFinite(spiStamp)) {
+                                    const tl = self.f1SpiPinTimeline;
+                                    const pins = [...(self.f1SpiDcPins || []), ...(self.f1SpiCsPins || [])];
+                                    for (const bp of pins) {
+                                        // Max-stamp entry ≤ transfer stamp (NOT
+                                        // last-appended: replay publishes append
+                                        // old-stamp duplicates at the tail).
+                                        let found: { high: boolean; stamp: number } | null = null;
+                                        for (let ti = 0; ti < tl.length; ti++) {
+                                            const e = tl[ti];
+                                            if (e.pin === bp && e.stamp <= spiStamp && (!found || e.stamp > found.stamp)) found = e;
+                                        }
+                                        if (found && (self.pinStates as any)?.[bp] !== !!found.high) {
+                                            try { (self as any).publishGpio(bp, !!found.high, undefined, found.stamp); } catch { /* ignore */ }
                                         }
                                     }
-                                    csPins = found;
                                 }
-                                for (const bp of csPins) {
-                                    const [port, n] = portPinFor(bp);
-                                    if (!port) continue;
-                                    let coreHigh: boolean | null = null;
-                                    try {
-                                        const r = (self.mcu as any)?.gpio?.pin?.(port, n)?.read?.();
-                                        if (typeof r === 'boolean') coreHigh = r;
-                                        else if (typeof r === 'number') coreHigh = r !== 0;
-                                    } catch { /* ignore */ }
-                                    if (coreHigh === null) continue;
-                                    const cur = (self.pinStates as any)?.[bp];
-                                    if (cur !== !!coreHigh) {
-                                        try { (self as any).publishGpio(bp, !!coreHigh); } catch { /* ignore */ }
-                                    }
-                                }
-                            } catch { /* pre-publish never breaks transfer */ }
+                            } catch { /* replay never breaks transfer */ }
                             // Cycle-derived sim time (base getSimulatedTimeMs
                             // = simCycleCount/sysclk, floored to integer ms):
                             // a 2ms sim gap closes + posts the previous
@@ -608,14 +672,24 @@ export class Stm32f1Runner extends ArmRunnerBase {
                             // frame identically; in-burst bytes sit µs apart
                             // (same ms bucket) and never split.
                             const nowMs = self.getSimulatedTimeMs();
-                            if (nowMs - self.spiLastMs > 2.0) {
+                            // Gap detection in ENGINE stamp cycles (exact
+                            // per-transfer): the simCycleCount ms clock is
+                            // stale by up to a whole tick during stepBudget,
+                            // so ms-based gaps synth-closed CS mid-payload
+                            // at tick boundaries (SD CMD24 aborted at CRC).
+                            const cpusUs = Number(self.cyclesPerMicrosecond()) || 72;
+                            const stampGapCycles = (typeof spiStamp === 'number' && Number.isFinite(spiStamp) && (self as any).__spiLastStamp !== undefined)
+                                ? spiStamp - (self as any).__spiLastStamp : null;
+                            if (stampGapCycles !== null ? stampGapCycles > 2.0 * 1000 * cpusUs : (nowMs - self.spiLastMs > 2.0)) {
                                 try { br.frame(true); } catch { /* ignore */ }
                             }
+                            if (typeof spiStamp === 'number' && Number.isFinite(spiStamp)) (self as any).__spiLastStamp = spiStamp;
                             self.spiLastMs = nowMs;
+                            const stampMs = (typeof spiStamp === 'number' && Number.isFinite(spiStamp)) ? spiStamp / (cpusUs * 1000) : undefined;
                             const resps: number[] = [];
                             const arr = Array.isArray(tx) ? tx : [tx];
                             for (let i = 0; i < arr.length; i++) {
-                                resps.push(br.exchange(Number(arr[i]) & 0xff, i) & 0xff);
+                                resps.push(br.exchange(Number(arr[i]) & 0xff, i, stampMs) & 0xff);
                             }
                             try { mcu.spi1.injectMiso(resps); } catch { /* older builds */ }
                         } catch { /* transfer never breaks the tick */ }
@@ -860,14 +934,25 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     // into sub-bit steps and poll PB7 after each (the
                     // change-event path only arms — see softSerial fields).
                     if (self.softSerialArmed) return self.stepSoftSerialFine(n);
+                    // DHT/OneWire bit-slot gate FIRST: stepDhtFine slices
+                    // finer (512) than stepTimFine (2048) AND drains the
+                    // scheduler + polls bidirectional pins per slice —
+                    // taking timFine first on a OneWire board delays
+                    // release publishes/presence drives by up to a tick
+                    // (measured: 159ms), losing every presence sample.
+                    // 128-instr slices when a OneWire model is engaged/
+                    // present: read slots are sampled by the guest ~9µs
+                    // after release, so 512-instr (7µs) quantization still
+                    // races the sample slice ~half the time.
+                    if (self.dhtFineEngaged()) return self.stepDhtFine(n, (self.f1OneWirePresent || self.f1HxPresent) ? 32 : undefined);
+                    // OneWire presence: even the FIRST reset/search must
+                    // land inside the guest's presence-sample window
+                    // (release+70µs) — engaging only after ow_state
+                    // leaves IDLE is one chunk too late by construction.
+                    if (self.f1OneWirePresent) return self.stepDhtFine(n, 32);
                     // Timer-ISR latency gate: a running update-IRQ timer
                     // needs sub-bit ISR latency (see timFineEngaged).
                     if (self.timFineEngaged()) return self.stepTimFine(n);
-                    // DHT bit-slot gate: while a DHT-22 transaction is
-                    // active, 20K batches quantize the 28/70µs data slots
-                    // and the model's ACK schedule; slice + drain mid-tick
-                    // (see dhtFineEngaged/stepDhtFine).
-                    if (self.dhtFineEngaged()) return self.stepDhtFine(n);
                     // NOTE: I2C live-read slicing (1K chunks while a read is
                     // active) was tried here but reverted: takes run ahead
                     // of staging at ANY batch granularity (proven down to
@@ -875,7 +960,13 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     // without fixing anything — and it perturbs sensitive
                     // tails (proven: BMP180 N=2 POS tail goes stale-dupe).
                     // Persistent staging (above) is the fix; keep 20K.
-                    const sliceSize = 20000;
+                    // HX711 boards: coarse chunks must stay below one
+                    // bit period (~720cy at 5µs/5µs clocking) so the
+                    // mid-tick wake below engages fine slicing before
+                    // bit 2 samples — a whole 25-pulse read otherwise
+                    // fits inside one 20K chunk and every sample reads
+                    // the pre-edge DT level (proven: HX:0 forever).
+                    const sliceSize = self.f1HxPresent ? 512 : 20000;
                     self.lastStepSlice = sliceSize;
                     let coarseTotal = 0;
                     let remaining = n;
@@ -922,7 +1013,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
                         // cannot survive a coarse remainder).
                         try {
                             if (remaining > 0 && self.dhtFineEngaged()) {
-                                try { self.stepDhtFine(remaining); } catch { /* ignore */ }
+                                try { self.stepDhtFine(remaining, (self.f1OneWirePresent || self.f1HxPresent) ? 32 : undefined); } catch { /* ignore */ }
                                 remaining = 0;
                                 break;
                             }
@@ -1004,6 +1095,9 @@ export class Stm32f1Runner extends ArmRunnerBase {
                         }
                     }
                 } catch { /* clock preset never breaks the drain */ }
+                // Flush any buffered CS/DC edges (tick-end levels for
+                // non-transfer consumers) before the idle close below.
+                try { self.flushSpiPins(Infinity); } catch { /* ignore */ }
                 // Per-tick SPI idle flush (runs every base tick): closes a
                 // frame whose last byte is older than the 2ms sim gap even
                 // when setup-only traffic never triggers another transfer
@@ -1015,7 +1109,11 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     const br = self.spiBridge as any;
                     if (br && typeof br.idleFlush === 'function') {
                         let nowMs = 0;
-                        try { nowMs = self.getSimulatedTimeMs(); } catch { nowMs = 0; }
+                        try {
+                            const ic = Number((self.mcu as any)?._emu?.instructionCountNow?.());
+                            const cpusUs = Number(self.cyclesPerMicrosecond()) || 72;
+                            nowMs = Number.isFinite(ic) && ic > 0 ? ic / (cpusUs * 1000) : self.getSimulatedTimeMs();
+                        } catch { nowMs = 0; }
                         br.idleFlush(nowMs);
                     }
                 } catch { /* flush never breaks the drain */ }
@@ -1744,6 +1842,12 @@ export class Stm32f1Runner extends ArmRunnerBase {
             try { r = mcu.step(s); } catch { break; }
             total += this.retiredDelta(Number(r?.instCount), s);
             try { this.softSerialFlushPendingArm(); } catch { /* ignore */ }
+            // Scheduler + bidirectional poll per slice (parity with
+            // stepDhtFine): without it, _scheduleBoardCycles callbacks
+            // and pin releases wait for the tick boundary (measured:
+            // 159ms release latency when timFine pre-empted OneWire).
+            try { this.drainDueCallbacks(); } catch { /* ignore */ }
+            try { this.pollGpioBidirectional(); } catch { /* ignore */ }
             // A mid-tick arm must poll for the REST of this tick too —
             // otherwise the arming byte's samples collapse into one stale
             // catch-up read at the next tick (proven: bits 0-4 sampled from
@@ -1853,7 +1957,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
      * share. Already advanced per-slice below, so return ~0: the base
      * runLoop's `simCycleCount += steps` then adds only its +1 floor
      * instead of double-counting the budget. */
-    private stepDhtFine(budget: number): number {
+    private stepDhtFine(budget: number, sliceOverride?: number): number {
         const mcu = this.mcu;
         if (!mcu) return 0;
         let remaining = Math.max(1, Math.floor(budget));
@@ -1863,12 +1967,25 @@ export class Stm32f1Runner extends ArmRunnerBase {
         // kills it (nan); lag<=7us + jitter<=7us decodes 24.00/50.00
         // deterministically. FFI cost (~800 slices/tick) applies only
         // while a transaction is active (~15 sim-ms per 2 sim-s).
-        const slice = 512;
+        // sliceOverride: OneWire-presence mode (2048) before engagement.
+        const slice = sliceOverride && sliceOverride > 0 ? Math.floor(sliceOverride) : 512;
         let guard = 0;
         const maxSlices = 4096;
         this.lastStepSlice = slice;
         while (remaining > 0 && guard++ < maxSlices) {
-            const s = Math.min(slice, remaining);
+            // Land exactly on the next scheduled callback when it falls
+            // inside this slice: presence/read-slot drives then take
+            // effect at their exact guest-time target instead of up to
+            // a slice late (which races the guest's fixed sample point,
+            // e.g. OneWire presence sampled at release+70µs).
+            let s = Math.min(slice, remaining);
+            try {
+                const nt = this.nextScheduledTarget();
+                if (nt !== null && nt > this.simCycleCount) {
+                    const toTarget = Math.floor(nt - this.simCycleCount);
+                    if (toTarget >= 32 && toTarget < s) s = toTarget;
+                }
+            } catch { /* targeting never breaks stepping */ }
             let r: any = null;
             try { r = mcu.execute(s); } catch { break; }
             // Delta discipline (see retiredDelta): the facade reports a
@@ -1883,16 +2000,28 @@ export class Stm32f1Runner extends ArmRunnerBase {
             if (r?.stopped) break;
         }
         if (remaining > 0 && guard >= maxSlices) {
-            try {
-                const r3 = mcu.execute(remaining);
-                // Same direct-add discipline as the per-slice path above:
-                // without it this tail would advance the observer clock
-                // but never reach simCycleCount (sim time would lose the
-                // remainder; unreachable at the 1M budget cap, but the
-                // invariant must hold on every path).
-                const d3 = this.retiredDelta(Number(r3?.instCount), remaining);
+            // Chunked tail (was one coarse execute): while a OneWire
+            // activity window is open, keep 64-cycle poll cadence so a
+            // guest release publishes + the model slot drive lands
+            // well inside the guest's release+10µs sample point
+            // (512-cycle cadence left only ~3µs margin and lost
+            // deterministically by batch phase — scratchpad bit
+            // errors; proven garbled reads at 512, correct at 64).
+            // Outside the window, 20K chunks with per-chunk poll.
+            // Same direct-add discipline as the per-slice path above.
+            let tailGuard = 0;
+            while (remaining > 0 && tailGuard++ < 1000000) {
+                const winOpen = this.f1OwWindowUntil > Number(this.simCycleCount || 0);
+                const c = Math.min(remaining, winOpen ? 64 : 20000);
+                let r3: any = null;
+                try { r3 = mcu.execute(c); } catch { break; }
+                const d3 = this.retiredDelta(Number(r3?.instCount), c);
                 try { this.simCycleCount += Math.max(1, Math.floor(d3)); } catch { /* ignore */ }
-            } catch { /* ignore */ }
+                try { this.drainDueCallbacks(); } catch { /* ignore */ }
+                try { this.pollGpioBidirectional(); } catch { /* ignore */ }
+                remaining -= c;
+                if (r3?.stopped) break;
+            }
         }
         return 0;
     }
@@ -1943,12 +2072,126 @@ export class Stm32f1Runner extends ArmRunnerBase {
     // the duty observer to read, but edges reach publishGpio).
     private f1PwmEdges: Map<string, { level: boolean; rise: number; fall: number }> = new Map();
 
+    /** Flush buffered SPI CS/DC edges with stamp ≤ upto (Infinity = all),
+     *  in publish order, through the normal fan-out path. */
+    private flushSpiPins(uptoStamp: number): void {
+        if (this.f1SpiPinBuffer.length === 0) return;
+        const keep: Array<{ pin: string; high: boolean; stamp: number }> = [];
+        const due: Array<{ pin: string; high: boolean; stamp: number }> = [];
+        for (const e of this.f1SpiPinBuffer) {
+            if (e.stamp <= uptoStamp) due.push(e); else keep.push(e);
+        }
+        this.f1SpiPinBuffer = keep;
+        if (due.length === 0) return;
+        this.f1FlushingSpiPins = true;
+        try {
+            for (const e of due) {
+                try { this.publishGpio(e.pin, e.high, undefined, e.stamp); } catch { /* ignore */ }
+            }
+        } finally { this.f1FlushingSpiPins = false; }
+    }
+
     protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
-        // NOTE: stampOverride (engine tcount) is for the local PWM edge
-        // measurement below only — component fan-out stamps must stay in
-        // the simCycleCount domain (DHT/OneWire slot timing depends on
-        // it; feeding tcount broke DHT22 reads).
+        // NOTE: stampOverride (engine tcount) is for local exact-stamp
+        // consumers only (PWM edge measurement + _boardEdgeCycle below)
+        // — component fan-out stamps must stay in the simCycleCount
+        // domain (DHT/OneWire slot timing depends on it; feeding tcount
+        // broke DHT22 reads).
+        const prevHigh = this.pinStates[pinId];
+        // SPI CS/DC edge buffering (see field docs): queue the edge +
+        // timeline instead of fan-out now; flushed interleaved by
+        // stamp at onTransfer / tick end so future CS edges in the
+        // same batch can't wipe model state ahead of their transfers.
+        try {
+            if (!this.f1FlushingSpiPins && prevHigh !== !!isHigh) {
+                const csSet0 = this.f1SpiCsPins;
+                const dcSet0 = this.f1SpiDcPins;
+                if ((csSet0 && csSet0.includes(pinId)) || (dcSet0 && dcSet0.includes(pinId))) {
+                    let st = Number(stampOverride);
+                    if (!Number.isFinite(st)) {
+                        try { st = Number((this.mcu as any)?._emu?.instructionCountNow?.()); } catch { st = NaN; }
+                    }
+                    if (!Number.isFinite(st)) st = Number(this.simCycleCount) || 0;
+                    const entry = { pin: pinId, high: !!isHigh, stamp: st };
+                    this.f1SpiPinBuffer.push(entry);
+                    const tl = this.f1SpiPinTimeline;
+                    tl.push(entry);
+                    if (tl.length > 16384) tl.splice(0, 8192);
+                    // Growth cap: a guest toggling CS/DC without SPI
+                    // transfers must not buffer unboundedly between
+                    // flush points (order preserved on early flush).
+                    if (this.f1SpiPinBuffer.length > 16384) this.flushSpiPins(Infinity);
+                    return;
+                }
+            }
+        } catch { /* buffering never breaks propagation */ }
         try { super.publishGpio(pinId, isHigh, analogV); } catch { /* never break propagation */ }
+        // SPI CS/DC edge timeline (see field docs): record exact-stamp
+        // edges for transfer-time level replay in onTransfer.
+        // (Buffered path above already recorded; flush re-entry skips.)
+        try {
+            const csSet = this.f1SpiCsPins;
+            const dcSet = this.f1SpiDcPins;
+            if (!this.f1FlushingSpiPins && ((csSet && csSet.includes(pinId)) || (dcSet && dcSet.includes(pinId)))) {
+                let st = Number(stampOverride);
+                if (!Number.isFinite(st)) {
+                    try { st = Number((this.mcu as any)?._emu?.instructionCountNow?.()); } catch { st = NaN; }
+                }
+                if (!Number.isFinite(st)) st = Number(this.simCycleCount) || 0;
+                const tl = this.f1SpiPinTimeline;
+                tl.push({ pin: pinId, high: !!isHigh, stamp: st });
+                if (tl.length > 16384) tl.splice(0, 8192);
+            }
+        } catch { /* timeline never breaks propagation */ }
+        // OneWire slot dispatch: the F1 hook path never called
+        // dispatchOptionalProtocols (only the sampler/replay paths do,
+        // and F1 has neither replay nor a sampler), so DS18B20 reset/
+        // slot edges were decoded from nothing. Dispatch cycle-stamped
+        // edges for OneWire-wired pins only (the generic dispatch also
+        // pokes onPWMSignal with a boolean meta — harmless for OneWire
+        // models, toxic for TB6612 speed, hence the endpoint gate).
+        try {
+            if (this.f1OneWirePresent && prevHigh !== !!isHigh) {
+                const eps = this.getProtocolEndpointsForPin(pinId);
+                const hasOw = eps.some((e: any) => {
+                    const inst = e?.inst as any;
+                    return inst && (typeof inst?.onOneWireReset === 'function'
+                        || typeof inst?.onOneWireWriteBit === 'function'
+                        || typeof inst?.onOneWireSlot === 'function');
+                });
+                if (hasOw) {
+                    // Open/refresh the activity window (see field docs):
+                    // DQ edges from either side keep fine poll cadence
+                    // alive through the transaction + presence tail.
+                    try {
+                        const cpus = Number(this.cyclesPerMicrosecond()) || 72;
+                        this.f1OwWindowUntil = Number(this.simCycleCount || 0) + Math.floor(2000 * cpus);
+                    } catch { /* window never breaks dispatch */ }
+                    // Exact engine stamps for both edges: hook edges carry
+                    // tcount; poll-published release edges pass
+                    // instructionCountNow() (same domain). simCycleCount
+                    // stamps quantize edges to slice boundaries, which
+                    // shifts measured slot widths by up to a slice and
+                    // garbles write-1 slots (~10µs) across the 20µs
+                    // bit threshold.
+                    const stamp = Number.isFinite(Number(stampOverride))
+                        ? Math.floor(Number(stampOverride))
+                        : Math.floor(Number(this.simCycleCount) || 0);
+                    try { this.dispatchOptionalProtocols(pinId, !!isHigh, stamp); } catch { /* ignore */ }
+                }
+            }
+        } catch { /* onewire dispatch never breaks propagation */ }
+        try {
+            if (Number.isFinite(Number(stampOverride))) {
+                const net = this.pinToNet.get(`${this.boardId}:${pinId}`);
+                const drivers = net !== undefined ? this.f1AdcCache?.driversOnNet.get(net) : undefined;
+                if (drivers) {
+                    for (const d of drivers) {
+                        try { this.f1EdgeTcounts.set(`${String((d.inst as any)?.id || '')}:${d.pin}`, Number(stampOverride)); } catch { /* ignore */ }
+                    }
+                }
+            }
+        } catch { /* edge-stamp record never breaks propagation */ }
         // Measure software-PWM edges for onPWM/onPWMSignal endpoints
         // (servo/buzzer/TB6612): hardware-TIM PWM has no GPIO edges and
         // is covered by the TIM observer in the drain instead.
@@ -2091,7 +2334,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
                 const lv = Number((inst as any)?._lastDrivenVoltage);
                 if (Number.isFinite(lv)) modelHigh = lv > 1.8;
             } catch { /* fall through to pull-up */ }
-            for (const cPin of ['DATA', 'SDA']) {
+            for (const cPin of ['DATA', 'SDA', 'DQ', 'DT']) {
                 const net = this.pinToNet.get(`${id}:${cPin}`);
                 if (net === undefined) continue;
                 for (const [node, netId] of this.pinToNet) {
@@ -2117,7 +2360,12 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     const high = modelDriving ? modelHigh : true; // idle pull-up
                     try { this.engine.setGpioInput?.(bPin, high); } catch { /* ignore */ }
                     if (this.pinStates[bPin] !== !!high) {
-                        try { this.publishGpio(bPin, !!high); } catch { /* ignore */ }
+                        // Exact engine clock for the release edge (same
+                        // tcount domain as hook edges) so OneWire slot
+                        // low-widths measure consistently.
+                        let ic: number | undefined;
+                        try { ic = Number((this.mcu as any)?._emu?.instructionCountNow?.()); } catch { ic = undefined; }
+                        try { this.publishGpio(bPin, !!high, undefined, ic); } catch { /* ignore */ }
                     }
                 }
             }
@@ -2283,6 +2531,8 @@ export class Stm32f1Runner extends ArmRunnerBase {
             this.f1AdcCache = { pins: pinRecs, driversOnNet, netsWith3V3, netsWith5V, rails };
             const pwm: any[] = [];
             let dht = false;
+            let oneWire = false;
+            let hx = false;
             for (const inst of this.instances.values()) {
                 try {
                     if (typeof (inst as any)?.onPWM === 'function'
@@ -2291,9 +2541,34 @@ export class Stm32f1Runner extends ArmRunnerBase {
                 try {
                     if (typeof (inst as any)?.isTransactionActive === 'function') dht = true;
                 } catch { /* ignore */ }
+                try {
+                    // OneWireProtocol instances carry ow_state in state.
+                    if ((inst as any)?.state && 'ow_state' in (inst as any).state) oneWire = true;
+                } catch { /* ignore */ }
+                try {
+                    // HX711-class: isTransactionActive gate + a DT pin the
+                    // model drives (bit-banged load-cell ADCs).
+                    const pins = (inst as any)?.pins || {};
+                    const hasDt = Object.keys(pins).some((k) => /^dt$/i.test(k));
+                    if (hasDt && typeof (inst as any)?.isTransactionActive === 'function') hx = true;
+                } catch { /* ignore */ }
             }
             this.f1PwmInsts = pwm;
             this.f1DhtPresent = dht;
+            this.f1OneWirePresent = oneWire;
+            this.f1HxPresent = hx;
+            // Exact edge-stamp service for µs decoders (NeoPixel):
+            // models opt in by reading _boardEdgeCycle(pinId) instead of
+            // the tick-quantized fan-out stamp.
+            try {
+                this.f1EdgeTcounts.clear();
+                for (const inst of this.instances.values()) {
+                    try {
+                        const iid = String((inst as any)?.id || '');
+                        (inst as any)._boardEdgeCycle = (pinId: string) => this.f1EdgeTcounts.get(`${iid}:${pinId}`) ?? NaN;
+                    } catch { /* ignore */ }
+                }
+            } catch { /* service wiring never breaks the cache */ }
             // Per-pin PWM endpoints for onPWMSignal models (servo, RGB LED,
             // buzzer, TB6612): board pin -> wired component pins that
             // receive TIM channel duty. Pin-name filtered via the model's
@@ -2364,15 +2639,20 @@ export class Stm32f1Runner extends ArmRunnerBase {
             // instance/CS-name/net-membership predicate as the legacy
             // per-transfer scan, frozen per boot.
             try {
+                this.f1SpiPinTimeline = [];
                 const found: string[] = [];
+                const foundDc: string[] = [];
                 const seenCs = new Set<string>();
+                const seenDc = new Set<string>();
                 for (const inst of this.instances.values()) {
                     try {
                         if (typeof (inst as any)?.onSPIByte !== 'function'
                             && typeof (inst as any)?.onSPIByteExchange !== 'function') continue;
                         const pins = (inst as any)?.pins || {};
                         for (const nm of Object.keys(pins)) {
-                            if (!/^(cs|ss|ssel|nss|cs_n|nce|sda|ce)$/i.test(nm)) continue;
+                            const isCs = /^(cs|ss|ssel|nss|cs_n|nce|sda|ce)$/i.test(nm);
+                            const isDc = /^(dc|cd)$/i.test(nm);
+                            if (!isCs && !isDc) continue;
                             const net = (this.pinToNet as Map<string, number>).get(`${(inst as any)?.id}:${nm}`);
                             if (net === undefined) continue;
                             for (const [node, netId] of (this.pinToNet as Map<string, number>)) {
@@ -2383,13 +2663,15 @@ export class Stm32f1Runner extends ArmRunnerBase {
                                 const bp = node.slice(sep + 1);
                                 const [port] = portPinFor(bp);
                                 if (!port) continue;
-                                if (!seenCs.has(bp)) { seenCs.add(bp); found.push(bp); }
+                                if (isCs && !seenCs.has(bp)) { seenCs.add(bp); found.push(bp); }
+                                if (isDc && !seenDc.has(bp)) { seenDc.add(bp); foundDc.push(bp); }
                             }
                         }
                     } catch { /* one instance never breaks the cache */ }
                 }
                 this.f1SpiCsPins = found;
-            } catch { try { this.f1SpiCsPins = null; } catch { /* ignore */ } }
+                this.f1SpiDcPins = foundDc;
+            } catch { try { this.f1SpiCsPins = null; this.f1SpiDcPins = null; } catch { /* ignore */ } }
             // Board fan-out map (publishGpio): netId → board pin labels.
             try {
                 const byNet = new Map<number, string[]>();
@@ -2408,6 +2690,7 @@ export class Stm32f1Runner extends ArmRunnerBase {
             try { this.f1AdcCache = null; } catch { /* ignore */ }
             try { this.f1NeedsLevel = null; } catch { /* ignore */ }
             try { this.f1SpiCsPins = null; } catch { /* ignore */ }
+            try { this.f1SpiDcPins = null; } catch { /* ignore */ }
             try { this.f1BoardPinsByNet = null; } catch { /* ignore */ }
         }
     }

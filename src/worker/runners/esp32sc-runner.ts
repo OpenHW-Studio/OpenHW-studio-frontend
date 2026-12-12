@@ -514,7 +514,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private bleElfRc = -1;
     private bleNearbyRc = -1;
     private bleForwardRc = -1;
-    private bleForward = 0;
+    private bleForwardState = 0;
     private bleConnectCmd = '';
     private bleConnectRc = -1;
     private bleLines: string[] = [];
@@ -664,11 +664,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
         // board asks for that peer, so it defaults to forwarding off; hub
         // boards (no bleConnect) keep the forward default, and an explicit
         // bleForwardMode always wins.
-        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
-        if (this.bleForward && typeof w.esp32sim_ble_forward_mode === 'function') {
-            this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
+        this.bleForwardState = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
+        if (this.bleForwardState && typeof w.esp32sim_ble_forward_mode === 'function') {
+            this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForwardState)) || 0;
         }
-        if (this.bleForward && relay) this.bleHciRelay(relay);
+        if (this.bleForwardState && relay) this.bleHciRelay(relay);
         this.publishBleState();
     }
 
@@ -678,7 +678,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const w = this.w, m = Math.max(0, Math.min(2, Number(mode) || 0));
         if (!w || !this.emu || typeof w.esp32sim_ble_forward_mode !== 'function') return 1;
         const rc = Number(w.esp32sim_ble_forward_mode(this.emu, m)) || 0;
-        if (rc === 0) this.bleForward = m;
+        if (rc === 0) this.bleForwardState = m;
         this.publishBleState();
         return rc;
     }
@@ -686,13 +686,13 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Worker op `ble-hci-rx`: one complete H4 packet from the page controller. */
     public bleHciRx(data: ArrayBuffer | Uint8Array | number[]): number {
         const w = this.w;
-        if (!w || !this.emu || !this.bleForward || typeof w.esp32sim_ble_hci_rx_push !== 'function') return 1;
+        if (!w || !this.emu || !this.bleForwardState || typeof w.esp32sim_ble_hci_rx_push !== 'function') return 1;
         const bytes = data instanceof Uint8Array ? data
             : data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
         if (!bytes.length || bytes.length > 1024) { this.bleHciRxRejects++; return 1; }
         const rc = this.withBytes(bytes, (p, n) => Number(w.esp32sim_ble_hci_rx_push(this.emu, p, n)) || 0) ?? 1;
         if (rc !== 0 && this.bleHciRxRejects < 3) {
-            console.warn('[Esp32ScRunner] BLE H4 push rejected', JSON.stringify({ rc, len: bytes.length, forward: this.bleForward }));
+            console.warn('[Esp32ScRunner] BLE H4 push rejected', JSON.stringify({ rc, len: bytes.length, forward: this.bleForwardState }));
         }
         if (rc === 0) {
             this.bleHciRxCount++;
@@ -764,7 +764,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
      *  Called only while forwarding is on, so a stock run pays no ABI call. */
     private pumpBleHci(): void {
         const w = this.w;
-        if (!w || !this.emu || !this.bleForward || typeof w.esp32sim_ble_hci_take !== 'function') return;
+        if (!w || !this.emu || !this.bleForwardState || typeof w.esp32sim_ble_hci_take !== 'function') return;
         try {
             const n = Number(w.esp32sim_ble_hci_take(this.emu)) || 0;
             for (let i = 0; i < n; i++) {
@@ -797,7 +797,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private publishBleState(): void {
         const state = { ble: {
             enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-            forward: this.bleForward, forwardRc: this.bleForwardRc,
+            forward: this.bleForwardState, forwardRc: this.bleForwardRc,
             connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
             relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
             hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
@@ -2474,6 +2474,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         // Driven by real guest read records, not a synthetic poll.
                         for (const [addr, reply] of staged) {
                             if (!reply.length) continue;
+                            // Register-file slaves are served synchronously by
+                            // the engine shadow; staging a reply via i2c_set
+                            // would switch the slot back to queue mode
+                            // (set_queue clears the regfile), losing the
+                            // guest pointer and corrupting the next reads.
+                            if (this.regfileSlaves.some((s) => s.addr === addr)) continue;
                             this.bridgeStats.i2cReadBytes += reply.length;
                             try {
                                 this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr, rp, rn));
@@ -3002,7 +3008,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                       eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
                       rejects: this.radiusRejects, last: this.radiusLast },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-                   forward: this.bleForward, forwardRc: this.bleForwardRc,
+                   forward: this.bleForwardState, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
                    relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
                    hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,

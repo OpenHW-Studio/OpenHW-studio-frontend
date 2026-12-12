@@ -146,8 +146,10 @@ test.describe('STM32F1 isolated cells', () => {
     });
     const { verdict } = await runAndReport(page, 'I3', { forMs: 12000, selectTelemetry: ['sht1'], serialNeedle: 'SHT:', telemetryMode: 'detail' });
     console.log('I3 rawframes:', JSON.stringify([...(verdict.serial || '').matchAll(/SHT:[^\n]*/g)].map((m) => m[0])));
-    // expected frame bytes for 24.5C/48%: tRaw=23412=0x5B7C crc?, hRaw=31457=0x7AD9
-    expect(verdict.serial || '').toMatch(/SHT:5B,7C/);
+    // Model frame for 24.5C/48%: tRaw=26027=0x65AB crc 0xB5,
+    // hRaw=31457=0x7AE1 crc 0xA4 (verified against sht1 telemetry
+    // lastReadData [101,171,181,122,225,164]).
+    expect(verdict.serial || '').toMatch(/SHT:65,AB,B5,7A,E1,A4/);
   });
 
   test('I4 DS3231 solo sec write+tick', async ({ page }) => {
@@ -389,14 +391,49 @@ test.describe('STM32F1 isolated cells', () => {
       ],
       code: [
         'void setup() { Serial.begin(9600); Serial.println("I14_READY"); pinMode(PA2, OUTPUT); pinMode(PA3, INPUT); }',
-        'void loop() { digitalWrite(PA2, LOW); delayMicroseconds(2); digitalWrite(PA2, HIGH); delayMicroseconds(10); digitalWrite(PA2, LOW); unsigned long e = pulseIn(PA3, HIGH); Serial.print("ECHO_US:"); Serial.println(e); delay(1000); }',
+        'void loop() { digitalWrite(PA2, LOW); delayMicroseconds(2); digitalWrite(PA2, HIGH); delayMicroseconds(10); digitalWrite(PA2, LOW); unsigned long e = pulseIn(PA3, HIGH); Serial.print("ECHO_US:"); Serial.print(e); Serial.print(" POLLHI:"); int hi = 0; for (int i = 0; i < 200; i++) { if (digitalRead(PA3)) hi++; delayMicroseconds(50); } Serial.println(hi); delay(1000); }',
       ].join('\n'),
     });
-    const { verdict } = await runAndReport(page, 'I14', { forMs: 16000, selectTelemetry: ['sr1'], serialNeedle: 'ECHO_US:', telemetryMode: 'detail' });
+    const { verdict } = await runAndReport(page, 'I14', {
+      forMs: 34000, selectTelemetry: ['sr1'], serialNeedle: 'ECHO_US:', telemetryMode: 'detail',
+      events: [
+        { compId: 'sr1', afterMs: 8000, event: { type: 'SET_ATTR', key: 'distance', value: '50' } },
+        { compId: 'sr1', afterMs: 18000, event: { type: 'SET_ATTR', key: 'distance', value: '150' } },
+        { compId: 'sr1', afterMs: 27000, event: { type: 'SET_ATTR', key: 'distance', value: '250' } },
+      ],
+    });
     const es = [...(verdict.serial || '').matchAll(/ECHO_US:(\d+)/g)].map((m) => Number(m[1]));
     console.log('I14 echos:', JSON.stringify(es));
-    // distance default 100cm -> ~5800us. Accept 1000..20000 (timebase sanity), not 277779.
-    expect(es.some((e) => e > 1000 && e < 20000)).toBe(true);
+    // 100cm default -> ~5800us; staged 50/150/250cm -> ~2900/8700/14500us.
+    expect(es.some((e) => e > 4500 && e < 7200)).toBe(true);
+    expect(es.some((e) => e > 2000 && e < 4200)).toBe(true);
+    expect(es.some((e) => e > 6500 && e < 11000)).toBe(true);
+    expect(es.some((e) => e > 11000 && e < 18000)).toBe(true);
+  });
+
+  test('I14b micros sanity + manual poll measure vs pulseIn', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'sr1', type: 'openhw-hc-sr04', attrs: {}, x: 400, y: 120 },
+      ],
+      wires: [
+        { from: 'bp1:PA2', to: 'sr1:TRIG' }, { from: 'bp1:PA3', to: 'sr1:ECHO' }, { from: `bp1:${V3}`, to: 'sr1:VCC' }, { from: `bp1:${GND}`, to: 'sr1:GND' },
+      ],
+      code: [
+        'void setup() { Serial.begin(9600); Serial.println("I14B_READY"); pinMode(PA2, OUTPUT); pinMode(PA3, INPUT); unsigned long a = micros(); delay(100); Serial.print("MICROS100:"); Serial.println(micros() - a); }',
+        'void loop() {',
+        'digitalWrite(PA2, LOW); delayMicroseconds(2); digitalWrite(PA2, HIGH); delayMicroseconds(10); digitalWrite(PA2, LOW);',
+        'unsigned long t0 = micros(); while (digitalRead(PA3) == LOW) { if (micros() - t0 > 200000) break; } unsigned long t1 = micros(); while (digitalRead(PA3) == HIGH) { if (micros() - t1 > 200000) break; } unsigned long t2 = micros();',
+        'Serial.print("MANUAL:"); Serial.print(t2 - t1); Serial.print(" WAIT:"); Serial.print(t1 - t0);',
+        'digitalWrite(PA2, LOW); delayMicroseconds(2); digitalWrite(PA2, HIGH); delayMicroseconds(10); digitalWrite(PA2, LOW); unsigned long e = pulseIn(PA3, HIGH); Serial.print(" PULSEIN:"); Serial.println(e); delay(1000); }',
+      ].join('\n'),
+    });
+    const { verdict } = await runAndReport(page, 'I14b', { forMs: 16000, selectTelemetry: ['sr1'], serialNeedle: 'MANUAL:', telemetryMode: 'detail' });
+    const manuals = [...(verdict.serial || '').matchAll(/MANUAL:(\d+) WAIT:(\d+) PULSEIN:(\d+)/g)].map((m) => [Number(m[1]), Number(m[2]), Number(m[3])]);
+    console.log('I14b triples [manual,wait,pulsein]:', JSON.stringify(manuals));
+    console.log('I14b micros100:', /MICROS100:(\d+)/.exec(verdict.serial || '')?.[1]);
+    expect(manuals.some((t) => t[0] > 4000 && t[0] < 8000)).toBe(true);
   });
 
   test('I15 DFF solo edges', async ({ page }) => {
