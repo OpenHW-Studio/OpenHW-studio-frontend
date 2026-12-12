@@ -129,6 +129,20 @@ async function runCase(page, spec) {
           else if (e.name === 'ProcessMemory') proc = e.value * 1024;
         }
       }
+      // /proc VmRSS sum over this launch's browser tree: CDP ProcessMemory
+      // underreports vs RSS (missed the 1.68GB balloon at 15:11), /proc is truth.
+      try {
+        let sum = 0;
+        for (const n of fs.readdirSync('/proc')) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (!fs.readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
+            const mm = /VmRSS:\s*(\d+) kB/.exec(fs.readFileSync(`/proc/${n}/status`, 'utf8'));
+            if (mm) sum += Number(mm[1]) * 1024;
+          } catch { /* raced exit */ }
+        }
+        if (sum > proc) proc = sum;
+      } catch { /* /proc unavailable */ }
       if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
       if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
       if (heap > 1_000_000_000 || proc > 1_000_000_000) {

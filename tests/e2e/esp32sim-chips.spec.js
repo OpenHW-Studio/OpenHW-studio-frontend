@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readdirSync, readFileSync } from 'fs';
 
 // Component matrix for the three esp32sim chip boards. One runner
 // (esp32sc-runner.ts) boots classic/C3/C6/S3 from the pinned rebuilt bridge
@@ -117,6 +118,19 @@ async function runCircuit(page, cfg, runOpts) {
           else if (e.name === 'ProcessMemory') proc = e.value * 1024;
         }
       }
+      // /proc VmRSS sum (CDP ProcessMemory underreports vs RSS — see sweep).
+      try {
+        let sum = 0;
+        for (const n of readdirSync('/proc')) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (!readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
+            const mm = /VmRSS:\s*(\d+) kB/.exec(readFileSync(`/proc/${n}/status`, 'utf8'));
+            if (mm) sum += Number(mm[1]) * 1024;
+          } catch { /* raced exit */ }
+        }
+        if (sum > proc) proc = sum;
+      } catch { /* /proc unavailable */ }
       if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
       if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
       if (heap > 1_000_000_000 || proc > 1_000_000_000) {
