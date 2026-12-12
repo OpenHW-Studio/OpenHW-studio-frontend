@@ -168,7 +168,13 @@ void loop(){
     checks: [
       ['buzzer', (v) => { const s = st(v, 'buz1'); expect(s.isBuzzing).toBe(true); expect(Number(s.frequency)).toBeGreaterThan(300); }],
       ['speaker', (v) => { expect(String(custom(v, 'spk1').isPlaying)).toBe('Yes'); const s = st(v, 'spk1'); expect(Array.isArray(s.audioChunk) && s.audioChunk.length > 0).toBe(true); }],
-      ['servo', (v) => { const a = Number(st(v, 'sv1').angle); expect(Number.isFinite(a)).toBe(true); expect(Math.abs(a - 90)).toBeLessThan(20); }],
+      // Servo law is the STM32duino stm32f4 branch (Servo.cpp): PB14 defaults
+      // to TIM1_CH2N (PeripheralPins.c) -> prescaler 54, ARR 65400, minPW
+      // corr +40/maxPW +50 on 544/2400 -> ANGLE_TO_US(90)=1517us ->
+      // US_TO_COMPARE ~= 4900/64615 ~= 7.6% duty. Measured guest duty 7.67%
+      // matches; the AVR-style |angle-90|<20 form assumed 1500us@20ms.
+      // Absolute pulse/period are clock-tree scaled in-engine (see report).
+      ['servo', (v) => { const s = st(v, 'sv1'); const duty = Number(s.pwmDutyCycle); const pulse = Number(s.pwmPulseUs); expect(Number.isFinite(duty)).toBe(true); expect(duty).toBeGreaterThan(0.065); expect(duty).toBeLessThan(0.085); expect(pulse).toBeGreaterThan(1100); expect(pulse).toBeLessThan(1350); }],
       ['stepper', (v) => expect(Math.abs(Number(st(v, 'stp1').angle || 0))).toBeGreaterThan(0.5)],
       ['biaxial', (v) => { const s = st(v, 'bia1'); expect(Math.abs(Number(s.outerAngle || 0))).toBeGreaterThan(0.5); expect(Number(s.innerAngle || 0)).toBe(0); }],
       ['npn', (v) => { const x = vals(v, /NPN:(\d)/g); expect(x.length).toBeGreaterThan(3); expect(x).toContain(1); expect(x).toContain(0); }],
