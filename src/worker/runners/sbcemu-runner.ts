@@ -135,7 +135,12 @@ class SbcEmuEngine implements ArmEngineHooks {
    *  blocks: frames queue bounded in GatewayLink while it connects. */
   private openGateway(): void {
     if (this.gwLink || typeof WebSocket !== 'function') return;
-    const room = `sbc-rp4b-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+    // 128-bit random room id: the sessionId is the room's only
+    // credential (the gateway must not let another guest guess/join
+    // this boot's isolated room), so Date.now()+Math.random is not enough.
+    const rb = new Uint8Array(16);
+    (globalThis.crypto?.getRandomValues(rb) ?? rb.fill(0x5b));
+    const room = `sbc-rp4b-${Date.now().toString(36)}-${Array.from(rb, (b) => b.toString(16).padStart(2, '0')).join('')}`;
     try {
       const link = new GatewayLink(resolveGatewayUrl(), room, {
         onFrame: (frame) => {
