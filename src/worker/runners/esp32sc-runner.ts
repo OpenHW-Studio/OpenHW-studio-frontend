@@ -666,7 +666,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         // bleForwardMode always wins.
         this.bleForwardState = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
         if (this.bleForwardState && typeof w.esp32sim_ble_forward_mode === 'function') {
-            this.bleForwardStateRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForwardState)) || 0;
+            this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForwardState)) || 0;
         }
         if (this.bleForwardState && relay) this.bleHciRelay(relay);
         this.publishBleState();
@@ -797,7 +797,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private publishBleState(): void {
         const state = { ble: {
             enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-            forward: this.bleForwardState, forwardRc: this.bleForwardStateRc,
+            forward: this.bleForwardState, forwardRc: this.bleForwardRc,
             connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
             relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
             hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
@@ -3008,7 +3008,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                       eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
                       rejects: this.radiusRejects, last: this.radiusLast },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-                   forward: this.bleForwardState, forwardRc: this.bleForwardStateRc,
+                   forward: this.bleForwardState, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
                    relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
                    hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
