@@ -255,6 +255,12 @@ export default defineConfig(({ mode }) => {
         { find: 'stm32f1-emu/pkg/stm32f1.js', replacement: path.join(f1EngineDir, 'pkg/stm32f1.js') },
         { find: 'stm32f1-emu/emulator', replacement: path.join(f1EngineDir, 'pkg/emulator.js') },
         { find: 'stm32f1-emu', replacement: path.join(f1EngineDir, 'pkg/stm32f1.js') },
+        // UNO R4 (@danish9661/uno-r4-emulator): committed mirror of the
+        // dual-engine package (RA4M1 + ESP32-S3 workers). The session
+        // facade spawns its own workers from the vendor mirror paths
+        // (public/vendor/board-engines/uno-r4/), so this alias only
+        // resolves the facade import itself.
+        { find: 'uno-r4-emulator', replacement: path.join(__dirname, 'src/engines/uno-r4/js/index.js') },
         // STM32F4: adopted the owner's faster build 2026-11-27. The old
         // folder-first alias was suspended while the folder was mid-rebuild;
         // it is now byte-matched to the committed mirror (facade/emulator/

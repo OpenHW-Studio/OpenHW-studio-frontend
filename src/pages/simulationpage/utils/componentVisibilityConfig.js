@@ -86,8 +86,8 @@ export const COMPONENT_STATUS_CONFIG = {
 
   'openhw-rp4a': {
     status: 'beta',
-    summary: 'Raspberry Pi 4 B (rp4a) — the Pyodide peripheral model, formerly openhw-pi4 (alias kept)',
-    tooltip: 'Raspberry Pi 4 B — Pyodide / CPython peripheral model (rp4a).\nPython scripts + deterministic GPIO/I2C/SPI/PWM models, virtual time.\nNo Linux, no ARM CPU, no guest boot. Legacy openhw-pi4 is a hidden runtime alias.',
+    summary: 'Raspberry Pi 4 B — one board, selectable engine: Pyodide peripheral model (default) or sbc-emu Linux guest',
+    tooltip: 'Raspberry Pi 4 B (merged rp4a/rp4b) — right-click Engine selector:\nPyodide = CPython peripheral model (default, virtual time, no Linux).\nsbc-emu = real AArch64 Linux guest from snapshot (shell + GPIO/I2C/SPI hooks).\nunkernel = experimental Debian guest. Legacy openhw-pi4/rp4b types keep working.',
     working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
     inProgress: [],
     limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
@@ -101,7 +101,7 @@ export const COMPONENT_STATUS_CONFIG = {
     working: ['Linux guest boot + UART console', 'GPIO17 LED', 'GPIO27 button', 'BME280 IIO', 'MCP3008 IIO'],
     inProgress: ['Other board peripherals', 'Persistent guest filesystem'],
     limitations: ['Snapshot-only (no SD image)', 'Four host hooks only', 'No Pi 3 / Pi 5 sbc-emu modes'],
-    notes: 'Opt-in second Pi 4 mode; distinct engine from rp4a/Pyodide.'
+    notes: 'Legacy alias of the merged RPi 4B board: saved rp4b projects resolve to rp4a with engine=sbc-emu (see boards-registry resolveBoardEngineRequest).'
   },
 
   'openhw-pi5': {
@@ -129,6 +129,24 @@ export const COMPONENT_STATUS_CONFIG = {
       'Bit-banged 1-wire/DHT.h microsecond loops cannot cross worker boundary yet'
     ],
     notes: 'Primary classic ESP32 board powered by esp32sim.'
+  },
+
+  'openhw-uno-r4-minima': {
+    status: 'beta',
+    summary: 'Arduino UNO R4 Minima (RA4M1 Cortex-M4F) dual-worker engine (@danish9661/uno-r4-emulator)',
+    working: ['Blink/Serial/USB-CDC, ADC/DAC (A0/A1), PWM/tone, I2C/SPI/UART, CAN, RTC, LED-matrix decode'],
+    inProgress: ['Full component sweep cells'],
+    limitations: ['CAN FD not modelled (classic 2.0B only)'],
+    notes: 'RA4M1-only session; app image at 0x4000 (Renesas core).'
+  },
+
+  'openhw-uno-r4-wifi': {
+    status: 'beta',
+    summary: 'Arduino UNO R4 WiFi (RA4M1 + ESP32-S3 coprocessor, quantum-synced workers)',
+    working: ['RA4M1 peripherals as Minima', 'WiFi scan/connect + TCP (HTTP GET proven) via WiFiS3 modem RPC', 'UDP client surface'],
+    inProgress: ['BLE advertisement/GATT cells', 'TLS/server sockets'],
+    limitations: ['No coprocessor firmware image in pinned esp32sim 0.4.0 — modem endpoint is the package model next to a live esp32sim S3 instance', 'CAN FD not modelled'],
+    notes: 'User sketches target RA4M1 only; S3 side is transparent.'
   },
 
   'openhw-esp32s3': {

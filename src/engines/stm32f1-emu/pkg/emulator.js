@@ -59,6 +59,10 @@ export function parseIntelHex(text) {
         minAddr = Math.min(minAddr, a);
         maxAddr = Math.max(maxAddr, a + d.length);
     }
+    // Bound the span: a malformed/hostile hex can claim records GBs
+    // apart (type-04 bases); refuse absurd images instead of OOMing
+    // the host (legit F1 firmware spans ≤ 512KB).
+    if (maxAddr - minAddr > 32 * 1024 * 1024) throw new Error('Intel HEX image span too large');
     const out = new Uint8Array(maxAddr - minAddr);
     for (const [a, d] of recs) out.set(d, a - minAddr);
     return { data: out, base: minAddr };
@@ -518,6 +522,7 @@ export async function createEmulator(opts = {}) {
                 if (profile) t_emu+=performance.now()-t;
                 instCount += credited;
                 batchInstCount += credited;
+                let deferIrq = false;
                 if (batchInstCount > 0) {
                     if (profile) t=performance.now();
                     const status = process_batch(batchInstCount);
@@ -525,12 +530,13 @@ export async function createEmulator(opts = {}) {
                     batchInstCount = 0;
                     if (status & 0x80000000) { stopRequested = true; break; }
                     anyPending = (status & 0x40000000) !== 0;
+                    deferIrq = (status & 0x20000000) !== 0;
                 }
                 if (profile) t=performance.now();
                 pumpDma();
                 if (profile) t_dma+=performance.now()-t;
                 if (profile) t=performance.now();
-                dispatchBatch(anyPending);
+                if (!deferIrq) dispatchBatch(anyPending);
                 if (profile) t_irq+=performance.now()-t;
                 if (profile) t=performance.now();
                 drainPinEvents();
@@ -561,14 +567,21 @@ export async function createEmulator(opts = {}) {
             instCount += credited;
             batchInstCount += credited;
             let anyPending = false;
+            let deferIrq = false;
             if (batchInstCount > 0) {
                 const status = process_batch(batchInstCount);
                 batchInstCount = 0;
                 if (status & 0x80000000) stopRequested = true;
                 anyPending = (status & 0x40000000) !== 0;
+                deferIrq = (status & 0x20000000) !== 0;
             }
             pumpDma();
-            dispatchBatch(anyPending);
+            // I2C START break (status 0x20000000): do NOT dispatch yet —
+            // the facade drains the I2cStart event after step() returns
+            // and the host injects RX; dispatching now would run the
+            // guest ADDR/RXNE ISRs ahead of the injection. The pending
+            // IRQ is re-reported by next batch's process_batch.
+            if (!deferIrq) dispatchBatch(anyPending);
             drainPinEvents();
             feedWriteTap();
             return {

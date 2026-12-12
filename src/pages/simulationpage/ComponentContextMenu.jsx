@@ -59,33 +59,41 @@ export const ComponentContextMenu = ({
     const kind = normalizeBoardKind(comp.type);
     let menus = [];
 
-    // Pi 3 B+ / Pi 4 B (rp4a + openhw-pi4 alias) / Pi 5 engine selector.
-    // rp4b is a DIFFERENT board identity (sbc-emu Linux) and deliberately
-    // gets no selector — see boards-registry.ts. 'unkernel' is an honest
-    // EXPERIMENTAL attr: this frontend has no browser-ready unkernel SDK
-    // bundle or GpioHost bridge, so execute.ts keeps running the Pyodide
-    // peripheral model and both the menu and the canvas say so. Selecting
-    // it is still persisted so the user can compare and switch back.
-    if (kind === 'pi3' || kind === 'pi4' || kind === 'pi5') {
-      const currentEngine = resolveComponentAttrString(comp?.attrs, 'engine', 'pyodide');
+    // Pi 3 B+ / Pi 4 B (rp4a + openhw-pi4 alias, merged RPi 4B) / Pi 5
+    // engine selector. The merged RPi 4B (kind pi4, plus legacy rp4b
+    // types) also offers sbc-emu: a real Linux guest from snapshot.
+    // Legacy rp4b boards with no engine attr default to sbc-emu.
+    if (kind === 'pi3' || kind === 'pi4' || kind === 'pi5' || kind === 'rp4b') {
+      const rawEngine = resolveComponentAttrString(comp?.attrs, 'engine', '');
+      const currentEngine = rawEngine || (kind === 'rp4b' ? 'sbc-emu' : 'pyodide');
+      const isPi4Selector = kind === 'pi4' || kind === 'rp4b' || kind === 'pi3';
+      const engineOptions = [
+        {
+          label: 'Pyodide',
+          note: 'default · peripheral model',
+          active: currentEngine === 'pyodide',
+          onClick: () => updateComponentAttr?.(comp.id, 'engine', 'pyodide'),
+        },
+        {
+          label: 'unkernel',
+          note: 'experimental · not wired — no browser SDK bundle / host bridge here; Pyodide still runs',
+          badge: 'NOT WIRED',
+          active: currentEngine === 'unkernel',
+          onClick: () => updateComponentAttr?.(comp.id, 'engine', 'unkernel'),
+        },
+      ];
+      if (isPi4Selector) {
+        engineOptions.push({
+          label: 'sbc-emu (Linux)',
+          note: 'real Linux guest · snapshot · GPIO/I2C/SPI hooks',
+          active: currentEngine === 'sbc-emu',
+          onClick: () => updateComponentAttr?.(comp.id, 'engine', 'sbc-emu'),
+        });
+      }
       menus.push({
         label: 'Engine',
         icon: <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M9 9h6v6H9z" /><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3" /></svg>,
-        options: [
-          {
-            label: 'Pyodide',
-            note: 'default · peripheral model',
-            active: currentEngine !== 'unkernel',
-            onClick: () => updateComponentAttr?.(comp.id, 'engine', 'pyodide'),
-          },
-          {
-            label: 'unkernel',
-            note: 'experimental · not wired — no browser SDK bundle / host bridge here; Pyodide still runs',
-            badge: 'NOT WIRED',
-            active: currentEngine === 'unkernel',
-            onClick: () => updateComponentAttr?.(comp.id, 'engine', 'unkernel'),
-          },
-        ],
+        options: engineOptions,
       });
     }
 

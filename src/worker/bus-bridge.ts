@@ -51,6 +51,15 @@ export interface I2CBridge {
     start(addr: number, read: boolean): void;
     write(byte: number): void;
     read(): number;
+    /** Drain up to `max` queued read bytes (queue-backed models only;
+     *  single byte otherwise). For facades that ask once per read
+     *  transaction instead of per byte (stm32f4 marker queue). */
+    readChunk(max: number): number[];
+    /** Bytes buffered since the last START/STOP (pointer writes in
+     *  flight). Runners use this at repeated START: pending bytes mean
+     *  the START is a repeated-start read, so the claim must be
+     *  read-mode (drains the pointer) not write-mode (resets it). */
+    pendingBytes(): number;
     stop(): void;
 }
 
@@ -79,13 +88,25 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
         return claimed;
     };
 
+    let started = false;
     return {
         start(addr: number, read: boolean): void {
             activeAddr = addr & 0x7f;
             buf = [];
+            started = true;
             activeSlave = findClaim(activeAddr, !!read);
+            if (activeAddr === 0x53) { try { console.log(`[I2C53] start read=${!!read} claimed=${activeSlave ? (activeSlave as any)?.type || (activeSlave as any)?.id || '?' : 'NONE'}`); } catch { /* ignore */ } }
         },
         write(byte: number): void {
+            // Sibling-bridge guard (per-address specs on one bus): a bridge
+            // whose START was for a foreign address never calls start(), so
+            // its activeSlave is stale/null. Broadcasting its write() bytes
+            // to every model duplicated foreign bytes into the true owner
+            // (observed: ADXL345 POWER_CTL got [0x2D,0x2D,0x08] — pointer
+            // byte delivered twice, registers[0x2D]=0x2D). Drop bytes until
+            // this bridge has seen its own START.
+            if (!started) return;
+            if (activeAddr === 0x53) { try { console.log(`[I2C53] write 0x${(byte & 0xff).toString(16)} slave=${activeSlave ? (activeSlave as any)?.type || (activeSlave as any)?.id || '?' : 'NONE'}`); } catch { /* ignore */ } }
             buf.push(byte & 0xff);
             try {
                 // Addressed-slave-only (no broadcast corruption); general
@@ -103,13 +124,49 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
                     const b = activeSlave.onI2CReadByte() & 0xff;
                     return b;
                 }
+                // Models with their own byte-read hook (ili9341-touch
+                // FT6206: onI2CByteRead(addr)) never matched the
+                // onI2CReadByte-only probe above — every such read
+                // returned idle 0xFF (F4 sweep: TS_ID:FF).
+                if (activeSlave && typeof activeSlave.onI2CByteRead === 'function') {
+                    const b = activeSlave.onI2CByteRead(activeAddr ?? undefined) & 0xff;
+                    return b;
+                }
                 if (activeSlave && typeof activeSlave.readByte === 'function') {
                     return activeSlave.readByte() & 0xff;
                 }
             } catch { /* read faults return idle */ }
             return 0xff;
         },
+        pendingBytes(): number {
+            return buf.length;
+        },
+        readChunk(max: number): number[] {
+            if (activeAddr === 0x53) { try { console.log(`[I2C53] readChunk max=${max} slave=${activeSlave ? (activeSlave as any)?.type || (activeSlave as any)?.id || '?' : 'NONE'} hasReadQueue=${Array.isArray((activeSlave as any)?.readQueue)} qlen=${Array.isArray((activeSlave as any)?.readQueue) ? (activeSlave as any).readQueue.length : -1}`); } catch { /* ignore */ } }
+            try {
+                const q = (activeSlave as any)?.readQueue;
+                if (Array.isArray(q) && q.length > 0) {
+                    const out: number[] = [];
+                    const n = Math.min(max, q.length);
+                    for (let i = 0; i < n; i++) out.push(this.read() & 0xff);
+                    return out;
+                }
+            } catch { /* fall through to per-byte generation */ }
+            // Pointer-backed models (no readQueue: ADXL345, MPU6050, ...)
+            // generate bytes on demand via onI2CReadByte — the old
+            // single-byte fallback starved multi-byte guest reads
+            // (requestFrom(6) got 1 byte, Wire.read() then -1s). Generate
+            // up to max; the engine stale-clears unconsumed leftovers.
+            try {
+                const out: number[] = [];
+                const n = Math.max(1, Math.floor(Number(max) || 1));
+                for (let i = 0; i < n; i++) out.push(this.read() & 0xff);
+                if (out.length) return out;
+            } catch { /* fall through to single byte */ }
+            return [this.read() & 0xff];
+        },
         stop(): void {
+            started = false;
             try {
                 for (const inst of ctx.instances.values()) {
                     try { if (typeof inst?.onI2CStop === 'function') inst.onI2CStop(); } catch { /* ignore */ }
@@ -204,8 +261,11 @@ export function boardCsSelected(ctx: BridgeCtx, inst: any): boolean | null {
 }
 
 export interface SPIBridge {
-    /** Feed one MOSI byte; returns the MISO response byte. */
-    exchange(byte: number, byteIndex: number): number;
+    /** Feed one MOSI byte; returns the MISO response byte. Optional
+     *  stampMs (engine-domain transfer time) drives idleFlush gap
+     *  detection; runners without engine stamps omit it (legacy
+     *  frame-start comparator). */
+    exchange(byte: number, byteIndex: number, stampMs?: number): number;
     /** Frame boundary for protocol-lane recording (call on CS edges). */
     frame(complete: boolean): void;
     /** Per-tick idle flush for setup-only traffic / missing CS edges. */
@@ -216,6 +276,14 @@ export interface SPIBridge {
 export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
     let frameBytes: number[] = [];
     let frameStartMs = 0;
+    // Sim-ms of the most recent exchange (ctx clock). idleFlush must
+    // compare against THIS, not frameStartMs: with large tick budgets
+    // a continuous multi-second frame (SD block writes, display
+    // fills) spans whole ticks, and start-based comparison synth-
+    // closed CS mid-payload, wiping model write state (proven: SD
+    // CMD24 payload aborted at the CRC bytes, FOPEN_W:0).
+    let lastByteMs = 0;
+    let hasLastByte = false;
     let byteIndex = 0;
     const spiInstances = (): any[] => {
         const out: any[] = [];
@@ -260,9 +328,13 @@ export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
         } catch { /* synth never breaks the bus */ }
     };
     return {
-        exchange(byte: number, idx: number): number {
+        exchange(byte: number, idx: number, stampMs?: number): number {
             const v = byte & 0xff;
             frameBytes.push(v);
+            try {
+                const t = (typeof stampMs === 'number' && Number.isFinite(stampMs)) ? stampMs : Number(ctx.getSimTimeMs());
+                if (Number.isFinite(t)) { lastByteMs = t; hasLastByte = true; }
+            } catch { /* clock optional */ }
             if (frameBytes.length === 1) {
                 try { frameStartMs = ctx.getSimTimeMs(); } catch { frameStartMs = 0; }
             }
@@ -356,7 +428,8 @@ export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
          * active). Same lifecycle as frame(true). */
         idleFlush(nowMs: number): void {
             try {
-                if (frameBytes.length > 0 && (nowMs - frameStartMs) > 2.0) {
+                const refMs = hasLastByte ? lastByteMs : frameStartMs;
+                if (frameBytes.length > 0 && (nowMs - refMs) > 2.0) {
                     let lane: number[] = [];
                     try { lane = [...frameBytes]; } catch { lane = []; }
                     if (lane.length > 0) {

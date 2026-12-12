@@ -365,8 +365,8 @@ export function dma_take_absorbed(offset, len) {
 /**
  * Drain virtual-peripheral transaction events as a flat i32 array.
  * Encoding (discriminant first):
- *   1 SpiTransfer  [1, channel, txLen, rxLen, tx bytes..., rx bytes...]
- *   2 I2cStart     [2, channel, addr]
+ *   1 SpiTransfer  [1, channel, txLen, rxLen, tx bytes..., rx bytes..., stampLo, stampHi]
+ *   2 I2cStart     [2, channel, addr, read]
  *   3 I2cWrite     [3, channel, byte]
  *   4 I2cRead      [4, channel]
  *   5 I2cStop      [5, channel]
@@ -805,6 +805,11 @@ export function periph_write(addr, width, value) {
  * Returns:
  *   0x8000_0000  = watchdog reset requested (stop the run)
  *   0x4000_0000  = at least one IRQ pending (dispatch via intr_next loop)
+ *   0x2000_0000  = batch ended at an I2C START break — the JS facade
+ *                  must drain the I2cStart event (and let the host
+ *                  inject RX) BEFORE dispatching IRQs this batch, or
+ *                  the guest's ADDR/RXNE ISRs read DR ahead of the
+ *                  injection. Deferred dispatch lands next batch.
  *   0            = nothing pending
  * The pending probe is EXACTLY equivalent to the first intr_next() call
  * (same INTR_MASK statics + same find_highest_pending), minus the pop —

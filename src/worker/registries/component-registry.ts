@@ -516,6 +516,8 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-esp32-cam': [{ id: '5V.1', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '12' }, { id: '13' }, { id: '15' }, { id: '14' }, { id: '2' }, { id: '4' }, { id: '3V3', type: 'power' }, { id: '16' }, { id: '0' }, { id: 'GND.2', type: 'power' }, { id: 'VCC', type: 'power' }, { id: '3' }, { id: '1' }, { id: 'GND.3', type: 'power' }],
     'openhw-esp32c3': [{ id: 'EN' }, { id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }, { id: '6' }, { id: '7' }, { id: '8' }, { id: '9' }, { id: '10' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '12' }, { id: '13' }, { id: '14' }, { id: '15' }, { id: '16' }, { id: '17' }, { id: '18' }, { id: '19' }, { id: '20' }, { id: '21' }, { id: 'GND.3', type: 'power' }, { id: '5V', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-esp32c6': [{ id: 'EN' }, { id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }, { id: '6' }, { id: '7' }, { id: '8' }, { id: '9' }, { id: '10' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '12' }, { id: '13' }, { id: '14' }, { id: '15' }, { id: '16' }, { id: '18' }, { id: '19' }, { id: '20' }, { id: '21' }, { id: '22' }, { id: '23' }, { id: 'GND.3', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
+    'openhw-uno-r4-minima': [{ id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'D8' }, { id: 'D9' }, { id: 'D10' }, { id: 'D11' }, { id: 'D12' }, { id: 'D13' }, { id: 'A0', type: 'analog' }, { id: 'A1', type: 'analog' }, { id: 'A2', type: 'analog' }, { id: 'A3', type: 'analog' }, { id: 'A4', type: 'analog' }, { id: 'A5', type: 'analog' }, { id: '5V', type: 'power' }, { id: '3V3', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: 'GND.2', type: 'power' }, { id: 'RESET', type: 'power' }, { id: 'VIN', type: 'power' }],
+    'openhw-uno-r4-wifi': [{ id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'D8' }, { id: 'D9' }, { id: 'D10' }, { id: 'D11' }, { id: 'D12' }, { id: 'D13' }, { id: 'A0', type: 'analog' }, { id: 'A1', type: 'analog' }, { id: 'A2', type: 'analog' }, { id: 'A3', type: 'analog' }, { id: 'A4', type: 'analog' }, { id: 'A5', type: 'analog' }, { id: '5V', type: 'power' }, { id: '3V3', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: 'GND.2', type: 'power' }, { id: 'RESET', type: 'power' }, { id: 'VIN', type: 'power' }],
     'openhw-esp32s3': [{ id: 'EN' }, { id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }, { id: '6' }, { id: '7' }, { id: '8' }, { id: '9' }, { id: '10' }, { id: '11' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '12' }, { id: '13' }, { id: '14' }, { id: '15' }, { id: '16' }, { id: '17' }, { id: '18' }, { id: '19' }, { id: '20' }, { id: '21' }, { id: '45' }, { id: '47' }, { id: '48' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-esp32sc': [{ id: 'EN' }, { id: 'VP' }, { id: 'VN' }, { id: '34' }, { id: '35' }, { id: '32' }, { id: '33' }, { id: '25' }, { id: '26' }, { id: '27' }, { id: '14' }, { id: '12' }, { id: '13' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '23' }, { id: '22' }, { id: '1' }, { id: '3' }, { id: '21' }, { id: '19' }, { id: '18' }, { id: '5' }, { id: '17' }, { id: '16' }, { id: '4' }, { id: '2' }, { id: '15' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-hc-sr04': [{ id: 'VCC', type: 'power' }, { id: 'TRIG', type: 'digital' }, { id: 'ECHO', type: 'digital' }, { id: 'GND', type: 'power' }],
@@ -1222,6 +1224,13 @@ export function collectConnectedComponentPins(
         const node = queue.shift()!;
         for (const n of adjacency.get(node) || []) {
             if (visited.has(n)) continue;
+            // Board pins are net TERMINALS, not transit: walking through
+            // a GND/5V board node would merge every net sharing that
+            // physical pin (e.g. PA0's publish energizing LED cathodes
+            // wired to GND.1 via a resistor bridge — F4 sweep misc-power:
+            // led2 K sat at 3.3V, differential zero, LED dark).
+            const [nComp] = String(n).split(':');
+            if (nComp === boardId) continue;
             visited.add(n);
             queue.push(n);
         }

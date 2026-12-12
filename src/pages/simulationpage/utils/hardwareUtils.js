@@ -15,6 +15,8 @@ export function normalizeBoardKind(source) {
   // micro:bit v2 is a Python-script board (boards-registry family
   // microbit_v2). Match before the generic nrf52/pico fallbacks.
   if (s.includes('microbit') || s.includes('micro-bit')) return 'microbit_v2';
+  if (s.includes('uno-r4-wifi') || s.includes('unor4wifi')) return 'uno_r4_wifi';
+  if (s.includes('uno-r4') || s.includes('unor4') || s.includes('ra4m1')) return 'uno_r4_minima';
   // W5500-EVB-Pico carriers before bare pico (type contains 'pico' too).
   if (s.includes('pico-2-eth') || s.includes('pico2-eth') || s.includes('5500_evb_pico2') || s.includes('pico2eth')) return 'pico_2_eth';
   if (s.includes('pico-eth') || s.includes('picoeth') || s.includes('5500_evb_pico') || s.includes('w5500')) return 'pico_eth';
@@ -172,7 +174,11 @@ export function resolveComponentAttrString(attrs, key, fallback = '') {
 
 export function isProgrammableBoardType(type) {
   const s = String(type || '').toLowerCase();
-  return /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
+  // Shield peripherals carry "arduino" in the type name but are not
+  // boards (see protocol-routing.js): keep page/worker classification
+  // identical or the START payload/board list diverges.
+  if (s.includes('sensor-shield')) return false;
+  return /(arduino|uno-r4|unor4|ra4m1|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function isBreadboardType(type) {

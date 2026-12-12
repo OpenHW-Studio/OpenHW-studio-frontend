@@ -42,11 +42,14 @@ async function runAndReport(page, name, runArgs) {
     verdict = await page.evaluate((a) => window.OpenHWE2E.run(a), runArgs);
   }
   const compile = await page.evaluate(() => window.__openhwLastCompileResult || null);
-  console.log(`UNO_RESULT ${name} pass=${verdict.pass} compileSource=${compile?.compileSource} fallback=${compile?.compilerFallback?.code || ''} backendReq=${backendCompileRequests} reasons=${JSON.stringify(verdict.reasons || [])}`);
+  console.log(`UNO_RESULT ${name} pass=${verdict.pass} compileSource=${compile?.compileSource} fallback=${compile?.compilerFallback?.code || ''} fbReason=${String(compile?.compilerFallback?.reason || '').slice(0,160)} backendReq=${backendCompileRequests} reasons=${JSON.stringify(verdict.reasons || [])}`);
   console.log(`UNO_SERIAL ${name}: ${(verdict.serial || '').slice(0, 900).replace(/\n/g, ' | ')}`);
   console.log(`UNO_LIVE ${name}: ${JSON.stringify(verdict.liveOop || {}).slice(0, 900)}`);
-  await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
-  await page.waitForTimeout(1200);
+  // keepRunning: caller polls snapshot() until telemetry settles, then stops.
+  if (!runArgs?.keepRunning) {
+    await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
+    await page.waitForTimeout(1200);
+  }
   return { verdict, compile };
 }
 
@@ -120,7 +123,7 @@ test.describe('Uno catalog sweep', () => {
         '#include <Wire.h>',
         '#include <LiquidCrystal_I2C.h>',
         'LiquidCrystal_I2C lcd(0x27,20,4);',
-        'byte rdsec(){Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)1);return Wire.read();}',
+        'byte rdsec(){Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x68,1);return Wire.read();}',
         'void setup(){Serial.begin(9600);Serial.println("T1B_READY");Wire.begin();lcd.init();lcd.backlight();lcd.setCursor(0,0);lcd.print("Hi2004");byte t0=rdsec();delay(2200);byte t1=rdsec();Serial.print("RTC:");Serial.print(t0,HEX);Serial.print("-");Serial.println(t1,HEX);if(t0!=t1)Serial.println("RTC_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
@@ -159,7 +162,7 @@ test.describe('Uno catalog sweep', () => {
         '#include <Wire.h>',
         'int ok=1;',
         'void chk(const char*n,int c){Serial.print(n);Serial.print(c?"_OK ":"_FAIL ");if(!c)ok=0;}',
-        'int rd16(uint8_t a,uint8_t r){Wire.beginTransmission(a);Wire.write(r);if(Wire.endTransmission(false))return -1;Wire.requestFrom(a,(uint8_t)2);int hi=Wire.read();int lo=Wire.read();return (hi<<8)|lo;}',
+        'int rd16(uint8_t a,uint8_t r){Wire.beginTransmission(a);Wire.write(r);if(Wire.endTransmission(false))return -1;Wire.requestFrom((int)a,2);int hi=Wire.read();int lo=Wire.read();return (hi<<8)|lo;}',
         'uint8_t crc8(uint8_t* d){uint8_t c=0xFF;for(int i=0;i<2;i++){c^=d[i];for(int b=0;b<8;b++)c=(c&0x80)?(c<<1)^0x31:(c<<1);}return c;}',
         'void setup(){Serial.begin(9600);Serial.println("T2_READY");Wire.begin();delay(300);',
         // ADS1115: ain0=1.65 gain2 (±2.048) -> code ~26408
@@ -169,13 +172,13 @@ test.describe('Uno catalog sweep', () => {
         // INA219: shunt reg 0x01 = 313, bus reg 0x02>>3 = 1250
         'int sh=rd16(0x40,0x01);int bus=rd16(0x40,0x02);Serial.print("INA_SH:");Serial.print(sh);Serial.print(" BUS:");Serial.println(bus>>3);chk("INA",sh>300&&sh<326&&(bus>>3)>1200&&(bus>>3)<1300);',
         // SHT31: measure cmd 0x2C06, decode + CRC
-        'Wire.beginTransmission(0x44);Wire.write(0x2C);Wire.write(0x06);Wire.endTransmission();delay(200);Wire.requestFrom(0x44,(uint8_t)6);uint8_t f[6];for(int i=0;i<6;i++)f[i]=Wire.read();float t=-45+175.0*((f[0]<<8)|f[1])/65535.0;float h=100.0*((f[3]<<8)|f[4])/65535.0;Serial.print("SHT_T:");Serial.print(t);Serial.print(" H:");Serial.print(h);Serial.print(" CRC:");Serial.println(crc8(f)==f[2]&&crc8(f+3)==f[5]);chk("SHT",t>23&&t<26&&h>46&&h<50&&crc8(f)==f[2]&&crc8(f+3)==f[5]);',
+        'Wire.beginTransmission(0x44);Wire.write(0x2C);Wire.write(0x06);Wire.endTransmission();delay(200);Wire.requestFrom((int)0x44,6);uint8_t f[6];for(int i=0;i<6;i++)f[i]=Wire.read();float t=-45+175.0*((f[0]<<8)|f[1])/65535.0;float h=100.0*((f[3]<<8)|f[4])/65535.0;Serial.print("SHT_T:");Serial.print(t);Serial.print(" H:");Serial.print(h);Serial.print(" CRC:");Serial.println(crc8(f)==f[2]&&crc8(f+3)==f[5]);chk("SHT",t>23&&t<26&&h>46&&h<50&&crc8(f)==f[2]&&crc8(f+3)==f[5]);',
         // DS3231: write sec 0x30, read back, wait, must advance
-        'Wire.beginTransmission(0x68);Wire.write(0x00);Wire.write(0x30);Wire.endTransmission();Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)1);int s0=Wire.read();delay(1200);Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)1);int s1=Wire.read();Serial.print("DS3231_SEC:");Serial.print(s0,HEX);Serial.print("-");Serial.println(s1,HEX);chk("DS3231",s0==0x30&&s1!=s0);',
+        'Wire.beginTransmission(0x68);Wire.write(0x00);Wire.write(0x30);Wire.endTransmission();Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x68,1);int s0=Wire.read();delay(1200);Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x68,1);int s1=Wire.read();Serial.print("DS3231_SEC:");Serial.print(s0,HEX);Serial.print("-");Serial.println(s1,HEX);chk("DS3231",s0==0x30&&s1!=s0);',
         // MCP23017 @0x21: IODIR=0x00 outputs, OLAT(0x14)=0xA5, read GPIO(0x12) per datasheet
-        'Wire.beginTransmission(0x21);Wire.write(0x00);Wire.write(0x00);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x14);Wire.write(0xA5);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x12);Wire.endTransmission(false);Wire.requestFrom(0x21,(uint8_t)1);int mg=Wire.read();Wire.beginTransmission(0x21);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x21,(uint8_t)1);int iod=Wire.read();Serial.print("MCP_GPIO:");Serial.print(mg,HEX);Serial.print(" IODIR:");Serial.println(iod,HEX);chk("MCP",mg==0xA5&&iod==0x00);',
+        'Wire.beginTransmission(0x21);Wire.write(0x00);Wire.write(0x00);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x14);Wire.write(0xA5);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x12);Wire.endTransmission(false);Wire.requestFrom((int)0x21,1);int mg=Wire.read();Wire.beginTransmission(0x21);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x21,1);int iod=Wire.read();Serial.print("MCP_GPIO:");Serial.print(mg,HEX);Serial.print(" IODIR:");Serial.println(iod,HEX);chk("MCP",mg==0xA5&&iod==0x00);',
         // PCF8574 @0x20: single-byte write 0xF0, read back (register-less device)
-        'Wire.beginTransmission(0x20);Wire.write(0xF0);Wire.endTransmission();Wire.requestFrom(0x20,(uint8_t)1);int pv=Wire.read();Serial.print("PCF:");Serial.println(pv,HEX);chk("PCF",pv==0xF0);',
+        'Wire.beginTransmission(0x20);Wire.write(0xF0);Wire.endTransmission();Wire.requestFrom((int)0x20,1);int pv=Wire.read();Serial.print("PCF:");Serial.println(pv,HEX);chk("PCF",pv==0xF0);',
         'Serial.println();if(ok)Serial.println("T2_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
@@ -289,35 +292,71 @@ test.describe('Uno catalog sweep', () => {
         'void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(A3,LOW);digitalWrite(A4,(b>>i)&1);delayMicroseconds(50);digitalWrite(A3,HIGH);delayMicroseconds(50);}digitalWrite(A3,LOW);pinMode(A4,INPUT);digitalWrite(A3,HIGH);delayMicroseconds(50);pinMode(A4,OUTPUT);digitalWrite(A3,LOW);}',
         'void tmstart(){digitalWrite(A3,HIGH);digitalWrite(A4,HIGH);delayMicroseconds(50);digitalWrite(A4,LOW);delayMicroseconds(50);}',
         'void tmstop(){digitalWrite(A3,LOW);digitalWrite(A4,LOW);delayMicroseconds(50);digitalWrite(A3,HIGH);delayMicroseconds(50);digitalWrite(A4,HIGH);delayMicroseconds(50);}',
+        'int rdStable(){int v=analogRead(A5);for(int i=0;i<80;i++){delay(10);int n=analogRead(A5);if(n==v)return v;v=n;}return v;}',
         'void setup(){Serial.begin(9600);Serial.println("T4_READY");SPI.begin();',
         'tft.begin();tft.fillScreen(ILI9341_RED);Serial.println("ILI_DONE");',
         'tft2.begin();tft2.fillScreen(ILI9341_GREEN);Serial.println("TOUCH_DONE");',
         'pinMode(4,OUTPUT);pinMode(3,OUTPUT);pinMode(2,OUTPUT);digitalWrite(2,LOW);delay(10);digitalWrite(2,HIGH);nkcmd(0x21);nkcmd(0xB8);nkcmd(0x04);nkcmd(0x14);nkcmd(0x20);nkcmd(0x0C);digitalWrite(3,HIGH);digitalWrite(4,LOW);for(int i=0;i<504;i++)SPI.transfer(0xFF);digitalWrite(4,HIGH);Serial.println("NK_DONE");',
+        // HP4067 phase BEFORE ePaper: mux S2 shares A2 with ePaper RST.
+        // Holding S2 LOW for HP reads would hold the ePaper in reset
+        // (ramPointer=0) if ePaper ran first. rdStable polls the ADC
+        // until two consecutive reads agree (mux model updates on the
+        // runner tick, which lags guest cycles under load).
+        'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A0,LOW);digitalWrite(A1,LOW);digitalWrite(A2,LOW);delay(40);Serial.print("HP_CH0:");Serial.println(rdStable());digitalWrite(A0,HIGH);delay(40);Serial.print("HP_CH1:");Serial.println(rdStable());digitalWrite(A0,LOW);digitalWrite(A1,HIGH);delay(40);Serial.print("HP_CH2:");Serial.println(rdStable());',
         'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A2,LOW);delay(10);digitalWrite(A2,HIGH);wcmd(0x24);for(int i=0;i<64;i++)wdat(0x00);Serial.println("EP_DONE");',
         'pinMode(A3,OUTPUT);pinMode(A4,OUTPUT);tmstart();bb(0x40);tmstop();tmstart();bb(0xC0);bb(0x3F);bb(0x06);bb(0x5B);bb(0x4F);tmstop();tmstart();bb(0x8F);tmstop();Serial.println("TM_DONE");',
-        'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A0,LOW);digitalWrite(A1,LOW);digitalWrite(A2,LOW);delay(40);Serial.print("HP_CH0:");Serial.println(analogRead(A5));digitalWrite(A0,HIGH);delay(40);Serial.print("HP_CH1:");Serial.println(analogRead(A5));digitalWrite(A0,LOW);digitalWrite(A1,HIGH);delay(40);Serial.print("HP_CH2:");Serial.println(analogRead(A5));',
         'Serial.println("T4_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
       librariesTxt: 'Adafruit GFX Library\nAdafruit ILI9341\n',
     });
     const { verdict } = await runAndReport(page, 'T4', {
-      forMs: 14000, selectTelemetry: ['tft1', 'tft2', 'nk1', 'ep1', 'tm1', 'mux16'], serialNeedle: 'T4_READY', telemetryMode: 'detail',
+      forMs: 14000, selectTelemetry: ['tft1', 'tft2', 'nk1', 'ep1', 'tm1', 'mux16'], serialNeedle: 'T4_READY', telemetryMode: 'detail', keepRunning: true,
     });
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-    expect(verdict.serial).toContain('T4_OK');
-    expect(Number(custom(telem(verdict, 'tft1')).vramFillPercentage ?? 0)).toBeGreaterThan(50);
-    expect(Number(custom(telem(verdict, 'tft2')).vramFillPercentage ?? 0)).toBeGreaterThan(50);
-    expect(/[^0]/.test(String(telem(verdict, 'nk1')?.details?.state?.fbStr || ''))).toBe(true);
-    expect(Number(custom(telem(verdict, 'ep1')).ramPointer || 0)).toBeGreaterThanOrEqual(64);
+    // Poll-until-stable (crowded-circuit timing hardening): under host
+    // load the guest's setup sequence and the telemetry emit cadence
+    // lag the run() window; a single-shot verdict read races both.
+    // Poll snapshot() (bounded 30s) until the sketch finished (T4_OK)
+    // AND every display's telemetry reached its expected settled state.
+    const t4Ready = (snap) => {
+      const t = (id) => (snap.telemetry || []).find((x) => x.id === id);
+      const c = (id) => t(id)?.details?.custom || t(id)?.details?.metrics?.custom || {};
+      return {
+        done: String(snap.serialText || '').includes('T4_OK'),
+        tft1: Number(c('tft1').vramFillPercentage ?? 0) > 50,
+        tft2: Number(c('tft2').vramFillPercentage ?? 0) > 50,
+        nk: /[^0]/.test(String(t('nk1')?.details?.state?.fbStr || '')),
+        ep: Number(c('ep1').ramPointer || 0) >= 64,
+      };
+    };
+    let snap = null;
+    let ready = null;
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      snap = await page.evaluate(() => window.OpenHWE2E.snapshot()).catch(() => null);
+      if (!snap) break;
+      ready = t4Ready(snap);
+      if (ready.done && ready.tft1 && ready.tft2 && ready.nk && ready.ep) break;
+      await page.waitForTimeout(500);
+    }
+    console.log('T4 poll ready:', JSON.stringify(ready));
+    expect(ready?.done, 'T4_OK in serial').toBe(true);
+    expect(ready?.tft1, 'tft1 vramFill>50').toBe(true);
+    expect(ready?.tft2, 'tft2 vramFill>50').toBe(true);
+    expect(ready?.nk, 'nk fbStr non-zero').toBe(true);
+    expect(ready?.ep, 'ep ramPointer>=64').toBe(true);
     expect(((verdict.liveOop || {}).tm1 || {}).digits).toEqual([0x3f, 0x06, 0x5b, 0x4f]);
-    const hp0 = num(verdict.serial || '', 'HP_CH0:(\\d+)');
-    const hp1 = num(verdict.serial || '', 'HP_CH1:(\\d+)');
-    const hp2 = num(verdict.serial || '', 'HP_CH2:(\\d+)');
+    const hpSerial = String(snap?.serialText || verdict.serial || '');
+    const hp0 = num(hpSerial, 'HP_CH0:(\\d+)');
+    const hp1 = num(hpSerial, 'HP_CH1:(\\d+)');
+    const hp2 = num(hpSerial, 'HP_CH2:(\\d+)');
     console.log('T4 HP4067 mux16:', hp0, hp1, hp2, JSON.stringify((verdict.liveOop || {}).mux16));
     expect(hp0).toBeGreaterThan(900);
     expect(hp1).toBeLessThan(100);
     expect(hp2).toBeGreaterThan(600); expect(hp2).toBeLessThan(720);
+    await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
+    await page.waitForTimeout(1200);
   });
 
   test('T5 i2c displays+7seg: SSD1306+LCD1602-I2C+7segment', async ({ page }) => {

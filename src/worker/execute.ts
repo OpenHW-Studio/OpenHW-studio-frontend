@@ -73,11 +73,20 @@ export async function createRunnerForBoard(
     if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
-        // attrs.engine is a user-visible selector on these boards. Both
+        // attrs.engine is a user-visible selector on these boards. All
         // values are RUNNABLE now: pyodide is the unchanged peripheral model
-        // (default), unkernel boots a real Debian aarch64 guest in WASM.
-        // rp4b above keeps its fixed sbc-emu identity; never route here.
+        // (default), unkernel boots a real Debian aarch64 guest in WASM,
+        // and sbc-emu (rp4a only) boots the snapshot Linux guest — the
+        // merged RPi 4B identity; legacy rp4b types are caught above.
         const engine = resolveBoardEngineRequest(comp);
+        if (engine.engine === 'sbc-emu' && engine.wired) {
+            if (engine.family === 'pi3') {
+                const { Pi3SbcEmuRunner } = await import('./runners/sbcemu-pi3-runner.ts');
+                return new Pi3SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+            }
+            const { SbcEmuRunner } = await import('./runners/sbcemu-runner.ts');
+            return new SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+        }
         if (engine.engine === 'unkernel' && engine.wired) {
             const { UnkernelRunner } = await import('./runners/unkernel-runner.ts');
             return new UnkernelRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
@@ -129,6 +138,12 @@ export async function createRunnerForBoard(
     if (t.includes('8086') || t.includes('8088') || t.includes('8085') || t.includes('8051') || t.includes('mcs-51') || t.includes('mcs51') || t.includes('6502') || t.includes('z80') || t.includes('z-80') || t.includes('rv32') || t.includes('risc') || t.includes('retro')) {
         const { RetroRunner } = await import('./runners/retro-runner.ts');
         return new RetroRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+    }
+    // Arduino UNO R4 (RA4M1) Minima + WiFi over @danish9661/uno-r4-emulator:
+    // dual-worker session (RA4M1 + ESP32-S3 coprocessor for WiFi).
+    if (t.includes('uno-r4') || t.includes('uno_r4') || t.includes('unor4') || t.includes('ra4m1')) {
+        const { UnoR4Runner } = await import('./runners/uno-r4-runner.ts');
+        return new UnoR4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
     const { AVRRunner } = await import('./runners/avr-runner.ts');
     return new AVRRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
