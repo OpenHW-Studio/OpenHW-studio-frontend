@@ -108,6 +108,15 @@ export class AVRRunner {
         sampleIndex: 0,
         currentByte: 0,
         lastLevel: true,
+        // UART framing validation (T14/J18): pin 10 is also plain GPIO
+        // (LCD D4, SPI SS...). The decoder must only emit bytes for a
+        // genuine 9600-baud waveform: edges aligned to bit boundaries
+        // and an idle-HIGH gap before the start bit. Edges are recorded
+        // with cycle stamps so samples read the level *at sample time*,
+        // not whatever the level happens to be when processing runs.
+        frameStartCycle: 0,
+        frameEdges: [] as Array<{ cycle: number; level: boolean }>,
+        lastEdgeCycle: -1e9,
     };
     private i2sState = new Map<string, { bclkLast: boolean; wsLast: boolean; shiftBuf: number; bitCount: number }>();
     private pwmState = new Map<string, { lastRiseCycle: number; lastFallCycle: number; lastPeriodCycles: number }>();
@@ -898,14 +907,25 @@ export class AVRRunner {
         }
     }
 
+    private softSerialLevelAt(cycle: number): boolean {
+        const edges = this.softSerialDecodeState.frameEdges;
+        let level = true; // idle HIGH before the start-bit edge
+        for (const e of edges) {
+            if (e.cycle > cycle) break;
+            level = e.level;
+        }
+        return level;
+    }
+
     private processSoftSerialDecode(cycles: number) {
         const state = this.softSerialDecodeState;
         if (!state.receiving) return;
         const bitCycles = this.getSoftSerialBitCycles();
 
         while (state.receiving && state.sampleCycle <= cycles) {
+            const level = this.softSerialLevelAt(state.sampleCycle);
             if (state.sampleIndex < 8) {
-                if (state.lastLevel) {
+                if (level) {
                     state.currentByte |= (1 << state.sampleIndex);
                 }
                 state.sampleIndex += 1;
@@ -914,12 +934,13 @@ export class AVRRunner {
             }
 
             // Stop bit: valid frame when line is HIGH.
-            if (state.lastLevel) {
+            if (level) {
                 this.emitSoftSerialByte(state.currentByte);
             }
             state.receiving = false;
             state.sampleIndex = 0;
             state.currentByte = 0;
+            state.frameEdges = [];
         }
     }
 
@@ -931,15 +952,40 @@ export class AVRRunner {
 
         const prev = state.lastLevel;
         state.lastLevel = isHigh;
+        const bitCycles = this.getSoftSerialBitCycles();
 
-        // Falling edge while idle => start bit.
-        if (!state.receiving && prev && !isHigh) {
-            const bitCycles = this.getSoftSerialBitCycles();
-            state.receiving = true;
-            state.currentByte = 0;
-            state.sampleIndex = 0;
-            state.sampleCycle = cycles + (bitCycles * 1.5);
+        if (state.receiving) {
+            state.frameEdges.push({ cycle: cycles, level: isHigh });
+            // Framing validation: a genuine UART edge lands on a bit
+            // boundary (start + k*bit). GPIO traffic on pin 10 (LCD D4
+            // nibbles, µs-scale pulses) lands anywhere -> abort frame,
+            // emit nothing. Tolerance absorbs SoftwareSerial's
+            // tuned-delay jitter (drift grows ~1.5%/bit) while rejecting
+            // µs-scale GPIO edges that merely land near a boundary.
+            const rel = cycles - state.frameStartCycle;
+            const k = Math.round(rel / bitCycles);
+            const dev = Math.abs(rel - k * bitCycles);
+            if (k < 1 || dev > Math.max(90, k * bitCycles * 0.015)) {
+                state.receiving = false;
+                state.sampleIndex = 0;
+                state.currentByte = 0;
+                state.frameEdges = [];
+            }
+        } else if (prev && !isHigh) {
+            // Falling edge while idle => candidate start bit. A real
+            // UART idles HIGH for at least a stop-bit (~1 bit cell)
+            // before it; µs-scale GPIO pulses do not. Require >=85% of
+            // a bit cell of quiet before accepting the start edge.
+            if (cycles - state.lastEdgeCycle >= bitCycles * 0.85) {
+                state.receiving = true;
+                state.currentByte = 0;
+                state.sampleIndex = 0;
+                state.frameStartCycle = cycles;
+                state.frameEdges = [{ cycle: cycles, level: isHigh }];
+                state.sampleCycle = cycles + (bitCycles * 1.5);
+            }
         }
+        state.lastEdgeCycle = cycles;
     }
 
     private scheduleSoftSerialRxFrame(value: number) {
@@ -2347,6 +2393,9 @@ export class AVRRunner {
             sampleIndex: 0,
             currentByte: 0,
             lastLevel: true,
+            frameStartCycle: 0,
+            frameEdges: [],
+            lastEdgeCycle: -1e9,
         };
         this.setSoftSerialRxLevel(true);
         this.protocolEndpointsCache.clear();
