@@ -1077,9 +1077,17 @@ async function sampleRenderer(page, context, name) {
   let rssMB = -1;
   try {
     const cdp = await context.newCDPSession(page);
+    await cdp.send('Performance.enable').catch(() => {});
     const { metrics } = await cdp.send('Performance.getMetrics');
+    if (process.env.F4_DEBUG_METRICS) console.log(`F4COMP ${name} metrics=${(metrics || []).map((x) => x.name).join(',')}`);
     const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
     heapMB = Math.round((m.JSHeapUsedSize || 0) / 1048576);
+    if (!(heapMB > 0)) {
+      try {
+        const used = await page.evaluate(() => (typeof performance !== 'undefined' && performance.memory) ? performance.memory.usedJSHeapSize : 0);
+        heapMB = Math.round((used || 0) / 1048576);
+      } catch { /* heap stays 0 = unknown */ }
+    }
     try {
       const info = await cdp.send('SystemInfo.getProcessInfo');
       const rend = (info.processInfo || []).find((p) => p.type === 'renderer');
@@ -1102,17 +1110,58 @@ for (const b of selected) {
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
+      // Mid-cell RSS watchdog: verdict-time JS-heap sampling misses the
+      // growth (analog2: heap 296 MB vs renderer RSS 1.27 GB — WASM/worker
+      // memory lives outside the page heap). Poll renderer VmRSS from the
+      // harness; past the cap, close the page so the pending evaluate
+      // throws and the cell fails fast instead of ballooning the host.
+      let rssBreachMB = -1;
+      let watchdog = null;
+      let rendPid = null;
+      let cdpW = null;
+      const rssAbort = Number(process.env.F4_RSS_ABORT_MB || 1024);
+      watchdog = setInterval(() => {
+        (async () => {
+          try {
+            if (!rendPid) {
+              if (!cdpW) cdpW = await context.newCDPSession(page).catch(() => null);
+              if (cdpW) {
+                const info0 = await cdpW.send('SystemInfo.getProcessInfo').catch(() => null);
+                rendPid = (info0?.processInfo || []).filter((p) => p.type === 'renderer').map((p) => p.id).find(Boolean) || null;
+              }
+              if (!rendPid) return;
+            }
+            const st = readFileSync(`/proc/${rendPid}/status`, 'utf8');
+            const mm = st.match(/^VmRSS:\s+(\d+) kB/m);
+            const rssMB = mm ? Math.round(Number(mm[1]) / 1024) : -1;
+            if (rssMB > rssAbort) {
+              rssBreachMB = rssMB;
+              clearInterval(watchdog);
+              console.log(`F4COMP ${b.name} RSS WATCHDOG breach rssMB=${rssMB} > ${rssAbort} — closing page`);
+              page.close().catch(() => {});
+            }
+          } catch { /* process gone = cell over */ }
+        })();
+      }, 5000);
+      watchdog.unref?.();
+      let cellErr = null;
       try {
         await runBatch(page, context, b);
+      } catch (e) { cellErr = e; }
+      try {
         const { heapMB, rssMB } = await sampleRenderer(page, context, b.name);
         const heapAbort = Number(process.env.F4_HEAP_ABORT_MB || 900);
         const rssAbort = Number(process.env.F4_RSS_ABORT_MB || 1024);
         expect(heapMB < 0 || heapMB <= heapAbort, `renderer heap ${heapMB}MB > ${heapAbort}MB`).toBe(true);
         expect(rssMB < 0 || rssMB <= rssAbort, `renderer RSS ${rssMB}MB > ${rssAbort}MB`).toBe(true);
       } finally {
+        if (watchdog) clearInterval(watchdog);
+        if (cdpW) await cdpW.detach().catch(() => {});
         await page.close().catch(() => {});
         await context.close().catch(() => {});
       }
+      if (rssBreachMB > 0) throw new Error(`renderer RSS breach ${rssBreachMB}MB > ${rssAbort}MB in cell ${b.name}`);
+      if (cellErr) throw cellErr;
     } finally {
       await browser.close().catch(() => {});
     }
