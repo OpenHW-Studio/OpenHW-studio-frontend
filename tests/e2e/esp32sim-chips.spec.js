@@ -14,7 +14,7 @@ import { test, expect } from '@playwright/test';
 // network are proven in the clone. Frontend BLE (C3, built-in virtual
 // controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
-const PINNED_WASM_SHA256 = '97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12';
+const PINNED_WASM_SHA256 = '93d3445a494936a43fc99e25ce71796a005714a03451eda7c3e8843fb71a2a72';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },
