@@ -104,6 +104,7 @@ async function runCircuit(page, cfg, runOpts) {
   // rejects, rssAborted suppresses the HMR retry). Post-cell sampling was
   // proven too late (renderers ballooned to 1.9GB inside long cells).
   let rssAborted = false;
+  let proc0 = 0;
   const rssCurve = [];
   // v2: CDP ProcessMemory too — v1 JS-heap polling missed WASM-pool growth.
   const rssCdp = await page.context().newCDPSession(page).catch(() => null);
