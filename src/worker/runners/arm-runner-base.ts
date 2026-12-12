@@ -761,7 +761,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         // MAX7219 10 bytes then late assert → empty frame). Identical
         // re-delivery is semantically a no-op — skip it (analogV-carrying
         // calls always fan out).
-        if (!Number.isFinite(analogV as number) && this.pinStates[pinId] === !!isHigh) return;
+        if (!Number.isFinite(analogV as number) && stampOverride === undefined && this.pinStates[pinId] === !!isHigh) return;
         this.pinStates[pinId] = !!isHigh;
         const railV = this.gpioRailV();
         try {
