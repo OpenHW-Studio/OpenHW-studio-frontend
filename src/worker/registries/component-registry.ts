@@ -217,9 +217,6 @@ import { SDCardLogic } from '../protocol-handlers/sd-card';
 import { SimulationMonitorLogic } from '../protocol-handlers/simulation-monitor';
 import { CameraModuleLogic } from '@openhw/emulator/src/components/openhw-camera-module/index';
 import { Mcp2518fdLogic } from '../components/mcp2518fd';
-// F4 component sweep (2026-12-11): 15 catalog types had manifest+UI but no
-// LOGIC_REGISTRY entry, so arm runners silently skipped instantiation
-// (`if (!LogicClass) continue`) and the parts were dead on every board.
 
 // Provide fallback protocols since base protocols are now integrated directly into BaseComponent
 const I2CProtocol = BaseComponent;
@@ -419,16 +416,6 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'wokwi-mfrc522': MFRC522Logic,
     'openhw-mfrc522': MFRC522Logic,
     'openhw-mcp2518fd': Mcp2518fdLogic,
-    // F4 sweep registrations (were missing → never instantiated).
-    'openhw-tb6612fng': TB6612FNGLogic,
-    'wokwi-tb6612fng': TB6612FNGLogic,
-    'openhw-uln2003': ULN2003Logic,
-    'wokwi-uln2003': ULN2003Logic,
-    'openhw-st7735': ST7735Logic,
-    'wokwi-st7735': ST7735Logic,
-    'logic-buffer-gate': BufferGateLogic,
-    'openhw-74hc138': HC138Logic,
-    'wokwi-74hc138': HC138Logic,
 
     // Deterministic peripherals + buffer gate (emulator logic classes that
     // were never registered here — instances were silently skipped by the
@@ -449,8 +436,17 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'wokwi-mcp23017': MCP23017Logic,
     'openhw-pcf8574': PCF8574Logic,
     'wokwi-pcf8574': PCF8574Logic,
+    'openhw-uln2003': ULN2003Logic,
+    'wokwi-uln2003': ULN2003Logic,
+    'openhw-tb6612fng': TB6612FNGLogic,
+    'wokwi-tb6612fng': TB6612FNGLogic,
     'openhw-ttp223': TTP223Logic,
     'wokwi-ttp223': TTP223Logic,
+    'openhw-74hc138': HC138Logic,
+    'wokwi-74hc138': HC138Logic,
+    'openhw-st7735': ST7735Logic,
+    'wokwi-st7735': ST7735Logic,
+    'logic-buffer-gate': BufferGateLogic,
 };
 
 // Per-type pin lists so every component's pins are registered correctly.
@@ -690,9 +686,20 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-pir-motion-sensor': [{ id: 'VCC' }, { id: 'OUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked
     'wokwi-raindrop-module': [{ id: 'VCC' }, { id: 'GND' }, { id: 'DO' }, { id: 'AO' }, { id: 'PAD+' }, { id: 'PAD-' }], // ORPHAN: no manifest — hand-checked
     'wokwi-raindrop-pad': [{ id: 'AOUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked
-    // F4 sweep (2026-12-11): manifest pin entries for the 15 newly registered
-    // logic types (generator output for these types, hand-pasted).
     // Deterministic peripherals (pins from emulator manifests).
+    'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+    'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
+    'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+    'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+    'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+    'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+    'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+    'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+    'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
+    'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+    'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+    'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
+    'openhw-st7735': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CS', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'DC', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'SCK', type: 'input' }, { id: 'LED', type: 'power' }],
 };
 
 export type RP2040ExecutableRangeInput =
@@ -1092,14 +1099,6 @@ export function getInternalBridgesForComponent(compId: string, type: string): st
             }
         }
     } else if (type === 'openhw-arduino-sensor-shield' || type === 'wokwi-arduino-sensor-shield') {
-        // Shield pass-throughs: bottom header pins (Dx_IN/Ax_IN) land on
-        // the top signal rows (S_x/S_Ax). Power/ground rows are rails the
-        // builder wires explicitly; signal continuity is the shield's job.
-        for (let n = 0; n <= 13; n++) {
-            bridges.push([`${compId}:D${n}_IN`, `${compId}:S_${n}`]);
-        }
-        for (let n = 0; n <= 5; n++) {
-            bridges.push([`${compId}:A${n}_IN`, `${compId}:S_A${n}`]);
         // Stacked shield: each *_IN header pin is hard-wired on the PCB to
         // its S/V/G header pins. Without these bridges a shield stacked on
         // the Uno is electrically inert (only manual jumpers conduct).
@@ -1109,6 +1108,7 @@ export function getInternalBridgesForComponent(compId: string, type: string): st
         channels.push(['AREF_IN', 'S_AREF']);
         for (const [inputPin, signalPin] of channels) {
             bridges.push([`${compId}:${inputPin}`, `${compId}:${signalPin}`]);
+        }
         const powerPins: string[] = [];
         for (let i = 0; i <= 13; i++) powerPins.push(`V_${i}`, `G_${i}`);
         for (let i = 0; i <= 5; i++) powerPins.push(`V_A${i}`, `G_A${i}`);
@@ -1179,13 +1179,6 @@ export function collectConnectedComponentPins(
     }
 
     for (const [id, inst] of instances.entries()) {
-        // Internal bridges (resistor bodies, breadboard hole rows): the
-        // ARM runners' pin-voltage fan-out resolves endpoints through
-        // this walk, so anything not bridged here never energizes
-        // downstream parts (breadboard LED chains stayed dark while
-        // pinToNet merged the nets — F4 sweep misc2).
-        for (const bridge of getInternalBridgesForComponent(id, String((inst as any)?.type || ''))) {
-            if (bridge?.length >= 2) connect(String(bridge[0]), String(bridge[1]));
         // Internal electrical bridges: resistor bodies AND breadboard rows /
         // rails (getInternalBridgesForComponent). Resistor-only bridging left
         // every component behind a breadboard unreachable from publishGpio
@@ -1206,6 +1199,7 @@ export function collectConnectedComponentPins(
         const t = String((inst as any)?.type || '');
         if (!t.includes('breadboard')) continue;
         for (const bridge of getInternalBridgesForComponent(id, t)) {
+            if (bridge?.[0] && bridge?.[1]) connect(bridge[0], bridge[1]);
         }
     }
 
