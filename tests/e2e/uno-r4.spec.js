@@ -19,7 +19,9 @@ const BIN = {
 
 function interceptCompile(page, binPath) {
   const b64 = fs.readFileSync(binPath).toString('base64');
-  return page.route('**/compile/**', async (route) => {
+  // Anchored to the compiler API: '**/compile/**' would also match
+  // Vite's own /src/compile/* module loads and break app mount.
+  return page.route('**/api/compile**', async (route) => {
     const url = route.request().url();
     const fulfill = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.includes('/compile/async')) return fulfill({ jobId: 'uno-r4-test' });
