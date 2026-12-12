@@ -87,6 +87,8 @@ export async function importEngine(bundlerSpec: string, vendorUrl: string): Prom
                 return await import('stm32f1-emu/emulator');
             case 'stm32f4-emu/site/stm32f4.js':
                 return await import('stm32f4-emu/stm32f4');
+            case 'uno-r4-emulator':
+                return await import('uno-r4-emulator');
             case 'stm32f4-emu/site/vendor/stm32_periph_wasm.js':
                 return await import('stm32f4-emu/vendor');
             // (esp32-emu case removed: the legacy SAB engine is retired;
