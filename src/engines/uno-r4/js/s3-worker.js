@@ -44,6 +44,9 @@ const gwPending = new Map();
 let gwSeq = 0;
 
 const enc = new TextEncoder();
+// Shared stateless decoder (non-streaming decode resets per call):
+// drainConsole previously allocated a TextDecoder per console line.
+const dec = new TextDecoder();
 function put(bytes) {
   const p = wasm.esp32sim_alloc(bytes.length);
   new Uint8Array(wasm.memory.buffer, p, bytes.length).set(bytes);
@@ -64,28 +67,30 @@ function rpc(method, ...args) {
   });
 }
 
-function drainConsole() {
-  const out = [];
-  if (!emu || !wasm.esp32sim_out_take) return out;
+function drainConsole(out) {
+  if (!emu || !wasm.esp32sim_out_take) return;
   try {
+    // esp32sim_out_take is the only staging API (no peek/count export
+    // exists in esp32sim.wasm), so this call per run slice stays.
     const n = wasm.esp32sim_out_take(emu);
-    let bytes = 0;
+    let bytes = 0, lines = 0;
     for (let i = 0; i < n; i++) {
       const kind = wasm.esp32sim_out_kind(emu, i), p = wasm.esp32sim_out_ptr(emu, i), len = wasm.esp32sim_out_len(emu, i);
       if (kind !== 1) continue;
-      // Cap per-slice console volume: guest firmware printing unbounded
-      // output must not grow worker memory between host drains.
-      if (out.length >= 256 || bytes + len > 65536) break;
-      bytes += len;
-      out.push(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, p, len)));
+      // Cap per-drain console volume (unchanged semantics, per-call
+      // counters now that lines append into the caller's array):
+      // guest firmware printing unbounded output must not grow
+      // worker memory between host drains.
+      if (lines >= 256 || bytes + len > 65536) break;
+      bytes += len; lines++;
+      out.push(dec.decode(new Uint8Array(wasm.memory.buffer, p, len)));
     }
   } catch { /* console drain is best-effort */ }
-  return out;
 }
 
 async function init(msg) {
   const imports = { env: {
-    host_log: (p, n) => { try { send({ type: 'log', text: new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, p, n)) }); } catch {} },
+    host_log: (p, n) => { try { send({ type: 'log', text: dec.decode(new Uint8Array(wasm.memory.buffer, p, n)) }); } catch {} },
     host_jit_compile: () => 0,   // interpreter fallback (esp32sim runs fine)
     host_jit_release: () => {}
   }};
@@ -236,7 +241,7 @@ function runUntil(targetCycles) {
     const slice = Math.min(S3_SLICE, capped - cycles);
     wasm.esp32sim_run(emu, slice, Date.now());
     cycles = wasm.esp32sim_cycles(emu);
-    consoleLines.push(...drainConsole());
+    drainConsole(consoleLines);
   }
   busyMs += performance.now() - t0;
   return { type: 'slice', cycles, busyMs: Math.round(busyMs * 10) / 10, console: consoleLines };

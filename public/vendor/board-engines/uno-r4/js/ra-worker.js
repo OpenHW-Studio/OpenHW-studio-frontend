@@ -12,7 +12,7 @@
 //        {type:'adc', channel, value} | {type:'button', line, falling} |
 //        {type:'poll'} | {type:'enumerateUsb'} | {type:'close'}
 //   out: {type:'ready'} | {type:'slice', executed, instr, busyMs,
-//         serialUsb, sci:{ch:[...]}, modemTx, fault} |
+//         serialUsb, sci:{ch:Uint8Array}, modemTx, fault} |
 //        {type:'pollResult', pins, dac, matrix} | {type:'log', text}
 
 import { RA_QUANTUM, SCI_BASE, SCI_MODEM, SCI_SERIAL1 } from './rpc.js';
@@ -53,19 +53,24 @@ function pump(n) {
 }
 
 function drainRx() {
+  // Fast path (the common per-chunk case): no RX pending anywhere.
+  if (!inboxModem.length && !inboxSerial.length && inboxSci.size === 0) return;
   if (inboxModem.length) {
-    const all = concat(inboxModem); inboxModem = [];
+    // Single-chunk case needs no copy: every consumer below only
+    // reads the bytes (uart_rx_byte per byte; usb_rx_inject copies
+    // into wasm memory in the glue), and the chunk is worker-owned.
+    const all = inboxModem.length === 1 ? inboxModem[0] : concat(inboxModem); inboxModem = [];
     let okCount = 0;
     for (const b of all) { if (G.uart_rx_byte(SCI_BASE(SCI_MODEM), b)) okCount++; }
     if (globalThis.__R4DBG) send({ type: 'log', text: `drainRx modem ${all.length}B ok=${okCount}` });
   }
   for (const [ch, chunks] of inboxSci) {
-    const all = concat(chunks);
+    const all = chunks.length === 1 ? chunks[0] : concat(chunks);
     for (const b of all) G.uart_rx_byte(SCI_BASE(ch), b);
   }
   inboxSci.clear();
   if (inboxSerial.length && usbOutPipe !== null) {
-    const all = concat(inboxSerial); inboxSerial = [];
+    const all = inboxSerial.length === 1 ? inboxSerial[0] : concat(inboxSerial); inboxSerial = [];
     try { G.usb_rx_inject(usbOutPipe, all); } catch { /* pipe not enumerated yet: bytes held by caller retry */ }
   }
 }
@@ -82,9 +87,13 @@ function concat(chunks) {
  *  flushing RX/TX at slice boundaries (the quantum-sync point). */
 function runUntil(target) {
   const t0 = nowMs();
-  const sci = {};
-  let modemTx = [];
-  let serialUsb = [];
+  // Accumulate raw Uint8Array chunks per output and join once at the
+  // slice end: the old push(...bytes) spread every TX byte into a
+  // plain number[] (per-byte boxing, structured-clone of element
+  // arrays, arg-count risk on large drains).
+  const sciChunks = {};
+  let modemChunks = [];
+  let usbChunks = [];
   // Cap one burst at 50 ms virtual: pace targets can run far ahead of
   // the engine when the guest outpaces host MIPS at >1x speeds, and an
   // uncapped burst would starve RX injection (and host messages) for
@@ -111,26 +120,28 @@ function runUntil(target) {
     }
     // Drain this slice's outputs.
     const usb = G.usb_take_tx();
-    if (usb.length) serialUsb.push(...usb);
+    if (usb.length) usbChunks.push(usb);
     for (let ch = 0; ch < 10; ch++) {
       const bytes = G.sci_take_tx(SCI_BASE(ch));
       if (!bytes.length) continue;
-      if (ch === SCI_MODEM) modemTx.push(...bytes);
-      else (sci[ch] ||= []).push(...bytes);
+      if (ch === SCI_MODEM) modemChunks.push(bytes);
+      else (sciChunks[ch] ||= []).push(bytes);
     }
     const fc = board.fault_pc();
     if (fc !== 0xFFFFFFFF) { faulted = true; break; }
   }
-  busyMs += 0; // pump() already accounted
+  const joinChunks = (chunks) => chunks.length === 0 ? [] : chunks.length === 1 ? chunks[0] : concat(chunks);
+  const sci = {};
+  for (const ch of Object.keys(sciChunks)) sci[ch] = joinChunks(sciChunks[ch]);
   return {
     type: 'slice',
     executed,
     instr: executed,
     busyMs: Math.round(busyMs * 10) / 10,
     wallMs: nowMs() - t0,
-    serialUsb,
+    serialUsb: joinChunks(usbChunks),
     sci,
-    modemTx,
+    modemTx: joinChunks(modemChunks),
     fault: faulted ? board.fault_pc() : null
   };
 }
@@ -216,11 +227,14 @@ onPortMessage = (m) => {
     switch (m.type) {
       case 'init': init(m).catch((e) => send({ type: 'log', text: 'init failed: ' + (e.stack || e) })); break;
       case 'runUntil': send(runUntil(m.target)); break;
-      case 'injectSerial': inboxSerial.push(new Uint8Array(m.bytes)); break;
-      case 'injectModem': inboxModem.push(new Uint8Array(m.bytes)); break;
+      // A Uint8Array arriving here is already a worker-owned copy
+      // (structured clone / V8 serializer at postMessage time), so
+      // re-wrapping it would only copy the bytes a second time.
+      case 'injectSerial': inboxSerial.push(m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes)); break;
+      case 'injectModem': inboxModem.push(m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes)); break;
       case 'injectSci': {
         const arr = inboxSci.get(m.channel) || [];
-        arr.push(new Uint8Array(m.bytes));
+        arr.push(m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes));
         inboxSci.set(m.channel, arr);
         break;
       }

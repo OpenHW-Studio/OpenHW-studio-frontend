@@ -45,6 +45,13 @@ export { PaceController, MatrixDecoder };
 
 const GW_METHODS = new Set(['scan', 'connect', 'send', 'available', 'recv', 'close', 'dns', 'udpBegin', 'udpPoll', 'udpSend', 'udpClose', 'tlsConnect', 'serverListen', 'serverAccept', 'serverEnd']);
 
+// Shared stateless codecs: decode() without {stream:true} fully resets
+// per call, so one instance is behaviour-identical to allocating a
+// TextDecoder per chunk (the per-slice _serial path did) — and a
+// Uint8Array input needs no copy-wrap before decode.
+const utf8Dec = new TextDecoder();
+const utf8Enc = new TextEncoder();
+
 const isNode = typeof process !== 'undefined' && !!process.versions?.node && typeof Worker !== 'undefined' ? false
   : typeof process !== 'undefined' && !!process.versions?.node;
 
@@ -112,6 +119,7 @@ export class UnoR4BoardSession {
     this._pollWaiters = [];
     this._closed = false;
     this._timer = null;
+    this._boundTick = () => this._tick(); // allocated once, reused per slice kick
     this._readyResolve = null;
     this.ready = new Promise((res) => { this._readyResolve = res; });
 
@@ -183,7 +191,7 @@ export class UnoR4BoardSession {
   }
 
   _startLoop() {
-    this._timer = setInterval(() => this._tick(), 2);
+    this._timer = setInterval(this._boundTick, 2);
     if (this._timer.unref) this._timer.unref();
   }
 
@@ -202,9 +210,15 @@ export class UnoR4BoardSession {
       this.ra.postMessage({ type: 'runUntil', target });
     }
     if (this.hasS3 && !this._s3InFlight) {
-      this._s3InFlight = true;
-      const vSec = this.instr / RA_HZ;
-      this.s3.postMessage({ type: 'runUntil', targetCycles: Math.floor(vSec * S3_HZ) });
+      // Skip the round-trip when the S3 worker is already at/past the
+      // virtual target: its runUntil would return instantly with no
+      // cycle progress (pure postMessage + slice-reply churn, and the
+      // reply's microtask kick re-entered this tick).
+      const targetCycles = Math.floor((this.instr / RA_HZ) * S3_HZ);
+      if (targetCycles > this.s3Cycles) {
+        this._s3InFlight = true;
+        this.s3.postMessage({ type: 'runUntil', targetCycles });
+      }
     }
   }
 
@@ -218,13 +232,13 @@ export class UnoR4BoardSession {
         // Kick the next slice immediately when behind pace: waiting
         // for the 2ms tick would idle the worker between bursts and
         // cap sustained MIPS below the 48MIPS realtime floor.
-        queueMicrotask(() => this._tick());
+        queueMicrotask(this._boundTick);
         this.raBusyMs = m.busyMs; this.raWallMs += m.wallMs || 0;
         if (m.fault !== null && m.fault !== undefined) this.faultPc = m.fault;
         if (m.serialUsb && m.serialUsb.length) this._serial(m.serialUsb, 'usb');
-        if (m.sci) for (const [ch, bytes] of Object.entries(m.sci)) this._serial(bytes, 'sci' + ch);
+        if (m.sci) for (const ch of Object.keys(m.sci)) this._serial(m.sci[ch], 'sci' + ch);
         if (m.modemTx && m.modemTx.length) {
-          const bytes = new Uint8Array(m.modemTx);
+          const bytes = m.modemTx instanceof Uint8Array ? m.modemTx : new Uint8Array(m.modemTx);
           if (!this.modemTxQ.push(bytes)) this.onLog(`modemTx queue full, dropped ${bytes.length}B`);
           this._flushModemToS3();
         }
@@ -250,10 +264,10 @@ export class UnoR4BoardSession {
           bleForwarding: m.bleForwarding ?? null
         };
         this._maybeReady(); break;
-      case 'slice': this._s3InFlight = false; this.s3Cycles = m.cycles; this.s3BusyMs = m.busyMs; queueMicrotask(() => this._tick()); break;
+      case 'slice': this._s3InFlight = false; this.s3Cycles = m.cycles; this.s3BusyMs = m.busyMs; queueMicrotask(this._boundTick); break;
       case 'console': break;
       case 'modemTx': {
-        const bytes = new Uint8Array(m.bytes);
+        const bytes = m.bytes instanceof Uint8Array ? m.bytes : new Uint8Array(m.bytes);
         const reqV = m.reqVtimeUs || 0;
         const vNowUs = (this.instr / RA_HZ) * 1e6;
         // Virtual RPC latency: request stamp -> reply stamp.
@@ -304,8 +318,11 @@ export class UnoR4BoardSession {
 
   _serial(bytes, channel) {
     if (!bytes.length) return;
-    const text = new TextDecoder().decode(new Uint8Array(bytes));
-    this.serialTail = (this.serialTail + text).slice(-QUEUE_LIMITS.serialRingBytes);
+    const text = utf8Dec.decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    // Only slice (which forces a flattening copy of the whole tail)
+    // once over the bound; below it the cons-string concat is lazy.
+    const tail = this.serialTail + text;
+    this.serialTail = tail.length > QUEUE_LIMITS.serialRingBytes ? tail.slice(-QUEUE_LIMITS.serialRingBytes) : tail;
     try { this.onSerial(text, channel); } catch {}
   }
 
@@ -322,7 +339,7 @@ export class UnoR4BoardSession {
    *  which runs on start) — falls back to SCI Serial1 channel if the
    *  caller passes {channel:'sci2'}. WiFi: variant Serial is SCI9. */
   injectSerial(data, { channel } = {}) {
-    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data);
+    const bytes = typeof data === 'string' ? utf8Enc.encode(data) : data instanceof Uint8Array ? data : new Uint8Array(data);
     if (channel === 'sci1' || channel === 'sci2' || channel === 'sci3') {
       const ch = { sci1: 1, sci2: 2, sci3: 3 }[channel];
       this.ra.postMessage({ type: 'injectSci', channel: ch, bytes });
