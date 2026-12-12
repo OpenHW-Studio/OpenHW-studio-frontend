@@ -722,6 +722,25 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 if (!(inst as any)._boardCyclesPerUs) {
                     (inst as any)._boardCyclesPerUs = () => this.cyclesPerMicrosecond();
                 }
+                // Full-netlist board pin lookup (pinToNet): _boardNetOf only
+                // claims passive-only nets, so protocol parts on active nets
+                // (DS18B20 DQ, DHT DATA) resolved to null and their drives
+                // never reached the engine pin. This is the drive-side twin.
+                if (!(inst as any)._boardPinOf) {
+                    (inst as any)._boardPinOf = (componentPin: string): string | null => {
+                        try {
+                            const net = this.pinToNet.get(`${cDef.id}:${componentPin}`);
+                            if (net === undefined) return null;
+                            for (const [node, netId] of this.pinToNet) {
+                                if (netId !== net) continue;
+                                const sep = node.indexOf(':');
+                                if (sep < 0 || node.slice(0, sep) !== this.boardId) continue;
+                                return node.slice(sep + 1);
+                            }
+                        } catch { /* ignore */ }
+                        return null;
+                    };
+                }
                 if (!(inst as any)._boardPinFor) {
                     // pinToNet-based board-pin lookup (wire+bridge netlist):
                     // unlike _boardNetOf (solve map, wire-only nets), this
@@ -1160,6 +1179,8 @@ export abstract class ArmRunnerBase implements BoardRunner {
     private oneWireState = new Map<string, { lowStartUs: number | null; highStartUs: number | null }>();
 
     private dispatchOptionalOneWire(pinId: string, isHigh: boolean, cycles?: number): void {
+        // TEMP diagnostic (remove after OneWire diagnosis).
+        if (((this as any).__owEntry = (((this as any).__owEntry || 0) + 1)) <= 20) console.warn('[owentry] pin=' + pinId + ' high=' + isHigh + ' cycles=' + cycles);
         const key = String(pinId || '').toUpperCase();
         let state = this.oneWireState.get(key);
         if (!state) {
@@ -1223,7 +1244,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
             if (state.highStartUs != null) {
                 const highUs = Math.max(0, (nowUs - state.highStartUs));
                 if (highUs > 0) {
-                    const meta = { protocol: 'pulse', boardPin: key, pulseUs: highUs, highUs, edge: 'falling' };
+                    const meta = { protocol: 'pulse', boardPin: key, pulseUs: highUs, highUs, edge: 'falling', cycles };
                     for (const endpoint of endpoints) {
                         invokeOptional(endpoint.inst as any, ['onPulseHigh', 'onDigitalPulseHigh', 'onOneWirePulseHigh'], [endpoint.pinId, meta]);
                     }
@@ -1238,13 +1259,15 @@ export abstract class ArmRunnerBase implements BoardRunner {
         state.lowStartUs = null;
         state.highStartUs = nowUs;
         if (lowUs > 0) {
-            const meta = { protocol: 'pulse', boardPin: key, pulseUs: lowUs, lowUs, edge: 'rising' };
+            const meta = { protocol: 'pulse', boardPin: key, pulseUs: lowUs, lowUs, edge: 'rising', cycles };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onPulseLow', 'onDigitalPulseLow', 'onOneWirePulseLow'], [endpoint.pinId, meta]);
             }
         }
+        // TEMP diagnostic (remove after OneWire diagnosis).
+        if (((this as any).__owDbg = (((this as any).__owDbg || 0) + 1)) <= 20) console.warn('[owdisp] pin=' + key + ' lowUs=' + lowUs.toFixed(0) + ' hasOW=' + hasOneWire);
         if (lowUs >= 360) {
-            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'reset' };
+            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'reset', cycles };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onOneWireReset', 'onOnewireReset'], [endpoint.pinId, meta]);
             }
@@ -1256,7 +1279,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // ~24µs worst-case; write-0 lows are ~60µs. AVR stamps are
             // exact, so 30µs separates identically there.
             const bit = lowUs < 30 ? 1 : 0;
-            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'slot', bit };
+            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'slot', bit, cycles };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onOneWireWriteBit', 'onOnewireWriteBit'], [endpoint.pinId, bit, meta]);
                 invokeOptional(endpoint.inst as any, ['onOneWireSlot', 'onOnewireSlot'], [endpoint.pinId, meta]);

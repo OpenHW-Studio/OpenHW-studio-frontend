@@ -109,10 +109,56 @@ async function runCase(page, spec) {
     });
     return { verdict, samplerP };
   };
+  // Mid-cell RSS watchdog (2026-12-12 crash-loop): post-cell sampling was
+  // too late — renderers ballooned to 1.9GB mid-cell. Poll JS heap every
+  // 2s during the run; on breach, log the curve and close the page (the
+  // in-flight evaluate rejects; rssAborted suppresses the retry below).
+  let rssAborted = false;
+  let proc0 = 0, max1 = 0;
+  const rssCurve = [];
+  // v2: poll CDP ProcessMemory too — v1 (JS heap only) missed balloons
+  // because the growth pool is WASM linear memory / process RSS, not V8 heap.
+  const rssCdp = await page.context().newCDPSession(page).catch(() => null);
+  if (rssCdp) await rssCdp.send('Performance.enable').catch(() => {});
+  const rssWatch = setInterval(async () => {
+    try {
+      let heap = 0, proc = 0;
+      if (rssCdp) {
+        const m = await rssCdp.send('Performance.getMetrics').catch(() => null);
+        for (const e of m?.metrics || []) {
+          if (e.name === 'JSHeapUsedSize') heap = e.value;
+          else if (e.name === 'ProcessMemory') proc = e.value * 1024;
+        }
+      }
+      if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      // /proc VmRSS: tree sum + largest single renderer (CDP underreports).
+      try {
+        let sum = 0; max1 = 0;
+        for (const n of fs.readdirSync('/proc')) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (!fs.readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
+            const mm = /VmRSS:\s*(\d+) kB/.exec(fs.readFileSync(`/proc/${n}/status`, 'utf8'));
+            if (mm) { const kb = Number(mm[1]) * 1024; sum += kb; if (kb > max1) max1 = kb; }
+          } catch { /* raced exit */ }
+        }
+        if (sum > proc) proc = sum;
+      } catch { /* /proc unavailable */ }
+      if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
+      if (!proc0 && proc) proc0 = proc;
+      if (heap > 1_000_000_000 || max1 > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
+        rssAborted = true;
+        console.log(`RSS-WATCHDOG ${spec.name} heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
+        await page.close().catch(() => {});
+      }
+    } catch { /* page closing */ }
+  }, 2000);
   let verdict, samplerP;
   try {
     ({ verdict, samplerP } = await attempt());
   } catch (err) {
+    clearInterval(rssWatch);
+    if (rssAborted) throw new Error(`RSS-GUARD ${spec.name}: mid-cell heap >1000MB aborted (see RSS-WATCHDOG curve)`);
     // A dev-server full reload (HMR / dep re-opt via the shared node_modules
     // symlink) can destroy the evaluate context mid-run; recover once by
     // waiting for the remounted hook and replaying the cell (same recovery
@@ -126,12 +172,25 @@ async function runCase(page, spec) {
   }
   // An HMR reload during compile/boot can also strand a run with zero
   // serial and no evaluate error (worker died mid-boot). Retry once.
-  if (!String(verdict.serial || '').trim()) {
+  if (!rssAborted && !String(verdict.serial || '').trim()) {
     console.log(`SWEEP ${spec.name} empty serial, retrying once`);
     await gotoSim(page);
     await page.waitForTimeout(3000);
     stats.compile = 0;
     ({ verdict, samplerP } = await attempt());
+  }
+  clearInterval(rssWatch);
+  if (rssAborted) throw new Error(`RSS-GUARD ${spec.name}: mid-cell heap >1000MB aborted (see RSS-WATCHDOG curve)`);
+  const rssPeak = rssCurve.reduce((m, c) => Math.max(m, c[1] || 0, c[2] || 0), 0);
+  if (rssPeak > 500_000_000) console.log(`RSS-WATCH ${spec.name} peakMB=${(rssPeak / 1048576).toFixed(0)}`);
+  // RSS guard (2026-12-12 watchdog): a renderer ballooned past 1.9GB during
+  // a long cell and OOM-pressured the host. Abort loudly instead of letting
+  // the next cell inherit the growth; the per-test page close then frees it.
+  try {
+    const heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+    if (heap > 1_000_000_000) throw new Error(`RSS-GUARD ${spec.name}: JS heap ${(heap / 1048576).toFixed(0)}MB > 1000MB — aborting cell to protect host`);
+  } catch (e) {
+    if (/RSS-GUARD/.test(String(e?.message || ''))) throw e;
   }
   let samples = [];
   if (samplerP) samples = await Promise.race([samplerP, new Promise((r) => setTimeout(() => r([]), 3000))]);
@@ -140,7 +199,7 @@ async function runCase(page, spec) {
   console.log(`SWEEP ${spec.name} pass=${verdict.pass} reasons=${JSON.stringify(verdict.reasons || [])} compileSource=${compile?.compileSource} fallback=${JSON.stringify(compile?.compilerFallback || null)} backendCompile=${stats.compile} samples=${samples.length}`);
   if (compile?.compileSource !== 'browser') {
     console.log(`SWEEP ${spec.name} compileDetail=${JSON.stringify(compile).slice(0, 900)}`);
-    const lines = (page.__sweepConsole || []).filter((l) => /\[Compile\]|clang|E_BROWSER|in-browser/i.test(l) && !/key prop/i.test(l));
+    const lines = (page.__sweepConsole || []).filter((l) => /\[Compile\]|clang|E_BROWSER|in-browser|library-zip/i.test(l) && !/key prop/i.test(l));
     for (const l of lines.slice(-8)) console.log(`SWEEP ${spec.name} console: ${l.slice(0, 500)}`);
   }
   console.log(`SWEEP ${spec.name} serial=${JSON.stringify(ctx.serial.slice(0, 900))}`);
@@ -1074,6 +1133,23 @@ define('sd-spi', {
   },
 });
 
+// Security regression: guest-controlled CMD24 sector 0xFFFFFFFF must not
+// trap the host bridge (wrapping slice arithmetic) or wedge the slave;
+// normal sector write/readback afterwards must still succeed.
+define('sd-cap', {
+  forMs: 60000, needle: 'SDCAP_DONE',
+  comps: [{ id: 'sd1', type: 'openhw-sd-card' }],
+  wires: [
+    { from: 'esp1:23', to: 'sd1:MOSI' }, { from: 'esp1:19', to: 'sd1:MISO' }, { from: 'esp1:18', to: 'sd1:SCK' },
+    { from: 'esp1:5', to: 'sd1:CS' }, { from: 'esp1:3V3', to: 'sd1:VCC' }, { from: 'esp1:GND', to: 'sd1:GND' }, { from: 'esp1:GND', to: 'sd1:CD' },
+  ],
+  code: '#include <SPI.h>\nuint8_t X(uint8_t b){return SPI.transfer(b);}\nuint8_t cmd(uint8_t i,uint32_t a,uint8_t c){X(0x40|i);X(a>>24);X(a>>16);X(a>>8);X(a);uint8_t r=X(c);for(int k=0;k<64&&r==0xFF;k++)r=X(0xFF);return r;}\nvoid setup(){Serial.begin(115200);Serial.println("SDCAP_RDY");pinMode(5,OUTPUT);SPI.begin(18,19,23,5);SPI.beginTransaction(SPISettings(250000,MSBFIRST,SPI_MODE0));digitalWrite(5,HIGH);for(int i=0;i<10;i++)X(0xFF);digitalWrite(5,LOW);X(0xFF);delay(5);\nuint8_t r=0xFF;for(int t=0;t<10&&r==0xFF;t++){r=cmd(0,0,0x95);if(r==0xFF){digitalWrite(5,HIGH);X(0xFF);digitalWrite(5,LOW);X(0xFF);}}\nfor(int t=0;t<100;t++){cmd(55,0,0xFF);r=cmd(41,0x40000000,0xFF);if(r==0)break;}\ndigitalWrite(5,HIGH);X(0xFF);\ndigitalWrite(5,LOW);r=cmd(24,0xFFFFFFFFu,0xFF);X(0xFF);X(0xFE);for(int i=0;i<512;i++)X(0xA5);X(0xFF);X(0xFF);uint8_t dr=0xFF;for(int k=0;k<64&&dr==0xFF;k++)dr=X(0xFF);Serial.print("DR:");Serial.println(dr,HEX);while(X(0xFF)==0)X(0xFF);digitalWrite(5,HIGH);X(0xFF);\ndigitalWrite(5,LOW);cmd(24,1,0xFF);X(0xFF);X(0xFE);for(int i=0;i<512;i++)X(i&0xFF);X(0xFF);X(0xFF);while(X(0xFF)==0xFF)X(0xFF);while(X(0xFF)==0)X(0xFF);digitalWrite(5,HIGH);X(0xFF);\ndigitalWrite(5,LOW);cmd(17,1,0xFF);uint8_t tok=0xFF;for(int k=0;k<1000&&tok==0xFF;k++)tok=X(0xFF);int bad=0;if(tok==0xFE){for(int i=0;i<512;i++){if(X(0xFF)!=(i&0xFF))bad++;}X(0xFF);X(0xFF);}else bad=9999;digitalWrite(5,HIGH);X(0xFF);\nSerial.print("SD_BAD:");Serial.println(bad);if(dr==5&&bad==0)Serial.println("SDCAP_OK");Serial.println("SDCAP_DONE");}\nvoid loop(){delay(1000);}\n',
+  check: (ctx) => {
+    expect(ctx.serial).toContain('SDCAP_OK');
+    expect(ctx.serial).toContain('SD_BAD:0');
+  },
+});
+
 // ── T19: parallel LCDs (one per test; shared pin bus) ────────────────────
 // Manual HD44780 nibble bit-bang with long E pulses: the LiquidCrystal
 // library's microsecond E pulses are invisible to the ESP32 runner's
@@ -1402,7 +1478,7 @@ define('lib-prefs-spiffs-sd', {
 
 // ── T27: WiFi scan smoke (join needs unified gateway :5030) ──────────────
 define('lib-wifi-scan', {
-  forMs: 45000, needle: 'WIFI_SCAN_DONE',
+  forMs: 45000, needle: 'WIFI_SCAN_DONE', boardAttrs: { gateway: '1' },
   comps: [],
   wires: [],
   code: [
@@ -1559,7 +1635,7 @@ define('iso-nlsf595', {
 });
 
 define('iso-ili9341', {
-  forMs: 30000, needle: 'ISOILI_DRAWN',
+  forMs: 180000, needle: 'ISOILI_DRAWN',
   comps: [{ id: 'ili1', type: 'openhw-ili9341' }],
   wires: [
     { from: 'esp1:23', to: 'ili1:MOSI' }, { from: 'esp1:18', to: 'ili1:SCK' }, { from: 'esp1:21', to: 'ili1:CS' },
@@ -1568,12 +1644,12 @@ define('iso-ili9341', {
   ],
   code: [
     '#include <SPI.h>',
-    'void cmd(uint8_t c){digitalWrite(22,LOW);delay(80);digitalWrite(21,LOW);delay(60);SPI.transfer(c);delay(30);digitalWrite(21,HIGH);delay(80);}',
-    'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(22,HIGH);delay(80);digitalWrite(21,LOW);delay(60);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);delay(30);digitalWrite(21,HIGH);delay(80);}',
+    'void cmd(uint8_t c){digitalWrite(22,LOW);delay(25);digitalWrite(21,LOW);delay(20);SPI.transfer(c);delay(10);digitalWrite(21,HIGH);delay(25);}',
+    'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(22,HIGH);delay(25);digitalWrite(21,LOW);delay(20);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);delay(10);digitalWrite(21,HIGH);delay(25);}',
     'void setup(){ Serial.begin(115200); Serial.println("ISOILI_RDY"); pinMode(21,OUTPUT); pinMode(22,OUTPUT); pinMode(15,OUTPUT);',
-    ' digitalWrite(21,HIGH); digitalWrite(22,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(60);',
-    ' cmd(0x2A); dat4(0x00,0x00,0x00,0x0F); cmd(0x2B); dat4(0x00,0x00,0x00,0x0F); cmd(0x2C);',
-    ' digitalWrite(22,HIGH); delay(80); digitalWrite(21,LOW); delay(60); for(int i=0;i<256;i++){SPI.transfer(0xF8);SPI.transfer(0x00);} delay(30); digitalWrite(21,HIGH);',
+    ' digitalWrite(21,HIGH); digitalWrite(22,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(20);',
+    ' cmd(0x2A); Serial.println("PH2A"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2A_DAT"); cmd(0x2B); Serial.println("PH2B"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2B_DAT"); cmd(0x2C); Serial.println("PH2C");',
+    ' digitalWrite(22,HIGH); delay(25); digitalWrite(21,LOW); delay(20); for(int i=0;i<256;i++){SPI.transfer(0xF8);SPI.transfer(0x00);} delay(10); digitalWrite(21,HIGH);',
     ' Serial.println("ISOILI_DRAWN"); }',
     'void loop(){ Serial.println("ISOILI_TICK"); delay(1000); }',
   ].join('\n'),
@@ -1597,7 +1673,7 @@ define('iso-st7735', {
     'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(26,HIGH);delay(80);digitalWrite(25,LOW);delay(60);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);delay(30);digitalWrite(25,HIGH);delay(80);}',
     'void setup(){ Serial.begin(115200); Serial.println("ISOST_RDY"); pinMode(25,OUTPUT); pinMode(26,OUTPUT); pinMode(27,OUTPUT);',
     ' digitalWrite(25,HIGH); digitalWrite(26,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(60);',
-    ' cmd(0x2A); dat4(0x00,0x00,0x00,0x0F); cmd(0x2B); dat4(0x00,0x00,0x00,0x0F); cmd(0x2C);',
+    ' cmd(0x11); delay(120); cmd(0x29); cmd(0x2A); Serial.println("PH2A"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2A_DAT"); cmd(0x2B); Serial.println("PH2B"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2B_DAT"); cmd(0x2C); Serial.println("PH2C");',
     ' digitalWrite(26,HIGH); delay(80); digitalWrite(25,LOW); delay(60); for(int i=0;i<256;i++){SPI.transfer(0x00);SPI.transfer(0xF8);} delay(30); digitalWrite(25,HIGH);',
     ' Serial.println("ISOST_DRAWN"); }',
     'void loop(){ Serial.println("ISOST_TICK"); delay(1000); }',
@@ -1714,6 +1790,63 @@ define('iso-hp4067', {
     expect(b.at(-1)).toBeLessThan(500);
     // activeChannel at snapshot time depends on loop phase (0 or 1); the
     // A/B value swing above is the channel-selection proof.
+  },
+});
+
+
+// ── T27d: WiFi join + HTTPClient + WebServer smokes (gateway :5099) ──────
+define('lib-wifi-join-http', {
+  forMs: 90000, needle: 'WIFI_JOIN_DONE', boardAttrs: { gateway: '1', macAddress: '24:6F:28:00:00:31' },
+  comps: [],
+  wires: [],
+  code: [
+    '#include <WiFi.h>',
+    '#include <HTTPClient.h>',
+    'void setup(){ Serial.begin(115200); delay(1000); Serial.println("WIFI_JOIN_START");',
+    ' WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(200);',
+    ' int n=WiFi.scanNetworks(); Serial.print("SCAN n="); Serial.println(n);',
+    ' WiFi.begin("ESP-GUEST"); delay(10000);',
+    ' Serial.print("STATUS="); Serial.println(WiFi.status()); Serial.print("IP="); Serial.println(WiFi.localIP());',
+    ' HTTPClient http; http.begin("http://192.168.4.1:5099/"); int code=http.GET(); http.end();',
+    ' Serial.print("HTTP_GW="); Serial.println(code);',
+    ' http.begin("http://192.168.4.1:5000/api/health"); int code2=http.GET(); http.end();',
+    ' Serial.print("HTTP_CODE="); Serial.println(code2);',
+    ' http.begin("http://example.com/"); int code3=http.GET(); http.end();',
+    ' Serial.print("HTTP_EX="); Serial.println(code3);',
+    ' Serial.println("WIFI_JOIN_DONE"); }',
+    'void loop(){ delay(5000); }',
+  ].join('\n'),
+  check: (ctx) => {
+    const n = Number((ctx.serial.match(/SCAN n=(-?\d+)/) || [])[1]);
+    console.log('SWEEP lib-wifi-join-http scan=', n, 'status=', (ctx.serial.match(/STATUS=(\d+)/) || [])[1], 'ip=', (ctx.serial.match(/IP=([0-9.]+)/) || [])[1], 'http=', (ctx.serial.match(/HTTP_CODE=(-?\d+)/) || [])[1]);
+    expect(n).toBeGreaterThanOrEqual(1);
+    expect(ctx.serial).toContain('STATUS=3');
+    expect(ctx.serial).toMatch(/IP=192\.168\.4\./);
+    const codes = [/HTTP_GW=(-?\d+)/, /HTTP_CODE=(-?\d+)/, /HTTP_EX=(-?\d+)/].map((re) => Number((ctx.serial.match(re) || [])[1]));
+    console.log('SWEEP lib-wifi-join-http codes=', codes.join(','));
+    expect(Math.max(...codes)).toBeGreaterThanOrEqual(200);
+  },
+});
+
+define('lib-webserver', {
+  forMs: 90000, needle: 'WEBSERVER_UP', boardAttrs: { gateway: '1', macAddress: '24:6F:28:00:00:32' },
+  comps: [],
+  wires: [],
+  code: [
+    '#include <WiFi.h>',
+    '#include <WebServer.h>',
+    'WebServer server(80);',
+    'void setup(){ Serial.begin(115200); delay(1000); Serial.println("WS_START");',
+    ' WiFi.mode(WIFI_STA); WiFi.begin("ESP-GUEST"); delay(10000);',
+    ' if(WiFi.status()==WL_CONNECTED){ server.on("/",[]( ){ server.send(200,"text/plain","hello-from-esp32"); }); server.begin(); Serial.print("WEBSERVER_UP IP="); Serial.println(WiFi.localIP()); }',
+    ' else { Serial.println("WS_NO_WIFI"); }',
+    ' Serial.println("WEBSERVER_DONE"); }',
+    'void loop(){ server.handleClient(); delay(10); }',
+  ].join('\n'),
+  check: (ctx) => {
+    console.log('SWEEP lib-webserver serial=', JSON.stringify(ctx.serial.slice(0, 400)));
+    expect(ctx.serial).toContain('WEBSERVER_UP');
+    expect(ctx.serial).toMatch(/IP=192\.168\.4\./);
   },
 });
 

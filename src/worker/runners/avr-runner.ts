@@ -532,6 +532,16 @@ export class AVRRunner {
 
         this.twi.eventHandler = new TWIAdapter(this.twi, this.instances, () => this.cpu?.cycles ?? 0);
 
+        // ACSR (analog comparator, 328P @0x50): ACI bit4 is write-1-to-clear, ACIE bit3;
+        // config bits take the written value. Poll sets ACI on edges.
+        if (!this.isMegaBoard()) {
+            this.cpu!.writeHooks[0x50] = (value: number) => {
+                const old = this.cpu!.data[0x50] || 0;
+                this.cpu!.data[0x50] = (value & ~0x10) | (old & 0x10 & ~(value & 0x10)); // ACI=bit4 write-1-clear
+                return true;
+            };
+        }
+
         let spiTransactionBytes: number[] = [];
         let lastSpiTime = 0;
 
@@ -1394,6 +1404,14 @@ export class AVRRunner {
                                         if (cId === this.boardId) continue;
                                         const cInst = this.instances.get(cId);
                                         const cPin = node.slice(sep + 1);
+                                        // Open switches keep their last driven
+                                        // (LOW) pin voltage forever — stale, not
+                                        // actively held. Counting them blocked
+                                        // the pull-up after release (pin stuck
+                                        // LOW; ICP1 capture never saw releases).
+                                        const isOpenSwitch = !!cInst && String((cInst as any).type || '').includes('pushbutton')
+                                            && !(cInst as any).state?.pressed;
+                                        if (isOpenSwitch) continue;
                                         const cv = cInst?.pins?.[cPin]?.voltage;
                                         if (cv !== undefined && cv < 1.8) { heldLow = true; break; }
                                     }
@@ -1858,7 +1876,103 @@ export class AVRRunner {
 
             this.adc.channelValues[i] = voltage;
         }
+        // ADC free-running (ADATE): avr8js starts one conversion per
+        // ADSC write and never retriggers. When ADATE+ADEN are set,
+        // re-arm ADSC via the register write hook whenever idle so
+        // conversions repeat with the latest channelValues poll.
+        try {
+            const adcsra = this.cpu.data[0x7a];
+            if ((adcsra & 0x20) && (adcsra & 0x80) && !(this.adc as any).converting) {
+                this.cpu.writeData(0x7a, adcsra | 0x40);
+            }
+        } catch { /* retrigger never breaks the tick */ }
     };
+
+    // Analog comparator (ACSR, ATmega328P) + Timer1 input capture
+    // (ICP1/PD5): neither exists in avr8js. Polled at chunk cadence
+    // (2ms guest) alongside pollADCChannels. Uno-class (328P) only;
+    // Mega comparator/capture pins differ and stay unmodelled.
+    private _cmpPrevOut: boolean | null = null;
+    private _icpPrevLevel: boolean | null = null;
+    private pollComparatorAndCapture = () => {
+        if (!this.cpu || this.isMegaBoard()) return;
+        try {
+            const data = this.cpu.data;
+            // — Analog comparator (ACSR @0x50) —
+            const acsr = data[0x50] || 0;
+            const acOn = !(acsr & 0x80); // ACID bit7 = disable
+            if (acOn) {
+                const vinPlus = (acsr & 0x40) ? 1.1 : this.boardNetVoltage('6'); // ACBG → bandgap
+                const vinMinus = this.boardNetVoltage('7');
+                const out = !(vinPlus > vinMinus); // output HIGH when AIN0 < AIN1
+                const mode = acsr & 0x03; // ACIS1:0
+                let event = false;
+                if (this._cmpPrevOut !== null && out !== this._cmpPrevOut) {
+                    event = mode === 0 || (mode === 2 && this._cmpPrevOut) || (mode === 3 && !this._cmpPrevOut);
+                }
+                this._cmpPrevOut = out;
+                if (event) {
+                    data[0x50] |= 0x10; // ACI flag (bit4)
+                    if (acsr & 0x08) { // ACIE (bit3)
+                        this.cpu.setInterruptFlag({
+                            address: 0x2e, flagRegister: 0x50, flagMask: 0x10,
+                            enableRegister: 0x50, enableMask: 0x08,
+                        } as any);
+                    }
+                }
+            } else {
+                this._cmpPrevOut = null;
+            }
+            // — Timer1 input capture (ICP1 = PD5 / Arduino pin 5) —
+            const tccr1b = data[0x81] || 0;
+            const csBits = tccr1b & 0x07;
+            const level = ((data[0x29] >> 5) & 1) === 1; // PIND bit5
+            if (csBits !== 0 && this._icpPrevLevel !== null && level !== this._icpPrevLevel) {
+                const ices = (tccr1b & 0x40) !== 0; // 1=rising, 0=falling
+                if (level === ices) {
+                    // TCNT1 data[] bytes are stale without a guest read
+                    // (avr8js syncs them via the TCNT read hook); the
+                    // timer's internal counter is authoritative. Latch
+                    // into both data[] and the internal icr field (the
+                    // tick re-syncs data[] from icr for TOP=ICR modes).
+                    const tcntVal = Math.floor((this.timers?.[1] as any)?.tcnt ?? (data[0x84] | (data[0x85] << 8))) & 0xffff;
+                    data[0x86] = tcntVal & 0xff; data[0x87] = (tcntVal >> 8) & 0xff; // ICR1 = TCNT1
+                    try { (this.timers?.[1] as any).icr = tcntVal; } catch { /* timer field absent */ }
+                    data[0x36] |= 0x20; // TIFR1 ICF1
+                    this.cpu.setInterruptFlag({
+                        address: 0x14, flagRegister: 0x36, flagMask: 0x20,
+                        enableRegister: 0x6f, enableMask: 0x20,
+                    } as any);
+                }
+            }
+            this._icpPrevLevel = level;
+        } catch { /* comparator/capture poll never breaks the tick */ }
+    };
+
+    private boardNetVoltage(pin: string): number {
+        let v = 0;
+        try {
+            const net = this.pinToNet.get(`${this.boardId}:${pin}`) ?? this.pinToNet.get(`${this.boardId}:D${pin}`);
+            if (net !== undefined) {
+                for (const [p, n] of this.pinToNet.entries()) {
+                    if (n !== net || p.startsWith(`${this.boardId}:`)) continue;
+                    const [cid, pid] = p.split(':');
+                    const inst = this.instances.get(cid);
+                    const cv = inst?.getPinVoltage?.(pid);
+                    if (typeof cv === 'number') v = Math.max(v, cv);
+                }
+            }
+            if (v === 0) {
+                // Digital fallback: board pin driven/pullup level.
+                const r = this.resolveAvrPortBit(pin);
+                if (r?.port) {
+                    const st = r.port.pinState(r.bit);
+                    if (st === PinState.High || st === PinState.InputPullUp) v = 5;
+                }
+            }
+        } catch { /* net voltage never breaks the tick */ }
+        return v;
+    }
 
     private runLoop = (virtualDeltaMs?: number) => {
         if (!this.running || !this.cpu) return;
@@ -1996,6 +2110,7 @@ export class AVRRunner {
                 // burst otherwise converts the PREVIOUS poll's voltages
                 // (crowded T4 HP reads stale by one channel).
                 this.pollADCChannels();
+                this.pollComparatorAndCapture();
                 this.lastComponentUpdateMs = performance.now() - componentStart;
             }
 

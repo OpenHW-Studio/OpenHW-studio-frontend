@@ -921,7 +921,11 @@ function selectReferencedZips(cfg, state, libPacks = null) {
       selected.add(zip);
       grew = true;
       for (const f of zip.files ?? []) {
-        if (/\.(h|hpp|hh|hxx)$/i.test(f.name)) {
+        // Scan sources as well as headers: transitive deps are often only
+        // included from a .cpp (WebServer.cpp -> SHA1Builder.h,
+        // BLE2902.cpp -> Preferences.h). Header-only walking dropped those
+        // ZIPs as "unreferenced" and the compile died on the missing header.
+        if (/\.(h|hpp|hh|hxx|cpp|c|cc|cxx|inl|tpp)$/i.test(f.name)) {
           try { collectIncludes(dec.decode(f.bytes), wanted); } catch { /* bytes may be binary */ }
         }
       }
