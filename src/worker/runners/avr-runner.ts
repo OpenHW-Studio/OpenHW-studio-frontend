@@ -1925,6 +1925,7 @@ export class AVRRunner {
             if (csBits !== 0 && this._icpPrevLevel !== null && level !== this._icpPrevLevel) {
                 const ices = (tccr1b & 0x40) !== 0; // 1=rising, 0=falling
                 if (level === ices) {
+                    console.log('[PBDBG] icp LATCH tcnt=' + (data[0x84] | (data[0x85] << 8)) + ' timsk1=0x' + (data[0x6f]||0).toString(16) + ' sregI=' + ((data[0x5f]>>7)&1));
                     data[0x86] = data[0x84]; data[0x87] = data[0x85]; // ICR1 = TCNT1
                     data[0x36] |= 0x20; // TIFR1 ICF1
                     this.cpu.setInterruptFlag({
