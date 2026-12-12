@@ -285,6 +285,7 @@ for (const V of VARIANTS) {
       forMs: 150000, serialNeedle: 'VB_DONE', selectTelemetry: ['rtc1', 'mx1', 'sd1', 'hx1'], telemetryMode: 'detail',
     }));
     const hx = vals(verdict, /HX:(\d+)/g);
+    try { const cd = await page.evaluate(() => window.__openhwLastCompileResult || null); console.log(`VAR ${V.tag} busCompile=${JSON.stringify(cd).slice(0, 400)}`); } catch { /* ignore */ }
     console.log(`VAR ${V.tag} bus pass=${verdict.pass} rtc=${/RTC:12:34:56 D1\/1\/2024/.test(String(verdict.serial || ''))} sd=${String(verdict.serial || '').includes('SD_R0:1')}/${String(verdict.serial || '').includes('SD_R41:0')} hx=${JSON.stringify(hx)} mxState=${JSON.stringify(st(verdict, 'mx1')).slice(0, 220)} serial=${JSON.stringify(String(verdict.serial || '').slice(0, 300))}`);
     expect(verdict.ok).toBe(true);
     expect(verdict.pass).toBe(true);
