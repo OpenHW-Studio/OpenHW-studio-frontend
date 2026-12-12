@@ -1214,7 +1214,10 @@ export class AVRRunner {
                     if (visitedEdges.has(edgeKey)) continue;
                     if (normFrom === node || normTo === node) {
                         visitedEdges.add(edgeKey);
-                        visitNode(normFrom === node ? wire.to : wire.from, v);
+                        // Per-neighbor guard: a throw in one branch must
+                        // not abort propagation to sibling nodes on the
+                        // same net (in-chunk CS propagation depends on it).
+                        try { visitNode(normFrom === node ? wire.to : wire.from, v); } catch { /* branch never blocks siblings */ }
                     }
                 }
 
@@ -1252,9 +1255,11 @@ export class AVRRunner {
                         if (r && r.port && r.bit >= 0) r.port.setPin(r.bit, isHigh);
                     }
 
-                    this.traversePassive(inst, compId, compPin, v, (forwardNode, nextV) => {
-                        visitNode(forwardNode, nextV);
-                    });
+                    try {
+                        this.traversePassive(inst, compId, compPin, v, (forwardNode, nextV) => {
+                            try { visitNode(forwardNode, nextV); } catch { /* branch never blocks siblings */ }
+                        });
+                    } catch { /* passive traversal never blocks propagation */ }
                 }
             };
 
