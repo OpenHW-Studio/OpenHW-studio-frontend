@@ -2056,6 +2056,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     if (this.boards.length < 4) this.boards.push(msg);
                 } else if (msg && msg.t === 'emu' && typeof msg.msg === 'string') {
                     if (this.logs.length < 64) this.logs.push(msg.msg);
+                    // TEMP diagnostic echo (remove after SPI/I2S diagnosis).
+                    if (msg.msg.includes('[spidbg]') || msg.msg.includes('[i2stx]')) console.warn(msg.msg);
                 }
             } catch { /* one malformed row never breaks the drain */ }
         }
@@ -2235,6 +2237,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             // slice-edge heuristics (which misread phases straddling ticks).
             try {
                 const dcSet = (this.w as any).esp32sim_bridge_spi_dc_set;
+                console.warn('[dcset] entries=' + this.spiDcEntries.length + ' fn=' + typeof dcSet);
                 if (typeof dcSet === 'function') {
                     const boardType = String((this.instances.get(this.boardId) as any)?.type || '');
                     for (const ent of this.spiDcEntries) {
@@ -2255,7 +2258,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             }
                         } catch { /* default host 2 */ }
                         for (const cs of ent.csGpios) for (const dc of ent.dcGpios) {
-                            try { dcSet(this.emu, host, cs, dc); } catch { /* ignore */ }
+                            try { const rc = dcSet(this.emu, host, cs, dc); console.warn('[dcset] host=' + host + ' cs=' + cs + ' dc=' + dc + ' rc=' + rc); } catch { /* ignore */ }
                         }
                     }
                 }
