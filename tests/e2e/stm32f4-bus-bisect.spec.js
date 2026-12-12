@@ -34,6 +34,12 @@ test.describe('F411 bus bisect', () => {
 void setup(){Serial.begin(9600);Serial.println("S0");Wire.setSDA(PB7);Serial.println("S1");Wire.setSCL(PB6);Serial.println("S2");Wire.begin();Serial.println("S3");Wire.beginTransmission(0x68);Wire.write(0x00);int e=Wire.endTransmission();Serial.print("S4_E:");Serial.println(e);Serial.println("STAGE_DONE");}
 void loop(){delay(1000);}
 `, [B411], []));
+  test('sd-only stages', async ({ page }) => cell(page, 'sd',
+    `#include <SPI.h>
+void setup(){Serial.begin(9600);Serial.println("S0");SPI.begin();Serial.println("S1");pinMode(PC6,OUTPUT);digitalWrite(PC6,HIGH);for(int i=0;i<10;i++)SPI.transfer(0xFF);Serial.println("S2");Serial.println("STAGE_DONE");}
+void loop(){delay(1000);}
+`, [B411, { id: 'sd1', type: 'openhw-sd-card', attrs: {}, x: 450, y: 300 }],
+    [{ from: 'f411:PA7', to: 'sd1:MOSI' }, { from: 'f411:PA6', to: 'sd1:MISO' }, { from: 'f411:PA5', to: 'sd1:SCK' }, { from: 'f411:PC6', to: 'sd1:CS' }, { from: 'f411:3V3', to: 'sd1:VCC' }, { from: 'f411:GND.1', to: 'sd1:GND' }, { from: 'f411:GND.2', to: 'sd1:CD' }]));
   test('spi-only stages', async ({ page }) => cell(page, 'spi',
     `#include <SPI.h>
 void setup(){Serial.begin(9600);Serial.println("S0");SPI.begin();Serial.println("S1");SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0));Serial.println("S2");pinMode(PA4,OUTPUT);digitalWrite(PA4,LOW);SPI.transfer(0x0C);SPI.transfer(0x01);digitalWrite(PA4,HIGH);Serial.println("S3");Serial.println("STAGE_DONE");}
