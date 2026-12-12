@@ -551,9 +551,16 @@ export function matchBoardFamily(boardType: string): BoardFamily {
 
 /**
  * Pi board families that expose the right-click Engine selector. rp4b is
- * deliberately absent: it is a different board identity (sbc-emu Linux).
+ * deliberately absent as a *family*: it is the legacy alias identity of
+ * the merged RPi 4B board (canonical type openhw-rp4a, engine=sbc-emu) —
+ * saved rp4b projects resolve to the fixed sbc-emu engine below, while
+ * rp4a boards select pyodide (default) / unkernel / sbc-emu in the menu.
  */
 export const PI_ENGINE_FAMILIES: string[] = ['pi3', 'rp4a', 'pi5'];
+
+/** sbc-emu selector reason (merged RPi 4B, attrs.engine='sbc-emu'). */
+export const SBCEMU_WIRED_REASON =
+  'sbc-emu runs a real AArch64 Linux guest (snapshot) in WASM with GPIO/I2C/SPI host hooks bridged to components; snapshot-only, no persisted guest filesystem';
 
 /**
  * The unkernel option is now genuinely wired: real Debian aarch64 in WASM,
@@ -598,7 +605,19 @@ export function resolveBoardEngineRequest(boardComp: any): BoardEngineRequest {
   }
   const raw = boardComp?.attrs?.engine;
   const value = typeof raw === 'string' ? raw : (raw?.value ?? raw?.default);
-  const requested = String(value || '').trim().toLowerCase() === 'unkernel' ? 'unkernel' : 'pyodide';
+  const rawNorm = String(value || '').trim().toLowerCase();
+  // Merged RPi 4B: attrs.engine='sbc-emu' on rp4a boots the same Linux
+  // guest as the legacy fixed rp4b identity.
+  if (fam.family === 'rp4a' && (rawNorm === 'sbc-emu' || rawNorm === 'sbcemu')) {
+    return {
+      family: fam.family,
+      requested: 'sbc-emu',
+      engine: 'sbc-emu',
+      wired: true,
+      reason: SBCEMU_WIRED_REASON,
+    };
+  }
+  const requested = rawNorm === 'unkernel' ? 'unkernel' : 'pyodide';
   if (requested === 'unkernel') {
     return {
       family: fam.family,

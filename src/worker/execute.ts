@@ -73,11 +73,16 @@ export async function createRunnerForBoard(
     if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
-        // attrs.engine is a user-visible selector on these boards. Both
+        // attrs.engine is a user-visible selector on these boards. All
         // values are RUNNABLE now: pyodide is the unchanged peripheral model
-        // (default), unkernel boots a real Debian aarch64 guest in WASM.
-        // rp4b above keeps its fixed sbc-emu identity; never route here.
+        // (default), unkernel boots a real Debian aarch64 guest in WASM,
+        // and sbc-emu (rp4a only) boots the snapshot Linux guest — the
+        // merged RPi 4B identity; legacy rp4b types are caught above.
         const engine = resolveBoardEngineRequest(comp);
+        if (engine.engine === 'sbc-emu' && engine.wired) {
+            const { SbcEmuRunner } = await import('./runners/sbcemu-runner.ts');
+            return new SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+        }
         if (engine.engine === 'unkernel' && engine.wired) {
             const { UnkernelRunner } = await import('./runners/unkernel-runner.ts');
             return new UnkernelRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
