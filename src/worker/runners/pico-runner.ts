@@ -385,8 +385,14 @@ export class PicoRunner extends ArmRunnerBase {
             const id = String(inst?.id || '');
             const attrs = this.compAttrById.get(id) || {};
             const cands = [
-                inst?.i2cAddr, inst?.i2cAddress, inst?.address,
+                // getI2CAddress() BEFORE the raw address fields: I2CProtocol
+                // stores the constructor-time attrs address in `address`
+                // (no strap OR-ing), which shadowed dynamic overrides —
+                // PCF8574 strapped A0=3V3 attached at 0x20, never 0x21.
+                // Same order as bus-bridge collectI2CSlaveAddresses.
+                inst?.i2cAddr,
                 typeof inst?.getI2CAddress === 'function' ? inst.getI2CAddress() : NaN,
+                inst?.i2cAddress, inst?.address,
                 attrs?.address, attrs?.i2cAddress, attrs?.addr,
             ];
             for (const c of cands) {
@@ -629,8 +635,15 @@ export class PicoRunner extends ArmRunnerBase {
             }
             for (const [pin, ch] of Object.entries(chFor)) {
                 try {
+                    // Solved-net voltage first: pinToNet bridges passive bodies
+                    // (resistor p1/p2 are one net there), so the first component
+                    // pin found below can be the driven end (0V mirror) instead
+                    // of the wiper end the ADC pin actually sits on. The DC
+                    // solve net for this board pin is exact (Pico resistor
+                    // GP16->R->GP27 read 0 while the solved wiper net is 3.3V).
                     let volts: number | null = null;
-                    for (const [node, netId] of (this as any).pinToNet) {
+                    try { volts = this.solvedVoltageForBoardPin(pin); } catch { volts = null; }
+                    if (volts === null) for (const [node, netId] of (this as any).pinToNet) {
                         const sep = node.indexOf(':');
                         if (sep < 0) continue;
                         if (node.slice(0, sep) !== this.boardId) continue;
@@ -1465,7 +1478,13 @@ export class PicoRunner extends ArmRunnerBase {
                             || /tm1637/i.test(String((inst as any).type || ''))
                             // Parallel HD44780 LCDs decode GPIO strobes
                             // (RS/E/D4-D7) that collapse in a coarse tick.
-                            || /^openhw-lcd(1602|2004)$/i.test(String((inst as any).type || ''))) return true;
+                            || /^openhw-lcd(1602|2004)$/i.test(String((inst as any).type || ''))
+                            // Dynamically injected custom components (MCP
+                            // createComponent / Creator / ZIP upload) decode
+                            // GPIO edges in onPinStateChange (e.g. bit-banged
+                            // 74HC595 SRCLK at 200us pulses collapse in one
+                            // coarse tick) — same fine-replay requirement.
+                            || (inst as any).constructor?.__openhwCustomInjected) return true;
                     }
                 } catch { /* no instances yet */ }
                 return false;

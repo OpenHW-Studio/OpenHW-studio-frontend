@@ -7,7 +7,7 @@ never imports engine source, so the local owner folder stays out of the build.
 
 | file | sha256 | bytes | mirrors |
 |---|---|---|---|
-| `sbc-emu.wasm` | `2eeef9795cb1fd0f695952456b8aab075a520f862a27e4847f1b1d368d2f5188` | 6,648,847 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` |
+| `sbc-emu.wasm` | `2f55a43bb1640267c21de6fa530f5726636928c649764341b77405a9b246e762` | 7,976,583 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` (byte-identical) |
 | `rp4b-periph.snap` | `70289434168d275caccab64d41c78050329efb1d17f2fb5f1fb53ba781146404` | 15,305,696 | `public/wasm/sbc-emu/rp4b-periph.snap` |
 | `rp4b-sd.img` | `bdc820191c83f93afaf7479a42e05496aa9964464f785c72f807fb60573c5df0` | 33,554,432 | `public/wasm/sbc-emu/rp4b-sd.img` |
 
@@ -20,6 +20,15 @@ reference host. The four imports the runner supplies are `sbc_disk_read`, `sbc_j
 `{sbc_i2c_reply, sbc_i2c_take, sbc_i2c_ptr, sbc_spi_reply, sbc_spi_take,
 sbc_spi_ptr, sbc_gpio_edges_take, sbc_gpio_edges_ptr, sbc_uart_inject}`; the
 four original Pi hooks are unchanged and default behaviour is preserved.
+
+The 2026-12-11 rebuild (branch `test/sbc-internet`, from the owner checkout's
+gateway-uplink work) adds the `sbc_net_frame` host import and the
+`sbc_net_mode` / `sbc_net_bridge` exports: the runner bridges the guest NIC's
+raw Ethernet frames to the OpenHW unified gateway over WebSocket (own
+`?sessionId=` room per boot, via `GatewayLink`), where the gateway leases
+192.168.4.x by DHCP, serves DNS and NATs to the host network. The snapshot
+bytes are unchanged — bridge state is host-side and skipped by snapshots;
+the runner enables it after restore only while the gateway socket is up.
 
 `rp4b-periph.snap` was produced locally with the pinned sbc-emu CLI (same
 checkout) so the guest has the IIO drivers that the public `hello.snap` lacks:
