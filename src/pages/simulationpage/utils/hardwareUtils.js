@@ -15,6 +15,8 @@ export function normalizeBoardKind(source) {
   // micro:bit v2 is a Python-script board (boards-registry family
   // microbit_v2). Match before the generic nrf52/pico fallbacks.
   if (s.includes('microbit') || s.includes('micro-bit')) return 'microbit_v2';
+  if (s.includes('uno-r4-wifi') || s.includes('unor4wifi')) return 'uno_r4_wifi';
+  if (s.includes('uno-r4') || s.includes('unor4') || s.includes('ra4m1')) return 'uno_r4_minima';
   // W5500-EVB-Pico carriers before bare pico (type contains 'pico' too).
   if (s.includes('pico-2-eth') || s.includes('pico2-eth') || s.includes('5500_evb_pico2') || s.includes('pico2eth')) return 'pico_2_eth';
   if (s.includes('pico-eth') || s.includes('picoeth') || s.includes('5500_evb_pico') || s.includes('w5500')) return 'pico_eth';
