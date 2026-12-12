@@ -492,6 +492,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private spiDcCarry = false;
     private spiDcApplied: boolean | null = null;
     private i2cAddrs: number[] = [];
+    /** Register-map I2C slaves served synchronously from an engine
+     *  register-file shadow (refreshed per tick via regfile_update). */
+    private regfileSlaves: Array<{ addr: number; inst: any }> = [];
     private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, i2cTxns: 0, spiBytes: 0, spiTxns: 0, gpioEdges: 0, adcSets: 0, pcmFrames: 0, i2sFrames: 0 };
     /** Samples already published from the cumulative I2S TX snapshot. */
     private i2sFed = 0;
@@ -2150,6 +2153,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
         return [...out];
     }
 
+    /** Full 256-byte register snapshot for one register-map slave. */
+    private regfileSnapshot(inst: any): Uint8Array | null {
+        try {
+            const raw = inst?.onI2CReadRequest?.(0, 256);
+            if (!Array.isArray(raw)) return null;
+            const out = new Uint8Array(256);
+            out.set(raw.slice(0, 256).map((v: any) => Number(v) & 0xff));
+            return out;
+        } catch { return null; }
+    }
+
     /** Install the shared host bus bridges for the wired component models and
      *  pre-stage neutral reply bytes before the guest's first instruction. */
     private wireBusBridges(): void {
@@ -2175,6 +2189,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // 0xff idle reads until the model supplies real bytes in tickEnd.
                 this.withBytes(new Uint8Array(32).fill(0xff), (p, n) => this.w.esp32sim_bridge_i2c_set(this.emu, 0, a & 0x7f, p, n));
             }
+            // Register-map slaves (onI2CReadRequest) get a synchronous engine
+            // register file instead of the staged-reply queue: guest reads
+            // are served from the shadow at read time (no one-transaction
+            // lag, no 0xFF pre-stage). The shadow is refreshed per tick from
+            // the host model via regfile_update (pointer preserved).
+            try {
+                this.regfileSlaves = [];
+                const setRf = (this.w as any)?.esp32sim_bridge_i2c_regfile_set;
+                if (typeof setRf === 'function') {
+                    for (const inst of this.instances.values()) {
+                        if (typeof (inst as any)?.onI2CReadRequest !== 'function') continue;
+                        const attrs: any = this.compAttrById.get(String((inst as any)?.id || '')) || {};
+                        let addr: number = NaN;
+                        try { addr = Number((inst as any)?.getI2CAddress?.() ?? attrs?.address ?? attrs?.i2cAddress ?? attrs?.addr); } catch { addr = NaN; }
+                        if (!Number.isFinite(addr)) continue;
+                        addr &= 0x7f;
+                        if (!addrs.includes(addr)) continue;
+                        const data = this.regfileSnapshot(inst);
+                        if (!data) continue;
+                        const rc = Number(this.withBytes(data, (p, n) => setRf(this.emu, 0, addr, 1, p, n)));
+                        if (rc === 0) this.regfileSlaves.push({ addr, inst });
+                    }
+                }
+            } catch { /* regfile install never breaks boot */ }
         }
         let hasSpi = false;
         try {
@@ -2478,11 +2516,29 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         // Driven by real guest read records, not a synthetic poll.
                         for (const [addr, reply] of staged) {
                             if (!reply.length) continue;
+                            // Register-file slaves are served synchronously by
+                            // the engine shadow; staging a reply via i2c_set
+                            // would switch the slot back to queue mode
+                            // (set_queue clears the regfile), losing the
+                            // guest pointer and corrupting the next reads.
+                            if (this.regfileSlaves.some((s) => s.addr === addr)) continue;
                             this.bridgeStats.i2cReadBytes += reply.length;
                             try {
                                 this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr, rp, rn));
                             } catch { /* reply stage never breaks a tick */ }
                         }
+                        // Refresh register-file shadows from host models so the
+                        // guest's next reads see current measurement registers
+                        // (merge preserves the engine-side pointer).
+                        try {
+                            const upd = (w as any)?.esp32sim_bridge_i2c_regfile_update;
+                            if (typeof upd === 'function') {
+                                for (const s of this.regfileSlaves) {
+                                    const snap = this.regfileSnapshot(s.inst);
+                                    if (snap) this.withBytes(snap, (p, n) => upd(this.emu, 0, s.addr, 0, p, n));
+                                }
+                            }
+                        } catch { /* regfile refresh never breaks a tick */ }
                     }
                 } catch { /* I2C tap never breaks a tick */ }
                 finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
