@@ -532,6 +532,16 @@ export class AVRRunner {
 
         this.twi.eventHandler = new TWIAdapter(this.twi, this.instances, () => this.cpu?.cycles ?? 0);
 
+        // ACSR (analog comparator, 328P @0x50): ACI is write-1-to-clear;
+        // config bits take the written value. Poll sets ACI on edges.
+        if (!this.isMegaBoard()) {
+            this.cpu!.writeHooks[0x50] = (value: number) => {
+                const old = this.cpu!.data[0x50] || 0;
+                this.cpu!.data[0x50] = (value & ~0x20) | (old & 0x20 & ~(value & 0x20));
+                return true;
+            };
+        }
+
         let spiTransactionBytes: number[] = [];
         let lastSpiTime = 0;
 
@@ -1858,7 +1868,98 @@ export class AVRRunner {
 
             this.adc.channelValues[i] = voltage;
         }
+        // ADC free-running (ADATE): avr8js starts one conversion per
+        // ADSC write and never retriggers. When ADATE+ADEN are set,
+        // re-arm ADSC via the register write hook whenever idle so
+        // conversions repeat with the latest channelValues poll.
+        try {
+            const adcsra = this.cpu.data[0x7a];
+            if ((adcsra & 0x20) && (adcsra & 0x80) && !(this.adc as any).converting) {
+                this.cpu.writeData(0x7a, adcsra | 0x40);
+            }
+        } catch { /* retrigger never breaks the tick */ }
     };
+
+    // Analog comparator (ACSR, ATmega328P) + Timer1 input capture
+    // (ICP1/PD5): neither exists in avr8js. Polled at chunk cadence
+    // (2ms guest) alongside pollADCChannels. Uno-class (328P) only;
+    // Mega comparator/capture pins differ and stay unmodelled.
+    private _cmpPrevOut: boolean | null = null;
+    private _icpPrevLevel: boolean | null = null;
+    private pollComparatorAndCapture = () => {
+        if (!this.cpu || this.isMegaBoard()) return;
+        if (((this as any)._cmpN = ((this as any)._cmpN || 0) + 1) <= 5) console.log('[PBDBG] poll#'+(this as any)._cmpN+' acsr=0x'+(this.cpu.data[0x50]||0).toString(16)+' tccr1b=0x'+(this.cpu.data[0x81]||0).toString(16)+' pind=0x'+(this.cpu.data[0x29]||0).toString(16));
+        try {
+            const data = this.cpu.data;
+            // — Analog comparator (ACSR @0x50) —
+            const acsr = data[0x50] || 0;
+            const acOn = !(acsr & 0x80); // ACID bit7 = disable
+            if (acOn) {
+                const vinPlus = (acsr & 0x40) ? 1.1 : this.boardNetVoltage('6'); // ACBG → bandgap
+                const vinMinus = this.boardNetVoltage('7');
+                const out = !(vinPlus > vinMinus); // output HIGH when AIN0 < AIN1
+                if (((this as any)._cmpE = ((this as any)._cmpE || 0) + 1) <= 12) console.log('[PBDBG] cmp acsr=0x'+acsr.toString(16)+' v+='+vinPlus+' v-='+vinMinus+' out='+out+' prev='+this._cmpPrevOut);
+                const mode = acsr & 0x03; // ACIS1:0
+                let event = false;
+                if (this._cmpPrevOut !== null && out !== this._cmpPrevOut) {
+                    event = mode === 0 || (mode === 2 && this._cmpPrevOut) || (mode === 3 && !this._cmpPrevOut);
+                }
+                this._cmpPrevOut = out;
+                if (event) {
+                    data[0x50] |= 0x20; // ACI flag
+                    if (acsr & 0x10) { // ACIE
+                        this.cpu.setInterruptFlag({
+                            address: 0x2e, flagRegister: 0x50, flagMask: 0x20,
+                            enableRegister: 0x50, enableMask: 0x10,
+                        } as any);
+                    }
+                }
+            } else {
+                this._cmpPrevOut = null;
+            }
+            // — Timer1 input capture (ICP1 = PD5 / Arduino pin 5) —
+            const tccr1b = data[0x81] || 0;
+            const csBits = tccr1b & 0x07;
+            const level = ((data[0x29] >> 5) & 1) === 1; // PIND bit5
+            if (csBits !== 0 && this._icpPrevLevel !== null && level !== this._icpPrevLevel) {
+                const ices = (tccr1b & 0x40) !== 0; // 1=rising, 0=falling
+                if (level === ices) {
+                    data[0x86] = data[0x84]; data[0x87] = data[0x85]; // ICR1 = TCNT1
+                    data[0x36] |= 0x20; // TIFR1 ICF1
+                    this.cpu.setInterruptFlag({
+                        address: 0x14, flagRegister: 0x36, flagMask: 0x20,
+                        enableRegister: 0x6f, enableMask: 0x20,
+                    } as any);
+                }
+            }
+            this._icpPrevLevel = level;
+        } catch { /* comparator/capture poll never breaks the tick */ }
+    };
+
+    private boardNetVoltage(pin: string): number {
+        let v = 0;
+        try {
+            const net = this.pinToNet.get(`${this.boardId}:${pin}`) ?? this.pinToNet.get(`${this.boardId}:D${pin}`);
+            if (net !== undefined) {
+                for (const [p, n] of this.pinToNet.entries()) {
+                    if (n !== net || p.startsWith(`${this.boardId}:`)) continue;
+                    const [cid, pid] = p.split(':');
+                    const inst = this.instances.get(cid);
+                    const cv = inst?.getPinVoltage?.(pid);
+                    if (typeof cv === 'number') v = Math.max(v, cv);
+                }
+            }
+            if (v === 0) {
+                // Digital fallback: board pin driven/pullup level.
+                const r = this.resolveAvrPortBit(pin);
+                if (r?.port) {
+                    const st = r.port.pinState(r.bit);
+                    if (st === PinState.High || st === PinState.InputPullUp) v = 5;
+                }
+            }
+        } catch { /* net voltage never breaks the tick */ }
+        return v;
+    }
 
     private runLoop = (virtualDeltaMs?: number) => {
         if (!this.running || !this.cpu) return;
@@ -1996,6 +2097,7 @@ export class AVRRunner {
                 // burst otherwise converts the PREVIOUS poll's voltages
                 // (crowded T4 HP reads stale by one channel).
                 this.pollADCChannels();
+                this.pollComparatorAndCapture();
                 this.lastComponentUpdateMs = performance.now() - componentStart;
             }
 
