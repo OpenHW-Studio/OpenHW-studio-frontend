@@ -72,10 +72,10 @@ async function runBatch(page, context, b) {
   }, browserMode);
   page.on('console', (msg) => {
     const t = msg.text();
-    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER|I2C53|USBDBG/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
+    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER|I2C53|USBDBG|RSSCURVE/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
   });
   page.on('pageerror', (e) => console.log(`F4COMP ${b.name} PAGEERR: ${String(e.message).slice(0, 300)}`));
-  page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed|I2C53|USBDBG/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
+  page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed|I2C53|USBDBG|RSSCURVE/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
   // Warm the dep optimizer (first worker import lazily optimizes avr8js and
@@ -1151,7 +1151,7 @@ async function sampleRenderer(page, context, name) {
 for (const b of selected) {
   test(`F4COMP ${b.name}`, async () => {
     test.setTimeout((b.runMs || 90000) + 420000);
-    const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
+    const browser = await chromium.launch({ args: ['--disable-dev-shm-usage', '--js-flags=--max-old-space-size=512'] });
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
@@ -1166,6 +1166,7 @@ for (const b of selected) {
       watchdog = setInterval(() => {
         try {
           const rssMB = browserTreeMaxRssMB();
+          if (rssMB > 0) console.log(`[RSSCURVE] ${b.name} rssMB=${rssMB}`);
           if (rssMB > rssAbort) {
             rssBreachMB = rssMB;
             clearInterval(watchdog);
@@ -1173,7 +1174,7 @@ for (const b of selected) {
             page.close().catch(() => {});
           }
         } catch { /* process gone = cell over */ }
-      }, 5000);
+      }, 2000);
       watchdog.unref?.();
       let cellErr = null;
       try {
