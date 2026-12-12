@@ -778,7 +778,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * Retro boards are 5V TTL (8086/8085/8051/6502/Z80/rv32 kit); ARM
      * boards are 3.3V CMOS. LEDs need ≥1.5V over drop and burn out >4V
      * without a series resistor, so the rail voltage matters. */
-    protected publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
+    protected publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number, edgeKind?: number): void {
         // Same-level dedup: transfer callbacks fire during execute() while
         // GPIO change events dispatch after it, so a stale assert arriving
         // late would wipe an already-accumulated SPI frame (observed: F1
@@ -806,6 +806,10 @@ export abstract class ArmRunnerBase implements BoardRunner {
         // handlers (I2C/SPI/UART/PWM/OneWire) get their signal callbacks.
         const voltage = isHigh ? railV : 0.0;
         for (const endpoint of this.getProtocolEndpointsForPin(pinId)) {
+            // OE-release restore edges (kind=1) are spurious for strobed
+            // parallel buses (init OE toggles corrupt HD44780 nibble
+            // decode); host-release protocols (DHT/1-Wire) consume them.
+            if (edgeKind === 1 && /^openhw-lcd(1602|2004)$/i.test(String((endpoint.inst as any)?.type || ''))) continue;
             try {
                 endpoint.inst.setPinVoltage(endpoint.pinId, voltage);
                 if ((endpoint.inst as any).pins?.[endpoint.pinId]) {
@@ -1627,6 +1631,10 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * Engines with neither hook (pure push-model, e.g. stm32 change hooks)
      * skip both halves silently.
      */
+    /** Hook: true suppresses sampler OUTPUT-half publishes for a pin this
+     * tick (fine edge-replay runners publish SIO edges authoritatively). */
+    protected suppressSampledOutput(_pinId: string): boolean { return false; }
+
     protected pollGpioBidirectional(): void {
         // Sampler resolution: engine hook wins; fall back to a runner-class
         // method of the same name (a missing engine hook used to silently
@@ -1782,6 +1790,12 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 const netKey = this.netKeyForPin(pinId);
                 if (published.has(netKey)) continue;
                 published.add(netKey);
+                // Fine edge-replay runners (Pico): the ring replay is the
+                // authoritative SIO-edge stream; sampled-level publishes
+                // here would interleave stale tick-boundary snapshots
+                // between replayed edges and corrupt edge-sensitive
+                // decodes (HD44780 parallel LCD RS sampling observed).
+                if (this.suppressSampledOutput(pinId)) continue;
                 if (this.pinStates[pinId] === high && this.pinStatesInit.has(pinId)) continue;
                 this.pinStatesInit.add(pinId);
                 this.publishGpio(pinId, high);
@@ -1852,7 +1866,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         for (const e of edges) {
             const pinId = this.gpioEdgeLabel(e.pin);
             if (!pinId) continue;
-            try { this.publishGpio(pinId, !!e.high, undefined, e.cycle); } catch { /* never break tick */ }
+            try { this.publishGpio(pinId, !!e.high, undefined, e.cycle, (e as any).kind || 0); } catch { /* never break tick */ }
             try { this.dispatchOptionalProtocols(pinId, !!e.high, e.cycle); } catch { /* ignore */ }
         }
     }
