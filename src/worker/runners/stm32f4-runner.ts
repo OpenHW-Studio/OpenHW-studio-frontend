@@ -225,11 +225,15 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // never filled -> 0xFF; F4 sweep i2c1: BMP_ID:FF, ADXL:0).
                 // On a plain write START the pending buffer is empty and
                 // the stop-commit path is unchanged.
-                onStart: () => { try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, true); } catch { /* ignore */ } },
+                // Facade now passes the matched address: only the owning
+                // spec claims (other specs' starts would clobber the
+                // bridge's active slave with the wrong model).
+                onStart: (addr: number) => { if (addr && addr !== a) return; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, true); } catch { /* ignore */ } },
                 onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
                 // One marker per read transaction (facade push_rx FIFO):
                 // return the model's whole queued chunk, not one byte.
-                onRead: () => { try { return br.readChunk(32); } catch { return [0xff]; } },
+                // Non-owning specs stay silent (marker addr demux).
+                onRead: (addr: number) => { if (addr && addr !== a) return []; try { return br.readChunk(32); } catch { return [0xff]; } },
                 onStop: () => { try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
             }));
             // Fine stepping while tap-served I2C devices exist: the facade
