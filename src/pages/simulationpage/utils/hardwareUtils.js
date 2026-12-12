@@ -174,7 +174,11 @@ export function resolveComponentAttrString(attrs, key, fallback = '') {
 
 export function isProgrammableBoardType(type) {
   const s = String(type || '').toLowerCase();
-  return /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
+  // Shield peripherals carry "arduino" in the type name but are not
+  // boards (see protocol-routing.js): keep page/worker classification
+  // identical or the START payload/board list diverges.
+  if (s.includes('sensor-shield')) return false;
+  return /(arduino|uno-r4|unor4|ra4m1|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function isBreadboardType(type) {

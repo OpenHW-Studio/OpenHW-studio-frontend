@@ -37,7 +37,7 @@ import {
 export { RPC_PROTOCOL, RA_HZ, S3_HZ, SCI_BASE, SCI_MODEM, SCI_SERIAL1 };
 export { PaceController, MatrixDecoder };
 
-const GW_METHODS = new Set(['scan', 'connect', 'send', 'available', 'recv', 'close', 'dns', 'udpBegin', 'udpPoll', 'udpSend', 'udpClose']);
+const GW_METHODS = new Set(['scan', 'connect', 'send', 'available', 'recv', 'close', 'dns', 'udpBegin', 'udpPoll', 'udpSend', 'udpClose', 'tlsConnect', 'serverListen', 'serverAccept', 'serverEnd']);
 
 const isNode = typeof process !== 'undefined' && !!process.versions?.node && typeof Worker !== 'undefined' ? false
   : typeof process !== 'undefined' && !!process.versions?.node;
@@ -60,7 +60,12 @@ async function makeWorker(url, name) {
 }
 // Browser path needs a real Worker; construct directly there.
 function makeBrowserWorker(url) {
-  const worker = new Worker(url, { type: 'module' });
+  // Resolve against the ORIGIN, not the ambient base: inside a blob
+  // or bundled worker the base URL is a blob:/chunk URL and an
+  // absolute-path Worker URL fails to construct ("not a valid URL",
+  // proven live 2026-12-12). Origin-absolute http(s) always resolves.
+  const abs = new URL(url, (typeof self !== 'undefined' && self.location?.origin) ? self.location.origin + '/' : undefined).href;
+  const worker = new Worker(abs, { type: 'module' });
   return {
     postMessage: (m) => worker.postMessage(m),
     terminate: () => worker.terminate(),
