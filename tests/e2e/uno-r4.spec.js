@@ -41,7 +41,8 @@ async function runCell(page, { type, code, needle, binPath, forMs = 20000 }) {
   });
   await interceptCompile(page, binPath);
   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForTimeout(8000);
+  await page.waitForFunction(() => window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
+  await page.waitForTimeout(2000);
   const setup = await page.evaluate(({ t, c }) => window.OpenHWE2E.setupCircuit({
     components: [{ id: 'uno1', type: t, attrs: {}, x: 100, y: 100 }],
     wires: [],
