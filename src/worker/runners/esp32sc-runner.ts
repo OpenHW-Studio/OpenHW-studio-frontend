@@ -491,6 +491,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Engine hosts with synchronous SPI slaves (replies answered in-engine;
      *  JS exchange replies must not be staged for them). */
     private spiSlaveHosts = new Set<number>();
+    /** Board GPIOs wired to NeoPixel DIN pins (RMT frame replay targets). */
+    private neoGpios = new Set<number>();
     private spiEdgeStash: Array<{ gpio: number; high: boolean }> = [];
     private spiDcCarry = false;
     private spiDcApplied: boolean | null = null;
@@ -2217,6 +2219,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 }
             } catch { /* regfile install never breaks boot */ }
         }
+        try { this.buildNeoMap(); } catch { /* neo map never breaks wiring */ }
         let hasSpi = false;
         try {
             for (const inst of this.instances.values()) {
@@ -2350,6 +2353,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
             }
             this.spiDcEntries = list;
         } catch { /* dc map never breaks boot */ }
+    }
+
+    /** Board GPIOs wired to a NeoPixel DIN pin, for RMT frame replay. */
+    private buildNeoMap(): void {
+        try {
+            const nets = (this as any).pinToNet as Map<string, number> | undefined;
+            this.neoGpios = new Set<number>();
+            if (!nets) return;
+            for (const inst of this.instances.values()) {
+                try {
+                    if (typeof (inst as any)?.getNeoPixelPinName !== 'function') continue;
+                    const pinName = String((inst as any).getNeoPixelPinName()) || 'DIN';
+                    const net = nets.get(`${(inst as any)?.id}:${pinName}`);
+                    if (net === undefined) continue;
+                    for (const [node, netId] of nets) {
+                        if (netId !== net) continue;
+                        const sep = node.indexOf(':');
+                        if (sep < 0 || node.slice(0, sep) !== this.boardId) continue;
+                        const g = this.pinNumber(node.slice(sep + 1));
+                        if (g >= 0) this.neoGpios.add(g);
+                    }
+                } catch { /* one instance never breaks mapping */ }
+            }
+        } catch { /* neo map never breaks boot */ }
     }
 
     /** Pair stashed GPIO DC/CS edges from this slice with drained SPI
@@ -2497,6 +2524,49 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } finally { try { w.esp32sim_free(p, 16 * 128); } catch { /* ignore */ } }
             }
         } catch { /* GPIO tap never breaks a tick */ }
+        // RMT TX frames → NeoPixel DIN replay: the engine delivers decoded
+        // WS2812 data bits; re-emit them as pin edges with standard timings
+        // so the JS/WASM edge decoders latch real frames. Gated on NeoPixel
+        // wirings so non-NeoPixel boards pay nothing.
+        try {
+            const rmtTake = (w as any).esp32sim_bridge_rmt_take;
+            if (typeof rmtTake === 'function' && this.neoGpios.size > 0) {
+                const cap = 65536;
+                const p = Number(w.esp32sim_alloc(cap)) || 0;
+                if (p) {
+                    try {
+                        const n = Number(rmtTake(this.emu, p, cap)) || 0;
+                        if (n > 0) {
+                            const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n).slice();
+                            const dv = new DataView(buf.buffer, buf.byteOffset);
+                            const perUs = Math.max(1, Number(this.cyclesPerMicrosecond() || 240));
+                            const hi1 = Math.round(0.8 * perUs), lo1 = Math.round(0.45 * perUs);
+                            const hi0 = Math.round(0.4 * perUs), lo0 = Math.round(0.85 * perUs);
+                            let cursor = this.simCycleCount + this.schedCursor;
+                            let off = 0;
+                            while (off + 5 <= n) {
+                                const pin = buf[off];
+                                const nb = dv.getUint32(off + 1, true);
+                                const packed = Math.ceil(nb / 8);
+                                if (off + 5 + packed > n) break;
+                                off += 5;
+                                if (this.neoGpios.has(pin)) {
+                                    for (let i = 0; i < nb; i++) {
+                                        const bit = (buf[off + (i >> 3)] >> (7 - (i & 7))) & 1;
+                                        try { this.publishGpio(`GPIO${pin}`, true, undefined, cursor); } catch { /* ignore */ }
+                                        cursor += bit ? hi1 : hi0;
+                                        try { this.publishGpio(`GPIO${pin}`, false, undefined, cursor); } catch { /* ignore */ }
+                                        cursor += bit ? lo1 : lo0;
+                                    }
+                                    cursor += 60 * perUs; // latch (reset) gap
+                                }
+                                off += packed;
+                            }
+                        }
+                    } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
+                }
+            }
+        } catch { /* RMT replay never breaks a tick */ }
         // I2C: replay the controller's framed transactions into the host model.
         // The ABI reports real START/STOP/RW boundaries, so no display-library
         // byte heuristics are needed: each record is one guest Wire transaction
