@@ -1195,6 +1195,8 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 invokeOptional(endpoint.inst as any, ['onPulseLow', 'onDigitalPulseLow', 'onOneWirePulseLow'], [endpoint.pinId, meta]);
             }
         }
+        // TEMP diagnostic (remove after OneWire diagnosis).
+        if (((this as any).__owDbg = (((this as any).__owDbg || 0) + 1)) <= 20) console.warn('[owdisp] pin=' + key + ' lowUs=' + lowUs.toFixed(0) + ' hasOW=' + hasOneWire);
         if (lowUs >= 360) {
             const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'reset', cycles };
             for (const endpoint of endpoints) {
