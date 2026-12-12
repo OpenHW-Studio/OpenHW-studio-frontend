@@ -1144,6 +1144,8 @@ export abstract class ArmRunnerBase implements BoardRunner {
     private oneWireState = new Map<string, { lowStartUs: number | null; highStartUs: number | null }>();
 
     private dispatchOptionalOneWire(pinId: string, isHigh: boolean, cycles?: number): void {
+        // TEMP diagnostic (remove after OneWire diagnosis).
+        if (((this as any).__owEntry = (((this as any).__owEntry || 0) + 1)) <= 20) console.warn('[owentry] pin=' + pinId + ' high=' + isHigh + ' cycles=' + cycles);
         const key = String(pinId || '').toUpperCase();
         let state = this.oneWireState.get(key);
         if (!state) {
