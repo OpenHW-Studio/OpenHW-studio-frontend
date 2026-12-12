@@ -382,7 +382,7 @@ const SPI_SCK_BUS: Array<{ match: RegExp; pins: Record<string, number> }> = [
     // STM32F1/F4: SPI1 = PA5/6/7 (SCK PA5), SPI2 = PB13/14/15 (SCK PB13).
     { match: /stm32/i, pins: { PA5: 1, PB13: 2, PB3: 3 } },
     // ESP32: VSPI/HSPI — SCK 18 (VSPI) / 14 (HSPI); bus index by core id.
-    { match: /esp32/i, pins: { D18: 1, D14: 2, GPIO18: 1, GPIO14: 2 } },
+    { match: /esp32/i, pins: { D18: 1, D14: 2, GPIO18: 1, GPIO14: 2, 18: 1, 14: 2 } },
     // RP2040: SPI0 SCK GP18/GP2/GP6…; SPI1 SCK GP10/GP14. Default bus 0/1.
     { match: /pico|rp2040|rp2350/i, pins: { GP18: 0, GP6: 0, GP2: 0, GP10: 1, GP14: 1 } },
 ];

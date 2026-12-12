@@ -2239,7 +2239,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 const dcSet = (this.w as any).esp32sim_bridge_spi_dc_set;
                 console.warn('[dcset] entries=' + this.spiDcEntries.length + ' fn=' + typeof dcSet);
                 if (typeof dcSet === 'function') {
-                    const boardType = String((this.instances.get(this.boardId) as any)?.type || '');
+                    const boardType = String((this.instances.get(this.boardId) as any)?.type || this.chip || '');
                     for (const ent of this.spiDcEntries) {
                         let host = 2;
                         try {
@@ -2270,7 +2270,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 const slaveSet = (this.w as any).esp32sim_bridge_spi_slave_set;
                 if (typeof slaveSet === 'function') {
                     const KINDS: Record<string, number> = { mfrc522: 1, nrf24l01: 2, cc1101: 3, mcp3008: 4, 'sd-card': 5 };
-                    const boardType2 = String((this.instances.get(this.boardId) as any)?.type || '');
+                    const boardType2 = String((this.instances.get(this.boardId) as any)?.type || this.chip || '');
                     for (const inst of this.instances.values()) {
                         const type = String((inst as any)?.type || '').toLowerCase().replace(/^(openhw|wokwi)-/, '');
                         const kind = KINDS[type];
