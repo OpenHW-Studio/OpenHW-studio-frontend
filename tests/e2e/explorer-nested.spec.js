@@ -78,7 +78,8 @@ test.describe('Explorer nested multi-file project (SBC)', () => {
     // Upload helper.py (lands flat in the rp4b1 board folder), then
     // rename it into a nested lib/ directory via the context menu.
     await uploadViaExplorer(page, helperPath);
-    const helperItem = page.locator('[data-file-id$="helper.py"]');
+    // Non-main .py files are auto-suffixed .disabled by the page effect.
+    const helperItem = page.locator('[data-file-id$="helper.py.disabled"]');
     await expect(helperItem).toBeVisible({ timeout: 15000 });
 
     page.once('dialog', async (dialog) => { await dialog.accept('lib/helper.py'); });
@@ -89,7 +90,7 @@ test.describe('Explorer nested multi-file project (SBC)', () => {
     // Nested dir renders collapsibly with the file inside.
     const dirNode = page.locator('[data-dir$="/lib"]');
     await expect(dirNode).toBeVisible({ timeout: 10000 });
-    const nestedItem = page.locator('[data-file-id$="lib/helper.py"]');
+    const nestedItem = page.locator('[data-file-id$="lib/helper.py.disabled"]');
     await expect(nestedItem).toBeVisible();
     await expect(nestedItem).toContainText('helper.py');
 

@@ -149,7 +149,7 @@ const FileItem = React.memo(({
         {badge}
       </span>
       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        {file.name}{file.dirty ? ' *' : ''}
+        {String(file.name || '').split('/').pop()}{file.dirty ? ' *' : ''}
       </span>
       <span style={{ flexShrink: 0, fontSize: 10, opacity: 0.55, fontFamily: "'JetBrains Mono', monospace" }}>
         {formatFileSize(file)}
