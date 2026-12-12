@@ -57,8 +57,8 @@ static void md(uint32_t us){uint32_t t0=micros();while((micros()-t0)<us){}}
 void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(PA7,LOW);digitalWrite(PB8,(b>>i)&1);md(50);digitalWrite(PA7,HIGH);md(50);}digitalWrite(PA7,LOW);pinMode(PB8,INPUT);digitalWrite(PA7,HIGH);md(50);pinMode(PB8,OUTPUT);digitalWrite(PA7,LOW);}
 void start(){digitalWrite(PA7,HIGH);digitalWrite(PB8,HIGH);md(50);digitalWrite(PB8,LOW);md(50);}
 void stopf(){digitalWrite(PA7,LOW);digitalWrite(PB8,LOW);md(50);digitalWrite(PA7,HIGH);md(50);digitalWrite(PB8,HIGH);md(50);}
-static void owLow(){digitalWrite(PB12,LOW);}
-static void owHigh(){digitalWrite(PB12,HIGH);}
+static void owLow(){pinMode(PB12,OUTPUT);digitalWrite(PB12,LOW);}
+static void owHigh(){pinMode(PB12,INPUT);}
 static int owReset(){owLow();md(480);owHigh();md(70);int p=digitalRead(PB12);md(410);return p==0;}
 static void owWriteBit(int b){owLow();if(b){md(10);owHigh();md(55);}else{md(65);owHigh();md(5);}}
 static int owReadBit(){owLow();md(3);owHigh();md(45);int b=digitalRead(PB12);md(40);return b;}
@@ -74,7 +74,7 @@ uint32_t t1=micros();while(digitalRead(PA5)==HIGH&&(micros()-t1)<30000){}
 uint32_t t2=micros();Serial.print("SR:");Serial.println(t2-t1);
 dht.begin();
 for(int i=0;i<3;i++){float h=dht.readHumidity();float t=dht.readTemperature();Serial.print("DHT_READ DHT_T:");Serial.print(t);Serial.print(" DHT_H:");Serial.println(h);delay(500);}
-pinMode(PB12,OUTPUT);digitalWrite(PB12,HIGH);
+pinMode(PB12,INPUT);
 if(!owReset())Serial.println("OW_NOPRESENCE");
 owWriteByte(0xCC);owWriteByte(0x44);delay(800);
 owReset();owWriteByte(0xCC);owWriteByte(0xBE);

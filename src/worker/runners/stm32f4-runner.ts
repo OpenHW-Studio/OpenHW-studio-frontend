@@ -709,7 +709,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
         if ((this as any).f4DhtPresent === false) return;
         for (const [id, inst] of (this as any).instances) {
             let bidi = false;
-            try { bidi = typeof (inst as any)?.isTransactionActive === 'function'; } catch { bidi = false; }
+            try { bidi = typeof (inst as any)?.isTransactionActive === 'function' || typeof (inst as any)?.onOneWireReset === 'function'; } catch { bidi = false; }
             if (!bidi) continue;
             let modelDriving = false;
             let modelHigh = true;
@@ -718,7 +718,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 const lv = Number((inst as any)?._lastDrivenVoltage);
                 if (Number.isFinite(lv)) modelHigh = lv > 1.8;
             } catch { /* fall through to pull-up */ }
-            for (const cPin of ['DATA', 'SDA']) {
+            for (const cPin of ['DATA', 'SDA', 'DQ']) {
                 const net = (this as any).pinToNet.get(`${id}:${cPin}`);
                 if (net === undefined) continue;
                 for (const [node, netId] of (this as any).pinToNet) {
@@ -2268,6 +2268,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         }
                     });
                     if (typeof u === 'function') unsubs.push(u);
+                    // Seed the initial level: hooks are change-only, so a
+                    // pin resting at its reset level (e.g. PB13 driven LOW
+                    // == reset LOW) never publishes — pinStates stays
+                    // empty and the DC solver treats the net as floating
+                    // (KS2E COIL2 solved to 5.0V through the coil instead
+                    // of the driven 0V, relay never energized).
+                    try { this.publishGpio(`P${bank}${pin}`, !!h.read()); } catch { /* ignore */ }
                 } catch { /* skip missing pin */ }
             }
         }

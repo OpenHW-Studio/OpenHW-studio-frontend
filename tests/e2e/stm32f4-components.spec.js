@@ -763,8 +763,8 @@ static void md(uint32_t us){uint32_t t0=micros();while((micros()-t0)<us){}}
 void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(PA7,LOW);digitalWrite(PB8,(b>>i)&1);md(50);digitalWrite(PA7,HIGH);md(50);}digitalWrite(PA7,LOW);pinMode(PB8,INPUT);digitalWrite(PA7,HIGH);md(50);pinMode(PB8,OUTPUT);digitalWrite(PA7,LOW);}
 void start(){digitalWrite(PA7,HIGH);digitalWrite(PB8,HIGH);md(50);digitalWrite(PB8,LOW);md(50);}
 void stopf(){digitalWrite(PA7,LOW);digitalWrite(PB8,LOW);md(50);digitalWrite(PA7,HIGH);md(50);digitalWrite(PB8,HIGH);md(50);}
-static void owLow(){digitalWrite(PB12,LOW);}
-static void owHigh(){digitalWrite(PB12,HIGH);}
+static void owLow(){pinMode(PB12,OUTPUT);digitalWrite(PB12,LOW);}
+static void owHigh(){pinMode(PB12,INPUT);}
 static int owReset(){owLow();md(480);owHigh();md(70);int p=digitalRead(PB12);md(410);return p==0;}
 static void owWriteBit(int b){owLow();if(b){md(10);owHigh();md(55);}else{md(65);owHigh();md(5);}}
 static int owReadBit(){owLow();md(3);owHigh();md(45);int b=digitalRead(PB12);md(40);return b;}
@@ -778,7 +778,7 @@ digitalWrite(PA4,LOW);md(2);digitalWrite(PA4,HIGH);md(10);digitalWrite(PA4,LOW);
 uint32_t t0=micros();while(digitalRead(PA5)==LOW&&(micros()-t0)<30000){}
 uint32_t t1=micros();while(digitalRead(PA5)==HIGH&&(micros()-t1)<30000){}
 uint32_t t2=micros();Serial.print("SR:");Serial.println(t2-t1);
-pinMode(PB12,OUTPUT);digitalWrite(PB12,HIGH);
+pinMode(PB12,INPUT);
 if(!owReset())Serial.println("OW_NOPRESENCE");
 owWriteByte(0xCC);owWriteByte(0x44);delay(800);
 owReset();owWriteByte(0xCC);owWriteByte(0xBE);
@@ -871,7 +871,7 @@ void loop(){
     code: `
 int outs[8]={PA0,PA1,PA4,PA5,PA6,PA7,PB0,PB1};
 void setup(){Serial.begin(9600);Serial.println("LG_RDY");
-pinMode(PB12,OUTPUT);digitalWrite(PB12,HIGH);
+pinMode(PB12,INPUT);
 pinMode(PB13,OUTPUT);digitalWrite(PB13,LOW);
 pinMode(PB14,OUTPUT);digitalWrite(PB14,LOW);
 for(int i=0;i<8;i++)pinMode(outs[i],INPUT);
