@@ -1896,7 +1896,6 @@ export class AVRRunner {
     private _icpPrevLevel: boolean | null = null;
     private pollComparatorAndCapture = () => {
         if (!this.cpu || this.isMegaBoard()) return;
-        if (((this as any)._cmpN = ((this as any)._cmpN || 0) + 1) <= 5) console.log('[PBDBG] poll#'+(this as any)._cmpN+' acsr=0x'+(this.cpu.data[0x50]||0).toString(16)+' tccr1b=0x'+(this.cpu.data[0x81]||0).toString(16)+' pind=0x'+(this.cpu.data[0x29]||0).toString(16));
         try {
             const data = this.cpu.data;
             // — Analog comparator (ACSR @0x50) —
@@ -1906,7 +1905,6 @@ export class AVRRunner {
                 const vinPlus = (acsr & 0x40) ? 1.1 : this.boardNetVoltage('6'); // ACBG → bandgap
                 const vinMinus = this.boardNetVoltage('7');
                 const out = !(vinPlus > vinMinus); // output HIGH when AIN0 < AIN1
-                if (((this as any)._cmpE = ((this as any)._cmpE || 0) + 1) <= 12) console.log('[PBDBG] cmp acsr=0x'+acsr.toString(16)+' v+='+vinPlus+' v-='+vinMinus+' out='+out+' prev='+this._cmpPrevOut);
                 const mode = acsr & 0x03; // ACIS1:0
                 let event = false;
                 if (this._cmpPrevOut !== null && out !== this._cmpPrevOut) {
@@ -1929,18 +1927,19 @@ export class AVRRunner {
             const tccr1b = data[0x81] || 0;
             const csBits = tccr1b & 0x07;
             const level = ((data[0x29] >> 5) & 1) === 1; // PIND bit5
-            if (level !== this._icpPrevLevel && ((this as any)._icpN = ((this as any)._icpN || 0) + 1) <= 20) console.log('[PBDBG] icp edge lvl='+level+' prev='+this._icpPrevLevel+' cs='+csBits+' tccr1b=0x'+tccr1b.toString(16));
             if (csBits !== 0 && this._icpPrevLevel !== null && level !== this._icpPrevLevel) {
                 const ices = (tccr1b & 0x40) !== 0; // 1=rising, 0=falling
                 if (level === ices) {
-                    console.log('[PBDBG] icp LATCH tcnt=' + (data[0x84] | (data[0x85] << 8)) + ' timsk1=0x' + (data[0x6f]||0).toString(16) + ' sregI=' + ((data[0x5f]>>7)&1));
                     data[0x86] = data[0x84]; data[0x87] = data[0x85]; // ICR1 = TCNT1
+                    // avr8js AVRTimer keeps the authoritative capture in
+                    // its internal icr field and re-syncs data[] from it
+                    // on tick — writing data[] alone reads back as 0.
+                    try { (this.timers?.[1] as any).icr = data[0x84] | (data[0x85] << 8); } catch { /* timer field absent */ }
                     data[0x36] |= 0x20; // TIFR1 ICF1
                     this.cpu.setInterruptFlag({
                         address: 0x14, flagRegister: 0x36, flagMask: 0x20,
                         enableRegister: 0x6f, enableMask: 0x20,
                     } as any);
-                    console.log('[PBDBG] icp QUEUED nextInt=' + (this.cpu as any).nextInterrupt + ' pend14=' + !!((this.cpu as any).pendingInterrupts?.[0x14]) + ' intEn=' + (this.cpu as any).interruptsEnabled);
                 }
             }
             this._icpPrevLevel = level;

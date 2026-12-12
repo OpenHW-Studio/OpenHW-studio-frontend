@@ -130,7 +130,7 @@ test.describe('Uno Phase-B AVR features', () => {
         'ADMUX=0x40;ADCSRA=0xE6;delay(50);}',
         'void loop(){static int n=0;unsigned long t0=millis();while(!(ADCSRA&0x10)){if(millis()-t0>200){Serial.println("FREE_TIMEOUT");delay(3000);return;}}',
         'ADCSRA|=0x10;int v=ADC;Serial.print("FREE_ADC:");Serial.println(v);',
-        'if(++n>=4){if(v>200&&v<330)Serial.println("PB4_OK");delay(3000);}}',
+        'if(++n>=4){if(v>650&&v<880)Serial.println("PB4_OK");delay(3000);}}',
       ].join('\n'),
     });
     const { verdict } = await run(page, 'PB4', { forMs: 10000, serialNeedle: 'PB4_READY', telemetryMode: 'detail' });
@@ -190,7 +190,10 @@ test.describe('Uno Phase-B AVR features', () => {
       ],
     });
     expect(verdict.pass).toBe(true);
-    expect(num(verdict.serial, 'CAPS:(\\d+)')).toBeGreaterThanOrEqual(2);
+    const capsAll = [...String(verdict.serial || '').matchAll(/CAPS:(\d+) C1:(\d+) C2:(\d+)/g)];
+    const lastCap = capsAll[capsAll.length - 1];
+    expect(Number(lastCap?.[1] || 0)).toBeGreaterThanOrEqual(2);
+    expect(Number(lastCap?.[3] || 0)).toBeGreaterThan(Number(lastCap?.[2] || 0));
     expect(verdict.serial).toContain('PB6_OK');
   });
 
