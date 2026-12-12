@@ -42,7 +42,7 @@ async function runAndReport(page, name, runArgs) {
     verdict = await page.evaluate((a) => window.OpenHWE2E.run(a), runArgs);
   }
   const compile = await page.evaluate(() => window.__openhwLastCompileResult || null);
-  console.log(`UNO_RESULT ${name} pass=${verdict.pass} compileSource=${compile?.compileSource} fallback=${compile?.compilerFallback?.code || ''} backendReq=${backendCompileRequests} reasons=${JSON.stringify(verdict.reasons || [])}`);
+  console.log(`UNO_RESULT ${name} pass=${verdict.pass} compileSource=${compile?.compileSource} fallback=${compile?.compilerFallback?.code || ''} fbReason=${String(compile?.compilerFallback?.reason || '').slice(0,160)} backendReq=${backendCompileRequests} reasons=${JSON.stringify(verdict.reasons || [])}`);
   console.log(`UNO_SERIAL ${name}: ${(verdict.serial || '').slice(0, 900).replace(/\n/g, ' | ')}`);
   console.log(`UNO_LIVE ${name}: ${JSON.stringify(verdict.liveOop || {}).slice(0, 900)}`);
   // keepRunning: caller polls snapshot() until telemetry settles, then stops.
@@ -292,13 +292,19 @@ test.describe('Uno catalog sweep', () => {
         'void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(A3,LOW);digitalWrite(A4,(b>>i)&1);delayMicroseconds(50);digitalWrite(A3,HIGH);delayMicroseconds(50);}digitalWrite(A3,LOW);pinMode(A4,INPUT);digitalWrite(A3,HIGH);delayMicroseconds(50);pinMode(A4,OUTPUT);digitalWrite(A3,LOW);}',
         'void tmstart(){digitalWrite(A3,HIGH);digitalWrite(A4,HIGH);delayMicroseconds(50);digitalWrite(A4,LOW);delayMicroseconds(50);}',
         'void tmstop(){digitalWrite(A3,LOW);digitalWrite(A4,LOW);delayMicroseconds(50);digitalWrite(A3,HIGH);delayMicroseconds(50);digitalWrite(A4,HIGH);delayMicroseconds(50);}',
+        'int rdStable(){int v=analogRead(A5);for(int i=0;i<80;i++){int n=analogRead(A5);if(n==v)return v;v=n;}return v;}',
         'void setup(){Serial.begin(9600);Serial.println("T4_READY");SPI.begin();',
         'tft.begin();tft.fillScreen(ILI9341_RED);Serial.println("ILI_DONE");',
         'tft2.begin();tft2.fillScreen(ILI9341_GREEN);Serial.println("TOUCH_DONE");',
         'pinMode(4,OUTPUT);pinMode(3,OUTPUT);pinMode(2,OUTPUT);digitalWrite(2,LOW);delay(10);digitalWrite(2,HIGH);nkcmd(0x21);nkcmd(0xB8);nkcmd(0x04);nkcmd(0x14);nkcmd(0x20);nkcmd(0x0C);digitalWrite(3,HIGH);digitalWrite(4,LOW);for(int i=0;i<504;i++)SPI.transfer(0xFF);digitalWrite(4,HIGH);Serial.println("NK_DONE");',
+        // HP4067 phase BEFORE ePaper: mux S2 shares A2 with ePaper RST.
+        // Holding S2 LOW for HP reads would hold the ePaper in reset
+        // (ramPointer=0) if ePaper ran first. rdStable polls the ADC
+        // until two consecutive reads agree (mux model updates on the
+        // runner tick, which lags guest cycles under load).
+        'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A0,LOW);digitalWrite(A1,LOW);digitalWrite(A2,LOW);delay(40);Serial.print("HP_CH0:");Serial.println(rdStable());digitalWrite(A0,HIGH);delay(40);Serial.print("HP_CH1:");Serial.println(rdStable());digitalWrite(A0,LOW);digitalWrite(A1,HIGH);delay(40);Serial.print("HP_CH2:");Serial.println(rdStable());',
         'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A2,LOW);delay(10);digitalWrite(A2,HIGH);wcmd(0x24);for(int i=0;i<64;i++)wdat(0x00);Serial.println("EP_DONE");',
         'pinMode(A3,OUTPUT);pinMode(A4,OUTPUT);tmstart();bb(0x40);tmstop();tmstart();bb(0xC0);bb(0x3F);bb(0x06);bb(0x5B);bb(0x4F);tmstop();tmstart();bb(0x8F);tmstop();Serial.println("TM_DONE");',
-        'pinMode(A0,OUTPUT);pinMode(A1,OUTPUT);pinMode(A2,OUTPUT);digitalWrite(A0,LOW);digitalWrite(A1,LOW);digitalWrite(A2,LOW);delay(40);Serial.print("HP_CH0:");Serial.println(analogRead(A5));digitalWrite(A0,HIGH);delay(40);Serial.print("HP_CH1:");Serial.println(analogRead(A5));digitalWrite(A0,LOW);digitalWrite(A1,HIGH);delay(40);Serial.print("HP_CH2:");Serial.println(analogRead(A5));',
         'Serial.println("T4_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
