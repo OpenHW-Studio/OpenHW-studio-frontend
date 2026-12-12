@@ -12,6 +12,11 @@ import {
 
 export function isProgrammableBoardType(type) {
   const s = String(type || '');
+  // Shield peripherals carry "arduino" in the type name but are not
+  // boards: classifying them programmable spawns them as their own
+  // board workers and strips them (plus downstream bridge parts)
+  // from the real board's runner — sensor-shield stacked path dead.
+  if (/sensor-shield/i.test(s)) return false;
   // (Historical note: openhw-esp32-cam used to be excluded here because it
   // spawned an esp32-emu engine that died on "Unknown chip", taking the real
   // board's run down with it. The Esp32Runner now boots the esp32-cam board
@@ -20,7 +25,7 @@ export function isProgrammableBoardType(type) {
   // firmware on AVRRunner (documented attiny-path). It IS a programmable
   // board for run routing — without this the run falls back to a ghost
   // Uno id whose nets never touch the attiny pins.
-  return /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|mega|nano|attiny|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
+  return /(arduino|uno-r4|unor4|ra4m1|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|mega|nano|attiny|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function endpointAliases(endpoint) {

@@ -108,6 +108,15 @@ export class AVRRunner {
         sampleIndex: 0,
         currentByte: 0,
         lastLevel: true,
+        // UART framing validation (T14/J18): pin 10 is also plain GPIO
+        // (LCD D4, SPI SS...). The decoder must only emit bytes for a
+        // genuine 9600-baud waveform: edges aligned to bit boundaries
+        // and an idle-HIGH gap before the start bit. Edges are recorded
+        // with cycle stamps so samples read the level *at sample time*,
+        // not whatever the level happens to be when processing runs.
+        frameStartCycle: 0,
+        frameEdges: [] as Array<{ cycle: number; level: boolean }>,
+        lastEdgeCycle: -1e9,
     };
     private i2sState = new Map<string, { bclkLast: boolean; wsLast: boolean; shiftBuf: number; bitCount: number }>();
     private pwmState = new Map<string, { lastRiseCycle: number; lastFallCycle: number; lastPeriodCycles: number }>();
@@ -898,14 +907,25 @@ export class AVRRunner {
         }
     }
 
+    private softSerialLevelAt(cycle: number): boolean {
+        const edges = this.softSerialDecodeState.frameEdges;
+        let level = true; // idle HIGH before the start-bit edge
+        for (const e of edges) {
+            if (e.cycle > cycle) break;
+            level = e.level;
+        }
+        return level;
+    }
+
     private processSoftSerialDecode(cycles: number) {
         const state = this.softSerialDecodeState;
         if (!state.receiving) return;
         const bitCycles = this.getSoftSerialBitCycles();
 
         while (state.receiving && state.sampleCycle <= cycles) {
+            const level = this.softSerialLevelAt(state.sampleCycle);
             if (state.sampleIndex < 8) {
-                if (state.lastLevel) {
+                if (level) {
                     state.currentByte |= (1 << state.sampleIndex);
                 }
                 state.sampleIndex += 1;
@@ -914,12 +934,13 @@ export class AVRRunner {
             }
 
             // Stop bit: valid frame when line is HIGH.
-            if (state.lastLevel) {
+            if (level) {
                 this.emitSoftSerialByte(state.currentByte);
             }
             state.receiving = false;
             state.sampleIndex = 0;
             state.currentByte = 0;
+            state.frameEdges = [];
         }
     }
 
@@ -931,15 +952,40 @@ export class AVRRunner {
 
         const prev = state.lastLevel;
         state.lastLevel = isHigh;
+        const bitCycles = this.getSoftSerialBitCycles();
 
-        // Falling edge while idle => start bit.
-        if (!state.receiving && prev && !isHigh) {
-            const bitCycles = this.getSoftSerialBitCycles();
-            state.receiving = true;
-            state.currentByte = 0;
-            state.sampleIndex = 0;
-            state.sampleCycle = cycles + (bitCycles * 1.5);
+        if (state.receiving) {
+            state.frameEdges.push({ cycle: cycles, level: isHigh });
+            // Framing validation: a genuine UART edge lands on a bit
+            // boundary (start + k*bit). GPIO traffic on pin 10 (LCD D4
+            // nibbles, µs-scale pulses) lands anywhere -> abort frame,
+            // emit nothing. Tolerance absorbs SoftwareSerial's
+            // tuned-delay jitter (drift grows ~1.5%/bit) while rejecting
+            // µs-scale GPIO edges that merely land near a boundary.
+            const rel = cycles - state.frameStartCycle;
+            const k = Math.round(rel / bitCycles);
+            const dev = Math.abs(rel - k * bitCycles);
+            if (k < 1 || dev > Math.max(90, k * bitCycles * 0.015)) {
+                state.receiving = false;
+                state.sampleIndex = 0;
+                state.currentByte = 0;
+                state.frameEdges = [];
+            }
+        } else if (prev && !isHigh) {
+            // Falling edge while idle => candidate start bit. A real
+            // UART idles HIGH for at least a stop-bit (~1 bit cell)
+            // before it; µs-scale GPIO pulses do not. Require >=85% of
+            // a bit cell of quiet before accepting the start edge.
+            if (cycles - state.lastEdgeCycle >= bitCycles * 0.85) {
+                state.receiving = true;
+                state.currentByte = 0;
+                state.sampleIndex = 0;
+                state.frameStartCycle = cycles;
+                state.frameEdges = [{ cycle: cycles, level: isHigh }];
+                state.sampleCycle = cycles + (bitCycles * 1.5);
+            }
         }
+        state.lastEdgeCycle = cycles;
     }
 
     private scheduleSoftSerialRxFrame(value: number) {
@@ -1168,7 +1214,10 @@ export class AVRRunner {
                     if (visitedEdges.has(edgeKey)) continue;
                     if (normFrom === node || normTo === node) {
                         visitedEdges.add(edgeKey);
-                        visitNode(normFrom === node ? wire.to : wire.from, v);
+                        // Per-neighbor guard: a throw in one branch must
+                        // not abort propagation to sibling nodes on the
+                        // same net (in-chunk CS propagation depends on it).
+                        try { visitNode(normFrom === node ? wire.to : wire.from, v); } catch { /* branch never blocks siblings */ }
                     }
                 }
 
@@ -1182,7 +1231,11 @@ export class AVRRunner {
                     inst.setPinVoltage(realPin, v);
                     this.circuitDirty = true;
                     if (this.cpu && compId !== customCompId) {
-                        inst.onPinStateChange(compPin, v > 1.8, this.cpu.cycles);
+                        // Per-node guard: one component's pin callback
+                        // throwing must not abort propagation to the
+                        // rest of the net (observed: ST7735 CS never
+                        // driven in-chunk -> whole SPI bus read 0xFF).
+                        try { inst.onPinStateChange(compPin, v > 1.8, this.cpu.cycles); } catch { /* node callback never blocks propagation */ }
                     }
                     this.tickI2S(inst, compId, compPin, v > 1.8);
 
@@ -1202,9 +1255,11 @@ export class AVRRunner {
                         if (r && r.port && r.bit >= 0) r.port.setPin(r.bit, isHigh);
                     }
 
-                    this.traversePassive(inst, compId, compPin, v, (forwardNode, nextV) => {
-                        visitNode(forwardNode, nextV);
-                    });
+                    try {
+                        this.traversePassive(inst, compId, compPin, v, (forwardNode, nextV) => {
+                            try { visitNode(forwardNode, nextV); } catch { /* branch never blocks siblings */ }
+                        });
+                    } catch { /* passive traversal never blocks propagation */ }
                 }
             };
 
@@ -1621,7 +1676,7 @@ export class AVRRunner {
                         // the net is NOT driven here) when the previously
                         // dispatched level was LOW.
                         if (this.pinStates[pin] === false) {
-                            this.dispatchOptionalProtocols(pin, true, this.cpu!.cycles);
+                            try { this.dispatchOptionalProtocols(pin, true, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         }
                         return;
                     }
@@ -1640,7 +1695,7 @@ export class AVRRunner {
                         // the falling edge with protocol timing listeners only,
                         // or the following release-to-INPUT rising dispatch
                         // finds no lowStartCycle and the slot is dropped.
-                        this.dispatchOptionalProtocols(pin, false, this.cpu!.cycles);
+                        try { this.dispatchOptionalProtocols(pin, false, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                     }
                     if (this.pinStates[pin] !== isHigh) {
                         this.pinStates[pin] = isHigh;
@@ -1649,11 +1704,21 @@ export class AVRRunner {
 
                         const boardInst = this.instances.get(this.boardId);
                         if (boardInst) {
-                            boardInst.onPinStateChange(pin, isHigh, this.cpu!.cycles);
+                            // A throwing board-pin observer must never skip
+                            // electrical propagation (updateOopPin): the
+                            // exception would abort the ISR-listener inside
+                            // the guest's PORT write, leaving model pin
+                            // voltages stale for the whole chunk (observed:
+                            // ST7735 CS stuck 0V -> wrongly SPI-selected ->
+                            // whole bus read 0xFF, intermittent per run).
+                            try {
+                                boardInst.onPinStateChange(pin, isHigh, this.cpu!.cycles);
+                            } catch (e:any) {
+                            }
                         }
 
                         updateOopPin(pin, isHigh);
-                        this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles);
+                        try { this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         this.observeSoftSerialTx(pin, isHigh, this.cpu!.cycles);
                     }
                 });
@@ -1925,6 +1990,12 @@ export class AVRRunner {
                 if (anyStateChanged && typeof this.repropagateAllVoltages === 'function') {
                     this.repropagateAllVoltages();
                 }
+                // ADC freshness at chunk cadence (2ms guest), not just
+                // per outer tick (up to 100ms guest): a guest chunk that
+                // selects a mux channel and analogReads within one tick
+                // burst otherwise converts the PREVIOUS poll's voltages
+                // (crowded T4 HP reads stale by one channel).
+                this.pollADCChannels();
                 this.lastComponentUpdateMs = performance.now() - componentStart;
             }
 
@@ -2126,14 +2197,23 @@ export class AVRRunner {
 
     serialRx(data: string) {
         for (let i = 0; i < data.length; i++) {
-            this.serialBuffer.push(data.charCodeAt(i));
+            this.pushSerialRxByte(data.charCodeAt(i));
             this.pulseBoardLed('0');
         }
     }
 
     serialRxByte(value: number) {
-        this.serialBuffer.push(value & 0xff);
+        this.pushSerialRxByte(value & 0xff);
         this.pulseBoardLed('0');
+    }
+
+    // RX buffer bound: input drains at baud pace (~1 byte/ms at 9600),
+    // so an unbounded paste would retain memory for minutes. Cap at
+    // 64KB, dropping oldest (same overflow posture as the page-side
+    // ingress queues).
+    private pushSerialRxByte(value: number) {
+        if (this.serialBuffer.length >= 65536) this.serialBuffer.shift();
+        this.serialBuffer.push(value & 0xff);
     }
 
     softSerialRxByte(value: number) {
@@ -2347,6 +2427,9 @@ export class AVRRunner {
             sampleIndex: 0,
             currentByte: 0,
             lastLevel: true,
+            frameStartCycle: 0,
+            frameEdges: [],
+            lastEdgeCycle: -1e9,
         };
         this.setSoftSerialRxLevel(true);
         this.protocolEndpointsCache.clear();

@@ -131,6 +131,24 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Primary classic ESP32 board powered by esp32sim.'
   },
 
+  'openhw-uno-r4-minima': {
+    status: 'beta',
+    summary: 'Arduino UNO R4 Minima (RA4M1 Cortex-M4F) dual-worker engine (@danish9661/uno-r4-emulator)',
+    working: ['Blink/Serial/USB-CDC, ADC/DAC (A0/A1), PWM/tone, I2C/SPI/UART, CAN, RTC, LED-matrix decode'],
+    inProgress: ['Full component sweep cells'],
+    limitations: ['CAN FD not modelled (classic 2.0B only)'],
+    notes: 'RA4M1-only session; app image at 0x4000 (Renesas core).'
+  },
+
+  'openhw-uno-r4-wifi': {
+    status: 'beta',
+    summary: 'Arduino UNO R4 WiFi (RA4M1 + ESP32-S3 coprocessor, quantum-synced workers)',
+    working: ['RA4M1 peripherals as Minima', 'WiFi scan/connect + TCP (HTTP GET proven) via WiFiS3 modem RPC', 'UDP client surface'],
+    inProgress: ['BLE advertisement/GATT cells', 'TLS/server sockets'],
+    limitations: ['No coprocessor firmware image in pinned esp32sim 0.4.0 — modem endpoint is the package model next to a live esp32sim S3 instance', 'CAN FD not modelled'],
+    notes: 'User sketches target RA4M1 only; S3 side is transparent.'
+  },
+
   'openhw-esp32s3': {
     status: 'beta',
     summary: 'ESP32-S3 (Xtensa LX7 @ 240 MHz) on the esp32sim host-bridge engine',
