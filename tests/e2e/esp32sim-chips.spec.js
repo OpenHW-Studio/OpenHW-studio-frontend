@@ -98,6 +98,23 @@ async function runCircuit(page, cfg, runOpts) {
   // Other lanes edit shared sources while this suite runs; a vite HMR full
   // reload can destroy the evaluate context mid-run. Retry the whole circuit
   // from a fresh page instead of reporting a false component failure.
+  // Mid-cell RSS watchdog (2026-12-12 crash-loop): poll JS heap every 2s
+  // during the run; on breach log the curve and close the page (evaluate
+  // rejects, rssAborted suppresses the HMR retry). Post-cell sampling was
+  // proven too late (renderers ballooned to 1.9GB inside long cells).
+  let rssAborted = false;
+  const rssCurve = [];
+  const rssWatch = setInterval(async () => {
+    try {
+      const h = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      if (h) rssCurve.push([Date.now(), h]);
+      if (h > 1_000_000_000) {
+        rssAborted = true;
+        console.log(`RSS-WATCHDOG chips heap=${h} curve=${JSON.stringify(rssCurve)}`);
+        await page.close().catch(() => {});
+      }
+    } catch { /* page closing */ }
+  }, 2000);
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -115,8 +132,13 @@ async function runCircuit(page, cfg, runOpts) {
       expect(verdict.reasons || []).toEqual([]);
       try { await page.evaluate(() => window.OpenHWE2E.stop()); } catch { /* page may have reloaded */ }
       await page.waitForTimeout(700);
+      clearInterval(rssWatch);
+      const rssPeak = rssCurve.reduce((m, c) => Math.max(m, c[1]), 0);
+      if (rssPeak > 500_000_000) console.log(`RSS-WATCH chips peakMB=${(rssPeak / 1048576).toFixed(0)}`);
       return verdict;
     } catch (e) {
+      clearInterval(rssWatch);
+      if (rssAborted) throw new Error('RSS-GUARD chips: mid-cell heap >1000MB aborted (see RSS-WATCHDOG curve)');
       const msg = String(e?.message || e);
       if (/Execution context was destroyed|navigation|Target closed/i.test(msg) && attempt < 2) {
         console.log('CHIP_RETRY after HMR', attempt, msg.slice(0, 160));

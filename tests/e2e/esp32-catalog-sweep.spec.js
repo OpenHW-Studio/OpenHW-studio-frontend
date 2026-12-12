@@ -109,10 +109,29 @@ async function runCase(page, spec) {
     });
     return { verdict, samplerP };
   };
+  // Mid-cell RSS watchdog (2026-12-12 crash-loop): post-cell sampling was
+  // too late — renderers ballooned to 1.9GB mid-cell. Poll JS heap every
+  // 2s during the run; on breach, log the curve and close the page (the
+  // in-flight evaluate rejects; rssAborted suppresses the retry below).
+  let rssAborted = false;
+  const rssCurve = [];
+  const rssWatch = setInterval(async () => {
+    try {
+      const h = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      if (h) rssCurve.push([Date.now(), h]);
+      if (h > 1_000_000_000) {
+        rssAborted = true;
+        console.log(`RSS-WATCHDOG ${spec.name} heap=${h} curve=${JSON.stringify(rssCurve)}`);
+        await page.close().catch(() => {});
+      }
+    } catch { /* page closing */ }
+  }, 2000);
   let verdict, samplerP;
   try {
     ({ verdict, samplerP } = await attempt());
   } catch (err) {
+    clearInterval(rssWatch);
+    if (rssAborted) throw new Error(`RSS-GUARD ${spec.name}: mid-cell heap >1000MB aborted (see RSS-WATCHDOG curve)`);
     // A dev-server full reload (HMR / dep re-opt via the shared node_modules
     // symlink) can destroy the evaluate context mid-run; recover once by
     // waiting for the remounted hook and replaying the cell (same recovery
@@ -126,13 +145,17 @@ async function runCase(page, spec) {
   }
   // An HMR reload during compile/boot can also strand a run with zero
   // serial and no evaluate error (worker died mid-boot). Retry once.
-  if (!String(verdict.serial || '').trim()) {
+  if (!rssAborted && !String(verdict.serial || '').trim()) {
     console.log(`SWEEP ${spec.name} empty serial, retrying once`);
     await gotoSim(page);
     await page.waitForTimeout(3000);
     stats.compile = 0;
     ({ verdict, samplerP } = await attempt());
   }
+  clearInterval(rssWatch);
+  if (rssAborted) throw new Error(`RSS-GUARD ${spec.name}: mid-cell heap >1000MB aborted (see RSS-WATCHDOG curve)`);
+  const rssPeak = rssCurve.reduce((m, c) => Math.max(m, c[1]), 0);
+  if (rssPeak > 500_000_000) console.log(`RSS-WATCH ${spec.name} peakMB=${(rssPeak / 1048576).toFixed(0)}`);
   // RSS guard (2026-12-12 watchdog): a renderer ballooned past 1.9GB during
   // a long cell and OOM-pressured the host. Abort loudly instead of letting
   // the next cell inherit the growth; the per-test page close then frees it.
