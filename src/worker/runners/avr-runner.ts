@@ -1404,6 +1404,14 @@ export class AVRRunner {
                                         if (cId === this.boardId) continue;
                                         const cInst = this.instances.get(cId);
                                         const cPin = node.slice(sep + 1);
+                                        // Open switches keep their last driven
+                                        // (LOW) pin voltage forever — stale, not
+                                        // actively held. Counting them blocked
+                                        // the pull-up after release (pin stuck
+                                        // LOW; ICP1 capture never saw releases).
+                                        const isOpenSwitch = !!cInst && String((cInst as any).type || '').includes('pushbutton')
+                                            && !(cInst as any).state?.pressed;
+                                        if (isOpenSwitch) continue;
                                         const cv = cInst?.pins?.[cPin]?.voltage;
                                         if (cv !== undefined && cv < 1.8) { heldLow = true; break; }
                                     }
