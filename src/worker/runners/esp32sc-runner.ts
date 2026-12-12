@@ -2491,6 +2491,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Drain host-observed traffic from the WASM bridge into the shared model
      *  bridges, and stage their replies back into WASM for the next slice. */
     private tickBridge(): void {
+        (this as any).__tbDbg = ((this as any).__tbDbg || 0) + 1;
+        if ((this as any).__tbDbg <= 12) console.warn('[tickbridge] entry w=' + !!this.w + ' emu=' + !!this.emu);
         const w = this.w;
         if (!w || !this.emu) return;
         // GPIO output edges → host LEDs / protocol models.
@@ -2811,7 +2813,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
      *  (C3/C6) simply return zero samples and stay silent. */
     private driveEsp32I2s(): void {
         (this as any).__i2sDbg = ((this as any).__i2sDbg || 0) + 1;
-        if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] entry emu=' + !!this.emu + ' w=' + !!this.w);
+        if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] entry emu=' + !!this.emu + ' w=' + !!this.w + ' inst=' + this.instances.size);
         const w = this.w;
         if (!w || !this.emu) return;
         try {
@@ -2819,6 +2821,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2SFrame === 'function') { hasDac = true; break; }
             }
+            if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] hasDac=' + hasDac);
             if (!hasDac) return;
             const cap = 8192;
             const p = Number(w.esp32sim_alloc(cap)) || 0;
