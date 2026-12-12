@@ -2298,6 +2298,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             if (parts.length === 4) cfg = Uint8Array.from(parts);
                         }
                         const rc = Number(this.withBytes(cfg, (rp2, rn2) => slaveSet(this.emu, host, csGpio, kind, rp2, rn2)));
+                        console.warn('[slavereg] ' + type + ' id=' + id + ' cs=' + csGpio + ' host=' + host + ' kind=' + kind + ' rc=' + rc);
                         if (rc === 0) this.spiSlaveHosts.add(host);
                     }
                 }
@@ -2724,6 +2725,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         const dcPlan = (dcStamps.length === txns.length && dcStamps.every((x) => x !== null))
                             ? (dcStamps as boolean[])
                             : this.spiDcPlanForTxns(txns);
+                        (this as any).__dcN = ((this as any).__dcN || 0) + 1;
+                        if ((this as any).__dcN <= 30) console.warn('[dcstamp] n=' + (this as any).__dcN + ' txns=' + txns.length + ' stamped=' + dcStamps.filter((x) => x !== null).length + ' plan=' + JSON.stringify(dcPlan ? dcPlan.slice(0, 12) : null) + ' firstByte=' + (txns[0]?.[0] ?? -1));
                         this.spiDcApplied = null;
                         const reply: number[] = [];
                         let byteIndex = 0;
@@ -2766,7 +2769,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 // the deassert after the exchange regardless.
                                 const dcEnt = this.spiDcEntries.length === 1 ? this.spiDcEntries[0] : null;
                                 const csRose = !!dcEnt && this.spiEdgeStash.some((e) => dcEnt.csGpios.has(e.gpio) && e.high);
-                                if ((!midTxn || csRose) && (csRose || (inst.csActive ?? inst.state?.csActive)) && typeof inst.onPinStateChange === 'function') {
+                                if ((!midTxn || csRose) && (dcEnt ? csRose : (inst.csActive ?? inst.state?.csActive)) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';
                                     try { if (typeof inst.getCSPinName === 'function') pin = String(inst.getCSPinName()) || 'CS'; } catch { /* default */ }
                                     try { inst.onPinStateChange(pin, true, 0); } catch { /* ignore */ }
@@ -3033,7 +3036,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // exchanged between slices, so a 1M-cycle slice lets the
                     // guest exhaust its poll timeouts on stale/empty replies
                     // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
-                    const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
+                    const maxSlice0 = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
+                    let maxSlice = maxSlice0;
+                    try { if (self.nextScheduledTarget() !== null) maxSlice = Math.min(maxSlice0, 2_000); } catch { /* ignore */ }
                     let slice = Math.min(maxSlice, want);
                     try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
                     try {

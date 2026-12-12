@@ -1156,7 +1156,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
             if (state.highStartUs != null) {
                 const highUs = Math.max(0, (nowUs - state.highStartUs));
                 if (highUs > 0) {
-                    const meta = { protocol: 'pulse', boardPin: key, pulseUs: highUs, highUs, edge: 'falling' };
+                    const meta = { protocol: 'pulse', boardPin: key, pulseUs: highUs, highUs, edge: 'falling', cycles };
                     for (const endpoint of endpoints) {
                         invokeOptional(endpoint.inst as any, ['onPulseHigh', 'onDigitalPulseHigh', 'onOneWirePulseHigh'], [endpoint.pinId, meta]);
                     }
@@ -1171,13 +1171,13 @@ export abstract class ArmRunnerBase implements BoardRunner {
         state.lowStartUs = null;
         state.highStartUs = nowUs;
         if (lowUs > 0) {
-            const meta = { protocol: 'pulse', boardPin: key, pulseUs: lowUs, lowUs, edge: 'rising' };
+            const meta = { protocol: 'pulse', boardPin: key, pulseUs: lowUs, lowUs, edge: 'rising', cycles };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onPulseLow', 'onDigitalPulseLow', 'onOneWirePulseLow'], [endpoint.pinId, meta]);
             }
         }
         if (lowUs >= 360) {
-            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'reset' };
+            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'reset', cycles };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onOneWireReset', 'onOnewireReset'], [endpoint.pinId, meta]);
             }
@@ -1185,7 +1185,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         }
         if (lowUs >= 1 && lowUs <= 120) {
             const bit = lowUs < 20 ? 1 : 0;
-            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'slot', bit };
+            const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'slot', bit, cycles };
             for (const endpoint of endpoints) {
                 invokeOptional(endpoint.inst as any, ['onOneWireWriteBit', 'onOnewireWriteBit'], [endpoint.pinId, bit, meta]);
                 invokeOptional(endpoint.inst as any, ['onOneWireSlot', 'onOnewireSlot'], [endpoint.pinId, meta]);
