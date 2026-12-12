@@ -84,7 +84,7 @@ test.describe('Uno catalog sweep', () => {
       ],
       code: [
         '#include <Wire.h>',
-        'byte rd(uint8_t a,uint8_t r){Wire.beginTransmission(a);Wire.write(r);byte e=Wire.endTransmission(false);if(e)return 0xEE;Wire.requestFrom(a,(uint8_t)1);return Wire.available()?Wire.read():0xEE;}',
+        'byte rd(uint8_t a,uint8_t r){Wire.beginTransmission(a);Wire.write(r);byte e=Wire.endTransmission(false);if(e)return 0xEE;Wire.requestFrom((int)a,1);return Wire.available()?Wire.read():0xEE;}',
         'byte ack(uint8_t a){Wire.beginTransmission(a);return Wire.endTransmission()==0;}',
         'void setup(){Serial.begin(9600);Serial.println("T1_READY");Wire.begin();delay(300);',
         'Serial.print("MPU:");Serial.println(rd(0x68,0x75),HEX);',
