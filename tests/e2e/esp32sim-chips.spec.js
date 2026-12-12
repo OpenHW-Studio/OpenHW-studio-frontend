@@ -104,13 +104,24 @@ async function runCircuit(page, cfg, runOpts) {
   // proven too late (renderers ballooned to 1.9GB inside long cells).
   let rssAborted = false;
   const rssCurve = [];
+  // v2: CDP ProcessMemory too — v1 JS-heap polling missed WASM-pool growth.
+  const rssCdp = await page.context().newCDPSession(page).catch(() => null);
+  if (rssCdp) await rssCdp.send('Performance.enable').catch(() => {});
   const rssWatch = setInterval(async () => {
     try {
-      const h = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
-      if (h) rssCurve.push([Date.now(), h]);
-      if (h > 1_000_000_000) {
+      let heap = 0, proc = 0;
+      if (rssCdp) {
+        const m = await rssCdp.send('Performance.getMetrics').catch(() => null);
+        for (const e of m?.metrics || []) {
+          if (e.name === 'JSHeapUsedSize') heap = e.value;
+          else if (e.name === 'ProcessMemory') proc = e.value * 1024;
+        }
+      }
+      if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
+      if (heap > 1_000_000_000 || proc > 1_000_000_000) {
         rssAborted = true;
-        console.log(`RSS-WATCHDOG chips heap=${h} curve=${JSON.stringify(rssCurve)}`);
+        console.log(`RSS-WATCHDOG chips heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
         await page.close().catch(() => {});
       }
     } catch { /* page closing */ }
@@ -133,7 +144,7 @@ async function runCircuit(page, cfg, runOpts) {
       try { await page.evaluate(() => window.OpenHWE2E.stop()); } catch { /* page may have reloaded */ }
       await page.waitForTimeout(700);
       clearInterval(rssWatch);
-      const rssPeak = rssCurve.reduce((m, c) => Math.max(m, c[1]), 0);
+      const rssPeak = rssCurve.reduce((m, c) => Math.max(m, c[1] || 0, c[2] || 0), 0);
       if (rssPeak > 500_000_000) console.log(`RSS-WATCH chips peakMB=${(rssPeak / 1048576).toFixed(0)}`);
       return verdict;
     } catch (e) {
