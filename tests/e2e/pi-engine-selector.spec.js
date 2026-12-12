@@ -179,14 +179,19 @@ for (const b of BOARDS.filter((x) => x.family !== 'rp4b')) {
   });
 }
 
-test('rp4b keeps its sbc-emu identity (no Engine selector)', async ({ page }) => {
+test('legacy rp4b type resolves to sbc-emu on the merged RPi 4B board', async ({ page }) => {
   const errors = [];
   watchErrors(page, errors);
   await setup(page);
+  // Merged identity: the legacy rp4b board now exposes the Engine
+  // selector too, with sbc-emu (Linux) as its effective default.
   await rightClick(page, 'rp4b1');
   const items = (await page.locator('.canvas-menu .canvas-menu-item').allTextContents())
     .map((s) => s.trim().replace(/\s+/g, ' '));
-  expect(items).not.toContain('Engine');
+  expect(items).toContain('Engine');
+  await page.locator('div.canvas-menu-item', { hasText: /^Engine/ }).first().hover();
+  await expect(page.locator('button.canvas-menu-item', { hasText: /^sbc-emu/ })).toBeVisible();
+  await page.mouse.move(10, 10);
   const state = await probe(page, 'rp4b1');
   expect(state.boards[0]).toMatchObject({
     family: 'rp4b', requested: 'sbc-emu', engine: 'sbc-emu', wired: true,

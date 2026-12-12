@@ -7,7 +7,8 @@ never imports engine source, so the local owner folder stays out of the build.
 
 | file | sha256 | bytes | mirrors |
 |---|---|---|---|
-| `sbc-emu.wasm` | `2f55a43bb1640267c21de6fa530f5726636928c649764341b77405a9b246e762` | 7,976,583 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` (byte-identical) |
+| `sbc-emu.wasm` | `99ccab4980bed46ce4e464f1c0669216b6b3853a6295c9e9f1319365dcaa8ccd` | 7,977,133 | `public/vendor/board-engines/sbc-emu/sbc-emu.wasm` (byte-identical) |
+| `pi3.snap` | `e3cc03974903bdd17ea3c81b6a109ffa8ab23e53ef4767a8877351bcbdb7eaca` | 15,625,411 | `public/wasm/sbc-emu/pi3.snap` (byte-identical) |
 | `rp4b-periph.snap` | `70289434168d275caccab64d41c78050329efb1d17f2fb5f1fb53ba781146404` | 15,305,696 | `public/wasm/sbc-emu/rp4b-periph.snap` |
 | `rp4b-sd.img` | `bdc820191c83f93afaf7479a42e05496aa9964464f785c72f807fb60573c5df0` | 33,554,432 | `public/wasm/sbc-emu/rp4b-sd.img` |
 

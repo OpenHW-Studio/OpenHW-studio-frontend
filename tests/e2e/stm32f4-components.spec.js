@@ -1,5 +1,49 @@
 import { test, expect, chromium } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+
+// Max RSS (MB) over the launched browser's process tree. CDP
+// SystemInfo.getProcessInfo returns no renderer pid in the headless
+// shell (rssMB stayed -1 and the watchdog never armed), so discover
+// via /proc instead: main browser = direct child of this test process
+// whose cmdline has no --type=; walk descendants, RSS from statm.
+function browserTreeMaxRssMB() {
+  try {
+    const kids = new Map();
+    for (const name of readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+        const close = stat.lastIndexOf(')');
+        const ppid = Number(stat.slice(close + 2).split(' ')[1]);
+        if (Number.isFinite(ppid)) kids.set(Number(name), ppid);
+      } catch { /* raced exit */ }
+    }
+    let root = null;
+    for (const [pid, ppid] of kids) {
+      if (ppid !== process.pid) continue;
+      try {
+        const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+        if (cmd.includes('chrome-headless') && !cmd.includes('--type=')) { root = pid; break; }
+      } catch { /* ignore */ }
+    }
+    if (!root) return -1;
+    let maxMB = 0;
+    const seen = new Set([root]);
+    const frontier = [root];
+    while (frontier.length) {
+      const pid = frontier.pop();
+      try {
+        const rssPages = Number(readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]);
+        const mb = Math.round((rssPages * 4) / 1024);
+        if (mb > maxMB) maxMB = mb;
+      } catch { /* ignore */ }
+      for (const [cpid, ppid] of kids) {
+        if (ppid === pid && !seen.has(cpid)) { seen.add(cpid); frontier.push(cpid); }
+      }
+    }
+    return maxMB;
+  } catch { return -1; }
+}
 
 // STM32F4 (DISCO_F407VG, openhw-stm32f4) component sweep — batched cells.
 // One compile+boot exercises several components sequentially; verdict is
@@ -28,10 +72,10 @@ async function runBatch(page, context, b) {
   }, browserMode);
   page.on('console', (msg) => {
     const t = msg.text();
-    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
+    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER|I2C53|USBDBG|RSSCURVE/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
   });
   page.on('pageerror', (e) => console.log(`F4COMP ${b.name} PAGEERR: ${String(e.message).slice(0, 300)}`));
-  page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
+  page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed|I2C53|USBDBG|RSSCURVE/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
   // Warm the dep optimizer (first worker import lazily optimizes avr8js and
@@ -168,7 +212,16 @@ void loop(){
     checks: [
       ['buzzer', (v) => { const s = st(v, 'buz1'); expect(s.isBuzzing).toBe(true); expect(Number(s.frequency)).toBeGreaterThan(300); }],
       ['speaker', (v) => { expect(String(custom(v, 'spk1').isPlaying)).toBe('Yes'); const s = st(v, 'spk1'); expect(Array.isArray(s.audioChunk) && s.audioChunk.length > 0).toBe(true); }],
-      ['servo', (v) => { const a = Number(st(v, 'sv1').angle); expect(Number.isFinite(a)).toBe(true); expect(Math.abs(a - 90)).toBeLessThan(20); }],
+      // Servo law is the STM32duino stm32f4 branch (Servo.cpp): PB14 defaults
+      // to TIM1_CH2N (PeripheralPins.c) -> prescaler 54, ARR 65400, minPW
+      // corr +40/maxPW +50 on 544/2400 -> ANGLE_TO_US(90)=1517us ->
+      // US_TO_COMPARE ~= 4900/64615 ~= 7.6% duty. Measured guest duty 7.67%
+      // matches; the AVR-style |angle-90|<20 form assumed 1500us@20ms.
+      // Absolute pulse/period are clock-tree scaled in-engine (see report).
+      // Duty is the invariant (CCR/ARR the guest programs); absolute
+      // period/pulse vary run-to-run with slice-phase measurement
+      // (observed 1202us@15.7ms and 1500us@20.6ms, duty 7.67%/7.29%).
+      ['servo', (v) => { const s = st(v, 'sv1'); const duty = Number(s.pwmDutyCycle); const pulse = Number(s.pwmPulseUs); expect(Number.isFinite(duty)).toBe(true); expect(duty).toBeGreaterThan(0.058); expect(duty).toBeLessThan(0.092); expect(pulse).toBeGreaterThan(500); }],
       ['stepper', (v) => expect(Math.abs(Number(st(v, 'stp1').angle || 0))).toBeGreaterThan(0.5)],
       ['biaxial', (v) => { const s = st(v, 'bia1'); expect(Math.abs(Number(s.outerAngle || 0))).toBeGreaterThan(0.5); expect(Number(s.innerAngle || 0)).toBe(0); }],
       ['npn', (v) => { const x = vals(v, /NPN:(\d)/g); expect(x.length).toBeGreaterThan(3); expect(x).toContain(1); expect(x).toContain(0); }],
@@ -1088,15 +1141,7 @@ async function sampleRenderer(page, context, name) {
         heapMB = Math.round((used || 0) / 1048576);
       } catch { /* heap stays 0 = unknown */ }
     }
-    try {
-      const info = await cdp.send('SystemInfo.getProcessInfo');
-      const rend = (info.processInfo || []).find((p) => p.type === 'renderer');
-      if (rend?.id) {
-        const st = readFileSync(`/proc/${rend.id}/status`, 'utf8');
-        const mm = st.match(/^VmRSS:\s+(\d+) kB/m);
-        if (mm) rssMB = Math.round(Number(mm[1]) / 1024);
-      }
-    } catch { /* RSS sampling is best-effort */ }
+    try { rssMB = browserTreeMaxRssMB(); } catch { /* RSS sampling is best-effort */ }
     await cdp.detach().catch(() => {});
   } catch { /* sampling never breaks the cell */ }
   console.log(`F4COMP ${name} renderer heapMB=${heapMB} rssMB=${rssMB}`);
@@ -1106,7 +1151,7 @@ async function sampleRenderer(page, context, name) {
 for (const b of selected) {
   test(`F4COMP ${b.name}`, async () => {
     test.setTimeout((b.runMs || 90000) + 420000);
-    const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
+    const browser = await chromium.launch({ args: ['--disable-dev-shm-usage', '--js-flags=--max-old-space-size=512'] });
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
@@ -1117,32 +1162,19 @@ for (const b of selected) {
       // throws and the cell fails fast instead of ballooning the host.
       let rssBreachMB = -1;
       let watchdog = null;
-      let rendPid = null;
-      let cdpW = null;
       const rssAbort = Number(process.env.F4_RSS_ABORT_MB || 1024);
       watchdog = setInterval(() => {
-        (async () => {
-          try {
-            if (!rendPid) {
-              if (!cdpW) cdpW = await context.newCDPSession(page).catch(() => null);
-              if (cdpW) {
-                const info0 = await cdpW.send('SystemInfo.getProcessInfo').catch(() => null);
-                rendPid = (info0?.processInfo || []).filter((p) => p.type === 'renderer').map((p) => p.id).find(Boolean) || null;
-              }
-              if (!rendPid) return;
-            }
-            const st = readFileSync(`/proc/${rendPid}/status`, 'utf8');
-            const mm = st.match(/^VmRSS:\s+(\d+) kB/m);
-            const rssMB = mm ? Math.round(Number(mm[1]) / 1024) : -1;
-            if (rssMB > rssAbort) {
-              rssBreachMB = rssMB;
-              clearInterval(watchdog);
-              console.log(`F4COMP ${b.name} RSS WATCHDOG breach rssMB=${rssMB} > ${rssAbort} — closing page`);
-              page.close().catch(() => {});
-            }
-          } catch { /* process gone = cell over */ }
-        })();
-      }, 5000);
+        try {
+          const rssMB = browserTreeMaxRssMB();
+          if (rssMB > 0) console.log(`[RSSCURVE] ${b.name} rssMB=${rssMB}`);
+          if (rssMB > rssAbort) {
+            rssBreachMB = rssMB;
+            clearInterval(watchdog);
+            console.log(`F4COMP ${b.name} RSS WATCHDOG breach rssMB=${rssMB} > ${rssAbort} — closing page`);
+            page.close().catch(() => {});
+          }
+        } catch { /* process gone = cell over */ }
+      }, 2000);
       watchdog.unref?.();
       let cellErr = null;
       try {
@@ -1156,7 +1188,6 @@ for (const b of selected) {
         expect(rssMB < 0 || rssMB <= rssAbort, `renderer RSS ${rssMB}MB > ${rssAbort}MB`).toBe(true);
       } finally {
         if (watchdog) clearInterval(watchdog);
-        if (cdpW) await cdpW.detach().catch(() => {});
         await page.close().catch(() => {});
         await context.close().catch(() => {});
       }

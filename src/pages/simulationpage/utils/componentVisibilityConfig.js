@@ -86,8 +86,8 @@ export const COMPONENT_STATUS_CONFIG = {
 
   'openhw-rp4a': {
     status: 'beta',
-    summary: 'Raspberry Pi 4 B (rp4a) — the Pyodide peripheral model, formerly openhw-pi4 (alias kept)',
-    tooltip: 'Raspberry Pi 4 B — Pyodide / CPython peripheral model (rp4a).\nPython scripts + deterministic GPIO/I2C/SPI/PWM models, virtual time.\nNo Linux, no ARM CPU, no guest boot. Legacy openhw-pi4 is a hidden runtime alias.',
+    summary: 'Raspberry Pi 4 B — one board, selectable engine: Pyodide peripheral model (default) or sbc-emu Linux guest',
+    tooltip: 'Raspberry Pi 4 B (merged rp4a/rp4b) — right-click Engine selector:\nPyodide = CPython peripheral model (default, virtual time, no Linux).\nsbc-emu = real AArch64 Linux guest from snapshot (shell + GPIO/I2C/SPI hooks).\nunkernel = experimental Debian guest. Legacy openhw-pi4/rp4b types keep working.',
     working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
     inProgress: [],
     limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
@@ -101,7 +101,7 @@ export const COMPONENT_STATUS_CONFIG = {
     working: ['Linux guest boot + UART console', 'GPIO17 LED', 'GPIO27 button', 'BME280 IIO', 'MCP3008 IIO'],
     inProgress: ['Other board peripherals', 'Persistent guest filesystem'],
     limitations: ['Snapshot-only (no SD image)', 'Four host hooks only', 'No Pi 3 / Pi 5 sbc-emu modes'],
-    notes: 'Opt-in second Pi 4 mode; distinct engine from rp4a/Pyodide.'
+    notes: 'Legacy alias of the merged RPi 4B board: saved rp4b projects resolve to rp4a with engine=sbc-emu (see boards-registry resolveBoardEngineRequest).'
   },
 
   'openhw-pi5': {
