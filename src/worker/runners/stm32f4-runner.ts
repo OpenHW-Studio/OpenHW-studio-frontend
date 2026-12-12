@@ -214,6 +214,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     }
                 }
             } catch { /* never breaks boot */ }
+            // Owner guard: facade parseI2c runs EVERY spec handler on the
+            // same event stream, and all specs share ONE bridge. Without
+            // an owner check, sibling specs' onWrite re-delivers every
+            // byte to the claimed slave (N specs = N deliveries: ADXL345
+            // POWER_CTL arrived as [0x2D,0x2D,0x08]). Only the owning
+            // spec (its address matched the START) forwards writes/stop.
+            let curOwner = -1;
             withAssets.i2c = addrs.slice(0, 8).filter((a) => !rtcAddrs.has(a & 0x7f)).map((a) => ({
                 peripheral: 'I2C1',
                 address: a,
@@ -233,13 +240,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // is a write (pointer bytes must land as register-select
                 // for custom models like ADXL345 whose expectingRegister
                 // resets on read-claims). Marker re-claims read-mode.
-                onStart: (addr: number) => { if (addr && addr !== a) return; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, br.pendingBytes() > 0); } catch { /* ignore */ } },
-                onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
+                onStart: (addr: number) => { if (addr && addr !== a) return; curOwner = a; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, br.pendingBytes() > 0); } catch { /* ignore */ } },
+                onWrite: (b: number) => { if (curOwner !== a) return; try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
                 // One marker per read transaction (facade push_rx FIFO):
                 // return the model's whole queued chunk, not one byte.
                 // Non-owning specs stay silent (marker addr demux).
                 onRead: (addr: number) => { if (addr && addr !== a) return []; try { br.start(a, true); } catch { /* ignore */ } try { return br.readChunk(32); } catch { return [0xff]; } },
-                onStop: () => { try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
+                onStop: () => { if (curOwner !== a) return; curOwner = -1; try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
             }));
             // Fine stepping while tap-served I2C devices exist: the facade
             // drains bus events (fills) once per execute() call, so with
@@ -1755,11 +1762,20 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         const HELLO = [72, 101, 108, 108, 111, 85, 83, 66];
                         const WORLD = [87, 111, 114, 108, 100, 33, 33, 33];
                         const bump = () => { st.waits = Number(st.waits || 0) + 1; return Number(st.waits) > 3000; };
+                        // Post-enumeration latch watch: sample GINTSTS on
+                        // the next drains to catch ENUMDNE being cleared
+                        // after landing (bisecting in-app enum timeout).
+                        if (st.phase !== 'init' && st.phase !== 'waitRst' && Number(st.rdbackN || 0) < 25) {
+                            st.rdbackN = Number(st.rdbackN || 0) + 1;
+                            try { console.log(`[USBDBG] rdback#${st.rdbackN} phase=${st.phase} GINTSTS=0x${(Number(mcu.read32?.(0x50000014)) >>> 0).toString(16)}`); } catch { /* ignore */ }
+                        }
+                        const dbg = (m: string) => { try { console.log(`[USBDBG] phase=${st.phase} waits=${st.waits} ${m}`); } catch { /* ignore */ } };
                         report(uart.includes('USB enum done') ? 'enumerated' : (st.phase === 'init' || st.phase === 'waitRst' ? 'init' : 'reset'));
                         switch (st.phase) {
                             case 'init':
                                 if (uart.includes('USB init done')) {
                                     try { mcu.usbReset(); } catch { /* ignore */ }
+                                    dbg('init marker seen -> usbReset called');
                                     say('USB_HOST:reset');
                                     st.phase = 'waitRst'; st.waits = 0;
                                 } else if (bump()) fail('no init marker');
@@ -1767,6 +1783,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             case 'waitRst':
                                 if (uart.includes('USBRST')) {
                                     try { mcu.usbEnumerated(); } catch { /* ignore */ }
+                                    try { dbg(`USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x${(Number(mcu.read32?.(0x50000014)) >>> 0).toString(16)}`); } catch { dbg('USBRST marker seen -> usbEnumerated called'); }
                                     st.phase = 'setupDev'; st.waits = 0;
                                 } else if (bump()) fail('no USBRST');
                                 break;
