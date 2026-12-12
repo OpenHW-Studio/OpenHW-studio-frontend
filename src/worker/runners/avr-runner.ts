@@ -1226,6 +1226,7 @@ export class AVRRunner {
                     const realPin = resolveInstPin(inst, compPin);
                     if (!inst.pins[realPin]) inst.pins[realPin] = { voltage: 0, mode: 'INPUT' };
                     inst.setPinVoltage(realPin, v);
+                    if (compId === 'sh1' && (compPin === 'D2_IN' || compPin === 'S_2')) console.log('[SHDBG] sh1 pin='+compPin+' v='+v+' from='+arduinoPinStr+' custom='+(customCompId||'')+' cyc='+(this.cpu?this.cpu.cycles:-1));
                     this.circuitDirty = true;
                     if (this.cpu && compId !== customCompId) {
                         inst.onPinStateChange(compPin, v > 1.8, this.cpu.cycles);
@@ -1658,6 +1659,7 @@ export class AVRRunner {
                     // propagates via InputPullUp below, and the repropagate
                     // input loop drives component-owned lines.
                     const state = port.pinState(i);
+                    if (pin === '9') console.log('[ATT9] fire pin9 state='+state+' val='+value+' cyc='+(this.cpu?this.cpu.cycles:-1));
                     if (state === PinState.Input || (state as number) === 2) {
                         // 1-Wire read slots end by releasing the line to INPUT
                         // (DDR=0) after a short OUTPUT-low pulse, so no rising
