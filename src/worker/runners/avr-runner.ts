@@ -1940,6 +1940,7 @@ export class AVRRunner {
                         address: 0x14, flagRegister: 0x36, flagMask: 0x20,
                         enableRegister: 0x6f, enableMask: 0x20,
                     } as any);
+                    console.log('[PBDBG] icp QUEUED nextInt=' + (this.cpu as any).nextInterrupt + ' pend14=' + !!((this.cpu as any).pendingInterrupts?.[0x14]) + ' intEn=' + (this.cpu as any).interruptsEnabled);
                 }
             }
             this._icpPrevLevel = level;
