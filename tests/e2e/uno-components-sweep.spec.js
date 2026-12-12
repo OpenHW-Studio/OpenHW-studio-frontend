@@ -292,7 +292,7 @@ test.describe('Uno catalog sweep', () => {
         'void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(A3,LOW);digitalWrite(A4,(b>>i)&1);delayMicroseconds(50);digitalWrite(A3,HIGH);delayMicroseconds(50);}digitalWrite(A3,LOW);pinMode(A4,INPUT);digitalWrite(A3,HIGH);delayMicroseconds(50);pinMode(A4,OUTPUT);digitalWrite(A3,LOW);}',
         'void tmstart(){digitalWrite(A3,HIGH);digitalWrite(A4,HIGH);delayMicroseconds(50);digitalWrite(A4,LOW);delayMicroseconds(50);}',
         'void tmstop(){digitalWrite(A3,LOW);digitalWrite(A4,LOW);delayMicroseconds(50);digitalWrite(A3,HIGH);delayMicroseconds(50);digitalWrite(A4,HIGH);delayMicroseconds(50);}',
-        'int rdStable(){int v=analogRead(A5);for(int i=0;i<80;i++){int n=analogRead(A5);if(n==v)return v;v=n;}return v;}',
+        'int rdStable(){int v=analogRead(A5);for(int i=0;i<80;i++){delay(10);int n=analogRead(A5);if(n==v)return v;v=n;}return v;}',
         'void setup(){Serial.begin(9600);Serial.println("T4_READY");SPI.begin();',
         'tft.begin();tft.fillScreen(ILI9341_RED);Serial.println("ILI_DONE");',
         'tft2.begin();tft2.fillScreen(ILI9341_GREEN);Serial.println("TOUCH_DONE");',
