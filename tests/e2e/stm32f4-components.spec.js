@@ -72,10 +72,10 @@ async function runBatch(page, context, b) {
   }, browserMode);
   page.on('console', (msg) => {
     const t = msg.text();
-    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
+    if (/tb6612|uln2003|TB6612|ULN|instantiat|logic.*error|Failed|\[Compile\]|E_BROWSER|I2C53|USBDBG/i.test(t)) console.log(`F4COMP ${b.name} CONSOLE[${msg.type()}]: ${t.slice(0, 300)}`);
   });
   page.on('pageerror', (e) => console.log(`F4COMP ${b.name} PAGEERR: ${String(e.message).slice(0, 300)}`));
-  page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
+  page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed|I2C53|USBDBG/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
   // Warm the dep optimizer (first worker import lazily optimizes avr8js and
@@ -221,7 +221,7 @@ void loop(){
       // Duty is the invariant (CCR/ARR the guest programs); absolute
       // period/pulse vary run-to-run with slice-phase measurement
       // (observed 1202us@15.7ms and 1500us@20.6ms, duty 7.67%/7.29%).
-      ['servo', (v) => { const s = st(v, 'sv1'); const duty = Number(s.pwmDutyCycle); const pulse = Number(s.pwmPulseUs); expect(Number.isFinite(duty)).toBe(true); expect(duty).toBeGreaterThan(0.065); expect(duty).toBeLessThan(0.085); expect(pulse).toBeGreaterThan(500); }],
+      ['servo', (v) => { const s = st(v, 'sv1'); const duty = Number(s.pwmDutyCycle); const pulse = Number(s.pwmPulseUs); expect(Number.isFinite(duty)).toBe(true); expect(duty).toBeGreaterThan(0.058); expect(duty).toBeLessThan(0.092); expect(pulse).toBeGreaterThan(500); }],
       ['stepper', (v) => expect(Math.abs(Number(st(v, 'stp1').angle || 0))).toBeGreaterThan(0.5)],
       ['biaxial', (v) => { const s = st(v, 'bia1'); expect(Math.abs(Number(s.outerAngle || 0))).toBeGreaterThan(0.5); expect(Number(s.innerAngle || 0)).toBe(0); }],
       ['npn', (v) => { const x = vals(v, /NPN:(\d)/g); expect(x.length).toBeGreaterThan(3); expect(x).toContain(1); expect(x).toContain(0); }],

@@ -95,6 +95,7 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
             buf = [];
             started = true;
             activeSlave = findClaim(activeAddr, !!read);
+            if (activeAddr === 0x53) { try { console.log(`[I2C53] start read=${!!read} claimed=${activeSlave ? (activeSlave as any)?.type || (activeSlave as any)?.id || '?' : 'NONE'}`); } catch { /* ignore */ } }
         },
         write(byte: number): void {
             // Sibling-bridge guard (per-address specs on one bus): a bridge
@@ -105,6 +106,7 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
             // byte delivered twice, registers[0x2D]=0x2D). Drop bytes until
             // this bridge has seen its own START.
             if (!started) return;
+            if (activeAddr === 0x53) { try { console.log(`[I2C53] write 0x${(byte & 0xff).toString(16)} slave=${activeSlave ? (activeSlave as any)?.type || (activeSlave as any)?.id || '?' : 'NONE'}`); } catch { /* ignore */ } }
             buf.push(byte & 0xff);
             try {
                 // Addressed-slave-only (no broadcast corruption); general
@@ -140,6 +142,7 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
             return buf.length;
         },
         readChunk(max: number): number[] {
+            if (activeAddr === 0x53) { try { console.log(`[I2C53] readChunk max=${max} slave=${activeSlave ? (activeSlave as any)?.type || (activeSlave as any)?.id || '?' : 'NONE'} hasReadQueue=${Array.isArray((activeSlave as any)?.readQueue)} qlen=${Array.isArray((activeSlave as any)?.readQueue) ? (activeSlave as any).readQueue.length : -1}`); } catch { /* ignore */ } }
             try {
                 const q = (activeSlave as any)?.readQueue;
                 if (Array.isArray(q) && q.length > 0) {

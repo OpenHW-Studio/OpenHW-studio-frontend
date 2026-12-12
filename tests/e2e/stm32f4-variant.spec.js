@@ -105,16 +105,16 @@ int s=bcd(Wire.read()),m=bcd(Wire.read()),h=bcd(Wire.read());Wire.read();
 int d=bcd(Wire.read()),mo=bcd(Wire.read()),y=bcd(Wire.read());
 Serial.print("RTC:");Serial.print(h);Serial.print(":");Serial.print(m);Serial.print(":");Serial.print(s);Serial.print(" D");Serial.print(d);Serial.print("/");Serial.print(mo);Serial.print("/20");Serial.println(y);
 SPI.begin();SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0));
-pinMode(PA4,OUTPUT);pinMode(PC6,OUTPUT);digitalWrite(PA4,HIGH);digitalWrite(PC6,HIGH);delay(120);
+pinMode(PA4,OUTPUT);pinMode(PC_6,OUTPUT);digitalWrite(PA4,HIGH);digitalWrite(PC_6,HIGH);delay(120);
 mxwr(0x0C,0x01);mxwr(0x0A,0x08);mxwr(0x0B,0x07);mxwr(0x01,0x7E);mxwr(0x02,0x30);Serial.println("MX_DRAWN");
 SPI.beginTransaction(SPISettings(250000,MSBFIRST,SPI_MODE0));
-digitalWrite(PC6,HIGH);for(int i=0;i<10;i++)X(0xFF);
-digitalWrite(PC6,LOW);X(0xFF);delay(5);
-uint8_t r=0xFF;for(int t=0;t<10&&r==0xFF;t++){r=sdCmd(0,0,0x95);if(r==0xFF){digitalWrite(PC6,HIGH);X(0xFF);digitalWrite(PC6,LOW);X(0xFF);}}
+digitalWrite(PC_6,HIGH);for(int i=0;i<10;i++)X(0xFF);
+digitalWrite(PC_6,LOW);X(0xFF);delay(5);
+uint8_t r=0xFF;for(int t=0;t<10&&r==0xFF;t++){r=sdCmd(0,0,0x95);if(r==0xFF){digitalWrite(PC_6,HIGH);X(0xFF);digitalWrite(PC_6,LOW);X(0xFF);}}
 Serial.print("SD_R0:");Serial.println(r,HEX);
 for(int t=0;t<100;t++){sdCmd(55,0,0xFF);r=sdCmd(41,0x40000000,0xFF);if(r==0)break;}
 Serial.print("SD_R41:");Serial.println(r,HEX);
-digitalWrite(PC6,HIGH);X(0xFF);
+digitalWrite(PC_6,HIGH);X(0xFF);
 Serial.print("HX:");Serial.println(hxRead());
 Serial.println("VB_DONE");}
 void loop(){Serial.println("VB_TICK");delay(1000);}
