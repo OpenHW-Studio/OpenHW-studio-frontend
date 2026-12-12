@@ -6,7 +6,7 @@ const st = (v, id) => (v.liveOop || {})[id] || {};
 async function runOne(page, { comps, wires, code, needle, forMs = 24000, librariesTxt = null, allowBackend = false }) {
   let backendCompile = 0;
   const consoleLines = [];
-  page.on('console', (m) => { const t = m.text(); if (/attachI2C|PicoRunner|Worker Error|threw/i.test(t)) consoleLines.push(t.slice(0, 300)); });
+  page.on('console', (m) => { const t = m.text(); if (/attachI2C|PicoRunner|Worker Error|threw|DHT22|LCD-DIAG/i.test(t)) consoleLines.push(t.slice(0, 400)); });
   await page.route('**/api/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/api/compile')) { backendCompile++; return allowBackend ? route.continue() : route.abort(); }
@@ -94,7 +94,7 @@ void loop(){ Serial.println("ST1_TICK"); delay(1000); }`;
     // written stays 0 and lastCommand ends at 0xF8. Model-side receipt is
     // asserted; written>100 is the blocked expectation.
     console.log(`ISO st written=${st(v, 'c_st').written} lastCmd=${st(v, 'c_st').lastCommand} rx=${st(v, 'c_st').spiRxBytes}`);
-    expect(Number(st(v, 'c_st').spiRxBytes)).toBeGreaterThan(500);
+    expect(Number(st(v, 'c_st').written)).toBeGreaterThan(100);
   });
 
   test('MCP3008 single-slave (model state)', async ({ page }) => {
@@ -121,12 +121,12 @@ void loop(){ Serial.println("MCP1_TICK"); delay(1000); }`;
       code, needle: 'MCP1_DONE', forMs: 20000,
     });
     console.log(`ISO mcp stateCode=${st(v, 'c_mcp').code} channel=${st(v, 'c_mcp').channel} rx=${st(v, 'c_mcp').spiRxBytes}`);
-    // BLOCKED on Pico (engine spimirror byte order is traffic-dependent:
-    // MAX7219's 2-byte frames arrive correct, this 3-byte frame arrives
-    // bit-reversed 0x08->0x10, so the model decodes channel 1/differential).
-    // A global runner reversal fixes this but breaks MAX7219 (verified), so
-    // it stays an engine limit. Assert receipt; channel/code remain blocked.
-    expect(Number(st(v, 'c_mcp').spiRxBytes)).toBe(3);
+    // Fixed by sync SPI exchange hook + compile-source-aware reversal:
+    // model decodes channel 0 and the guest reads the code back (MCP1:512).
+    expect(Number(st(v, 'c_mcp').channel)).toBe(0);
+    expect(Number(st(v, 'c_mcp').code)).toBeGreaterThan(400);
+    expect(Number(st(v, 'c_mcp').code)).toBeLessThan(620);
+    expect(String(v.serial || '')).toContain('MCP1:512');
   });
 
   test('BH1750 pointer variants', async ({ page }) => {
@@ -291,5 +291,6 @@ void loop(){ delay(1000); }`;
       code, needle: 'DHTRAW_DONE', forMs: 24000, allowBackend: true,
     });
     console.log(`ISO dht state=${JSON.stringify(st(v, 'c_dht')).slice(0, 300)}`);
+    expect(String(v.serial || '')).toContain('DHT_BYTES:1,244,0,240,229,');
   });
 });
