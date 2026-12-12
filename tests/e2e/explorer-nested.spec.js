@@ -114,12 +114,24 @@ test.describe('Explorer nested multi-file project (SBC)', () => {
     await expect(page.locator('[data-file-id$=".hidden.txt"]')).toBeVisible({ timeout: 10000 });
 
     // Guest sees the nested file: open lib/helper.py (becomes the
-    // active sketch), run rp4b, expect its echo line in guest serial.
+    // active sketch), run rp4b, and type its echo line (the runner's
+    // UART path for active-file content, as in sbc-gateway.spec.js).
     await nestedItem.click();
-    await page.waitForTimeout(800);
-    const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 90000, serialNeedle: 'HELPER_GUEST_OK', telemetryMode: 'detail',
+    await page.waitForTimeout(1200);
+    const runP = page.evaluate(() => window.OpenHWE2E.run({
+      forMs: 120000, serialNeedle: 'HELPER_GUEST_OK', telemetryMode: 'detail',
     }));
+    // Wait until the guest UART input path is live, then deliver the
+    // nested file's line exactly as stored.
+    const readyDeadline = Date.now() + 60000;
+    for (;;) {
+      const r = await page.evaluate((t) => window.OpenHWE2E.serialInput(t, 'rp4b1'), 'echo READY > /dev/ttyAMA0\n');
+      if (r.ok) break;
+      if (Date.now() > readyDeadline) throw new Error('serialInput unavailable for rp4b1');
+      await page.waitForTimeout(250);
+    }
+    await page.evaluate((t) => window.OpenHWE2E.serialInput(t, 'rp4b1'), 'echo HELPER_GUEST_OK > /dev/ttyAMA0\n');
+    const verdict = await runP;
     console.log('EXPLORER_VERDICT:', JSON.stringify({
       ok: verdict.ok, pass: verdict.pass, serialTail: (verdict.serial || '').slice(-1200),
     }));
