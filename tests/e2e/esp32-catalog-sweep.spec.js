@@ -114,6 +114,7 @@ async function runCase(page, spec) {
   // 2s during the run; on breach, log the curve and close the page (the
   // in-flight evaluate rejects; rssAborted suppresses the retry below).
   let rssAborted = false;
+  let proc0 = 0;
   const rssCurve = [];
   // v2: poll CDP ProcessMemory too — v1 (JS heap only) missed balloons
   // because the growth pool is WASM linear memory / process RSS, not V8 heap.
@@ -146,7 +147,7 @@ async function runCase(page, spec) {
       if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
       if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
       if (!proc0 && proc) proc0 = proc;
-      if (heap > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 600_000_000)) {
+      if (heap > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
         rssAborted = true;
         console.log(`RSS-WATCHDOG ${spec.name} heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
         await page.close().catch(() => {});

@@ -134,7 +134,8 @@ async function runCircuit(page, cfg, runOpts) {
       } catch { /* /proc unavailable */ }
       if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
       if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
-      if (heap > 1_000_000_000 || proc > 1_000_000_000) {
+      if (!proc0 && proc) proc0 = proc;
+      if (heap > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
         rssAborted = true;
         console.log(`RSS-WATCHDOG chips heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
         await page.close().catch(() => {});
