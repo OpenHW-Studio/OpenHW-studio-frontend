@@ -1857,6 +1857,7 @@ export class AVRRunner {
             }
 
             this.adc.channelValues[i] = voltage;
+            if (arduinoPin === 'A5' && ((this as any)._pollN = ((this as any)._pollN || 0) + 1) % 20 === 0) console.log('[HPDBG] poll A5 v=' + voltage.toFixed(2) + ' cyc=' + this.cpu!.cycles);
         }
     };
 
