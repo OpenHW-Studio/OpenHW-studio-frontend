@@ -1857,7 +1857,6 @@ export class AVRRunner {
             }
 
             this.adc.channelValues[i] = voltage;
-            if (arduinoPin === 'A5' && ((this as any)._pollN = ((this as any)._pollN || 0) + 1) % 5 === 0) console.log('[HPDBG] poll A5 v=' + voltage.toFixed(2) + ' cyc=' + this.cpu!.cycles);
         }
     };
 
@@ -1991,6 +1990,12 @@ export class AVRRunner {
                 if (anyStateChanged && typeof this.repropagateAllVoltages === 'function') {
                     this.repropagateAllVoltages();
                 }
+                // ADC freshness at chunk cadence (2ms guest), not just
+                // per outer tick (up to 100ms guest): a guest chunk that
+                // selects a mux channel and analogReads within one tick
+                // burst otherwise converts the PREVIOUS poll's voltages
+                // (crowded T4 HP reads stale by one channel).
+                this.pollADCChannels();
                 this.lastComponentUpdateMs = performance.now() - componentStart;
             }
 
