@@ -1,5 +1,49 @@
 import { test, expect, chromium } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+
+// Max RSS (MB) over the launched browser's process tree. CDP
+// SystemInfo.getProcessInfo returns no renderer pid in the headless
+// shell (rssMB stayed -1 and the watchdog never armed), so discover
+// via /proc instead: main browser = direct child of this test process
+// whose cmdline has no --type=; walk descendants, RSS from statm.
+function browserTreeMaxRssMB() {
+  try {
+    const kids = new Map();
+    for (const name of readdirSync('/proc')) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+        const close = stat.lastIndexOf(')');
+        const ppid = Number(stat.slice(close + 2).split(' ')[1]);
+        if (Number.isFinite(ppid)) kids.set(Number(name), ppid);
+      } catch { /* raced exit */ }
+    }
+    let root = null;
+    for (const [pid, ppid] of kids) {
+      if (ppid !== process.pid) continue;
+      try {
+        const cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8');
+        if (cmd.includes('chrome-headless') && !cmd.includes('--type=')) { root = pid; break; }
+      } catch { /* ignore */ }
+    }
+    if (!root) return -1;
+    let maxMB = 0;
+    const seen = new Set([root]);
+    const frontier = [root];
+    while (frontier.length) {
+      const pid = frontier.pop();
+      try {
+        const rssPages = Number(readFileSync(`/proc/${pid}/statm`, 'utf8').split(' ')[1]);
+        const mb = Math.round((rssPages * 4) / 1024);
+        if (mb > maxMB) maxMB = mb;
+      } catch { /* ignore */ }
+      for (const [cpid, ppid] of kids) {
+        if (ppid === pid && !seen.has(cpid)) { seen.add(cpid); frontier.push(cpid); }
+      }
+    }
+    return maxMB;
+  } catch { return -1; }
+}
 
 // STM32F4 (DISCO_F407VG, openhw-stm32f4) component sweep — batched cells.
 // One compile+boot exercises several components sequentially; verdict is
@@ -1097,15 +1141,7 @@ async function sampleRenderer(page, context, name) {
         heapMB = Math.round((used || 0) / 1048576);
       } catch { /* heap stays 0 = unknown */ }
     }
-    try {
-      const info = await cdp.send('SystemInfo.getProcessInfo');
-      const rend = (info.processInfo || []).find((p) => p.type === 'renderer');
-      if (rend?.id) {
-        const st = readFileSync(`/proc/${rend.id}/status`, 'utf8');
-        const mm = st.match(/^VmRSS:\s+(\d+) kB/m);
-        if (mm) rssMB = Math.round(Number(mm[1]) / 1024);
-      }
-    } catch { /* RSS sampling is best-effort */ }
+    try { rssMB = browserTreeMaxRssMB(); } catch { /* RSS sampling is best-effort */ }
     await cdp.detach().catch(() => {});
   } catch { /* sampling never breaks the cell */ }
   console.log(`F4COMP ${name} renderer heapMB=${heapMB} rssMB=${rssMB}`);
@@ -1126,31 +1162,17 @@ for (const b of selected) {
       // throws and the cell fails fast instead of ballooning the host.
       let rssBreachMB = -1;
       let watchdog = null;
-      let rendPid = null;
-      let cdpW = null;
       const rssAbort = Number(process.env.F4_RSS_ABORT_MB || 1024);
       watchdog = setInterval(() => {
-        (async () => {
-          try {
-            if (!rendPid) {
-              if (!cdpW) cdpW = await context.newCDPSession(page).catch(() => null);
-              if (cdpW) {
-                const info0 = await cdpW.send('SystemInfo.getProcessInfo').catch(() => null);
-                rendPid = (info0?.processInfo || []).filter((p) => p.type === 'renderer').map((p) => p.id).find(Boolean) || null;
-              }
-              if (!rendPid) return;
-            }
-            const st = readFileSync(`/proc/${rendPid}/status`, 'utf8');
-            const mm = st.match(/^VmRSS:\s+(\d+) kB/m);
-            const rssMB = mm ? Math.round(Number(mm[1]) / 1024) : -1;
-            if (rssMB > rssAbort) {
-              rssBreachMB = rssMB;
-              clearInterval(watchdog);
-              console.log(`F4COMP ${b.name} RSS WATCHDOG breach rssMB=${rssMB} > ${rssAbort} — closing page`);
-              page.close().catch(() => {});
-            }
-          } catch { /* process gone = cell over */ }
-        })();
+        try {
+          const rssMB = browserTreeMaxRssMB();
+          if (rssMB > rssAbort) {
+            rssBreachMB = rssMB;
+            clearInterval(watchdog);
+            console.log(`F4COMP ${b.name} RSS WATCHDOG breach rssMB=${rssMB} > ${rssAbort} — closing page`);
+            page.close().catch(() => {});
+          }
+        } catch { /* process gone = cell over */ }
       }, 5000);
       watchdog.unref?.();
       let cellErr = null;
@@ -1165,7 +1187,6 @@ for (const b of selected) {
         expect(rssMB < 0 || rssMB <= rssAbort, `renderer RSS ${rssMB}MB > ${rssAbort}MB`).toBe(true);
       } finally {
         if (watchdog) clearInterval(watchdog);
-        if (cdpW) await cdpW.detach().catch(() => {});
         await page.close().catch(() => {});
         await context.close().catch(() => {});
       }
