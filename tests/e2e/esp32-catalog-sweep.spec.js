@@ -133,6 +133,15 @@ async function runCase(page, spec) {
     stats.compile = 0;
     ({ verdict, samplerP } = await attempt());
   }
+  // RSS guard (2026-12-12 watchdog): a renderer ballooned past 1.9GB during
+  // a long cell and OOM-pressured the host. Abort loudly instead of letting
+  // the next cell inherit the growth; the per-test page close then frees it.
+  try {
+    const heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+    if (heap > 1_000_000_000) throw new Error(`RSS-GUARD ${spec.name}: JS heap ${(heap / 1048576).toFixed(0)}MB > 1000MB — aborting cell to protect host`);
+  } catch (e) {
+    if (/RSS-GUARD/.test(String(e?.message || ''))) throw e;
+  }
   let samples = [];
   if (samplerP) samples = await Promise.race([samplerP, new Promise((r) => setTimeout(() => r([]), 3000))]);
   const compile = await page.evaluate(() => window.__openhwLastCompileResult || null).catch(() => null);
