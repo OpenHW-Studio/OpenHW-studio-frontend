@@ -377,11 +377,18 @@ export function getBoardBlockProfile(boardKind, options = {}) {
   const def = resolveBoardLanguage(boardKind, { ...options, env })
   const family = String(def.family?.family || '')
   const raw = String(boardKind || '').toLowerCase()
+  // Merged RPi 4B: attrs.engine='sbc-emu' (or a legacy rp4b type) runs
+  // the Linux guest, so its blocks are the Pi shell set, not Pyodide.
+  const engineAttrRaw = options?.attrs?.engine
+  const engineAttr = String(
+    (engineAttrRaw && typeof engineAttrRaw === 'object' ? (engineAttrRaw.value ?? engineAttrRaw.default ?? '') : engineAttrRaw) || '',
+  ).toLowerCase()
+  const isSbcEmu = family === 'rp4b' || engineAttr === 'sbc-emu' || engineAttr === 'sbcemu' || /rp4b|raspberry-pi-4-linux/.test(raw)
   const categories = ['peripherals']
   const isMcu = /pico|rp2040|rp2350|esp32/.test(`${family} ${raw}`)
 
   if (def.language === 'python') {
-    if (family === 'rp4b') {
+    if (isSbcEmu) {
       // sbc-emu Pi 4 B: a real Linux guest with BusyBox, no RPi.GPIO/Python.
       categories.unshift('pi_shell')
     } else if (/^pi[345]$/.test(family) || family === 'rp4a' || /openhw-pi[345]|rp4a/.test(raw)) {
@@ -409,7 +416,7 @@ export function getBoardBlockProfile(boardKind, options = {}) {
     extension: def.extension,
     categories,
     env,
-    shell: family === 'rp4b',
+    shell: isSbcEmu,
     label: { python: 'Python', assembly: 'Assembly', arduino: 'Arduino C++' }[def.language],
   }
 }

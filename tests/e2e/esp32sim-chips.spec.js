@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readdirSync, readFileSync } from 'fs';
 
 // Component matrix for the three esp32sim chip boards. One runner
 // (esp32sc-runner.ts) boots classic/C3/C6/S3 from the pinned rebuilt bridge
@@ -14,7 +15,7 @@ import { test, expect } from '@playwright/test';
 // network are proven in the clone. Frontend BLE (C3, built-in virtual
 // controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
-const PINNED_WASM_SHA256 = '97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12';
+const PINNED_WASM_SHA256 = '2165ce9496cb8fb7b7ed3721e9b25182539a18828b5fadb39a7d1ddc824e0ad2';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },
@@ -98,6 +99,62 @@ async function runCircuit(page, cfg, runOpts) {
   // Other lanes edit shared sources while this suite runs; a vite HMR full
   // reload can destroy the evaluate context mid-run. Retry the whole circuit
   // from a fresh page instead of reporting a false component failure.
+  // Mid-cell RSS watchdog (2026-12-12 crash-loop): poll JS heap every 2s
+  // during the run; on breach log the curve and close the page (evaluate
+  // rejects, rssAborted suppresses the HMR retry). Post-cell sampling was
+  // proven too late (renderers ballooned to 1.9GB inside long cells).
+  let rssAborted = false;
+  let proc0 = 0, max1 = 0;
+  const rssCurve = [];
+  // v2: CDP ProcessMemory too — v1 JS-heap polling missed WASM-pool growth.
+  const rssCdp = await page.context().newCDPSession(page).catch(() => null);
+  if (rssCdp) await rssCdp.send('Performance.enable').catch(() => {});
+  const rssWatch = setInterval(async () => {
+    try {
+      let heap = 0, proc = 0;
+      if (rssCdp) {
+        const m = await rssCdp.send('Performance.getMetrics').catch(() => null);
+        for (const e of m?.metrics || []) {
+          if (e.name === 'JSHeapUsedSize') heap = e.value;
+          else if (e.name === 'ProcessMemory') proc = e.value * 1024;
+        }
+      }
+      // /proc VmRSS sum (CDP ProcessMemory underreports vs RSS — see sweep).
+      try {
+        let sum = 0;
+        for (const n of readdirSync('/proc')) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (!readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
+            const mm = /VmRSS:\s*(\d+) kB/.exec(readFileSync(`/proc/${n}/status`, 'utf8'));
+            if (mm) sum += Number(mm[1]) * 1024;
+          } catch { /* raced exit */ }
+        }
+        if (sum > proc) proc = sum;
+      } catch { /* /proc unavailable */ }
+      if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      // /proc VmRSS: tree sum + largest single renderer (CDP underreports).
+      try {
+        let sum = 0; max1 = 0;
+        for (const n of readdirSync('/proc')) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (!readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
+            const mm = /VmRSS:\s*(\d+) kB/.exec(readFileSync(`/proc/${n}/status`, 'utf8'));
+            if (mm) { const kb = Number(mm[1]) * 1024; sum += kb; if (kb > max1) max1 = kb; }
+          } catch { /* raced exit */ }
+        }
+        if (sum > proc) proc = sum;
+      } catch { /* /proc unavailable */ }
+      if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
+      if (!proc0 && proc) proc0 = proc;
+      if (heap > 1_000_000_000 || max1 > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
+        rssAborted = true;
+        console.log(`RSS-WATCHDOG chips heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
+        await page.close().catch(() => {});
+      }
+    } catch { /* page closing */ }
+  }, 2000);
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -115,8 +172,13 @@ async function runCircuit(page, cfg, runOpts) {
       expect(verdict.reasons || []).toEqual([]);
       try { await page.evaluate(() => window.OpenHWE2E.stop()); } catch { /* page may have reloaded */ }
       await page.waitForTimeout(700);
+      clearInterval(rssWatch);
+      const rssPeak = rssCurve.reduce((m, c) => Math.max(m, c[1] || 0, c[2] || 0), 0);
+      if (rssPeak > 500_000_000) console.log(`RSS-WATCH chips peakMB=${(rssPeak / 1048576).toFixed(0)}`);
       return verdict;
     } catch (e) {
+      clearInterval(rssWatch);
+      if (rssAborted) throw new Error('RSS-GUARD chips: mid-cell heap >1000MB aborted (see RSS-WATCHDOG curve)');
       const msg = String(e?.message || e);
       if (/Execution context was destroyed|navigation|Target closed/i.test(msg) && attempt < 2) {
         console.log('CHIP_RETRY after HMR', attempt, msg.slice(0, 160));

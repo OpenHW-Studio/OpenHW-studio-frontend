@@ -25,6 +25,13 @@ import { GatewayLink, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/vendor/board-engines/sbc-emu/sbc-emu.wasm';
 const SNAPSHOT_URL = '/wasm/sbc-emu/rp4b-periph.snap';
+/** Pi 3 B snapshot (sbcemu-pi3-runner): plain BusyBox guest, no SD card.
+ *  Produced with the native CLI (`--board pi3b --model 3b --smp 1`,
+ *  script `save`) — see src/engines/sbc-emu/README.md. Its HTTPS is
+ *  BusyBox-internal TLS only (no OpenSSL in the snapshot initramfs). */
+const PI3_SNAPSHOT_URL = '/wasm/sbc-emu/pi3.snap';
+const PI3_MODEL_3B = 1; // bcm2837::Model::ALL index: 0=3B+, 1=3B, 2=3A+, 3=Zero2W
+const PI3_RAM_MB = 1024;
 /** A 32 MiB FAT image with a marker file, served from the repo-pinned mirror. */
 const DISK_URL = '/wasm/sbc-emu/rp4b-sd.img';
 /** Pinned image is 32 MiB = 65536 sectors; the bytes are fetched lazily. */
@@ -135,7 +142,12 @@ class SbcEmuEngine implements ArmEngineHooks {
    *  blocks: frames queue bounded in GatewayLink while it connects. */
   private openGateway(): void {
     if (this.gwLink || typeof WebSocket !== 'function') return;
-    const room = `sbc-rp4b-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+    // 128-bit random room id: the sessionId is the room's only
+    // credential (the gateway must not let another guest guess/join
+    // this boot's isolated room), so Date.now()+Math.random is not enough.
+    const rb = new Uint8Array(16);
+    (globalThis.crypto?.getRandomValues(rb) ?? rb.fill(0x5b));
+    const room = `sbc-rp4b-${Date.now().toString(36)}-${Array.from(rb, (b) => b.toString(16).padStart(2, '0')).join('')}`;
     try {
       const link = new GatewayLink(resolveGatewayUrl(), room, {
         onFrame: (frame) => {
@@ -199,13 +211,15 @@ class SbcEmuEngine implements ArmEngineHooks {
 
   async loadFirmware(_firmware: string, _boardType: string): Promise<void> {
     this.t0 = performance.now();
-    // All three pinned assets are fetched in parallel and memoized. The card
+    const isPi3 = String(_boardType || '').includes('pi3');
+    // All pinned assets are fetched in parallel and memoized. The card
     // used to be fetched with a synchronous XHR on the first guest disk read,
     // which blocked the simulation worker for the whole 32 MiB transfer.
+    // Pi3 mode: snapshot only (no SD card image, sectors=0 on restore).
     const [wasm, snapshot, card] = await Promise.all([
       cachedArrayBuffer(WASM_URL),
-      cachedArrayBuffer(SNAPSHOT_URL),
-      diskBytes(),
+      cachedArrayBuffer(isPi3 ? PI3_SNAPSHOT_URL : SNAPSHOT_URL),
+      diskBytes(), // memoized module preload; unused in Pi3 mode (no card)
     ]);
     this.disk = card;
     const env = {
@@ -234,13 +248,18 @@ class SbcEmuEngine implements ArmEngineHooks {
     this.openGateway();
     const { instance } = await WebAssembly.instantiate(wasm, { env });
     this.ex = instance.exports;
-    // The snapshot was taken with one core and no Bluetooth; sbc_restore builds
-    // the same machine (local network, no card) when smp() is 1.
+    // The snapshot was taken with one core; sbc_restore builds the same
+    // machine (local network) when smp() is 1. Pi3 snapshots restore via
+    // sbc_restore_pi3(model, ramMb, sectors=0, snap, len) with no SD card.
     this.ex.sbc_smp(1);
     const bytes = new Uint8Array(snapshot);
     const ptr = this.ex.sbc_alloc(bytes.length) >>> 0;
     new Uint8Array(this.ex.memory.buffer).set(bytes, ptr);
-    if (this.ex.sbc_restore(RAM_MB, DISK_SECTORS, ptr, bytes.length) !== 0) {
+    if (isPi3) {
+      if (this.ex.sbc_restore_pi3(PI3_MODEL_3B, PI3_RAM_MB, 0, ptr, bytes.length) !== 0) {
+        throw new Error('sbc-emu: Pi 3 B snapshot restore failed');
+      }
+    } else if (this.ex.sbc_restore(RAM_MB, DISK_SECTORS, ptr, bytes.length) !== 0) {
       throw new Error('sbc-emu: Pi 4 B snapshot restore failed');
     }
     this.ex.sbc_jit(1);

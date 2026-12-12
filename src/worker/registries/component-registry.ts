@@ -1379,7 +1379,24 @@ export function readComponentStateForTelemetry(inst: any): Record<string, unknow
 
 export function safeJsonStringify(value: unknown): string {
     try {
-        return JSON.stringify(value);
+        // Typed arrays / ArrayBuffers (display VRAMs up to 230 KB) must not be
+        // serialized element-by-element: the telemetry fingerprint ran this
+        // per tick for selected components and starved the guest (ILI9341
+        // fill stalled indefinitely with telemetry selected, completed
+        // instantly without). Summarize with length + a strided byte sample
+        // checksum — enough for change detection at O(64) cost.
+        return JSON.stringify(value, (_k, v) => {
+            if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer) {
+                const bytes = v instanceof ArrayBuffer
+                    ? new Uint8Array(v)
+                    : new Uint8Array(v.buffer, (v as any).byteOffset || 0, (v as any).byteLength || 0);
+                let sum = 0;
+                const step = Math.max(1, Math.floor(bytes.length / 64));
+                for (let i = 0; i < bytes.length; i += step) sum = (sum + bytes[i]) >>> 0;
+                return { __typed: bytes.length, s: sum };
+            }
+            return v;
+        });
     } catch (e) {
         return '{}';
     }

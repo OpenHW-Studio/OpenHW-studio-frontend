@@ -187,6 +187,14 @@ export function useCodeFiles({
           if (!file) return;
 
           const rawExt = fileExt(file.name);
+          // Size guard: text uploads cap at 512 KB, binary (.uf2) at
+          // 2 MB — larger files are rejected instead of bloating the
+          // in-memory project store (and the editor tabs).
+          const sizeCap = rawExt === ".uf2" ? 2 * 1024 * 1024 : 512 * 1024;
+          if (file.size > sizeCap) {
+            alert(`File too large: ${file.name} (${file.size} bytes, limit ${sizeCap})`);
+            return;
+          }
           const readAsBinary = rawExt === ".uf2";
           const reader = new FileReader();
           reader.onload = (re) => {
@@ -234,10 +242,14 @@ export function useCodeFiles({
             };
 
             setProjectFiles((prev) => [...prev, nextFile]);
-            setOpenCodeTabs((prev) =>
-              prev.includes(candidatePath) ? prev : [...prev, candidatePath],
-            );
-            setActiveCodeFileId(candidatePath);
+            if (!readAsBinary) {
+              // Binary payloads are listed/downloadable in the Explorer
+              // but never opened in the text editor.
+              setOpenCodeTabs((prev) =>
+                prev.includes(candidatePath) ? prev : [...prev, candidatePath],
+              );
+              setActiveCodeFileId(candidatePath);
+            }
 
             appendConsoleEntry("info", `File uploaded: ${candidate}`, "code");
           };

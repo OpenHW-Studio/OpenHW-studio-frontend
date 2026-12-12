@@ -114,7 +114,7 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
-import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses, spiBusForSck } from '../bus-bridge.ts';
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/wasm/esp32sim-bridge.wasm';
@@ -488,6 +488,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private i2cBridge: any = null;
     private spiBridge: any = null;
     private spiDcEntries: Array<{ inst: any; dcGpios: Set<number>; csGpios: Set<number> }> = [];
+    /** Engine hosts with synchronous SPI slaves (replies answered in-engine;
+     *  JS exchange replies must not be staged for them). */
+    private spiSlaveHosts = new Set<number>();
+    /** Board GPIOs wired to NeoPixel DIN pins (RMT frame replay targets). */
+    private neoGpios = new Set<number>();
     private spiEdgeStash: Array<{ gpio: number; high: boolean }> = [];
     private spiDcCarry = false;
     private spiDcApplied: boolean | null = null;
@@ -2051,6 +2056,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     if (this.boards.length < 4) this.boards.push(msg);
                 } else if (msg && msg.t === 'emu' && typeof msg.msg === 'string') {
                     if (this.logs.length < 64) this.logs.push(msg.msg);
+                    // TEMP diagnostic echo (remove after SPI/I2S diagnosis).
+                    if (msg.msg.includes('[spidbg]') || msg.msg.includes('[i2stx]') || msg.msg.includes('[sdbyte]')) console.warn(msg.msg);
                 }
             } catch { /* one malformed row never breaks the drain */ }
         }
@@ -2214,6 +2221,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 }
             } catch { /* regfile install never breaks boot */ }
         }
+        try { this.buildNeoMap(); } catch { /* neo map never breaks wiring */ }
         let hasSpi = false;
         try {
             for (const inst of this.instances.values()) {
@@ -2223,8 +2231,93 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (hasSpi) {
             this.spiBridge = createSPIBridge(ctx);
             this.buildSpiDcMap();
+            // Register (host, CS -> DC) mappings so the engine stamps the DC
+            // level into each SPI txn record at the transfer instant; the
+            // drain then attributes command vs data exactly instead of the
+            // slice-edge heuristics (which misread phases straddling ticks).
+            try {
+                const dcSet = (this.w as any).esp32sim_bridge_spi_dc_set;
+                console.warn('[dcset] entries=' + this.spiDcEntries.length + ' fn=' + typeof dcSet);
+                if (typeof dcSet === 'function') {
+                    const boardType = String((this.instances.get(this.boardId) as any)?.type || this.chip || '');
+                    for (const ent of this.spiDcEntries) {
+                        let host = 2;
+                        try {
+                            for (const wire of (this as any).currentWires || []) {
+                                const to = String(wire?.to || '');
+                                const sep = to.indexOf(':');
+                                if (sep < 0 || to.slice(0, sep) !== String((ent.inst as any)?.id || '')) continue;
+                                const pn = to.slice(sep + 1);
+                                if (/^(SCK|CLK|SCL)$/i.test(pn)) {
+                                    const bp = String(wire?.from || '').split(':')[1] || '';
+                                    // bus-bridge bus indices (VSPI=1/HSPI=2) map to
+                                    // engine GP-SPI hosts (2/3): offset by one.
+                                    host = spiBusForSck(boardType, bp) + 1;
+                                    break;
+                                }
+                            }
+                        } catch { /* default host 2 */ }
+                        // Register on BOTH GP-SPI hosts: Arduino's default SPI
+                        // object routes HSPI (engine host 3) onto VSPI pins
+                        // (18/23/5), so SCK-pin derivation alone picks the
+                        // wrong host (proven by [spidbg]: transfers on host 3,
+                        // stamps keyed on host 2 never fired).
+                        for (const cs of ent.csGpios) for (const dc of ent.dcGpios) for (const h2 of [2, 3]) {
+                            try { const rc = dcSet(this.emu, h2, cs, dc); console.warn('[dcset] host=' + h2 + ' cs=' + cs + ' dc=' + dc + ' rc=' + rc); } catch { /* ignore */ }
+                        }
+                    }
+                }
+            } catch { /* dc registration never breaks wiring */ }
+            // Synchronous SPI slaves (MFRC522/NRF24/CC1101/MCP3008/SD): the
+            // engine answers guest transfers itself, so register-read
+            // protocols see correctly aligned replies with no tick lag.
+            try {
+                const slaveSet = (this.w as any).esp32sim_bridge_spi_slave_set;
+                if (typeof slaveSet === 'function') {
+                    const KINDS: Record<string, number> = { mfrc522: 1, nrf24l01: 2, cc1101: 3, mcp3008: 4, 'sd-card': 5 };
+                    const boardType2 = String((this.instances.get(this.boardId) as any)?.type || this.chip || '');
+                    for (const inst of this.instances.values()) {
+                        const type = String((inst as any)?.type || '').toLowerCase().replace(/^(openhw|wokwi)-/, '');
+                        const kind = KINDS[type];
+                        if (!kind) continue;
+                        const id = String((inst as any)?.id || '');
+                        let csGpio = -1;
+                        let host = 2;
+                        for (const wire of (this as any).currentWires || []) {
+                            const to = String(wire?.to || '');
+                            const sep = to.indexOf(':');
+                            if (sep < 0 || to.slice(0, sep) !== id) { continue; }
+                            const pn = to.slice(sep + 1);
+                            const bp = String(wire?.from || '').split(':')[1] || '';
+                            const g = this.pinNumber(bp);
+                            if (/^(CS|CSN|SDA|SCE)$/i.test(pn) && g >= 0) csGpio = g;
+                            if (/^(SCK|CLK|SCL)$/i.test(pn) && g >= 0) host = spiBusForSck(boardType2, bp) + 1;
+                        }
+                        if (csGpio < 0) continue;
+                        let cfg = new Uint8Array(0);
+                        const attrs: any = this.compAttrById.get(id) || {};
+                        if (kind === 4) {
+                            const volts = [attrs.vref ?? 5, attrs.ch0 ?? 0, attrs.ch1 ?? 1, attrs.ch2 ?? 2, attrs.ch3 ?? 3, attrs.ch4 ?? 4, attrs.ch5 ?? 1.5, attrs.ch6 ?? 2.5, attrs.ch7 ?? 3.5].map(Number);
+                            cfg = new Uint8Array(36);
+                            const dv = new DataView(cfg.buffer);
+                            volts.forEach((v, i) => dv.setFloat32(i * 4, Number.isFinite(v) ? v : 0, true));
+                        } else if (kind === 1) {
+                            const parts = String(attrs.cardUID || 'DE AD BE EF').trim().split(/\s+/).map((s) => parseInt(s, 16)).filter((n) => Number.isFinite(n));
+                            if (parts.length === 4) cfg = Uint8Array.from(parts);
+                        }
+                        const rc = Number(this.withBytes(cfg, (rp2, rn2) => { const r1 = slaveSet(this.emu, host, csGpio, kind, rp2, rn2); slaveSet(this.emu, host === 2 ? 3 : 2, csGpio, kind, rp2, rn2); return r1; }));
+                        console.warn('[slavereg] ' + type + ' id=' + id + ' cs=' + csGpio + ' host=' + host + ' kind=' + kind + ' rc=' + rc);
+                        if (rc === 0) { this.spiSlaveHosts.add(host); this.spiSlaveHosts.add(host === 2 ? 3 : 2); }
+                    }
+                }
+            } catch { /* slave registration never breaks wiring */ }
             for (const host of [2, 3]) {
-                this.withBytes(new Uint8Array(16).fill(0xff), (p, n) => this.w.esp32sim_bridge_spi_set(this.emu, host, p, n));
+                // Seed exactly one idle byte: the slot must exist so the
+                // bridge records txns, but a 16-byte 0xFF seed permanently
+                // misaligned the reply stream (append-behind-tail keeps
+                // unconsumed seeds ahead of staged exchange replies, so
+                // guest register reads returned 0xFF for many bursts).
+                this.withBytes(new Uint8Array([0xff]), (p, n) => this.w.esp32sim_bridge_spi_set(this.emu, host, p, n));
             }
         }
         void self;
@@ -2267,6 +2360,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
             }
             this.spiDcEntries = list;
         } catch { /* dc map never breaks boot */ }
+    }
+
+    /** Board GPIOs wired to a NeoPixel DIN pin, for RMT frame replay. */
+    private buildNeoMap(): void {
+        try {
+            const nets = (this as any).pinToNet as Map<string, number> | undefined;
+            this.neoGpios = new Set<number>();
+            if (!nets) return;
+            for (const inst of this.instances.values()) {
+                try {
+                    if (typeof (inst as any)?.getNeoPixelPinName !== 'function') continue;
+                    const pinName = String((inst as any).getNeoPixelPinName()) || 'DIN';
+                    const net = nets.get(`${(inst as any)?.id}:${pinName}`);
+                    if (net === undefined) continue;
+                    for (const [node, netId] of nets) {
+                        if (netId !== net) continue;
+                        const sep = node.indexOf(':');
+                        if (sep < 0 || node.slice(0, sep) !== this.boardId) continue;
+                        const g = this.pinNumber(node.slice(sep + 1));
+                        if (g >= 0) this.neoGpios.add(g);
+                    }
+                } catch { /* one instance never breaks mapping */ }
+            }
+        } catch { /* neo map never breaks boot */ }
     }
 
     /** Pair stashed GPIO DC/CS edges from this slice with drained SPI
@@ -2374,6 +2491,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Drain host-observed traffic from the WASM bridge into the shared model
      *  bridges, and stage their replies back into WASM for the next slice. */
     private tickBridge(): void {
+        (this as any).__tbDbg = ((this as any).__tbDbg || 0) + 1;
+        if ((this as any).__tbDbg <= 12) console.warn('[tickbridge] entry w=' + !!this.w + ' emu=' + !!this.emu);
         const w = this.w;
         if (!w || !this.emu) return;
         // GPIO output edges → host LEDs / protocol models.
@@ -2395,12 +2514,19 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             this.bridgeStats.gpioEdges++;
                             if (this.spiDcEntries.length === 1) {
                                 this.spiEdgeStash.push({ gpio: pin, high });
+                                // Track DC level every tick, not only in slices
+                                // that drain SPI txns: guest delays between
+                                // phases span many slices, and the carry used
+                                // to go stale (later data phases replayed with
+                                // the previous command-phase DC=LOW).
+                                if (this.spiDcEntries[0].dcGpios.has(pin)) this.spiDcCarry = !!high;
                             }
                             if (deferGpioForSpi) {
                                 deferredGpioEdges.push({ pin, high, cycles });
                             } else {
                                 // publishGpio owns the dedup state; never pre-set it here.
                                 try { this.publishGpio(`GPIO${pin}`, high, undefined, cycles); } catch { /* ignore */ }
+                                try { this.dispatchOptionalProtocols(`GPIO${pin}`, high, cycles); } catch { /* ignore */ }
                             }
                         }
                         if (n < 128) break;
@@ -2408,6 +2534,49 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } finally { try { w.esp32sim_free(p, 16 * 128); } catch { /* ignore */ } }
             }
         } catch { /* GPIO tap never breaks a tick */ }
+        // RMT TX frames → NeoPixel DIN replay: the engine delivers decoded
+        // WS2812 data bits; re-emit them as pin edges with standard timings
+        // so the JS/WASM edge decoders latch real frames. Gated on NeoPixel
+        // wirings so non-NeoPixel boards pay nothing.
+        try {
+            const rmtTake = (w as any).esp32sim_bridge_rmt_take;
+            if (typeof rmtTake === 'function' && this.neoGpios.size > 0) {
+                const cap = 65536;
+                const p = Number(w.esp32sim_alloc(cap)) || 0;
+                if (p) {
+                    try {
+                        const n = Number(rmtTake(this.emu, p, cap)) || 0;
+                        if (n > 0) {
+                            const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n).slice();
+                            const dv = new DataView(buf.buffer, buf.byteOffset);
+                            const perUs = Math.max(1, Number(this.cyclesPerMicrosecond() || 240));
+                            const hi1 = Math.round(0.8 * perUs), lo1 = Math.round(0.45 * perUs);
+                            const hi0 = Math.round(0.4 * perUs), lo0 = Math.round(0.85 * perUs);
+                            let cursor = this.simCycleCount + this.schedCursor;
+                            let off = 0;
+                            while (off + 5 <= n) {
+                                const pin = buf[off];
+                                const nb = dv.getUint32(off + 1, true);
+                                const packed = Math.ceil(nb / 8);
+                                if (off + 5 + packed > n) break;
+                                off += 5;
+                                if (this.neoGpios.has(pin)) {
+                                    for (let i = 0; i < nb; i++) {
+                                        const bit = (buf[off + (i >> 3)] >> (7 - (i & 7))) & 1;
+                                        try { this.publishGpio(`GPIO${pin}`, true, undefined, cursor); } catch { /* ignore */ }
+                                        cursor += bit ? hi1 : hi0;
+                                        try { this.publishGpio(`GPIO${pin}`, false, undefined, cursor); } catch { /* ignore */ }
+                                        cursor += bit ? lo1 : lo0;
+                                    }
+                                    cursor += 60 * perUs; // latch (reset) gap
+                                }
+                                off += packed;
+                            }
+                        }
+                    } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
+                }
+            }
+        } catch { /* RMT replay never breaks a tick */ }
         // I2C: replay the controller's framed transactions into the host model.
         // The ABI reports real START/STOP/RW boundaries, so no display-library
         // byte heuristics are needed: each record is one guest Wire transaction
@@ -2511,6 +2680,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     if (!p) continue;
                     try {
                         const txns: Uint8Array[] = [];
+                        const dcStamps: (boolean | null)[] = [];
                         for (let iter = 0; iter < 16; iter++) {
                             const n = Number(w.esp32sim_bridge_spi_txn_take(this.emu, host, p, cap)) || 0;
                             if (!n) break;
@@ -2522,10 +2692,27 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 const end = off + 8 + len + 1;
                                 if (end > n) break;
                                 txns.push(buf.subarray(off + 8, off + 8 + len));
+                                { const fl = buf[off + 2]; dcStamps.push((fl & 16) ? !!(fl & 8) : null); }
                                 this.bridgeStats.spiTxns++;
                                 off = end;
                             }
                             if (n < cap - 64) break;
+                        }
+                        if (txns.length) {
+                            // Discard the raw MOSI mirror of the framed bytes just
+                            // delivered: slot.writes accumulates every byte the
+                            // framed stream records, and the raw fallback below
+                            // would otherwise replay already-delivered bytes as
+                            // a fresh transaction on the next empty slice
+                            // (observed: init sequence delivered twice, second
+                            // pass corrupting CASET/RASET window state).
+                            const takeRaw0 = (w as any).esp32sim_bridge_spi_take;
+                            if (typeof takeRaw0 === 'function') {
+                                for (let iter = 0; iter < 16; iter++) {
+                                    const rawN = Number(takeRaw0(this.emu, host, p, cap)) || 0;
+                                    if (!rawN || rawN < cap - 64) break;
+                                }
+                            }
                         }
                         if (!txns.length) {
                             const rawChunks: number[] = [];
@@ -2541,9 +2728,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             }
                             if (!rawChunks.length) continue;
                             txns.push(Uint8Array.from(rawChunks));
+                            dcStamps.push(null);
                             this.bridgeStats.spiTxns++;
                         }
-                        const dcPlan = this.spiDcPlanForTxns(txns);
+                        // Engine-stamped DC (flags bit4+bit3) is exact; use it
+                        // when every record in this batch carries a stamp.
+                        const dcPlan = (dcStamps.length === txns.length && dcStamps.every((x) => x !== null))
+                            ? (dcStamps as boolean[])
+                            : this.spiDcPlanForTxns(txns);
+                        (this as any).__dcN = ((this as any).__dcN || 0) + 1;
+                        if ((this as any).__dcN <= 30) console.warn('[dcstamp] n=' + (this as any).__dcN + ' txns=' + txns.length + ' stamped=' + dcStamps.filter((x) => x !== null).length + ' plan=' + JSON.stringify(dcPlan ? dcPlan.slice(0, 12) : null) + ' firstByte=' + (txns[0]?.[0] ?? -1));
                         this.spiDcApplied = null;
                         const reply: number[] = [];
                         let byteIndex = 0;
@@ -2575,7 +2769,18 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 // probe after a mid-write synth cycle). The real
                                 // guest CS edge publishes after this block.
                                 const midTxn = !!inst.writeState || (Array.isArray(inst.commandFrame) && inst.commandFrame.length > 0);
-                                if (!midTxn && (inst.csActive ?? inst.state?.csActive) && typeof inst.onPinStateChange === 'function') {
+                                // DC-mapped display slaves: the real CS rising
+                                // edge was already published during this slice's
+                                // GPIO drain (before the SPI exchange), so it
+                                // flushed an empty frame and flipped csActive
+                                // false — the synth below then skipped and the
+                                // batched pixels never committed (ILI9341/
+                                // ST7735 writeCount stayed 0). If the edge
+                                // stash shows a real CS rise this slice, repeat
+                                // the deassert after the exchange regardless.
+                                const dcEnt = this.spiDcEntries.length === 1 ? this.spiDcEntries[0] : null;
+                                const csRose = !!dcEnt && this.spiEdgeStash.some((e) => dcEnt.csGpios.has(e.gpio) && e.high);
+                                if ((!midTxn || csRose) && (dcEnt ? csRose : (inst.csActive ?? inst.state?.csActive)) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';
                                     try { if (typeof inst.getCSPinName === 'function') pin = String(inst.getCSPinName()) || 'CS'; } catch { /* default */ }
                                     try { inst.onPinStateChange(pin, true, 0); } catch { /* ignore */ }
@@ -2584,7 +2789,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             } catch { /* ignore */ }
                         }
                         this.bridgeStats.spiBytes += reply.length;
-                        this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_spi_set(this.emu, host, rp, rn));
+                        if (!this.spiSlaveHosts.has(host)) {
+                            this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_spi_set(this.emu, host, rp, rn));
+                        }
                     } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
                 }
             } catch { /* SPI tap never breaks a tick */ }
@@ -2592,6 +2799,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         this.spiEdgeStash = [];
         for (const e of deferredGpioEdges) {
             try { this.publishGpio(`GPIO${e.pin}`, e.high, undefined, e.cycles); } catch { /* ignore */ }
+            try { this.dispatchOptionalProtocols(`GPIO${e.pin}`, e.high, e.cycles); } catch { /* ignore */ }
         }
         this.driveEsp32Adc();
         this.driveEsp32Pwm();
@@ -2599,11 +2807,13 @@ export class Esp32ScRunner extends ArmRunnerBase {
     }
 
     /** Guest I2S TX → host DAC/amplifier models (MAX98357/PCM5102 frames).
-     *  The engine's audio capture is cumulative, so only samples beyond the
-     *  last published count are decoded into `onI2SFrame` pairs — the same
-     *  entry point the esp32-emu I2S pump uses. Chips without TX capture
+     *  The engine take is consume-offset: it returns only frames after its
+     *  per-port cursor, so every returned sample is new — the same entry
+     *  point the esp32-emu I2S pump uses. Chips without TX capture
      *  (C3/C6) simply return zero samples and stay silent. */
     private driveEsp32I2s(): void {
+        (this as any).__i2sDbg = ((this as any).__i2sDbg || 0) + 1;
+        if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] entry emu=' + !!this.emu + ' w=' + !!this.w + ' inst=' + this.instances.size);
         const w = this.w;
         if (!w || !this.emu) return;
         try {
@@ -2611,16 +2821,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2SFrame === 'function') { hasDac = true; break; }
             }
+            if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] hasDac=' + hasDac);
             if (!hasDac) return;
             const cap = 8192;
             const p = Number(w.esp32sim_alloc(cap)) || 0;
             if (!p) return;
             try {
                 const n = Number(w.esp32sim_bridge_i2s_take(this.emu, 0, p, cap)) || 0;
-                if (n <= this.i2sFed) return;
+                if (!n) return;
                 const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n * 2).slice();
                 const dv = new DataView(buf.buffer, buf.byteOffset);
-                for (let i = this.i2sFed; i + 1 < n; i += 2) {
+                for (let i = 0; i + 1 < n; i += 2) {
                     const l = dv.getInt16(i * 2, true);
                     const r = dv.getInt16(i * 2 + 2, true);
                     for (const inst of this.instances.values()) {
@@ -2632,7 +2843,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         } catch { /* one DAC never breaks a tick */ }
                     }
                 }
-                this.i2sFed = n;
             } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
         } catch { /* I2S TX tap never breaks a tick */ }
     }
@@ -2696,6 +2906,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     try {
                         const line = dec.decode(new Uint8Array(self.w.memory.buffer, p, n));
                         if (self.logs.length < 64) self.logs.push(line);
+                        // TEMP diagnostic echo (remove after SPI/I2S diagnosis).
+                        if (line.includes('[spidbg]') || line.includes('[sdbyte]') || line.includes('[i2stake]')) console.warn(line);
                     } catch { /* log never breaks boot */ }
                 };
                 const { instance } = await WebAssembly.instantiate(wasmBytes, {
@@ -2823,6 +3035,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (!w || !self.emu) return 0;
                 let want = Math.max(0, Math.min(4_000_000, Math.floor(budget)));
                 let ran = 0;
+                // Cycle-accurate responder scheduling (_scheduleBoardCycles:
+                // DHT22/OneWire/HC-SR04/IR). Targets live in simCycleCount
+                // space, which base only advances after stepBudget returns, so
+                // track intra-budget spent here, expose it via schedCursor (so
+                // mid-budget schedules absolute-date correctly), cap each slice
+                // at the next due target, and drain due pin drives at the exact
+                // slice boundary. Mirrors pico-runner fine-slicing.
+                const schedBase = self.simCycleCount;
+                let spent = 0;
+                try { (self as any).schedCursor = 0; } catch { /* ignore */ }
                 // Bounded slices: esp32sim_run takes a u32 cycle count and the
                 // proven harnesses use 1 M per call (pacing.mjs cap).
                 while (want > 0 && !self.runRc) {
@@ -2830,14 +3052,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // exchanged between slices, so a 1M-cycle slice lets the
                     // guest exhaust its poll timeouts on stale/empty replies
                     // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
-                    const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
-                    const slice = Math.min(maxSlice, want);
+                    const maxSlice0 = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
+                    let maxSlice = maxSlice0;
+                    try { if (self.nextScheduledTarget() !== null) maxSlice = Math.min(maxSlice0, 2_000); } catch { /* ignore */ }
+                    let slice = Math.min(maxSlice, want);
+                    try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
+                    try {
+                        const nxt = self.nextScheduledTarget();
+                        if (nxt !== null && nxt > schedBase + spent) slice = Math.min(slice, nxt - (schedBase + spent));
+                    } catch { /* ignore */ }
+                    if (slice < 1) slice = 1;
                     try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
                     catch { self.runRc = 1; break; }
-                    if (self.spiBridge || self.i2cBridge) self.tickBridge();
+                    spent += slice;
                     ran += slice;
                     want -= slice;
+                    try { (self as any).schedCursor = spent; } catch { /* ignore */ }
+                    // Drain guest GPIO edges every slice: bitbang receivers
+                    // (TM1637) lose bursts to per-frame level polling, and
+                    // responder logics must see start edges this slice so their
+                    // scheduled replies date from the right cycle.
+                    try { self.tickBridge(); } catch { /* ignore */ }
+                    try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
                 }
+                try { (self as any).schedCursor = 0; } catch { /* ignore */ }
                 self.drainOut();
                 if (self.isMicroPython) self.pumpPythonInject();
                 // Frame relay pump runs only when a gateway was configured.

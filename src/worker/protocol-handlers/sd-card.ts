@@ -447,6 +447,74 @@ export class SDCardLogic extends SPIProtocol {
         this.queueResponse([0x00, 0xff, SD_DATA_TOKEN, ...payload, 0xff, 0xff]);
     }
 
+    /** CRC-7 (poly x^7+x^3+1, init 0) over the first 16 CSD/CID bytes. */
+    private static crc7(bytes: Uint8Array): number {
+        let crc = 0;
+        for (const b of bytes) {
+            for (let i = 7; i >= 0; i--) {
+                const bit = (b >> i) & 1;
+                const top = (crc >> 6) & 1;
+                crc = ((crc << 1) & 0x7f) | 0;
+                if (top ^ bit) crc ^= 0x09;
+            }
+        }
+        return crc & 0x7f;
+    }
+
+    /** Set `len` bits of `value` at MSB-first bit offset `off` in a 16-byte CSD/CID. */
+    private static packBits(buf: Uint8Array, off: number, len: number, value: number) {
+        for (let i = 0; i < len; i++) {
+            const bitVal = (value >> (len - 1 - i)) & 1;
+            if (!bitVal) continue;
+            const byteIdx = (off + i) >> 3;
+            const bitIdx = 7 - ((off + i) & 7);
+            buf[byteIdx] |= (1 << bitIdx);
+        }
+    }
+
+    /** CSD v2.0 (SDHC, CCS=1 as reported by OCR) sized to this card. */
+    private csdBytes(): number[] {
+        const b = new Uint8Array(16);
+        const P = SDCardLogic.packBits;
+        P(b, 0, 2, 1);            // CSD_STRUCTURE = 2.0
+        P(b, 2, 8, 0x0e);         // TAAC
+        P(b, 10, 8, 0x00);        // NSAC
+        P(b, 18, 8, 0x32);        // TRAN_SPEED 25MHz
+        P(b, 26, 12, 0x5b59);     // CCC
+        P(b, 38, 4, 9);           // READ_BL_LEN 512
+        P(b, 42, 1, 0);           // READ_BL_PARTIAL
+        P(b, 43, 1, 0);           // WRITE_BLK_MISALIGN
+        P(b, 44, 1, 0);           // READ_BLK_MISALIGN
+        P(b, 45, 1, 1);           // DSR_IMP
+        P(b, 48, 22, (this.blockCount - 1) & 0x3fffff); // C_SIZE (blocks-1)
+        P(b, 71, 1, 1);           // ERASE_BLK_EN
+        P(b, 72, 7, 0x7f);        // SECTOR_SIZE (128 blocks)
+        P(b, 79, 7, 0);           // WP_GRP_SIZE
+        P(b, 86, 1, 0);           // WP_GRP_ENABLE
+        P(b, 89, 3, 2);           // R2W_FACTOR
+        P(b, 92, 4, 9);           // WRITE_BL_LEN 512
+        P(b, 96, 1, 0);           // WRITE_BL_PARTIAL
+        P(b, 110, 7, SDCardLogic.crc7(b));
+        return Array.from(b);
+    }
+
+    /** CID: SanDisk-style manufacturer/product identifiers. */
+    private cidBytes(): number[] {
+        const b = new Uint8Array(16);
+        const P = SDCardLogic.packBits;
+        P(b, 0, 8, 0x03);                    // MID SanDisk
+        P(b, 8, 16, (0x53 << 8) | 0x44);     // OID "SD"
+        P(b, 24, 40, 0);                      // PNM (filled below as ASCII)
+        const pnm = 'OpenHWSD';
+        for (let i = 0; i < pnm.length; i++) b[3 + i] = pnm.charCodeAt(i);
+        P(b, 64, 8, 0x09);                   // PRV 9.0
+        P(b, 72, 32, 0x12345678);            // PSN
+        P(b, 104, 12, (6 << 8) | 1);         // MDT 2026-01 packed-ish (year<<4|month in spec encoding)
+        P(b, 120, 1, 0);                     // reserved
+        P(b, 121, 7, SDCardLogic.crc7(b));
+        return Array.from(b);
+    }
+
     private beginWriteBlock(blockIndex: number) {
         this.writeState = {
             blockIndex,
@@ -553,6 +621,15 @@ export class SDCardLogic extends SPIProtocol {
             // with SD_CARD_ERROR_WRITE_PROGRAMMING, so every cache flush
             // (dir entries, FAT, file data) silently failed before this.
             this.queueResponse([0x00, 0x00]);
+            return;
+        }
+
+        if (command === 9 || command === 10) {
+            // SEND_CSD / SEND_CID: data token + 16 bytes + CRC pair, same
+            // stream shape as a sector read. SdFat aborts card init when
+            // the CSD read has no token (reads CSD for capacity/erase size).
+            const payload = command === 9 ? this.csdBytes() : this.cidBytes();
+            this.queueResponse([0x00, 0xff, SD_DATA_TOKEN, ...payload, 0xff, 0xff]);
             return;
         }
 

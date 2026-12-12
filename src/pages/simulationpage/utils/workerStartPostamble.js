@@ -147,6 +147,9 @@ export function postWorkerStartMessage(worker, args, ctx) {
           sabBoardIds: alloc.boardIds,
           boardPinMaps,
           networkRoomCode: localStorage.getItem("NETWORK_ROOM_CODE") || "",
+          // Compile provenance for runner decode compensations (browser-pack
+          // firmware bit-reverses SPI MOSI; backend firmware does not).
+          compileSource: result?.compileSource || null,
           hex: result.hex,
           neopixels: neopixelWiring,
           wires: cleanWires,
