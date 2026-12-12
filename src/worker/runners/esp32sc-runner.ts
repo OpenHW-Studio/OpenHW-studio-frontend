@@ -114,7 +114,7 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
-import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses, spiBusForSck } from '../bus-bridge.ts';
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/wasm/esp32sim-bridge.wasm';
@@ -2185,6 +2185,37 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (hasSpi) {
             this.spiBridge = createSPIBridge(ctx);
             this.buildSpiDcMap();
+            // Register (host, CS -> DC) mappings so the engine stamps the DC
+            // level into each SPI txn record at the transfer instant; the
+            // drain then attributes command vs data exactly instead of the
+            // slice-edge heuristics (which misread phases straddling ticks).
+            try {
+                const dcSet = (w as any).esp32sim_bridge_spi_dc_set;
+                if (typeof dcSet === 'function') {
+                    const boardType = String((this.instances.get(this.boardId) as any)?.type || '');
+                    for (const ent of this.spiDcEntries) {
+                        let host = 2;
+                        try {
+                            for (const wire of (this as any).currentWires || []) {
+                                const to = String(wire?.to || '');
+                                const sep = to.indexOf(':');
+                                if (sep < 0 || to.slice(0, sep) !== String((ent.inst as any)?.id || '')) continue;
+                                const pn = to.slice(sep + 1);
+                                if (/^(SCK|CLK|SCL)$/i.test(pn)) {
+                                    const bp = String(wire?.from || '').split(':')[1] || '';
+                                    // bus-bridge bus indices (VSPI=1/HSPI=2) map to
+                                    // engine GP-SPI hosts (2/3): offset by one.
+                                    host = spiBusForSck(boardType, bp) + 1;
+                                    break;
+                                }
+                            }
+                        } catch { /* default host 2 */ }
+                        for (const cs of ent.csGpios) for (const dc of ent.dcGpios) {
+                            try { dcSet(this.emu, host, cs, dc); } catch { /* ignore */ }
+                        }
+                    }
+                }
+            } catch { /* dc registration never breaks wiring */ }
             for (const host of [2, 3]) {
                 // Seed exactly one idle byte: the slot must exist so the
                 // bridge records txns, but a 16-byte 0xFF seed permanently
@@ -2466,6 +2497,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     if (!p) continue;
                     try {
                         const txns: Uint8Array[] = [];
+                        const dcStamps: (boolean | null)[] = [];
                         for (let iter = 0; iter < 16; iter++) {
                             const n = Number(w.esp32sim_bridge_spi_txn_take(this.emu, host, p, cap)) || 0;
                             if (!n) break;
@@ -2477,10 +2509,27 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 const end = off + 8 + len + 1;
                                 if (end > n) break;
                                 txns.push(buf.subarray(off + 8, off + 8 + len));
+                                { const fl = buf[off + 2]; dcStamps.push((fl & 16) ? !!(fl & 8) : null); }
                                 this.bridgeStats.spiTxns++;
                                 off = end;
                             }
                             if (n < cap - 64) break;
+                        }
+                        if (txns.length) {
+                            // Discard the raw MOSI mirror of the framed bytes just
+                            // delivered: slot.writes accumulates every byte the
+                            // framed stream records, and the raw fallback below
+                            // would otherwise replay already-delivered bytes as
+                            // a fresh transaction on the next empty slice
+                            // (observed: init sequence delivered twice, second
+                            // pass corrupting CASET/RASET window state).
+                            const takeRaw0 = (w as any).esp32sim_bridge_spi_take;
+                            if (typeof takeRaw0 === 'function') {
+                                for (let iter = 0; iter < 16; iter++) {
+                                    const rawN = Number(takeRaw0(this.emu, host, p, cap)) || 0;
+                                    if (!rawN || rawN < cap - 64) break;
+                                }
+                            }
                         }
                         if (!txns.length) {
                             const rawChunks: number[] = [];
@@ -2496,9 +2545,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             }
                             if (!rawChunks.length) continue;
                             txns.push(Uint8Array.from(rawChunks));
+                            dcStamps.push(null);
                             this.bridgeStats.spiTxns++;
                         }
-                        const dcPlan = this.spiDcPlanForTxns(txns);
+                        // Engine-stamped DC (flags bit4+bit3) is exact; use it
+                        // when every record in this batch carries a stamp.
+                        const dcPlan = (dcStamps.length === txns.length && dcStamps.every((x) => x !== null))
+                            ? (dcStamps as boolean[])
+                            : this.spiDcPlanForTxns(txns);
                         this.spiDcApplied = null;
                         const reply: number[] = [];
                         let byteIndex = 0;
