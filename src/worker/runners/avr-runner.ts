@@ -1930,11 +1930,14 @@ export class AVRRunner {
             if (csBits !== 0 && this._icpPrevLevel !== null && level !== this._icpPrevLevel) {
                 const ices = (tccr1b & 0x40) !== 0; // 1=rising, 0=falling
                 if (level === ices) {
-                    data[0x86] = data[0x84]; data[0x87] = data[0x85]; // ICR1 = TCNT1
-                    // avr8js AVRTimer keeps the authoritative capture in
-                    // its internal icr field and re-syncs data[] from it
-                    // on tick — writing data[] alone reads back as 0.
-                    try { (this.timers?.[1] as any).icr = data[0x84] | (data[0x85] << 8); } catch { /* timer field absent */ }
+                    // TCNT1 data[] bytes are stale without a guest read
+                    // (avr8js syncs them via the TCNT read hook); the
+                    // timer's internal counter is authoritative. Latch
+                    // into both data[] and the internal icr field (the
+                    // tick re-syncs data[] from icr for TOP=ICR modes).
+                    const tcntVal = Math.floor((this.timers?.[1] as any)?.tcnt ?? (data[0x84] | (data[0x85] << 8))) & 0xffff;
+                    data[0x86] = tcntVal & 0xff; data[0x87] = (tcntVal >> 8) & 0xff; // ICR1 = TCNT1
+                    try { (this.timers?.[1] as any).icr = tcntVal; } catch { /* timer field absent */ }
                     data[0x36] |= 0x20; // TIFR1 ICF1
                     this.cpu.setInterruptFlag({
                         address: 0x14, flagRegister: 0x36, flagMask: 0x20,
