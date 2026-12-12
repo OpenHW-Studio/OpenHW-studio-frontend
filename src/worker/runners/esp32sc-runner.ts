@@ -2895,6 +2895,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     try {
                         const line = dec.decode(new Uint8Array(self.w.memory.buffer, p, n));
                         if (self.logs.length < 64) self.logs.push(line);
+                        // TEMP diagnostic echo (remove after SPI/I2S diagnosis).
+                        if (line.includes('[spidbg]') || line.includes('[sdbyte]') || line.includes('[i2stake]')) console.warn(line);
                     } catch { /* log never breaks boot */ }
                 };
                 const { instance } = await WebAssembly.instantiate(wasmBytes, {
