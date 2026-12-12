@@ -165,6 +165,24 @@ export class PicoRunner extends ArmRunnerBase {
     private wantSPIBridge = false;
     private spiMirrorAttached = false;
     private spiBridge: any = null;
+    /** Browser-compiled firmware bit-reverses MOSI in its SPI driver (pack
+     * ABI: sketch TU vs prebuilt core TU disagree on bit order handling) —
+     * mirror bytes arrive reversed; reverse back at decode + reverse MISO
+     * responses on inject. Backend-compiled firmware is correct as-is. */
+    private spiByteReverse = false;
+    /** Sync engine→JS SPI exchange hook (owner engine EM_JS callback)
+     * registered: drain must not re-exchange ring bytes. */
+    private spiSyncHook = false;
+    /** Any attached SPI instance with a DC pin (ST7735/ILI9341 class):
+     * sync hook replays GPIO edges first so DC/CS are current at exchange. */
+    private hasDcDisplay = false;
+    /** Runner-side SPI frame byte index for the sync hook (engine frame
+     * index needs CS events the ARM path never delivers; reset on CS
+     * assert publishes instead — see publishGpio). */
+    private spiFrameIdx = 0;
+    private spiCsBoardPins = new Set<string>();
+    /** I2S output tap state per instance id (BCK/WS/DATA decode). */
+    private i2sTap = new Map<string, { bckPin: string; wsPin: string; dinPin: string; lastBck: boolean; ws: boolean; shift: number; bits: number }>();
     // ADC/PWM observation also requires the fork core (see constructor).
     private wantADC = false;
     private wantPWM = false;
@@ -305,6 +323,7 @@ export class PicoRunner extends ArmRunnerBase {
             // instead of UART0, so the cell proves the CDC path end-to-end.
             try {
                 const battrs: any = this.compAttrById.get(this.boardId) || {};
+                this.spiByteReverse = (options as any)?.compileSourceBrowser === true;
                 const raw = String(battrs?.usbCdc ?? '').toLowerCase();
                 this.usbCdcMode = raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
                 // BLE HCI is opt-in (board attr `ble: 'hci'`): the gateway BLE
@@ -423,13 +442,52 @@ export class PicoRunner extends ArmRunnerBase {
         try {
             const mod = this.mod;
             const setFn = mod?._picoemu_jsmirror_set_map;
-            if (typeof setFn !== 'function') return;
+            const setRegFn = mod?._picoemu_jsmirror_set_regmap;
+            if (typeof setFn !== 'function' && typeof setRegFn !== 'function') return;
             const seen = new Set<number>();
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2CReadRequest !== 'function') continue;
                 const addr = this.i2cAddrOf(inst);
                 if (addr === null || seen.has(addr)) continue;
                 seen.add(addr);
+                const mode = String((inst as any)?.i2cMirrorMode || 'byte');
+                const stride = Math.max(1, Math.min(2, Number((inst as any)?.i2cRegStride) || 1));
+                if (typeof setRegFn === 'function' && (mode === 'noreg' || mode === 'reg' || stride > 1)) {
+                    // Register-scoped / pointer-less push (owner engine
+                    // set_regmap): multi-byte registers and command-based
+                    // devices cannot be served by the flat byte stream.
+                    try {
+                        if (mode === 'noreg') {
+                            let stream: any = [];
+                            try { stream = (inst as any).onI2CReadRequest(0, 256) || []; } catch { stream = []; }
+                            if (!Array.isArray(stream) || stream.length === 0) continue;
+                            const n = Math.min(256, stream.length);
+                            const ptr = mod._malloc(256);
+                            try {
+                                mod.HEAPU8.fill(0xff, ptr, ptr + 256);
+                                for (let i = 0; i < n; i++) mod.HEAPU8[ptr + i] = Number(stream[i]) & 0xff;
+                                setRegFn(addr, ptr, 256, 1, 2);
+                            } finally { mod._free(ptr); }
+                        } else {
+                            const total = 256 * stride;
+                            const ptr = mod._malloc(total);
+                            try {
+                                mod.HEAPU8.fill(0xff, ptr, ptr + total);
+                                for (let r = 0; r < 256; r++) {
+                                    let resp: any = [];
+                                    try { resp = (inst as any).onI2CReadRequest(r, stride) || []; } catch { resp = []; }
+                                    if (Array.isArray(resp)) {
+                                        for (let k = 0; k < stride && k < resp.length; k++) {
+                                            mod.HEAPU8[ptr + r * stride + k] = Number(resp[k]) & 0xff;
+                                        }
+                                    }
+                                }
+                                setRegFn(addr, ptr, total, stride, 1);
+                            } finally { mod._free(ptr); }
+                        }
+                    } catch { /* one bad model never breaks the push */ }
+                    continue;
+                }
                 let map: any = [];
                 try { map = (inst as any).onI2CReadRequest(0, 256) || []; } catch { map = []; }
                 if (!Array.isArray(map) || map.length === 0) continue;
@@ -454,7 +512,7 @@ export class PicoRunner extends ArmRunnerBase {
             if (typeof addFn !== 'function') return;
             const addrs = this.i2cSlaveAddresses();
             if (addrs.length === 0) return;
-            const arg = `jsmirror:i2c=0,${addrs.slice(0, 8).map((a) => `addr=0x${a.toString(16)}`).join(',')}`;
+            const arg = `jsmirror:i2c=0,${addrs.map((a) => `addr=0x${a.toString(16)}`).join(',')}`;
             const ptr = mod._malloc(arg.length + 1);
             mod.HEAPU8.set(new TextEncoder().encode(arg + '\0'), ptr);
             let r = -1;
@@ -599,6 +657,44 @@ export class PicoRunner extends ArmRunnerBase {
                     },
                 };
                 this.spiBridge = createSPIBridge(ctx);
+                // Synchronous exchange hook (owner engine EM_JS): the guest
+                // DR write calls back into JS mid-step, so full-duplex
+                // models (MFRC522/SD/NRF24/CC1101/MCP3008) answer in the same
+                // byte they are clocked in — the ring drain alone is one
+                // byte late. Browser-compiled firmware arrives bit-reversed
+                // (pack SPI driver), so reverse MOSI in and MISO out.
+                try {
+                    this.hasDcDisplay = false;
+                    this.spiCsBoardPins.clear();
+                    this.spiFrameIdx = 0;
+                    for (const inst of this.instances.values()) {
+                        if ((inst as any)?.pins?.['DC'] !== undefined) this.hasDcDisplay = true;
+                        try {
+                            const csName = typeof (inst as any)?.getCSPinName === 'function' ? String((inst as any).getCSPinName()) : 'CS';
+                            const bp = this.boardPinForComponentPin(String((inst as any)?.id || ''), csName);
+                            if (bp) this.spiCsBoardPins.add(bp);
+                        } catch { /* ignore */ }
+                    }
+                    const rev8 = (v: number) => {
+                        let r = 0; let b = v & 0xff;
+                        for (let k = 0; k < 8; k++) { r = (r << 1) | (b & 1); b >>= 1; }
+                        return r;
+                    };
+                    (globalThis as any).__picoemuSpiXfer = (mosi: number, idx: number) => {
+                        // Replay queued GPIO edges first so CS/DC pin states
+                        // (bridge frame lifecycle, DC level) are current for
+                        // this byte. Hardware-SPI clock edges are peripheral-
+                        // driven (not SIO writes), so they never enter the
+                        // edge ring — pin-bit-bang paths are unaffected.
+                        try { this.replayGpioEdges(); } catch { /* ignore */ }
+                        const v = this.spiByteReverse ? rev8(mosi) : (mosi & 0xff);
+                        let r: any;
+                        try { r = this.spiBridge?.exchange(v, this.spiFrameIdx++); } catch { return 0xff; }
+                        const out = (r === undefined || r === null) ? 0xff : (Number(r) & 0xff);
+                        return this.spiByteReverse ? rev8(out) : out;
+                    };
+                    this.spiSyncHook = true;
+                } catch { /* hook registration never breaks attach */ }
             } catch { /* bridge never breaks attach */ }
         } catch { /* attach never breaks boot */ }
     }
@@ -899,14 +995,35 @@ export class PicoRunner extends ArmRunnerBase {
                 });
                 const br = this.spiBridge;
                 let idx = 0;
+                const rev8 = (v: number) => {
+                    let r = 0; let b = v & 0xff;
+                    for (let k = 0; k < 8; k++) { r = (r << 1) | (b & 1); b >>= 1; }
+                    return r;
+                };
                 for (let i = 0; i < n; i++) {
                     const entry = view[i] & 0xffff;
                     if (entry === 0x200 || entry === 0x201) {
                         try { br.frame(true); } catch { /* ignore */ }
                     } else if (entry === 0x100 || entry === 0x101) {
                         continue;
+                    } else if (this.spiSyncHook) {
+                        // Already exchanged synchronously by the engine hook
+                        // during the guest DR write — ring entry is observer
+                        // record only (protocol lane via br.frame above).
+                        idx++;
                     } else {
-                        try { br.exchange(entry & 0xff, idx++); } catch { /* ignore */ }
+                        try {
+                            const v = this.spiByteReverse ? rev8(entry & 0xff) : (entry & 0xff);
+                            const resp = br.exchange(v, idx++);
+                            // Legacy lag-1 inject: queue the model response
+                            // for the next clocked byte (register-read
+                            // protocols clock dummies after the address).
+                            if (typeof mod._picoemu_spimirror_inject === 'function' && resp !== undefined && resp !== null) {
+                                const out = this.spiByteReverse ? rev8(Number(resp) & 0xff) : (Number(resp) & 0xff);
+                                const iptr = mod._malloc(1);
+                                try { mod.HEAPU8[iptr] = out; mod._picoemu_spimirror_inject(iptr, 1); } finally { mod._free(iptr); }
+                            }
+                        } catch { /* ignore */ }
                     }
                 }
             } finally {
@@ -1401,6 +1518,10 @@ export class PicoRunner extends ArmRunnerBase {
                         self.mirrorAttached = false;
                         self.spiMirrorAttached = false;
                     }
+                    // Stale sync hook from a previous run must not answer
+                    // this run's transfers (attach re-registers live).
+                    (globalThis as any).__picoemuSpiXfer = undefined;
+                    self.spiSyncHook = false;
                 } catch { /* reset never breaks boot */ }
                 // I2C mirror attach (post-init, pre-firmware): one call for
                 // every owned slave address (see attachI2CMirrors).
@@ -1467,27 +1588,7 @@ export class PicoRunner extends ArmRunnerBase {
              *  input pumps expect (fine stepping made its sim run 2.2x
              *  faster per tick and starved those pumps). */
             needsFineEdgeReplay(): boolean {
-                try {
-                    for (const inst of self.instances.values()) {
-                        if (typeof (inst as any).onPulseReceived === 'function'
-                            || typeof (inst as any).onOneWireReset === 'function'
-                            || typeof (inst as any).onOnewireReset === 'function'
-                            // TM1637 is a bit-bang display: its CLK/DIO
-                            // frames fit inside one coarse tick and are
-                            // only observable through the edge ring.
-                            || /tm1637/i.test(String((inst as any).type || ''))
-                            // Parallel HD44780 LCDs decode GPIO strobes
-                            // (RS/E/D4-D7) that collapse in a coarse tick.
-                            || /^openhw-lcd(1602|2004)$/i.test(String((inst as any).type || ''))
-                            // Dynamically injected custom components (MCP
-                            // createComponent / Creator / ZIP upload) decode
-                            // GPIO edges in onPinStateChange (e.g. bit-banged
-                            // 74HC595 SRCLK at 200us pulses collapse in one
-                            // coarse tick) — same fine-replay requirement.
-                            || (inst as any).constructor?.__openhwCustomInjected) return true;
-                    }
-                } catch { /* no instances yet */ }
-                return false;
+                return self.fineReplayWanted();
             },
             stepBudget(budget: number): number {
                 if (!self.mod) return 0;
@@ -1678,7 +1779,7 @@ export class PicoRunner extends ArmRunnerBase {
                     return { level: (out >> n) & 1, driving: true };
                 } catch { return null; }
             },
-            popGpioEdges(): Array<{ pin: number; high: boolean; cycle: number }> {
+            popGpioEdges(): Array<{ pin: number; high: boolean; cycle: number; kind: number }> {
                 const out: Array<{ pin: number; high: boolean; cycle: number }> = [];
                 try {
                     const m = self.mod;
@@ -1687,13 +1788,15 @@ export class PicoRunner extends ArmRunnerBase {
                     const maskFn = m._picoemu_gpio_edge_mask;
                     const highFn = m._picoemu_gpio_edge_high;
                     const cycleFn = m._picoemu_gpio_edge_cycle;
+                    const kindFn = m._picoemu_gpio_edge_kind;
                     let guard = 0;
                     while (guard++ < 20000 && pop()) {
                         const mask = Number(maskFn()) >>> 0;
                         const high = Number(highFn()) >>> 0;
                         const cycle = Number(cycleFn()) || 0;
+                        const kind = typeof kindFn === 'function' ? (Number(kindFn()) || 0) : 0;
                         for (let b = 0; b < 32; b++) {
-                            if ((mask >>> b) & 1) out.push({ pin: b, high: ((high >>> b) & 1) === 1, cycle });
+                            if ((mask >>> b) & 1) out.push({ pin: b, high: ((high >>> b) & 1) === 1, cycle, kind });
                         }
                     }
                 } catch { /* edge replay never breaks the tick */ }
@@ -1867,8 +1970,101 @@ export class PicoRunner extends ArmRunnerBase {
      * Output-vs-output is a short: a target pin the firmware drives as an
      * output is skipped (the engine's OE mask says so).
      */
-    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number): void {
-        try { super.publishGpio(pinId, isHigh, analogV); } catch { /* never break propagation */ }
+    /** Fine-slice + edge-replay gate (single predicate shared by the engine
+     * adapter's needsFineEdgeReplay and suppressSampledOutput below). */
+    fineReplayWanted(): boolean {
+        try {
+            for (const inst of this.instances.values()) {
+                if (typeof (inst as any).onPulseReceived === 'function'
+                    || typeof (inst as any).onOneWireReset === 'function'
+                    || typeof (inst as any).onOnewireReset === 'function'
+                    // DHT22: guest-timed ack/bit pulses (30/80/50us) only
+                    // exist in the edge ring; the model exposes
+                    // isTransactionActive() for exactly this gate. Presence
+                    // (not current activity) must gate: between library
+                    // reads the model is IDLE and coarse sampling quantizes
+                    // the wake LOW start stamp, intermittently rejecting
+                    // valid 18ms wakes.
+                    || typeof (inst as any).isTransactionActive === 'function'
+                    // I2S mics (INMP441/SPH0645 drive SD on SCK edges) and
+                    // I2S outputs (MAX98357/PCM5102 decoded by the BCK tap)
+                    // need per-edge replay, not levels.
+                    || /inmp441|sph0645|max98357|pcm5102/i.test(String((inst as any).type || ''))
+                    // TM1637 bit-bang frames fit inside one coarse tick.
+                    || /tm1637/i.test(String((inst as any).type || ''))
+                    // Parallel HD44780 LCDs decode GPIO strobes (RS/E/D4-D7)
+                    // that collapse in a coarse tick.
+                    || /^openhw-lcd(1602|2004)$/i.test(String((inst as any).type || ''))
+                    // Dynamically injected custom components (MCP
+                    // createComponent / Creator / ZIP upload) decode
+                    // GPIO edges in onPinStateChange (e.g. bit-banged
+                    // 74HC595 SRCLK at 200us pulses collapse in one
+                    // coarse tick) — same fine-replay requirement.
+                    || (inst as any).constructor?.__openhwCustomInjected) return true;
+            }
+        } catch { /* no instances yet */ }
+        return false;
+    }
+
+    /** While fine replay is active it is the authoritative SIO-edge stream:
+     * sampled-level publishes from the OUTPUT-half poll interleave stale
+     * tick-boundary snapshots between replayed edges and corrupt
+     * edge-sensitive decodes (observed: HD44780 parallel LCD RS sampling
+     * flipped by sampler publishes). Peripheral-driven pads (SPI/UART/PWM)
+     * are not SIO writes and never enter the ring; their consumers use
+     * dedicated taps, so suppressing the sampler here is safe. */
+    protected override suppressSampledOutput(_pinId: string): boolean {
+        return this.fineReplayWanted();
+    }
+
+    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number, edgeKind?: number): void {
+        try { super.publishGpio(pinId, isHigh, analogV, stampOverride, edgeKind); } catch { /* never break propagation */ }
+        // SPI frame index resets on CS assert (active-low) publishes.
+        try { if (!isHigh && this.spiCsBoardPins.has(pinId)) this.spiFrameIdx = 0; } catch { /* ignore */ }
+
+        // I2S output tap: decode BCK/WS/DATA pin-edge streams (PIO-generated
+        // I2S, RP2040 has no hardware I2S block) into frames for models
+        // speaking onI2SFrame (MAX98357/PCM5102). Rising BCK samples WS+DATA;
+        // WS transitions frame the sample (MSB-first, sign-extended int32).
+        try {
+            for (const inst of this.instances.values()) {
+                if (typeof (inst as any)?.onI2SFrame !== 'function') continue;
+                const id = String((inst as any)?.id || '');
+                let tap = this.i2sTap.get(id);
+                if (!tap) {
+                    const findPin = (...names: string[]) => {
+                        for (const nm of names) {
+                            try { const bp = this.boardPinForComponentPin(id, nm); if (bp) return bp; } catch { /* ignore */ }
+                        }
+                        return '';
+                    };
+                    const bckPin = findPin('BCLK', 'BCK');
+                    const wsPin = findPin('LRC', 'LCK', 'WS', 'LRCL', 'LRCK');
+                    const dinPin = findPin('DIN', 'SD', 'DOUT');
+                    if (!bckPin || !wsPin || !dinPin) continue;
+                    tap = { bckPin, wsPin, dinPin, lastBck: false, ws: false, shift: 0, bits: 0 };
+                    this.i2sTap.set(id, tap);
+                }
+                if (pinId !== tap.bckPin) continue;
+                const rising = !!isHigh && !tap.lastBck;
+                tap.lastBck = !!isHigh;
+                if (!rising) continue;
+                const wsNow = !!(this.pinStates as any)?.[tap.wsPin];
+                const din = !!(this.pinStates as any)?.[tap.dinPin];
+                if (wsNow !== tap.ws) {
+                    if (tap.bits > 0) {
+                        const n = Math.min(32, tap.bits);
+                        const sample = n >= 32 ? (tap.shift | 0) : ((tap.shift << (32 - n)) | 0);
+                        try { (inst as any).onI2SFrame(tap.ws ? 1 : 0, sample, n); } catch { /* one frame never breaks the tap */ }
+                    }
+                    tap.ws = wsNow;
+                    tap.shift = 0;
+                    tap.bits = 0;
+                }
+                tap.shift = ((tap.shift << 1) | (din ? 1 : 0)) >>> 0;
+                tap.bits++;
+            }
+        } catch { /* I2S tap never breaks propagation */ }
         try {
             const src = this.gpioIndex(pinId);
             if (src < 0) return;
