@@ -45,8 +45,11 @@ async function runAndReport(page, name, runArgs) {
   console.log(`UNO_RESULT ${name} pass=${verdict.pass} compileSource=${compile?.compileSource} fallback=${compile?.compilerFallback?.code || ''} backendReq=${backendCompileRequests} reasons=${JSON.stringify(verdict.reasons || [])}`);
   console.log(`UNO_SERIAL ${name}: ${(verdict.serial || '').slice(0, 900).replace(/\n/g, ' | ')}`);
   console.log(`UNO_LIVE ${name}: ${JSON.stringify(verdict.liveOop || {}).slice(0, 900)}`);
-  await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
-  await page.waitForTimeout(1200);
+  // keepRunning: caller polls snapshot() until telemetry settles, then stops.
+  if (!runArgs?.keepRunning) {
+    await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
+    await page.waitForTimeout(1200);
+  }
   return { verdict, compile };
 }
 
@@ -302,22 +305,52 @@ test.describe('Uno catalog sweep', () => {
       librariesTxt: 'Adafruit GFX Library\nAdafruit ILI9341\n',
     });
     const { verdict } = await runAndReport(page, 'T4', {
-      forMs: 14000, selectTelemetry: ['tft1', 'tft2', 'nk1', 'ep1', 'tm1', 'mux16'], serialNeedle: 'T4_READY', telemetryMode: 'detail',
+      forMs: 14000, selectTelemetry: ['tft1', 'tft2', 'nk1', 'ep1', 'tm1', 'mux16'], serialNeedle: 'T4_READY', telemetryMode: 'detail', keepRunning: true,
     });
     expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
-    expect(verdict.serial).toContain('T4_OK');
-    expect(Number(custom(telem(verdict, 'tft1')).vramFillPercentage ?? 0)).toBeGreaterThan(50);
-    expect(Number(custom(telem(verdict, 'tft2')).vramFillPercentage ?? 0)).toBeGreaterThan(50);
-    expect(/[^0]/.test(String(telem(verdict, 'nk1')?.details?.state?.fbStr || ''))).toBe(true);
-    expect(Number(custom(telem(verdict, 'ep1')).ramPointer || 0)).toBeGreaterThanOrEqual(64);
+    // Poll-until-stable (crowded-circuit timing hardening): under host
+    // load the guest's setup sequence and the telemetry emit cadence
+    // lag the run() window; a single-shot verdict read races both.
+    // Poll snapshot() (bounded 30s) until the sketch finished (T4_OK)
+    // AND every display's telemetry reached its expected settled state.
+    const t4Ready = (snap) => {
+      const t = (id) => (snap.telemetry || []).find((x) => x.id === id);
+      const c = (id) => t(id)?.details?.custom || t(id)?.details?.metrics?.custom || {};
+      return {
+        done: String(snap.serialText || '').includes('T4_OK'),
+        tft1: Number(c('tft1').vramFillPercentage ?? 0) > 50,
+        tft2: Number(c('tft2').vramFillPercentage ?? 0) > 50,
+        nk: /[^0]/.test(String(t('nk1')?.details?.state?.fbStr || '')),
+        ep: Number(c('ep1').ramPointer || 0) >= 64,
+      };
+    };
+    let snap = null;
+    let ready = null;
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      snap = await page.evaluate(() => window.OpenHWE2E.snapshot()).catch(() => null);
+      if (!snap) break;
+      ready = t4Ready(snap);
+      if (ready.done && ready.tft1 && ready.tft2 && ready.nk && ready.ep) break;
+      await page.waitForTimeout(500);
+    }
+    console.log('T4 poll ready:', JSON.stringify(ready));
+    expect(ready?.done, 'T4_OK in serial').toBe(true);
+    expect(ready?.tft1, 'tft1 vramFill>50').toBe(true);
+    expect(ready?.tft2, 'tft2 vramFill>50').toBe(true);
+    expect(ready?.nk, 'nk fbStr non-zero').toBe(true);
+    expect(ready?.ep, 'ep ramPointer>=64').toBe(true);
     expect(((verdict.liveOop || {}).tm1 || {}).digits).toEqual([0x3f, 0x06, 0x5b, 0x4f]);
-    const hp0 = num(verdict.serial || '', 'HP_CH0:(\\d+)');
-    const hp1 = num(verdict.serial || '', 'HP_CH1:(\\d+)');
-    const hp2 = num(verdict.serial || '', 'HP_CH2:(\\d+)');
+    const hpSerial = String(snap?.serialText || verdict.serial || '');
+    const hp0 = num(hpSerial, 'HP_CH0:(\\d+)');
+    const hp1 = num(hpSerial, 'HP_CH1:(\\d+)');
+    const hp2 = num(hpSerial, 'HP_CH2:(\\d+)');
     console.log('T4 HP4067 mux16:', hp0, hp1, hp2, JSON.stringify((verdict.liveOop || {}).mux16));
     expect(hp0).toBeGreaterThan(900);
     expect(hp1).toBeLessThan(100);
     expect(hp2).toBeGreaterThan(600); expect(hp2).toBeLessThan(720);
+    await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
+    await page.waitForTimeout(1200);
   });
 
   test('T5 i2c displays+7seg: SSD1306+LCD1602-I2C+7segment', async ({ page }) => {
