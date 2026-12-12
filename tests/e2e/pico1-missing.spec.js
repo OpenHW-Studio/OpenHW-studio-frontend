@@ -177,8 +177,9 @@ void loop(){
     const rows = [...String(v.serial || '').matchAll(/MQA:(\d+) MQD:(\d) RDA:(\d+) RMA:(\d+) RMD:(\d) PIR:(\d) TTP:(\d)/g)].map((m) => m.slice(1).map(Number));
     expect(rows.length).toBeGreaterThan(5);
     const last = rows[rows.length - 1];
-    // MQ model scales AO to its 5V default (AO=2.93V measured), not pin VCC.
-    expect(last[0]).toBeGreaterThan(3200); expect(last[0]).toBeLessThan(3950); // MQ AO
+    // MQ AO = gasLevel/1023 * VCCpin (3.3V rail now correctly written back
+    // by the DC solve source-net fixup): 600/1023*3.3V -> ADC ~2400.
+    expect(last[0]).toBeGreaterThan(1800); expect(last[0]).toBeLessThan(3000); // MQ AO
     expect(last[1]).toBe(0); // MQ DO active-low below threshold exceeded
     expect(last[2]).toBeGreaterThan(1000); expect(last[2]).toBeLessThan(1800); // pad AOUT
     expect(last[3]).toBeGreaterThan(1000); expect(last[3]).toBeLessThan(1800); // module AO shared
@@ -199,16 +200,18 @@ void loop(){
       wires: W([[`b1:GP20`, `c_dht:DATA`], [`b1:3V3`, `c_dht:VCC`], [`b1:GND`, `c_dht:GND`]]),
       code, needle: 'DHT_T:', forMs: 30000, librariesTxt: 'DHT sensor library\n',
     });
-    // BLOCKED on Pico 1 (documented pacing class): the DHT library reads
-    // inf/nan — the model's 30us/80us/50us ack+bit pulses scheduled via
-    // _scheduleBoardCycles fire at tick boundaries and are never observed
-    // by the guest's polling loop (raw bit-bang isolate shows
-    // DHT_RESP:0,500 / all-FF bytes). DS18B20's runner-decoded 1-Wire path
-    // passes on Pico; DHT22's guest-timed protocol does not. Assert the
-    // documented failure signature so regressions in either direction show.
-    const m = /DHT_T:(\S+) DHT_H:(\S+)/.exec(v.serial || '');
-    expect(m).toBeTruthy();
-    expect(['inf', 'nan', '-inf']).toContain(m[1]);
+    // Fixed by engine GPIO release-edge recording + always-fine replay for
+    // DHT-class models: library sketch must read sane T/H consistently
+    // (intermittent inf reads = wake stamp quantization, fails here).
+    const reads = [...String(v.serial || '').matchAll(/DHT_T:([0-9.\-]+) DHT_H:([0-9.\-]+)/g)];
+    const infs = [...String(v.serial || '').matchAll(/DHT_T:(?:inf|nan)/g)].length;
+    console.log(`PICOMISS dht saneReads=${reads.length} infReads=${infs}`);
+    expect(reads.length).toBeGreaterThanOrEqual(3);
+    expect(infs).toBe(0);
+    for (const m of reads) {
+      expect(Math.abs(Number(m[1]) - 24)).toBeLessThan(3);
+      expect(Math.abs(Number(m[2]) - 50)).toBeLessThan(10);
+    }
   });
 
   test('DRIVERS: tb6612fng uln2003 74hc138', async ({ page }) => {
@@ -351,12 +354,8 @@ void loop(){ Serial.println("SPIB_TICK"); delay(1000); }
       [`b1:GP17`, `c_st:CS`], [`b1:GP16`, `c_st:DC`], [`b1:GP15`, `c_st:RESET`], [`b1:3V3`, `c_st:LED`],
     ]);
     const v = await runBatch(page, { comps, wires, code, needle: 'SPIB_DONE', forMs: 30000 });
-    // BLOCKED on Pico (see pico1-isolates ST7735): bytes arrive correctly
-    // (525 rx post bit-reversal fix) but DC level is not visible to the SPI
-    // drain for same-tick bursts, so pixel bytes parse as commands and
-    // written stays 0. Assert model receipt; written>100 remains blocked.
     console.log(`PICOMISS st7735 written=${st(v, 'c_st').written} lastCmd=${st(v, 'c_st').lastCommand} rx=${st(v, 'c_st').spiRxBytes}`);
-    expect(Number(st(v, 'c_st').spiRxBytes)).toBeGreaterThan(500);
+    expect(Number(st(v, 'c_st').written)).toBeGreaterThan(100);
   });
 
   test('POWER: resistor battery charger power-supply logic-analyzer monitor usb breadboards text/image/camera/ble', async ({ page }) => {

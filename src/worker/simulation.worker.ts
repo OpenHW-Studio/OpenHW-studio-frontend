@@ -1404,6 +1404,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             speed,
             telemetryEnabled,
             telemetryMode,
+            compileSource,
         } = data;
         const initialSpeed = Number(speed ?? 1.0);
         activeTelemetryEnabled = !!telemetryEnabled;
@@ -1480,6 +1481,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     (stateObj) => postRunnerState(stateObj, singleBoardId || 'default'),
                     {
                         boardId: singleBoardId,
+                        compileSourceBrowser: compileSource === 'browser',
                         firmwareElf: (singleBoardId && (boardElfMap as any)?.[singleBoardId]) || undefined,
                         bleVirtual: !!(singleBoardId && (boardBleMap as any)?.[singleBoardId]),
                         pyScript: singlePyScript,
@@ -1687,6 +1689,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             const boardIdx = boardIdToIdx.has(boardComp.id) ? boardIdToIdx.get(boardComp.id)! : multiIdx;
             const runnerOptions = {
                 boardId: boardComp.id,
+                compileSourceBrowser: compileSource === 'browser',
                 firmwareElf: (boardElfMap as any)?.[boardComp.id] || undefined,
                 bleVirtual: !!(boardBleMap as any)?.[boardComp.id],
                 pyScript,

@@ -1538,6 +1538,10 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * Engines with neither hook (pure push-model, e.g. stm32 change hooks)
      * skip both halves silently.
      */
+    /** Hook: true suppresses sampler OUTPUT-half publishes for a pin this
+     * tick (fine edge-replay runners publish SIO edges authoritatively). */
+    protected suppressSampledOutput(_pinId: string): boolean { return false; }
+
     protected pollGpioBidirectional(): void {
         // Sampler resolution: engine hook wins; fall back to a runner-class
         // method of the same name (a missing engine hook used to silently
@@ -1693,6 +1697,12 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 const netKey = this.netKeyForPin(pinId);
                 if (published.has(netKey)) continue;
                 published.add(netKey);
+                // Fine edge-replay runners (Pico): the ring replay is the
+                // authoritative SIO-edge stream; sampled-level publishes
+                // here would interleave stale tick-boundary snapshots
+                // between replayed edges and corrupt edge-sensitive
+                // decodes (HD44780 parallel LCD RS sampling observed).
+                if (this.suppressSampledOutput(pinId)) continue;
                 if (this.pinStates[pinId] === high && this.pinStatesInit.has(pinId)) continue;
                 this.pinStatesInit.add(pinId);
                 this.publishGpio(pinId, high);
