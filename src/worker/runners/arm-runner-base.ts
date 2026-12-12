@@ -720,6 +720,25 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 if (!(inst as any)._boardCyclesPerUs) {
                     (inst as any)._boardCyclesPerUs = () => this.cyclesPerMicrosecond();
                 }
+                // Full-netlist board pin lookup (pinToNet): _boardNetOf only
+                // claims passive-only nets, so protocol parts on active nets
+                // (DS18B20 DQ, DHT DATA) resolved to null and their drives
+                // never reached the engine pin. This is the drive-side twin.
+                if (!(inst as any)._boardPinOf) {
+                    (inst as any)._boardPinOf = (componentPin: string): string | null => {
+                        try {
+                            const net = this.pinToNet.get(`${cDef.id}:${componentPin}`);
+                            if (net === undefined) return null;
+                            for (const [node, netId] of this.pinToNet) {
+                                if (netId !== net) continue;
+                                const sep = node.indexOf(':');
+                                if (sep < 0 || node.slice(0, sep) !== this.boardId) continue;
+                                return node.slice(sep + 1);
+                            }
+                        } catch { /* ignore */ }
+                        return null;
+                    };
+                }
                 if (!(inst as any)._boardNetOf) {
                     (inst as any)._boardNetOf = (componentPin: string): string | null => {
                         try {

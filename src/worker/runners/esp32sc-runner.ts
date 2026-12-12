@@ -2810,6 +2810,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
      *  point the esp32-emu I2S pump uses. Chips without TX capture
      *  (C3/C6) simply return zero samples and stay silent. */
     private driveEsp32I2s(): void {
+        (this as any).__i2sDbg = ((this as any).__i2sDbg || 0) + 1;
+        if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] entry emu=' + !!this.emu + ' w=' + !!this.w);
         const w = this.w;
         if (!w || !this.emu) return;
         try {
@@ -2817,8 +2819,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2SFrame === 'function') { hasDac = true; break; }
             }
-            (this as any).__i2sDbg = ((this as any).__i2sDbg || 0) + 1;
-            if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] hasDac=' + hasDac + ' emu=' + !!this.emu);
             if (!hasDac) return;
             const cap = 8192;
             const p = Number(w.esp32sim_alloc(cap)) || 0;
