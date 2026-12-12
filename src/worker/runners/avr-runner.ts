@@ -1667,7 +1667,7 @@ export class AVRRunner {
                         // the net is NOT driven here) when the previously
                         // dispatched level was LOW.
                         if (this.pinStates[pin] === false) {
-                            this.dispatchOptionalProtocols(pin, true, this.cpu!.cycles);
+                            try { this.dispatchOptionalProtocols(pin, true, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         }
                         return;
                     }
@@ -1686,7 +1686,7 @@ export class AVRRunner {
                         // the falling edge with protocol timing listeners only,
                         // or the following release-to-INPUT rising dispatch
                         // finds no lowStartCycle and the slot is dropped.
-                        this.dispatchOptionalProtocols(pin, false, this.cpu!.cycles);
+                        try { this.dispatchOptionalProtocols(pin, false, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                     }
                     if (this.pinStates[pin] !== isHigh) {
                         this.pinStates[pin] = isHigh;
@@ -1695,11 +1695,21 @@ export class AVRRunner {
 
                         const boardInst = this.instances.get(this.boardId);
                         if (boardInst) {
-                            boardInst.onPinStateChange(pin, isHigh, this.cpu!.cycles);
+                            // A throwing board-pin observer must never skip
+                            // electrical propagation (updateOopPin): the
+                            // exception would abort the ISR-listener inside
+                            // the guest's PORT write, leaving model pin
+                            // voltages stale for the whole chunk (observed:
+                            // ST7735 CS stuck 0V -> wrongly SPI-selected ->
+                            // whole bus read 0xFF, intermittent per run).
+                            try {
+                                boardInst.onPinStateChange(pin, isHigh, this.cpu!.cycles);
+                            } catch (e:any) {
+                            }
                         }
 
                         updateOopPin(pin, isHigh);
-                        this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles);
+                        try { this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         this.observeSoftSerialTx(pin, isHigh, this.cpu!.cycles);
                     }
                 });
