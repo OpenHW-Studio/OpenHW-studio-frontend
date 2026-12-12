@@ -1,4 +1,5 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, chromium } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 // STM32F4 (DISCO_F407VG, openhw-stm32f4) component sweep — batched cells.
 // One compile+boot exercises several components sequentially; verdict is
@@ -1064,9 +1065,56 @@ void loop(){Serial.println("BMP_TICK");delay(1000);}
 const only = String(process.env.F4_COMP_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const selected = BATCHES.filter((b) => !only.length || only.includes(b.name));
 
+// Renderer memory sampling (post-crash hardening, 2026-12-12): page-side
+// stores are capped (serial history 2000 rows, console 1500 entries,
+// telemetry latest-only), so the 1.19 GB neopixel-cell renderer was V8/WASM
+// heap expansion from fine-slice churn, retained indefinitely because PW
+// fixture contexts on one origin share a renderer process across cells.
+// Fresh browser per cell kills that retention; heap/RSS sampling below
+// fails the cell loudly instead of ballooning the host.
+async function sampleRenderer(page, context, name) {
+  let heapMB = -1;
+  let rssMB = -1;
+  try {
+    const cdp = await context.newCDPSession(page);
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
+    heapMB = Math.round((m.JSHeapUsedSize || 0) / 1048576);
+    try {
+      const info = await cdp.send('SystemInfo.getProcessInfo');
+      const rend = (info.processInfo || []).find((p) => p.type === 'renderer');
+      if (rend?.id) {
+        const st = readFileSync(`/proc/${rend.id}/status`, 'utf8');
+        const mm = st.match(/^VmRSS:\s+(\d+) kB/m);
+        if (mm) rssMB = Math.round(Number(mm[1]) / 1024);
+      }
+    } catch { /* RSS sampling is best-effort */ }
+    await cdp.detach().catch(() => {});
+  } catch { /* sampling never breaks the cell */ }
+  console.log(`F4COMP ${name} renderer heapMB=${heapMB} rssMB=${rssMB}`);
+  return { heapMB, rssMB };
+}
+
 for (const b of selected) {
-  test(`F4COMP ${b.name}`, async ({ page, context }) => {
+  test(`F4COMP ${b.name}`, async () => {
     test.setTimeout((b.runMs || 90000) + 420000);
-    await runBatch(page, context, b);
+    const browser = await chromium.launch({ args: ['--disable-dev-shm-usage'] });
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        await runBatch(page, context, b);
+        const { heapMB, rssMB } = await sampleRenderer(page, context, b.name);
+        const heapAbort = Number(process.env.F4_HEAP_ABORT_MB || 900);
+        const rssAbort = Number(process.env.F4_RSS_ABORT_MB || 1024);
+        expect(heapMB < 0 || heapMB <= heapAbort, `renderer heap ${heapMB}MB > ${heapAbort}MB`).toBe(true);
+        expect(rssMB < 0 || rssMB <= rssAbort, `renderer RSS ${rssMB}MB > ${rssAbort}MB`).toBe(true);
+      } finally {
+        await page.close().catch(() => {});
+        await context.close().catch(() => {});
+      }
+    } finally {
+      await browser.close().catch(() => {});
+    }
   });
 }
