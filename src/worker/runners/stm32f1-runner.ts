@@ -2117,6 +2117,10 @@ export class Stm32f1Runner extends ArmRunnerBase {
                     const tl = this.f1SpiPinTimeline;
                     tl.push(entry);
                     if (tl.length > 16384) tl.splice(0, 8192);
+                    // Growth cap: a guest toggling CS/DC without SPI
+                    // transfers must not buffer unboundedly between
+                    // flush points (order preserved on early flush).
+                    if (this.f1SpiPinBuffer.length > 16384) this.flushSpiPins(Infinity);
                     return;
                 }
             }
