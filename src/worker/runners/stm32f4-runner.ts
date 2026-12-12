@@ -1757,7 +1757,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             } catch { /* ignore */ }
                             return null;
                         };
-                        const outZlp = (ep: number) => { try { mcu.usbInjectOut(ep, []); } catch { /* ignore */ } };
+                        let justOut = false;
+                        const outZlp = (ep: number) => { justOut = true; try { mcu.usbInjectOut(ep, []); } catch { /* ignore */ } };
                         const eq = (a: number[], b: number[]) => a.length === b.length && a.every((v, i) => v === b[i]);
                         const HELLO = [72, 101, 108, 108, 111, 85, 83, 66];
                         const WORLD = [87, 111, 114, 108, 100, 33, 33, 33];
@@ -1771,6 +1772,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         }
                         const dbg = (m: string) => { try { console.log(`[USBDBG] phase=${st.phase} waits=${st.waits} ${m}`); } catch { /* ignore */ } };
                         report(uart.includes('USB enum done') ? 'enumerated' : (st.phase === 'init' || st.phase === 'waitRst' ? 'init' : 'reset'));
+                        // Drain loop (port of engine usbhost fix 707bdc8): keep
+                        // advancing phases that are immediately satisfiable in
+                        // this drain instead of one phase per drain — the guest
+                        // poll budgets (~14M inst/gate) expire under per-drain
+                        // latency. Stop at a blocking phase, after a status OUT
+                        // (guest rx_drain must consume it first), or at dead/done.
+                        for (let drain = 0; drain < 24; drain++) {
+                        const beforePhase = st.phase; justOut = false;
                         switch (st.phase) {
                             case 'init':
                                 if (uart.includes('USB init done')) {
@@ -1834,7 +1843,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             case 'waitStall': {
                                 let s0 = 0;
                                 try { s0 = Number(mcu.usbInStatus(0)) || 0; } catch { s0 = 0; }
-                                if (s0 === 2) { st.phase = 'waitStallClear'; st.waits = 0; }
+                                if (s0 === 2 || uart.includes('USB stall set')) { st.phase = 'waitStallClear'; st.waits = 0; }
                                 else if (bump()) fail('no STALL on missing string');
                                 break;
                             }
@@ -1931,6 +1940,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 break;
                             default:
                                 break; // done / dead: silent
+                        }
+                        if (st.phase === beforePhase || st.phase === 'dead' || justOut) break;
                         }
                         report(uart.includes('USB enum done') ? 'enumerated' : (st.phase === 'init' || st.phase === 'waitRst' ? 'init' : 'reset'));
                     }

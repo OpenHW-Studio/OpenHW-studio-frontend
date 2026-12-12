@@ -672,6 +672,32 @@ export function add_spi_flash(peripheral, jedec_id, data, cs) {
 }
 
 /**
+ * Add a synchronous SPI register file. `framing`: 0 = MFRC522/CC1101
+ * (address byte bit7=read, bits6:0=addr, auto-inc data phase; the
+ * address-phase transfer returns `status`), 1 = nRF24L01+ (command
+ * byte, STATUS-first wire byte, R/W_REGISTER, payload FIFOs — queue
+ * RX payloads with `spi_regfile_push_payload`). Must be called before
+ * init(). `size` is the register count (<=128); `init` seeds the
+ * registers. Answers per byte in the same transfer, unlike the JS tap
+ * (see spi_regfile.rs).
+ * @param {string} peripheral
+ * @param {string | null | undefined} cs
+ * @param {number} size
+ * @param {Uint8Array} init
+ * @param {number} status
+ * @param {number} framing
+ */
+export function add_spi_regfile(peripheral, cs, size, init, status, framing) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    var ptr1 = isLikeNone(cs) ? 0 : passStringToWasm0(cs, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    var len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArray8ToWasm0(init, wasm.__wbindgen_export2);
+    const len2 = WASM_VECTOR_LEN;
+    wasm.add_spi_regfile(ptr0, len0, ptr1, len1, size, ptr2, len2, status, framing);
+}
+
+/**
  * Add an SD card in SPI mode (synchronous model-side protocol engine).
  * Must be called before init(). `blocks` = 512-byte blocks (erased 0xFF);
  * the card answers CMD0/8/55/41/58/16/13/9/10/17/18/24 synchronously per
@@ -1751,6 +1777,23 @@ export function i2c_push_rx(peripheral, bytes) {
 }
 
 /**
+ * Queue bytes for ONE tapped slave address on a shared bus (the slave at
+ * `address` pops these first; the legacy `i2c_push_rx` queue is the
+ * fallback). Multi-slave buses must use this (or the facade's demuxed
+ * push) or one slave's chunk fill is served to another.
+ * @param {string} peripheral
+ * @param {number} address
+ * @param {Uint8Array} bytes
+ */
+export function i2c_push_rx_addr(peripheral, address, bytes) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(bytes, wasm.__wbindgen_export2);
+    const len1 = WASM_VECTOR_LEN;
+    wasm.i2c_push_rx_addr(ptr0, len0, address, ptr1, len1);
+}
+
+/**
  * Read one register of the first matching regfile on a peripheral.
  * @param {string} peripheral
  * @param {number} offset
@@ -2300,6 +2343,36 @@ export function spi_push_miso(peripheral, bytes) {
     const ptr1 = passArray8ToWasm0(bytes, wasm.__wbindgen_export2);
     const len1 = WASM_VECTOR_LEN;
     wasm.spi_push_miso(ptr0, len0, ptr1, len1);
+}
+
+/**
+ * Read one register of an SPI regfile on `peripheral` (harness probe;
+ * 0xFF when no regfile is registered there).
+ * @param {string} peripheral
+ * @param {number} reg
+ * @returns {number}
+ */
+export function spi_regfile_get(peripheral, reg) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.spi_regfile_get(ptr0, len0, reg);
+    return ret;
+}
+
+/**
+ * Queue an RX payload on an NRF24-framed regfile (host = the air
+ * interface; STATUS RX_DR/RX_P_PIPE derive from the queue front).
+ * Works before or after init() — mutates the registered device.
+ * @param {string} peripheral
+ * @param {number} pipe
+ * @param {Uint8Array} data
+ */
+export function spi_regfile_push_payload(peripheral, pipe, data) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(data, wasm.__wbindgen_export2);
+    const len1 = WASM_VECTOR_LEN;
+    wasm.spi_regfile_push_payload(ptr0, len0, pipe, ptr1, len1);
 }
 
 /**
