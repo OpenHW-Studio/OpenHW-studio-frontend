@@ -12,6 +12,11 @@ import {
 
 export function isProgrammableBoardType(type) {
   const s = String(type || '');
+  // Shield peripherals carry "arduino" in the type name but are not
+  // boards: classifying them programmable spawns them as their own
+  // board workers and strips them (plus downstream bridge parts)
+  // from the real board's runner — sensor-shield stacked path dead.
+  if (/sensor-shield/i.test(s)) return false;
   // (Historical note: openhw-esp32-cam used to be excluded here because it
   // spawned an esp32-emu engine that died on "Unknown chip", taking the real
   // board's run down with it. The Esp32Runner now boots the esp32-cam board
