@@ -2057,7 +2057,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } else if (msg && msg.t === 'emu' && typeof msg.msg === 'string') {
                     if (this.logs.length < 64) this.logs.push(msg.msg);
                     // TEMP diagnostic echo (remove after SPI/I2S diagnosis).
-                    if (msg.msg.includes('[spidbg]') || msg.msg.includes('[i2stx]')) console.warn(msg.msg);
+                    if (msg.msg.includes('[spidbg]') || msg.msg.includes('[i2stx]') || msg.msg.includes('[sdbyte]')) console.warn(msg.msg);
                 }
             } catch { /* one malformed row never breaks the drain */ }
         }
