@@ -2817,6 +2817,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             for (const inst of this.instances.values()) {
                 if (typeof (inst as any)?.onI2SFrame === 'function') { hasDac = true; break; }
             }
+            (this as any).__i2sDbg = ((this as any).__i2sDbg || 0) + 1;
+            if ((this as any).__i2sDbg <= 12) console.warn('[i2sdrv] hasDac=' + hasDac + ' emu=' + !!this.emu);
             if (!hasDac) return;
             const cap = 8192;
             const p = Number(w.esp32sim_alloc(cap)) || 0;
