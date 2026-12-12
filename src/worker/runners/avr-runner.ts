@@ -2182,14 +2182,23 @@ export class AVRRunner {
 
     serialRx(data: string) {
         for (let i = 0; i < data.length; i++) {
-            this.serialBuffer.push(data.charCodeAt(i));
+            this.pushSerialRxByte(data.charCodeAt(i));
             this.pulseBoardLed('0');
         }
     }
 
     serialRxByte(value: number) {
-        this.serialBuffer.push(value & 0xff);
+        this.pushSerialRxByte(value & 0xff);
         this.pulseBoardLed('0');
+    }
+
+    // RX buffer bound: input drains at baud pace (~1 byte/ms at 9600),
+    // so an unbounded paste would retain memory for minutes. Cap at
+    // 64KB, dropping oldest (same overflow posture as the page-side
+    // ingress queues).
+    private pushSerialRxByte(value: number) {
+        if (this.serialBuffer.length >= 65536) this.serialBuffer.shift();
+        this.serialBuffer.push(value & 0xff);
     }
 
     softSerialRxByte(value: number) {
