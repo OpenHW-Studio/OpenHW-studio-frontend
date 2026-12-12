@@ -1,5 +1,6 @@
 import { test, expect, chromium } from '@playwright/test';
 import fs from 'node:fs';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -141,5 +142,26 @@ test.describe('uno r4', () => {
         needle: 'ALL-DONE', binPath: BIN.wifi, forMs: 45000
       });
     } finally { await page.close(); }
+  });
+
+  test('wifi tls https GET (dual-engine, FetchGateway)', async () => {
+    test.skip(!fs.existsSync(BIN.wifi), 'wifi bin fixture not built');
+    test.skip(!fs.existsSync('/tmp/uno-tls-cert.pem'), 'tls fixtures not generated (openssl req -x509 ... /tmp/uno-tls-{key,cert}.pem)');
+    const tlsServer = https.createServer(
+      { key: fs.readFileSync('/tmp/uno-tls-key.pem'), cert: fs.readFileSync('/tmp/uno-tls-cert.pem') },
+      (req, res) => { res.end('tls-browser-ok'); }
+    );
+    await new Promise((r) => tlsServer.listen(18443, '127.0.0.1', r));
+    const { ctx, page } = await cellPage();
+    try {
+      // uno-r4-tls.ino: WiFiSSLClient GET https://127.0.0.1:18443/ -> TLS-BROWSER-OK
+      await runCell(page, {
+        type: 'openhw-uno-r4-wifi', code: 'void setup(){} void loop(){}',
+        needle: 'TLS-BROWSER-OK', binPath: process.env.UNO_R4_TLS_BIN || '/tmp/uno-r4-e2e/tls/uno-r4-tls.ino.bin', forMs: 45000
+      });
+    } finally {
+      await page.close();
+      tlsServer.close();
+    }
   });
 });
