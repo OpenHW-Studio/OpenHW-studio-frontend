@@ -388,7 +388,6 @@ export class AVRRunner {
                     });
                 };
                 this.instances.set(cDef.id, inst);
-                if (cDef.id === 'sh1') console.log('[SHDBG] ctor sh1 pins='+(inst.pins ? Object.keys(inst.pins).join(',') : 'NONE'));
                 // WASM components (§12.4): lazy async core load, never in tick.
                 // Falls back to JS reference on failure — fire-and-forget.
                 try {
@@ -1138,7 +1137,6 @@ export class AVRRunner {
 
             const visitNode = (rawNode: string, v: number) => {
                 const node = normalizePin(rawNode);
-                if (node === 'sh1:D2_IN' || node === 'uno1:9') console.log('[SHDBG] visit node='+node+' raw='+rawNode+' v='+v+' from='+arduinoPinStr+' shInst='+(this.instances.get('sh1') ? Object.keys(this.instances.get('sh1')!.pins || {}).length : -1));
                 if (visitedNodes.has(node)) return;
 
                 const [compId, compPin] = node.split(':');
@@ -1228,7 +1226,6 @@ export class AVRRunner {
                     const realPin = resolveInstPin(inst, compPin);
                     if (!inst.pins[realPin]) inst.pins[realPin] = { voltage: 0, mode: 'INPUT' };
                     inst.setPinVoltage(realPin, v);
-                    if (compId === 'sh1' && (compPin === 'D2_IN' || compPin === 'S_2')) console.log('[SHDBG] sh1 pin='+compPin+' v='+v+' from='+arduinoPinStr+' custom='+(customCompId||'')+' cyc='+(this.cpu?this.cpu.cycles:-1));
                     this.circuitDirty = true;
                     if (this.cpu && compId !== customCompId) {
                         inst.onPinStateChange(compPin, v > 1.8, this.cpu.cycles);
@@ -1661,7 +1658,6 @@ export class AVRRunner {
                     // propagates via InputPullUp below, and the repropagate
                     // input loop drives component-owned lines.
                     const state = port.pinState(i);
-                    if (pin === '9') console.log('[ATT9] fire pin9 state='+state+' val='+value+' cyc='+(this.cpu?this.cpu.cycles:-1));
                     if (state === PinState.Input || (state as number) === 2) {
                         // 1-Wire read slots end by releasing the line to INPUT
                         // (DDR=0) after a short OUTPUT-low pulse, so no rising
@@ -1712,7 +1708,6 @@ export class AVRRunner {
                             }
                         }
 
-                        try { updateOopPin(pin, isHigh); } catch (e:any) { console.log('[ATT9] updateOopPin throw pin='+pin+' err='+String(e?.message || e)); }
                         try { this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         this.observeSoftSerialTx(pin, isHigh, this.cpu!.cycles);
                     }
