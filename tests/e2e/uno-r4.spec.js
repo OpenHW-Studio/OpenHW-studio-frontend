@@ -51,7 +51,7 @@ async function runCell(page, { type, code, needle, binPath, forMs = 20000 }) {
     code: c
   }), { t: type, c: code });
   expect(setup.ok).toBe(true);
-  const verdict = await page.evaluate((n) => window.OpenHWE2E.run({ forMs, serialNeedle: n }), needle);
+  const verdict = await page.evaluate(({ ms, n }) => window.OpenHWE2E.run({ forMs: ms, serialNeedle: n }), { ms: forMs, n: needle });
   console.log(`UNO-R4 ${type}:`, JSON.stringify({
     pass: verdict.pass, reasons: verdict.reasons,
     head: (verdict.serial || '').slice(0, 120)
