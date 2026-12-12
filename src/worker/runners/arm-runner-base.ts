@@ -706,6 +706,18 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 if (!(inst as any)._boardCyclesPerUs) {
                     (inst as any)._boardCyclesPerUs = () => this.cyclesPerMicrosecond();
                 }
+                // NeoPixelProtocol freq detection defaults non-Pico/ESP32
+                // boards to 16MHz (bit threshold 9 cycles) — preset the
+                // runner's real cycles/us so WS2812 decode thresholds
+                // match the stamp domain on STM32F1/F4 (72/84-180MHz).
+                // (Emulator-package detection now prefers the service too;
+                // this keeps older bundles correct via freqDetected.)
+                if (typeof (inst as any)?.onNeoPixelFrame === 'function' && !(inst as any)?.freqDetected) {
+                    try {
+                        (inst as any).cpuFreqMHz = this.cyclesPerMicrosecond();
+                        (inst as any).freqDetected = true;
+                    } catch { /* preset never breaks boot */ }
+                }
                 if (!(inst as any)._boardNetOf) {
                     (inst as any)._boardNetOf = (componentPin: string): string | null => {
                         try {

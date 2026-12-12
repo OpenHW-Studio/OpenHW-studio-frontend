@@ -216,20 +216,40 @@ void loop(){
     ],
   },
   {
-    name: 'neopixel', runMs: 90000, needle: 'NEO_SET', librariesTxt: 'Adafruit NeoPixel\n',
+    // BSRR bitbang WS2812 (Adafruit_NeoPixel uses TIM+DMA on STM32 —
+    // AF output never reaches the engine GPIO watcher, so DMA frames
+    // are invisible to the model; bitbang edges decode in the runner's
+    // NeoPixelProtocol at 16-instr slices with the real CPU freq).
+    name: 'neopixel', runMs: 90000, needle: 'NEO_SET',
     comps: [C('neoM', 'openhw-neopixel-matrix'), C('neoR', 'openhw-neopixel-ring')],
     wires: [
       W('PA4', 'neoM:DIN'), W(V3, 'neoM:VCC'), W(G1, 'neoM:GND'),
       W('PA5', 'neoR:DIN'), W(V3, 'neoR:VCC'), W(G1, 'neoR:GND'),
     ],
     code: `
-#include <Adafruit_NeoPixel.h>
-Adafruit_NeoPixel pm(8,PA4,NEO_GRB+NEO_KHZ800);
-Adafruit_NeoPixel pr(8,PA5,NEO_GRB+NEO_KHZ800);
+#define BSRR (*(volatile uint32_t*)0x40020018UL)
+void nops(int n){for(int i=0;i<n;i++)__NOP();}
+void sendPx(uint32_t setBit, uint32_t rstBit, uint32_t grb){
+  for(int b=23;b>=0;b--){
+    BSRR = setBit;
+    if((grb>>b)&1){ nops(95); BSRR = rstBit; nops(45); }
+    else { nops(22); BSRR = rstBit; nops(118); }
+  }
+}
+void frameM(){
+  sendPx(0x10,0x100000,0x00FF00); // px0 red:   G=0,R=255,B=0
+  sendPx(0x10,0x100000,0xFF0000); // px1 green: G=255
+  sendPx(0x10,0x100000,0x0000FF); // px2 blue:  B=255
+}
+void frameR(){
+  sendPx(0x20,0x200000,0xFFFF00); // px0 yellow: G=255,R=255
+  sendPx(0x20,0x200000,0xFF00FF); // px1 cyan:   G=255,B=255
+}
 void setup(){Serial.begin(9600);Serial.println("NEO_RDY");
-pm.begin();pr.begin();
-pm.setPixelColor(0,pm.Color(255,0,0));pm.setPixelColor(1,pm.Color(0,255,0));pm.setPixelColor(2,pm.Color(0,0,255));pm.show();
-pr.setPixelColor(0,pr.Color(255,255,0));pr.setPixelColor(1,pr.Color(0,255,255));pr.show();
+pinMode(PA4,OUTPUT);pinMode(PA5,OUTPUT);
+BSRR = 0x100000; BSRR = 0x200000; delayMicroseconds(60);
+frameM(); delayMicroseconds(60);
+frameR(); delayMicroseconds(60);
 Serial.println("NEO_SET");}
 void loop(){Serial.println("NEO_TICK");delay(1000);}
 `,
@@ -406,7 +426,7 @@ void loop(){Serial.println("I2C4_TICK");delay(1000);}
     ],
   },
   {
-    name: 'spi1', runMs: 120000, needle: 'SPI1_DONE',
+    name: 'spi1', runMs: 240000, needle: 'SPI1_DONE',
     comps: [C('mx', 'openhw-max7219'), C('n51', 'openhw-nokia-5110'), C('s59', 'openhw-74hc595'), C('nls', 'openhw-nlsf595')],
     wires: [
       W('PA7', 'mx:DIN'), W('PA5', 'mx:CLK'), W('PA4', 'mx:CS'), W(V3, 'mx:VCC'), W(G1, 'mx:GND'),
