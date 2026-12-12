@@ -8,14 +8,8 @@ void setup() {
   Serial.print("STATUS=");
   Serial.println(st);
   WiFiSSLClient c;
-  // Workaround (2026-12-12, FE-side): without setCACert the library sends
-  // AT+SETCAROOT=<sock> (no size = "default CA bundle"), which the engine
-  // modem (npm/js/modem.js SETCAROOT) answers with bare ERROR — the
-  // guest's prompted parser then waits out its 10s timeout and connect()
-  // fails. setCACert takes the sized path (payload discarded unverified
-  // by the modem/FetchGateway). Remove once the engine modem replies OK
-  // to no-size SETCAROOT. Payload content is not verified on this path.
-  c.setCACert("-----BEGIN CERTIFICATE-----\nMIIBdTCCAR2gAwIBAgIUdGVzdGZpeHR1cmVmb3J0aGlzY2VsbA==\n-----END CERTIFICATE-----\n");
+  // No setCACert: library sends AT+SETCAROOT=<sock> (default CA bundle);
+  // engine modem answers OK since uno-r4-emulator 873ca9c/6547e4f.
   if (c.connect("127.0.0.1", 18443)) {
     Serial.println("TLS-OK");
     c.println("GET / HTTP/1.0");
