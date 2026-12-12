@@ -532,12 +532,12 @@ export class AVRRunner {
 
         this.twi.eventHandler = new TWIAdapter(this.twi, this.instances, () => this.cpu?.cycles ?? 0);
 
-        // ACSR (analog comparator, 328P @0x50): ACI is write-1-to-clear;
+        // ACSR (analog comparator, 328P @0x50): ACI bit4 is write-1-to-clear, ACIE bit3;
         // config bits take the written value. Poll sets ACI on edges.
         if (!this.isMegaBoard()) {
             this.cpu!.writeHooks[0x50] = (value: number) => {
                 const old = this.cpu!.data[0x50] || 0;
-                this.cpu!.data[0x50] = (value & ~0x20) | (old & 0x20 & ~(value & 0x20));
+                this.cpu!.data[0x50] = (value & ~0x10) | (old & 0x10 & ~(value & 0x10)); // ACI=bit4 write-1-clear
                 return true;
             };
         }
@@ -1906,11 +1906,11 @@ export class AVRRunner {
                 }
                 this._cmpPrevOut = out;
                 if (event) {
-                    data[0x50] |= 0x20; // ACI flag
-                    if (acsr & 0x10) { // ACIE
+                    data[0x50] |= 0x10; // ACI flag (bit4)
+                    if (acsr & 0x08) { // ACIE (bit3)
                         this.cpu.setInterruptFlag({
-                            address: 0x2e, flagRegister: 0x50, flagMask: 0x20,
-                            enableRegister: 0x50, enableMask: 0x10,
+                            address: 0x2e, flagRegister: 0x50, flagMask: 0x10,
+                            enableRegister: 0x50, enableMask: 0x08,
                         } as any);
                     }
                 }
@@ -1921,6 +1921,7 @@ export class AVRRunner {
             const tccr1b = data[0x81] || 0;
             const csBits = tccr1b & 0x07;
             const level = ((data[0x29] >> 5) & 1) === 1; // PIND bit5
+            if (level !== this._icpPrevLevel && ((this as any)._icpN = ((this as any)._icpN || 0) + 1) <= 20) console.log('[PBDBG] icp edge lvl='+level+' prev='+this._icpPrevLevel+' cs='+csBits+' tccr1b=0x'+tccr1b.toString(16));
             if (csBits !== 0 && this._icpPrevLevel !== null && level !== this._icpPrevLevel) {
                 const ices = (tccr1b & 0x40) !== 0; // 1=rising, 0=falling
                 if (level === ices) {
