@@ -2798,9 +2798,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
     }
 
     /** Guest I2S TX → host DAC/amplifier models (MAX98357/PCM5102 frames).
-     *  The engine's audio capture is cumulative, so only samples beyond the
-     *  last published count are decoded into `onI2SFrame` pairs — the same
-     *  entry point the esp32-emu I2S pump uses. Chips without TX capture
+     *  The engine take is consume-offset: it returns only frames after its
+     *  per-port cursor, so every returned sample is new — the same entry
+     *  point the esp32-emu I2S pump uses. Chips without TX capture
      *  (C3/C6) simply return zero samples and stay silent. */
     private driveEsp32I2s(): void {
         const w = this.w;
@@ -2816,10 +2816,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
             if (!p) return;
             try {
                 const n = Number(w.esp32sim_bridge_i2s_take(this.emu, 0, p, cap)) || 0;
-                if (n <= this.i2sFed) return;
+                if (!n) return;
                 const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n * 2).slice();
                 const dv = new DataView(buf.buffer, buf.byteOffset);
-                for (let i = this.i2sFed; i + 1 < n; i += 2) {
+                for (let i = 0; i + 1 < n; i += 2) {
                     const l = dv.getInt16(i * 2, true);
                     const r = dv.getInt16(i * 2 + 2, true);
                     for (const inst of this.instances.values()) {
@@ -2831,7 +2831,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         } catch { /* one DAC never breaks a tick */ }
                     }
                 }
-                this.i2sFed = n;
             } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
         } catch { /* I2S TX tap never breaks a tick */ }
     }
