@@ -2797,6 +2797,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         this.spiEdgeStash = [];
         for (const e of deferredGpioEdges) {
             try { this.publishGpio(`GPIO${e.pin}`, e.high, undefined, e.cycles); } catch { /* ignore */ }
+            try { this.dispatchOptionalProtocols(`GPIO${e.pin}`, e.high, e.cycles); } catch { /* ignore */ }
         }
         this.driveEsp32Adc();
         this.driveEsp32Pwm();
