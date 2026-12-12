@@ -488,6 +488,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private i2cBridge: any = null;
     private spiBridge: any = null;
     private spiDcEntries: Array<{ inst: any; dcGpios: Set<number>; csGpios: Set<number> }> = [];
+    /** Engine hosts with synchronous SPI slaves (replies answered in-engine;
+     *  JS exchange replies must not be staged for them). */
+    private spiSlaveHosts = new Set<number>();
     private spiEdgeStash: Array<{ gpio: number; high: boolean }> = [];
     private spiDcCarry = false;
     private spiDcApplied: boolean | null = null;
@@ -2228,7 +2231,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             // drain then attributes command vs data exactly instead of the
             // slice-edge heuristics (which misread phases straddling ticks).
             try {
-                const dcSet = (w as any).esp32sim_bridge_spi_dc_set;
+                const dcSet = (this.w as any).esp32sim_bridge_spi_dc_set;
+                console.warn('[dcset] entries=' + this.spiDcEntries.length + ' fn=' + typeof dcSet);
                 if (typeof dcSet === 'function') {
                     const boardType = String((this.instances.get(this.boardId) as any)?.type || '');
                     for (const ent of this.spiDcEntries) {
@@ -2254,6 +2258,49 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     }
                 }
             } catch { /* dc registration never breaks wiring */ }
+            // Synchronous SPI slaves (MFRC522/NRF24/CC1101/MCP3008/SD): the
+            // engine answers guest transfers itself, so register-read
+            // protocols see correctly aligned replies with no tick lag.
+            try {
+                const slaveSet = (this.w as any).esp32sim_bridge_spi_slave_set;
+                if (typeof slaveSet === 'function') {
+                    const KINDS: Record<string, number> = { mfrc522: 1, nrf24l01: 2, cc1101: 3, mcp3008: 4, 'sd-card': 5 };
+                    const boardType2 = String((this.instances.get(this.boardId) as any)?.type || '');
+                    for (const inst of this.instances.values()) {
+                        const type = String((inst as any)?.type || '').toLowerCase().replace(/^(openhw|wokwi)-/, '');
+                        const kind = KINDS[type];
+                        if (!kind) continue;
+                        const id = String((inst as any)?.id || '');
+                        let csGpio = -1;
+                        let host = 2;
+                        for (const wire of (this as any).currentWires || []) {
+                            const to = String(wire?.to || '');
+                            const sep = to.indexOf(':');
+                            if (sep < 0 || to.slice(0, sep) !== id) { continue; }
+                            const pn = to.slice(sep + 1);
+                            const bp = String(wire?.from || '').split(':')[1] || '';
+                            const g = this.pinNumber(bp);
+                            if (/^(CS|CSN|SDA|SCE)$/i.test(pn) && g >= 0) csGpio = g;
+                            if (/^(SCK|CLK|SCL)$/i.test(pn) && g >= 0) host = spiBusForSck(boardType2, bp) + 1;
+                        }
+                        if (csGpio < 0) continue;
+                        let cfg = new Uint8Array(0);
+                        const attrs: any = this.compAttrById.get(id) || {};
+                        if (kind === 4) {
+                            const volts = [attrs.vref ?? 5, attrs.ch0 ?? 0, attrs.ch1 ?? 1, attrs.ch2 ?? 2, attrs.ch3 ?? 3, attrs.ch4 ?? 4, attrs.ch5 ?? 1.5, attrs.ch6 ?? 2.5, attrs.ch7 ?? 3.5].map(Number);
+                            cfg = new Uint8Array(36);
+                            const dv = new DataView(cfg.buffer);
+                            volts.forEach((v, i) => dv.setFloat32(i * 4, Number.isFinite(v) ? v : 0, true));
+                        } else if (kind === 1) {
+                            const parts = String(attrs.cardUID || 'DE AD BE EF').trim().split(/\s+/).map((s) => parseInt(s, 16)).filter((n) => Number.isFinite(n));
+                            if (parts.length === 4) cfg = Uint8Array.from(parts);
+                        }
+                        const rc = Number(this.withBytes(cfg, (rp2, rn2) => slaveSet(this.emu, host, csGpio, kind, rp2, rn2)));
+                        console.warn('[slavereg] ' + type + ' id=' + id + ' cs=' + csGpio + ' host=' + host + ' kind=' + kind + ' rc=' + rc);
+                        if (rc === 0) this.spiSlaveHosts.add(host);
+                    }
+                }
+            } catch { /* slave registration never breaks wiring */ }
             for (const host of [2, 3]) {
                 // Seed exactly one idle byte: the slot must exist so the
                 // bridge records txns, but a 16-byte 0xFF seed permanently
@@ -2609,6 +2656,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         const dcPlan = (dcStamps.length === txns.length && dcStamps.every((x) => x !== null))
                             ? (dcStamps as boolean[])
                             : this.spiDcPlanForTxns(txns);
+                        (this as any).__dcN = ((this as any).__dcN || 0) + 1;
+                        if ((this as any).__dcN <= 40) console.warn('[dcstamp] n=' + (this as any).__dcN + ' txns=' + txns.length + ' stamped=' + dcStamps.filter((x) => x !== null).length + ' plan=' + JSON.stringify(dcPlan ? dcPlan.slice(0, 16) : null) + ' firstByte=' + (txns[0]?.[0] ?? -1));
                         this.spiDcApplied = null;
                         const reply: number[] = [];
                         let byteIndex = 0;
@@ -2660,7 +2709,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             } catch { /* ignore */ }
                         }
                         this.bridgeStats.spiBytes += reply.length;
-                        this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_spi_set(this.emu, host, rp, rn));
+                        if (!this.spiSlaveHosts.has(host)) {
+                            this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_spi_set(this.emu, host, rp, rn));
+                        }
                     } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
                 }
             } catch { /* SPI tap never breaks a tick */ }
