@@ -88,13 +88,23 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
         return claimed;
     };
 
+    let started = false;
     return {
         start(addr: number, read: boolean): void {
             activeAddr = addr & 0x7f;
             buf = [];
+            started = true;
             activeSlave = findClaim(activeAddr, !!read);
         },
         write(byte: number): void {
+            // Sibling-bridge guard (per-address specs on one bus): a bridge
+            // whose START was for a foreign address never calls start(), so
+            // its activeSlave is stale/null. Broadcasting its write() bytes
+            // to every model duplicated foreign bytes into the true owner
+            // (observed: ADXL345 POWER_CTL got [0x2D,0x2D,0x08] — pointer
+            // byte delivered twice, registers[0x2D]=0x2D). Drop bytes until
+            // this bridge has seen its own START.
+            if (!started) return;
             buf.push(byte & 0xff);
             try {
                 // Addressed-slave-only (no broadcast corruption); general
@@ -138,10 +148,22 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
                     for (let i = 0; i < n; i++) out.push(this.read() & 0xff);
                     return out;
                 }
+            } catch { /* fall through to per-byte generation */ }
+            // Pointer-backed models (no readQueue: ADXL345, MPU6050, ...)
+            // generate bytes on demand via onI2CReadByte — the old
+            // single-byte fallback starved multi-byte guest reads
+            // (requestFrom(6) got 1 byte, Wire.read() then -1s). Generate
+            // up to max; the engine stale-clears unconsumed leftovers.
+            try {
+                const out: number[] = [];
+                const n = Math.max(1, Math.floor(Number(max) || 1));
+                for (let i = 0; i < n; i++) out.push(this.read() & 0xff);
+                if (out.length) return out;
             } catch { /* fall through to single byte */ }
             return [this.read() & 0xff];
         },
         stop(): void {
+            started = false;
             try {
                 for (const inst of ctx.instances.values()) {
                     try { if (typeof inst?.onI2CStop === 'function') inst.onI2CStop(); } catch { /* ignore */ }
