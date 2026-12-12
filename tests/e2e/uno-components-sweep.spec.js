@@ -123,7 +123,7 @@ test.describe('Uno catalog sweep', () => {
         '#include <Wire.h>',
         '#include <LiquidCrystal_I2C.h>',
         'LiquidCrystal_I2C lcd(0x27,20,4);',
-        'byte rdsec(){Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)1);return Wire.read();}',
+        'byte rdsec(){Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x68,1);return Wire.read();}',
         'void setup(){Serial.begin(9600);Serial.println("T1B_READY");Wire.begin();lcd.init();lcd.backlight();lcd.setCursor(0,0);lcd.print("Hi2004");byte t0=rdsec();delay(2200);byte t1=rdsec();Serial.print("RTC:");Serial.print(t0,HEX);Serial.print("-");Serial.println(t1,HEX);if(t0!=t1)Serial.println("RTC_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
@@ -162,7 +162,7 @@ test.describe('Uno catalog sweep', () => {
         '#include <Wire.h>',
         'int ok=1;',
         'void chk(const char*n,int c){Serial.print(n);Serial.print(c?"_OK ":"_FAIL ");if(!c)ok=0;}',
-        'int rd16(uint8_t a,uint8_t r){Wire.beginTransmission(a);Wire.write(r);if(Wire.endTransmission(false))return -1;Wire.requestFrom(a,(uint8_t)2);int hi=Wire.read();int lo=Wire.read();return (hi<<8)|lo;}',
+        'int rd16(uint8_t a,uint8_t r){Wire.beginTransmission(a);Wire.write(r);if(Wire.endTransmission(false))return -1;Wire.requestFrom((int)a,2);int hi=Wire.read();int lo=Wire.read();return (hi<<8)|lo;}',
         'uint8_t crc8(uint8_t* d){uint8_t c=0xFF;for(int i=0;i<2;i++){c^=d[i];for(int b=0;b<8;b++)c=(c&0x80)?(c<<1)^0x31:(c<<1);}return c;}',
         'void setup(){Serial.begin(9600);Serial.println("T2_READY");Wire.begin();delay(300);',
         // ADS1115: ain0=1.65 gain2 (±2.048) -> code ~26408
@@ -172,13 +172,13 @@ test.describe('Uno catalog sweep', () => {
         // INA219: shunt reg 0x01 = 313, bus reg 0x02>>3 = 1250
         'int sh=rd16(0x40,0x01);int bus=rd16(0x40,0x02);Serial.print("INA_SH:");Serial.print(sh);Serial.print(" BUS:");Serial.println(bus>>3);chk("INA",sh>300&&sh<326&&(bus>>3)>1200&&(bus>>3)<1300);',
         // SHT31: measure cmd 0x2C06, decode + CRC
-        'Wire.beginTransmission(0x44);Wire.write(0x2C);Wire.write(0x06);Wire.endTransmission();delay(200);Wire.requestFrom(0x44,(uint8_t)6);uint8_t f[6];for(int i=0;i<6;i++)f[i]=Wire.read();float t=-45+175.0*((f[0]<<8)|f[1])/65535.0;float h=100.0*((f[3]<<8)|f[4])/65535.0;Serial.print("SHT_T:");Serial.print(t);Serial.print(" H:");Serial.print(h);Serial.print(" CRC:");Serial.println(crc8(f)==f[2]&&crc8(f+3)==f[5]);chk("SHT",t>23&&t<26&&h>46&&h<50&&crc8(f)==f[2]&&crc8(f+3)==f[5]);',
+        'Wire.beginTransmission(0x44);Wire.write(0x2C);Wire.write(0x06);Wire.endTransmission();delay(200);Wire.requestFrom((int)0x44,6);uint8_t f[6];for(int i=0;i<6;i++)f[i]=Wire.read();float t=-45+175.0*((f[0]<<8)|f[1])/65535.0;float h=100.0*((f[3]<<8)|f[4])/65535.0;Serial.print("SHT_T:");Serial.print(t);Serial.print(" H:");Serial.print(h);Serial.print(" CRC:");Serial.println(crc8(f)==f[2]&&crc8(f+3)==f[5]);chk("SHT",t>23&&t<26&&h>46&&h<50&&crc8(f)==f[2]&&crc8(f+3)==f[5]);',
         // DS3231: write sec 0x30, read back, wait, must advance
-        'Wire.beginTransmission(0x68);Wire.write(0x00);Wire.write(0x30);Wire.endTransmission();Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)1);int s0=Wire.read();delay(1200);Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x68,(uint8_t)1);int s1=Wire.read();Serial.print("DS3231_SEC:");Serial.print(s0,HEX);Serial.print("-");Serial.println(s1,HEX);chk("DS3231",s0==0x30&&s1!=s0);',
+        'Wire.beginTransmission(0x68);Wire.write(0x00);Wire.write(0x30);Wire.endTransmission();Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x68,1);int s0=Wire.read();delay(1200);Wire.beginTransmission(0x68);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x68,1);int s1=Wire.read();Serial.print("DS3231_SEC:");Serial.print(s0,HEX);Serial.print("-");Serial.println(s1,HEX);chk("DS3231",s0==0x30&&s1!=s0);',
         // MCP23017 @0x21: IODIR=0x00 outputs, OLAT(0x14)=0xA5, read GPIO(0x12) per datasheet
-        'Wire.beginTransmission(0x21);Wire.write(0x00);Wire.write(0x00);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x14);Wire.write(0xA5);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x12);Wire.endTransmission(false);Wire.requestFrom(0x21,(uint8_t)1);int mg=Wire.read();Wire.beginTransmission(0x21);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom(0x21,(uint8_t)1);int iod=Wire.read();Serial.print("MCP_GPIO:");Serial.print(mg,HEX);Serial.print(" IODIR:");Serial.println(iod,HEX);chk("MCP",mg==0xA5&&iod==0x00);',
+        'Wire.beginTransmission(0x21);Wire.write(0x00);Wire.write(0x00);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x14);Wire.write(0xA5);Wire.endTransmission();Wire.beginTransmission(0x21);Wire.write(0x12);Wire.endTransmission(false);Wire.requestFrom((int)0x21,1);int mg=Wire.read();Wire.beginTransmission(0x21);Wire.write(0x00);Wire.endTransmission(false);Wire.requestFrom((int)0x21,1);int iod=Wire.read();Serial.print("MCP_GPIO:");Serial.print(mg,HEX);Serial.print(" IODIR:");Serial.println(iod,HEX);chk("MCP",mg==0xA5&&iod==0x00);',
         // PCF8574 @0x20: single-byte write 0xF0, read back (register-less device)
-        'Wire.beginTransmission(0x20);Wire.write(0xF0);Wire.endTransmission();Wire.requestFrom(0x20,(uint8_t)1);int pv=Wire.read();Serial.print("PCF:");Serial.println(pv,HEX);chk("PCF",pv==0xF0);',
+        'Wire.beginTransmission(0x20);Wire.write(0xF0);Wire.endTransmission();Wire.requestFrom((int)0x20,1);int pv=Wire.read();Serial.print("PCF:");Serial.println(pv,HEX);chk("PCF",pv==0xF0);',
         'Serial.println();if(ok)Serial.println("T2_OK");}',
         'void loop(){delay(3000);}',
       ].join('\n'),
