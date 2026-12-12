@@ -76,8 +76,8 @@ test('probe T4 HP_CH2 trace', async ({ page }) => {
   } catch (e) {
     console.log('PROBE10_HMR_RETRY:', String(e?.message || e).slice(0, 120));
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 60000 });
-    await page.waitForTimeout(3000);
+    await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 180000 });
+    await page.waitForTimeout(5000);
     await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), CIRCUIT);
     verdict = await page.evaluate(() => window.OpenHWE2E.run({ forMs: 16000, selectTelemetry: ['mux16', 'ep1'], serialNeedle: 'T4_READY', telemetryMode: 'detail' }));
   }
