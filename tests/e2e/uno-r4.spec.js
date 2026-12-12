@@ -115,9 +115,10 @@ test.describe('uno r4', () => {
     fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
   });
   async function cellPage() {
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    return { ctx, page };
+    // launchPersistentContext IS the context: one page per cell,
+    // closed in the test finally (context persists for the file).
+    const page = await browser.newPage();
+    return { ctx: browser, page };
   }
   test('minima boots + serial ticks', async () => {
     test.skip(!fs.existsSync(BIN.minima), 'minima bin fixture not built');
@@ -127,7 +128,7 @@ test.describe('uno r4', () => {
         type: 'openhw-uno-r4-minima', code: BLINK_CODE,
         needle: 'UNO_R4_TICK', binPath: BIN.minima
       });
-    } finally { await ctx.close(); }
+    } finally { await page.close(); }
   });
   test('wifi boots + scan/connect/http (dual-engine)', async () => {
     test.skip(!fs.existsSync(BIN.wifi), 'wifi bin fixture not built');
@@ -139,6 +140,6 @@ test.describe('uno r4', () => {
         type: 'openhw-uno-r4-wifi', code: 'void setup(){} void loop(){}',
         needle: 'ALL-DONE', binPath: BIN.wifi, forMs: 45000
       });
-    } finally { await ctx.close(); }
+    } finally { await page.close(); }
   });
 });
