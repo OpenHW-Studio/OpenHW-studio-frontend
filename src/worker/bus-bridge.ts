@@ -236,8 +236,11 @@ export function boardCsSelected(ctx: BridgeCtx, inst: any): boolean | null {
 }
 
 export interface SPIBridge {
-    /** Feed one MOSI byte; returns the MISO response byte. */
-    exchange(byte: number, byteIndex: number): number;
+    /** Feed one MOSI byte; returns the MISO response byte. Optional
+     *  stampMs (engine-domain transfer time) drives idleFlush gap
+     *  detection; runners without engine stamps omit it (legacy
+     *  frame-start comparator). */
+    exchange(byte: number, byteIndex: number, stampMs?: number): number;
     /** Frame boundary for protocol-lane recording (call on CS edges). */
     frame(complete: boolean): void;
     /** Per-tick idle flush for setup-only traffic / missing CS edges. */
@@ -248,6 +251,14 @@ export interface SPIBridge {
 export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
     let frameBytes: number[] = [];
     let frameStartMs = 0;
+    // Sim-ms of the most recent exchange (ctx clock). idleFlush must
+    // compare against THIS, not frameStartMs: with large tick budgets
+    // a continuous multi-second frame (SD block writes, display
+    // fills) spans whole ticks, and start-based comparison synth-
+    // closed CS mid-payload, wiping model write state (proven: SD
+    // CMD24 payload aborted at the CRC bytes, FOPEN_W:0).
+    let lastByteMs = 0;
+    let hasLastByte = false;
     let byteIndex = 0;
     const spiInstances = (): any[] => {
         const out: any[] = [];
@@ -292,9 +303,13 @@ export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
         } catch { /* synth never breaks the bus */ }
     };
     return {
-        exchange(byte: number, idx: number): number {
+        exchange(byte: number, idx: number, stampMs?: number): number {
             const v = byte & 0xff;
             frameBytes.push(v);
+            try {
+                const t = (typeof stampMs === 'number' && Number.isFinite(stampMs)) ? stampMs : Number(ctx.getSimTimeMs());
+                if (Number.isFinite(t)) { lastByteMs = t; hasLastByte = true; }
+            } catch { /* clock optional */ }
             if (frameBytes.length === 1) {
                 try { frameStartMs = ctx.getSimTimeMs(); } catch { frameStartMs = 0; }
             }
@@ -388,7 +403,8 @@ export function createSPIBridge(ctx: BridgeCtx): SPIBridge {
          * active). Same lifecycle as frame(true). */
         idleFlush(nowMs: number): void {
             try {
-                if (frameBytes.length > 0 && (nowMs - frameStartMs) > 2.0) {
+                const refMs = hasLastByte ? lastByteMs : frameStartMs;
+                if (frameBytes.length > 0 && (nowMs - refMs) > 2.0) {
                     let lane: number[] = [];
                     try { lane = [...frameBytes]; } catch { lane = []; }
                     if (lane.length > 0) {
