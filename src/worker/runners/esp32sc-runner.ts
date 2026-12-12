@@ -2235,7 +2235,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
             // slice-edge heuristics (which misread phases straddling ticks).
             try {
                 const dcSet = (this.w as any).esp32sim_bridge_spi_dc_set;
-                console.warn('[dcset] entries=' + this.spiDcEntries.length + ' fn=' + typeof dcSet);
                 if (typeof dcSet === 'function') {
                     const boardType = String((this.instances.get(this.boardId) as any)?.type || '');
                     for (const ent of this.spiDcEntries) {
@@ -2299,7 +2298,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             if (parts.length === 4) cfg = Uint8Array.from(parts);
                         }
                         const rc = Number(this.withBytes(cfg, (rp2, rn2) => slaveSet(this.emu, host, csGpio, kind, rp2, rn2)));
-                        console.warn('[slavereg] ' + type + ' id=' + id + ' cs=' + csGpio + ' host=' + host + ' kind=' + kind + ' rc=' + rc);
                         if (rc === 0) this.spiSlaveHosts.add(host);
                     }
                 }
@@ -2726,8 +2724,6 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         const dcPlan = (dcStamps.length === txns.length && dcStamps.every((x) => x !== null))
                             ? (dcStamps as boolean[])
                             : this.spiDcPlanForTxns(txns);
-                        (this as any).__dcN = ((this as any).__dcN || 0) + 1;
-                        if ((this as any).__dcN <= 40) console.warn('[dcstamp] n=' + (this as any).__dcN + ' txns=' + txns.length + ' stamped=' + dcStamps.filter((x) => x !== null).length + ' plan=' + JSON.stringify(dcPlan ? dcPlan.slice(0, 16) : null) + ' firstByte=' + (txns[0]?.[0] ?? -1));
                         this.spiDcApplied = null;
                         const reply: number[] = [];
                         let byteIndex = 0;
