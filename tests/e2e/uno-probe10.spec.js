@@ -83,7 +83,7 @@ test('probe T4 HP_CH2 trace', async ({ page }) => {
   }
   console.log('PROBE10_SERIAL:', String(verdict.serial || '').slice(0, 900));
   console.log('PROBE10_MUXLIVE:', JSON.stringify((verdict.liveOop || {}).mux16));
-  console.log('PROBE10_HPDBG:', JSON.stringify(logs.slice(0, 16), null, 1).slice(0, 6000));
+  console.log('PROBE10_HPDBG:', JSON.stringify(logs.filter((l) => l.includes('sync pin=S0') || l.includes('sync pin=S1') || l.includes('poll A5')).slice(-24), null, 1).slice(0, 6000));
   await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
   expect(setup.ok).toBe(true);
 });
