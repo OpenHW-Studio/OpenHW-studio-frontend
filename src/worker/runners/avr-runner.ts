@@ -1708,6 +1708,7 @@ export class AVRRunner {
                             }
                         }
 
+                        try { updateOopPin(pin, isHigh); } catch { /* propagation never blocks the listener */ }
                         try { this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         this.observeSoftSerialTx(pin, isHigh, this.cpu!.cycles);
                     }
