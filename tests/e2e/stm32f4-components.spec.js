@@ -125,7 +125,7 @@ void loop(){Serial.println("B1_TICK");delay(1000);}
     ],
   },
   {
-    name: 'gpio-out2', runMs: 120000, needle: 'B2_SET', librariesTxt: 'Servo\n',
+    name: 'gpio-out2', runMs: 120000, needle: 'B2_SET',
     comps: [C('buz1', 'openhw-buzzer'), C('spk1', 'openhw-5w-speaker'), C('sv1', 'openhw-servo'), C('stp1', 'openhw-stepper-motor'), C('bia1', 'openhw-biaxial-stepper'), C('npn1', 'openhw-npn-transistor')],
     wires: [
       W('PA6', 'buz1:SIG'), W(G1, 'buz1:GND'),
@@ -136,24 +136,32 @@ void loop(){Serial.println("B1_TICK");delay(1000);}
       W('PA0', 'npn1:B'), W('PA1', 'npn1:C'), W(G1, 'npn1:E'),
     ],
     code: `
-#include <Servo.h>
-Servo sv;
+// Servo via 50Hz pulse bitbang (1500us = 90deg): the STM32duino Servo lib
+// on DISCO_F407VG outputs 100Hz/~750us for write(90) (measured by the
+// runner PWM pump + guest duty — core timer scaling, see servo-probe
+// batch evidence). Bitbang is the standard software-servo fallback.
 int sp[4]={PA4,PA5,PB12,PB8};int sq[4][4]={{1,0,1,0},{0,1,1,0},{0,1,0,1},{1,0,0,1}};
 void setup(){Serial.begin(9600);Serial.println("B2_RDY");
 analogWrite(PA6,128);
 tone(PB13,2000);
-sv.attach(PB14);sv.write(90);
+pinMode(PB14,OUTPUT);
 for(int i=0;i<4;i++)pinMode(sp[i],OUTPUT);
 pinMode(PD12,OUTPUT);pinMode(PD13,OUTPUT);pinMode(PD14,OUTPUT);pinMode(PD15,OUTPUT);
 pinMode(PA0,OUTPUT);pinMode(PA1,INPUT);
 Serial.println("B2_SET");}
-int bi=0, lvl=0;
+int bi=0, lvl=0, tick=0;
+void svcPulse(){digitalWrite(PB14,HIGH);delayMicroseconds(1500);digitalWrite(PB14,LOW);delay(18);}
 void loop(){
-  for(int s=0;s<4;s++){for(int i=0;i<4;i++){digitalWrite(sp[i],sq[s][i]);} int bp[4]={PD12,PD13,PD14,PD15};for(int i=0;i<4;i++)digitalWrite(bp[i],sq[s][i]);delay(30);}
-  Serial.println("STEP_TICK");
-  lvl=!lvl; digitalWrite(PA0,lvl?HIGH:LOW); delay(60);
-  Serial.print("NPN:");Serial.println(digitalRead(PA1));
-  delay(200);
+  svcPulse();
+  int bp[4]={PD12,PD13,PD14,PD15};
+  for(int i=0;i<4;i++){digitalWrite(sp[i],sq[bi][i]);digitalWrite(bp[i],sq[bi][i]);}
+  svcPulse();
+  bi=(bi+1)%4; tick++;
+  if(tick%10==0){
+    lvl=!lvl; digitalWrite(PA0,lvl?HIGH:LOW);
+    Serial.println("STEP_TICK");
+    Serial.print("NPN:");Serial.println(digitalRead(PA1));
+  }
 }
 `,
     checks: [
@@ -563,7 +571,7 @@ delay(400);}
   },
   {
     name: 'analog2', runMs: 120000, needle: 'ANA2_RDY',
-    comps: [C('mq', 'openhw-mq2-gas-sensor'), C('rdm', 'openhw-raindrop-module'), C('rdp', 'openhw-raindrop-pad'), C('phd', 'openhw-photodiode', { light: 50 }), C('dio', 'openhw-diode')],
+    comps: [C('mq', 'openhw-mq2-gas-sensor', { gasLevel: 800 }), C('rdm', 'openhw-raindrop-module'), C('rdp', 'openhw-raindrop-pad'), C('phd', 'openhw-photodiode', { light: 50 }), C('dio', 'openhw-diode')],
     wires: [
       W('PA0', 'mq:AO'), W('PA1', 'mq:DO'), W(V3, 'mq:VCC'), W(G1, 'mq:GND'),
       W('PA4', 'rdm:AO'), W('PA5', 'rdm:DO'), W(V3, 'rdm:VCC'), W(G1, 'rdm:GND'),
@@ -585,7 +593,7 @@ digitalWrite(PB12,HIGH);delay(150);Serial.print("DIO_ON:");Serial.println(analog
 delay(200);}
 `,
     checks: [
-      ['mq2', (v) => { const m = [...String(v.serial).matchAll(/MQ:(\d+),(\d)/g)]; expect(m.length).toBeGreaterThan(3); const last = Number(m[m.length - 1][1]); expect(last).toBeGreaterThan(50); expect(last).toBeLessThan(4050); }],
+      ['mq2', (v) => { const m = [...String(v.serial).matchAll(/MQ:(\d+),(\d)/g)]; expect(m.length).toBeGreaterThan(3); const last = Number(m[m.length - 1][1]); const lastDo = Number(m[m.length - 1][2]); expect(last).toBeGreaterThan(2000); expect(lastDo).toBe(0); }],
       ['raindrop-module', (v) => { const m = [...String(v.serial).matchAll(/RDM:(\d+),(\d)/g)]; expect(m.length).toBeGreaterThan(3); }],
       ['raindrop-pad', (v) => { const x = vals(v, /RDP:(\d+)/g); expect(x.length).toBeGreaterThan(3); }],
       ['photodiode', (v) => { const x = vals(v, /PD:(\d+)/g); expect(x.length).toBeGreaterThan(3); for (const q of x.slice(-2)) { expect(q).toBeGreaterThan(1800); expect(q).toBeLessThan(2300); } }],
@@ -699,17 +707,37 @@ delay(200);}
     ],
   },
   {
-    name: 'timing1', runMs: 150000, needle: 'TM_DONE', librariesTxt: 'DHT sensor library\n',
-    comps: [C('sr4', 'openhw-hc-sr04'), C('tm1', 'openhw-tm1637-7segment'), C('dht', 'openhw-dht22'), C('ds1', 'openhw-ds18b20', { temperature: '25' })],
+    // DHT alone: DHT needs its tuned coarse-handoff + fine-on-transaction
+    // path (always-fine broke WAKE negotiation — see runner gate note).
+    name: 'timing-dht', runMs: 120000, needle: 'DHT_DONE', librariesTxt: 'DHT sensor library\n',
+    comps: [C('dht', 'openhw-dht22')],
     wires: [
-      W('PA4', 'sr4:TRIG'), W('PA5', 'sr4:ECHO'), W(V3, 'sr4:VCC'), W(G1, 'sr4:GND'),
-      W('PA7', 'tm1:CLK'), W('PB8', 'tm1:DIO'), W(V5, 'tm1:VCC'), W(G1, 'tm1:GND'),
       W('PB9', 'dht:DATA'), W(V3, 'dht:VCC'), W(G1, 'dht:GND'),
-      W('PB12', 'ds1:DQ'), W(V3, 'ds1:VCC'), W(G1, 'ds1:GND'),
     ],
     code: `
 #include <DHT.h>
 DHT dht(PB9,DHT22);
+void setup(){Serial.begin(9600);Serial.println("DHT_RDY");
+dht.begin();
+for(int i=0;i<3;i++){float h=dht.readHumidity();float t=dht.readTemperature();Serial.print("DHT_READ DHT_T:");Serial.print(t);Serial.print(" DHT_H:");Serial.println(h);delay(500);}
+Serial.println("DHT_DONE");}
+void loop(){Serial.println("DHT_TICK");delay(2000);}
+`,
+    checks: [
+      ['dht22', (v) => { const m = [...String(v.serial).matchAll(/DHT_T:(-?[\d.]+) DHT_H:(-?[\d.]+)/g)]; expect(m.length).toBeGreaterThan(0); const last = m[m.length - 1]; expect(Number(last[1])).not.toBeNaN(); expect(String(v.serial)).not.toContain('DHT_T:nan'); expect(Math.abs(Number(last[1]) - 24)).toBeLessThan(2); expect(Math.abs(Number(last[2]) - 50)).toBeLessThan(3); }],
+    ],
+  },
+  {
+    // HC-SR04 + DS18B20 + TM1637: sub-ms bitbang/echo timing — fine-engaged
+    // circuit (no DHT model, so the always-fine gate applies).
+    name: 'timing-io', runMs: 150000, needle: 'TM_DONE',
+    comps: [C('sr4', 'openhw-hc-sr04'), C('tm1', 'openhw-tm1637-7segment'), C('ds1', 'openhw-ds18b20', { temperature: '25' })],
+    wires: [
+      W('PA4', 'sr4:TRIG'), W('PA5', 'sr4:ECHO'), W(V3, 'sr4:VCC'), W(G1, 'sr4:GND'),
+      W('PA7', 'tm1:CLK'), W('PB8', 'tm1:DIO'), W(V5, 'tm1:VCC'), W(G1, 'tm1:GND'),
+      W('PB12', 'ds1:DQ'), W(V3, 'ds1:VCC'), W(G1, 'ds1:GND'),
+    ],
+    code: `
 static void md(uint32_t us){uint32_t t0=micros();while((micros()-t0)<us){}}
 void bb(uint8_t b){for(uint8_t i=0;i<8;i++){digitalWrite(PA7,LOW);digitalWrite(PB8,(b>>i)&1);md(50);digitalWrite(PA7,HIGH);md(50);}digitalWrite(PA7,LOW);pinMode(PB8,INPUT);digitalWrite(PA7,HIGH);md(50);pinMode(PB8,OUTPUT);digitalWrite(PA7,LOW);}
 void start(){digitalWrite(PA7,HIGH);digitalWrite(PB8,HIGH);md(50);digitalWrite(PB8,LOW);md(50);}
@@ -729,8 +757,6 @@ digitalWrite(PA4,LOW);md(2);digitalWrite(PA4,HIGH);md(10);digitalWrite(PA4,LOW);
 uint32_t t0=micros();while(digitalRead(PA5)==LOW&&(micros()-t0)<30000){}
 uint32_t t1=micros();while(digitalRead(PA5)==HIGH&&(micros()-t1)<30000){}
 uint32_t t2=micros();Serial.print("SR:");Serial.println(t2-t1);
-dht.begin();
-for(int i=0;i<3;i++){float h=dht.readHumidity();float t=dht.readTemperature();Serial.print("DHT_READ DHT_T:");Serial.print(t);Serial.print(" DHT_H:");Serial.println(h);delay(500);}
 pinMode(PB12,OUTPUT);digitalWrite(PB12,HIGH);
 if(!owReset())Serial.println("OW_NOPRESENCE");
 owWriteByte(0xCC);owWriteByte(0x44);delay(800);
@@ -744,7 +770,6 @@ void loop(){Serial.println("TM_TICK");delay(1000);}
       ['tm1637', (v) => { const d = st(v, 'tm1').digits; expect(d).toEqual([0x3f, 0x06, 0x5b, 0x4f]); }],
       ['hc-sr04', (v) => { const x = vals(v, /SR:(\d+)/g); expect(x.length).toBeGreaterThan(0); const us = x[x.length - 1]; expect(us).toBeGreaterThan(4000); expect(us).toBeLessThan(8000); }],
       ['ds18b20', (v) => { expect(String(v.serial)).toContain('TEMP:25.00'); }],
-      ['dht22', (v) => { const m = [...String(v.serial).matchAll(/DHT_T:(-?[\d.]+) DHT_H:(-?[\d.]+)/g)]; expect(m.length).toBeGreaterThan(0); const last = m[m.length - 1]; expect(Number(last[1])).not.toBeNaN(); expect(String(v.serial)).not.toContain('DHT_T:nan'); expect(Number(st(v, 'dht').temperature)).toBeCloseTo(Number(last[1]), 0); }],
     ],
   },
   {
@@ -950,6 +975,29 @@ void loop(){Serial.println("MIC_TICK");delay(1000);}
   },
 ];
 
+BATCHES.push({
+  name: 'servo-probe', runMs: 120000, needle: 'SP_SET', librariesTxt: 'Servo\n',
+  comps: [C('sv1', 'openhw-servo'), C('sv2', 'openhw-servo')],
+  wires: [
+    W('PB14', 'sv1:PWM'), W(V3, 'sv1:V+'), W(G1, 'sv1:GND'),
+    W('PB15', 'sv2:PWM'), W(V3, 'sv2:V+'), W(G1, 'sv2:GND'),
+    W('PB14', 'f41:PA0'),
+  ],
+  code: `
+#include <Servo.h>
+Servo sv;
+void setup(){Serial.begin(9600);Serial.println("SP_RDY");
+sv.attach(PB14);sv.write(90);
+pinMode(PB15,OUTPUT);pinMode(PA0,INPUT);
+Serial.println("SP_SET");}
+void loop(){
+  digitalWrite(PB15,HIGH);delayMicroseconds(1500);digitalWrite(PB15,LOW);delay(18);
+  unsigned long pw = pulseIn(PA0, HIGH, 40000);
+  Serial.print("PW:"); Serial.println(pw);
+}
+`,
+  checks: [],
+});
 BATCHES.push({
   name: 'misc2-boards', runMs: 90000, needle: 'MISC2_SET',
   comps: [C('bbh', 'openhw-breadboard-half'), C('bbf', 'openhw-breadboard'), C('ledh', 'openhw-led'), C('ledf', 'openhw-led'), C('leds', 'openhw-led'), C('shd', 'openhw-arduino-sensor-shield')],

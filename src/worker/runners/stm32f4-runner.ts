@@ -225,12 +225,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // never filled -> 0xFF; F4 sweep i2c1: BMP_ID:FF, ADXL:0).
                 // On a plain write START the pending buffer is empty and
                 // the stop-commit path is unchanged.
-                onStart: () => { try { br.start(a, true); } catch { /* ignore */ } },
+                onStart: () => { try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, true); } catch { /* ignore */ } },
                 onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
                 // One marker per read transaction (facade push_rx FIFO):
                 // return the model's whole queued chunk, not one byte.
                 onRead: () => { try { return br.readChunk(32); } catch { return [0xff]; } },
-                onStop: () => { try { br.stop(); } catch { /* ignore */ } },
+                onStop: () => { try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
             }));
             // Fine stepping while tap-served I2C devices exist: the facade
             // drains bus events (fills) once per execute() call, so with
@@ -319,7 +319,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 } catch { /* discovery never breaks boot */ }
                 const ext = (withAssets.ext_devices && typeof withAssets.ext_devices === 'object')
                     ? withAssets.ext_devices : {};
-                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: sdCs || 'PA4' }];
+                // cs:null (engine device always selected, as in the owner
+                // test_spi_sd_arduino harness): with cs:<pin> the engine
+                // device never answered SdFat's init sequence in-browser
+                // (SD.begin hang after FS_READY, F4 sweep) even though the
+                // same sketch passes engine-side. The JS bridge still
+                // CS-gates model telemetry; the wire-level device ignores
+                // CS edges it already tolerated in the owner harness.
+                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: null }];
                 // FS image seed (prebuilt FAT16, HELLO.TXT): turns the
                 // block device into a mountable volume for FS-level cells.
                 try {
@@ -427,6 +434,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     } catch { /* byte never breaks the tick */ }
                 },
             };
+            try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
             withAssets.spi = (csPins.length ? csPins.slice(0, 8) : [null]).map((csPin) => ({
                 peripheral: 'SPI1',
                 ...(csPin ? { cs: csPin } : {}),
@@ -507,6 +515,20 @@ export class Stm32f4Runner extends ArmRunnerBase {
         return false;
     }
 
+    /** Unified fine-stepping gate: while timing-sensitive models are on
+     *  the board (I2C/SPI taps, PWMProtocol, OneWire, NeoPixel, USB host),
+     *  coarse SysTick-sized slices quantize everything the facade drains
+     *  per execute() call — I2C/SPI read fills land a transaction late
+     *  (shift-by-one reads), DC/CS samples alias, sub-ms pulses (TM1637
+     *  half-bits, HC-SR04 echo, DS18B20 slots, servo pulses) vanish.
+     *  Presence is cached per boot (f4FinePresent, computed in
+     *  loadFirmware's sink scan + tap-spec flags); the execute wrapper
+     *  then slices at 512 instr (64 for NeoPixel bitbang) via
+     *  stepDhtFine. Measured cost: ~3x wall on affected circuits only. */
+    private f4FineEngaged(): boolean {
+        try { return (this as any).f4FinePresent === true; } catch { return false; }
+    }
+
     /** True while any one-wire model is on the board (even idle).
      * Gates coarse chunking for mid-tick WAKE detection; the fine gate
      * above decides slicing. */
@@ -537,11 +559,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
      * per slice so the scheduler domain matches firmware timing 1:1,
      * then return ~0 so the base runLoop adds only its +1 floor
      * instead of double-counting the budget. */
-    private stepDhtFine(budget: number): number {
+    private stepDhtFine(budget: number, slice = 512): number {
         const mcu = (this as any).mcu;
         if (!mcu) return 0;
         let remaining = Math.max(1, Math.floor(budget));
-        const slice = 512;
         let guard = 0;
         const maxSlices = 4096;
         while (remaining > 0 && guard++ < maxSlices) {
@@ -1129,6 +1150,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     delete (self as any).f4TickDiv; delete (self as any).f4TickRaw; delete (self as any).f4TickApplied;
                     delete (self as any).f4LastAbs;
                     delete (self as any).f4Sinks; delete (self as any).f4PwmInsts; delete (self as any).f4DhtPresent;
+                    delete (self as any).f4FinePresent; delete (self as any).f4NeoPresent;
+                    delete (self as any).f4SpiFine; delete (self as any).f4I2cFine; delete (self as any).f4I2cBusy;
                     delete (self as any).f4RtcMirror; delete (self as any).f4RtcKey; delete (self as any).f4DhtDrive;
                     delete (self as any).f4SaiTick;
                     delete (self as any).f4NeedsLevel; delete (self as any).f4AdcLast; delete (self as any).f4DrainCount;
@@ -1171,6 +1194,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         let ltdcSink: any = null, usbSink: any = null, rtcMirror: any = null;
                         const pwmInsts: any[] = [];
                         let dhtPresent = false;
+                        // Unified fine-stepping presence (see f4FineEngaged):
+                        // any timing-sensitive model class on the board.
+                        let finePresent = false;
+                        let neoPresent = false;
                         for (const inst of self.instances.values()) {
                             try {
                                 const t = String((inst as any)?.type || '').toLowerCase();
@@ -1185,6 +1212,17 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 try {
                                     if (typeof (inst as any)?.isTransactionActive === 'function') dhtPresent = true;
                                 } catch { /* ignore */ }
+                                try {
+                                    const anyFn = (...ns: string[]) => ns.some((n) => typeof (inst as any)?.[n] === 'function');
+                                    if (anyFn('getPWMPinNames', 'onOneWireReset', 'onNeoPixelFrame', 'onI2CStart', 'onSPIByte', 'onSPIByteExchange')) finePresent = true;
+                                    if (typeof (inst as any)?.onNeoPixelFrame === 'function') neoPresent = true;
+                                    if (t.includes('usb-device')) finePresent = true;
+                                    // Pin-timing parts with no protocol hooks:
+                                    // HC-SR04 echo widths, TM1637 half-bits and
+                                    // the HP4067 mux SIG path all alias away
+                                    // at coarse slice granularity.
+                                    if (t.includes('hc-sr04') || t.includes('tm1637') || t.includes('hp4067')) finePresent = true;
+                                } catch { /* ignore */ }
                             } catch { /* ignore */ }
                         }
                         (self as any).f4Sinks = { ltdc: ltdcSink, usb: usbSink };
@@ -1192,6 +1230,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         try { delete (self as any).f4RtcKey; } catch { /* ignore */ }
                         (self as any).f4PwmInsts = pwmInsts;
                         (self as any).f4DhtPresent = dhtPresent;
+                        // Tap-spec presence counts too (buildBusSpecs ran
+                        // earlier in loadFirmware and set these flags).
+                        try {
+                            if ((self as any).f4I2cFine || (self as any).f4SpiFine) finePresent = true;
+                        } catch { /* ignore */ }
+                        // DHT-22 keeps its tuned coarse-handoff + fine-on-
+                        // transaction path: always-fine broke its WAKE
+                        // negotiation (measured NaN x3 on F407 with
+                        // DS18B20-triggered always-fine; passes on the
+                        // tuned path). Tap/neopixel presence still wins.
+                        try {
+                            if (dhtPresent && !neoPresent && !(self as any).f4SpiFine && !(self as any).f4I2cFine) finePresent = false;
+                        } catch { /* ignore */ }
+                        (self as any).f4FinePresent = finePresent;
+                        (self as any).f4NeoPresent = neoPresent;
                     } catch { /* ignore */ }
                     // ADC net cache: nets are static per boot — resolve once
                     // here so the 8ms drain never scans pinToNet.
@@ -1297,6 +1350,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // slots — slice + drain mid-tick (see stepDhtFine).
                     try {
                         if ((self as any).dhtFineEngaged?.()) return (self as any).stepDhtFine(total);
+                    } catch { /* gate never breaks stepping */ }
+                    // I2C-busy gate: between tap START and STOP, slice at
+                    // 64 instr so facade fills land between the guest's
+                    // ADDR phase and DR reads (512 still loses that race:
+                    // BMP_ID stayed FF cold-first-byte at 512).
+                    try {
+                        if ((self as any).f4I2cBusy) return (self as any).stepDhtFine(total, 64);
+                    } catch { /* gate never breaks stepping */ }
+                    // Unified fine gate (see f4FineEngaged): presence-cached
+                    // timing-sensitive models slice at 512 (64 for NeoPixel).
+                    try {
+                        if ((self as any).f4FineEngaged?.()) {
+                            const sl = (self as any).f4NeoPresent ? 16 : 512;
+                            return (self as any).stepDhtFine(total, sl);
+                        }
                     } catch { /* gate never breaks stepping */ }
                     if (!((self as any).f4SpiHot > 0) || total <= 512) {
                         // Coarse path with mid-tick WAKE handoff when a
