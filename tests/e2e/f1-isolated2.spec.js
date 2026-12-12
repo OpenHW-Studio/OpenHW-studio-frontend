@@ -10,6 +10,9 @@ async function boot(page, circuit, { block = true, mode = 'browser' } = {}) {
   page.on('request', (req) => {
     if (req.url().includes('/api/compile')) backendCompileRequests += 1;
   });
+  page.on('console', (msg) => {
+    const t = msg.text();
+  });
   await page.addInitScript((m) => {
     window.localStorage.setItem('openhw-tour-completed', 'true');
     window.localStorage.setItem('openhw.compiler.mode', m);
@@ -419,7 +422,7 @@ test.describe('STM32F1 isolated cells 2', () => {
       ].join('\n'),
     });
     const { verdict } = await runAndReport(page, 'J15', { forMs: 12000, selectTelemetry: ['sht1'], serialNeedle: 'J15_READY', telemetryMode: 'detail' });
-    expect(verdict.serial || '').toMatch(/SHT:5B,7C/);
+    expect(verdict.serial || '').toMatch(/SHT:65,AB,B5,7A,E1,A4/);
   });
 
   test('J16 HX711 wide SCK', async ({ page }) => {
@@ -647,5 +650,107 @@ test.describe('STM32F1 isolated cells 2', () => {
     const { verdict } = await runAndReport(page, 'J25', { forMs: 12000, selectTelemetry: ['md1', 'mot1'], serialNeedle: 'J25_READY', telemetryMode: 'detail' });
     console.log('J25 md live:', JSON.stringify((verdict.liveOop || {}).md1).slice(0, 500), 'mot:', JSON.stringify((verdict.liveOop || {}).mot1).slice(0, 300));
     expect(Number(/OUT1:(\d+)/.exec(verdict.serial || '')?.[1] ?? 0)).toBeGreaterThan(400);
+  });
+
+  test('J26 DS18B20 raw OneWire search', async ({ page }) => {
+    test.setTimeout(420000);
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'ds1', type: 'openhw-ds18b20', attrs: {}, x: 400, y: 120 },
+        { id: 'rp1', type: 'openhw-resistor', attrs: { value: '4700' }, x: 300, y: 300 },
+      ],
+      wires: [
+        { from: 'bp1:PA1', to: 'ds1:DQ' }, { from: `bp1:${V3}`, to: 'ds1:VCC' }, { from: `bp1:${GND}`, to: 'ds1:GND' },
+        { from: `bp1:${V3}`, to: 'rp1:p1' }, { from: 'rp1:p2', to: 'ds1:DQ' },
+      ],
+      code: [
+        '#include <OneWire.h>',
+        'OneWire ow(PA1); uint8_t addr[8];',
+        'void setup() { Serial.begin(9600); Serial.println("J26_READY"); }',
+        'void loop() {',
+        'uint8_t rst = ow.reset(); Serial.print("RESETPRESENT:"); Serial.println(rst);',
+        'ow.reset_search(); int found = ow.search(addr); Serial.print("FOUND:"); Serial.println(found);',
+        'if (found) { Serial.print("ADDR0:"); Serial.println(addr[0], HEX);',
+        'ow.reset(); ow.select(addr); ow.write(0x44, 1); delay(1000);',
+        'ow.reset(); ow.select(addr); ow.write(0xBE); byte b[9]; for (int i = 0; i < 9; i++) b[i] = ow.read();',
+        'int raw = (b[1] << 8) | b[0]; Serial.print("TEMP:"); Serial.println(raw / 16.0, 2); }',
+        'delay(2000); }',
+      ].join('\n'),
+      librariesTxt: 'OneWire\n',
+    });
+    const { verdict } = await runAndReport(page, 'J26', { forMs: 20000, selectTelemetry: ['ds1'], serialNeedle: 'J26_READY', telemetryMode: 'detail' });
+    console.log('J26 ow:', JSON.stringify((verdict.liveOop || {}).ds1).slice(0, 500));
+    expect(verdict.serial || '').toContain('FOUND:1');
+    expect(verdict.serial || '').toContain('TEMP:25.00');
+  });
+
+  test('J27 DS18B20 guest DQ timeline diag', async ({ page }) => {
+    test.setTimeout(420000);
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'ds1', type: 'openhw-ds18b20', attrs: {}, x: 400, y: 120 },
+        { id: 'rp1', type: 'openhw-resistor', attrs: { value: '4700' }, x: 300, y: 300 },
+      ],
+      wires: [
+        { from: 'bp1:PA1', to: 'ds1:DQ' }, { from: `bp1:${V3}`, to: 'ds1:VCC' }, { from: `bp1:${GND}`, to: 'ds1:GND' },
+        { from: `bp1:${V3}`, to: 'rp1:p1' }, { from: 'rp1:p2', to: 'ds1:DQ' },
+      ],
+      code: [
+        'void setup() { Serial.begin(9600); Serial.println("J27_READY"); }',
+        'void loop() {',
+        'pinMode(PA1, OUTPUT); digitalWrite(PA1, LOW); delayMicroseconds(480); pinMode(PA1, INPUT_PULLUP);',
+        'Serial.print("TL:"); for (int i = 0; i < 40; i++) { Serial.print(digitalRead(PA1) ? 1 : 0); delayMicroseconds(10); } Serial.println();',
+        'delay(2000); }',
+      ].join('\n'),
+    });
+    const { verdict } = await runAndReport(page, 'J27', { forMs: 14000, selectTelemetry: ['ds1'], serialNeedle: 'TL:', telemetryMode: 'detail' });
+    console.log('J27 ow:', JSON.stringify((verdict.liveOop || {}).ds1).slice(0, 500));
+    expect(verdict.serial || '').toMatch(/TL:1[01]*0{5,}1/);
+  });
+
+  test('J28 PA1 toggle hook diag', async ({ page }) => {
+    await boot(page, {
+      components: [{ id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 }],
+      wires: [],
+      code: [
+        'void setup() { Serial.begin(9600); Serial.println("J28_READY"); pinMode(PA1, OUTPUT); }',
+        'void loop() { digitalWrite(PA1, HIGH); delay(500); digitalWrite(PA1, LOW); delay(500); }',
+      ].join('\n'),
+    });
+    const { verdict } = await runAndReport(page, 'J28', { forMs: 8000, selectTelemetry: [], serialNeedle: 'J28_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+  });
+
+  test('J29 DS18B20 skip-ROM scratchpad read', async ({ page }) => {
+    test.setTimeout(420000);
+    await boot(page, {
+      components: [
+        { id: 'bp1', type: BP, attrs: {}, x: 60, y: 100 },
+        { id: 'ds1', type: 'openhw-ds18b20', attrs: {}, x: 400, y: 120 },
+        { id: 'rp1', type: 'openhw-resistor', attrs: { value: '4700' }, x: 300, y: 300 },
+      ],
+      wires: [
+        { from: 'bp1:PA1', to: 'ds1:DQ' }, { from: `bp1:${V3}`, to: 'ds1:VCC' }, { from: `bp1:${GND}`, to: 'ds1:GND' },
+        { from: `bp1:${V3}`, to: 'rp1:p1' }, { from: 'rp1:p2', to: 'ds1:DQ' },
+      ],
+      code: [
+        '#include <OneWire.h>',
+        'OneWire ow(PA1);',
+        'void setup() { Serial.begin(9600); Serial.println("J29_READY"); }',
+        'void loop() {',
+        'uint8_t rst = ow.reset(); Serial.print("RST:"); Serial.println(rst);',
+        'ow.write(0xCC); ow.write(0x44, 1); delay(1000);',
+        'ow.reset(); ow.write(0xCC); ow.write(0xBE);',
+        'Serial.print("SCRATCH:"); for (int i = 0; i < 9; i++) { Serial.print(ow.read(), HEX); Serial.print(","); } Serial.println();',
+        'delay(2000); }',
+      ].join('\n'),
+      librariesTxt: 'OneWire\n',
+    });
+    const { verdict } = await runAndReport(page, 'J29', { forMs: 24000, selectTelemetry: ['ds1'], serialNeedle: 'SCRATCH:', telemetryMode: 'detail' });
+    console.log('J29 ow:', JSON.stringify((verdict.liveOop || {}).ds1).slice(0, 500));
+    // 25.00C scratchpad: raw 400 = 0x0190 -> 90,01,4B,46,7F,FF,0C,10,CRC 33
+    expect(verdict.serial || '').toMatch(/SCRATCH:90,1,4B,46,7F,FF,C,10,33/i);
   });
 });
