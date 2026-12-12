@@ -388,6 +388,7 @@ export class AVRRunner {
                     });
                 };
                 this.instances.set(cDef.id, inst);
+                if (cDef.id === 'sh1') console.log('[SHDBG] ctor sh1 pins='+(inst.pins ? Object.keys(inst.pins).join(',') : 'NONE'));
                 // WASM components (§12.4): lazy async core load, never in tick.
                 // Falls back to JS reference on failure — fire-and-forget.
                 try {
@@ -1137,6 +1138,7 @@ export class AVRRunner {
 
             const visitNode = (rawNode: string, v: number) => {
                 const node = normalizePin(rawNode);
+                if (node === 'sh1:D2_IN' || node === 'uno1:9') console.log('[SHDBG] visit node='+node+' raw='+rawNode+' v='+v+' from='+arduinoPinStr+' shInst='+(this.instances.get('sh1') ? Object.keys(this.instances.get('sh1')!.pins || {}).length : -1));
                 if (visitedNodes.has(node)) return;
 
                 const [compId, compPin] = node.split(':');
@@ -1710,7 +1712,7 @@ export class AVRRunner {
                             }
                         }
 
-                        updateOopPin(pin, isHigh);
+                        try { updateOopPin(pin, isHigh); } catch (e:any) { console.log('[ATT9] updateOopPin throw pin='+pin+' err='+String(e?.message || e)); }
                         try { this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         this.observeSoftSerialTx(pin, isHigh, this.cpu!.cycles);
                     }
