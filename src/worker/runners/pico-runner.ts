@@ -1779,7 +1779,7 @@ export class PicoRunner extends ArmRunnerBase {
                     return { level: (out >> n) & 1, driving: true };
                 } catch { return null; }
             },
-            popGpioEdges(): Array<{ pin: number; high: boolean; cycle: number }> {
+            popGpioEdges(): Array<{ pin: number; high: boolean; cycle: number; kind: number }> {
                 const out: Array<{ pin: number; high: boolean; cycle: number }> = [];
                 try {
                     const m = self.mod;
@@ -1788,13 +1788,15 @@ export class PicoRunner extends ArmRunnerBase {
                     const maskFn = m._picoemu_gpio_edge_mask;
                     const highFn = m._picoemu_gpio_edge_high;
                     const cycleFn = m._picoemu_gpio_edge_cycle;
+                    const kindFn = m._picoemu_gpio_edge_kind;
                     let guard = 0;
                     while (guard++ < 20000 && pop()) {
                         const mask = Number(maskFn()) >>> 0;
                         const high = Number(highFn()) >>> 0;
                         const cycle = Number(cycleFn()) || 0;
+                        const kind = typeof kindFn === 'function' ? (Number(kindFn()) || 0) : 0;
                         for (let b = 0; b < 32; b++) {
-                            if ((mask >>> b) & 1) out.push({ pin: b, high: ((high >>> b) & 1) === 1, cycle });
+                            if ((mask >>> b) & 1) out.push({ pin: b, high: ((high >>> b) & 1) === 1, cycle, kind });
                         }
                     }
                 } catch { /* edge replay never breaks the tick */ }
@@ -2009,8 +2011,8 @@ export class PicoRunner extends ArmRunnerBase {
         return this.fineReplayWanted();
     }
 
-    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
-        try { super.publishGpio(pinId, isHigh, analogV, stampOverride); } catch { /* never break propagation */ }
+    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number, edgeKind?: number): void {
+        try { super.publishGpio(pinId, isHigh, analogV, stampOverride, edgeKind); } catch { /* never break propagation */ }
         // SPI frame index resets on CS assert (active-low) publishes.
         try { if (!isHigh && this.spiCsBoardPins.has(pinId)) this.spiFrameIdx = 0; } catch { /* ignore */ }
 
