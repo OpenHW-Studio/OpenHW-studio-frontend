@@ -69,11 +69,13 @@ test.describe('uno r4', () => {
       needle: 'UNO_R4_TICK', binPath: BIN.minima
     });
   });
-  test('wifi boots + serial ticks (dual-engine)', async ({ page }) => {
+  test('wifi boots + scan/connect/http (dual-engine)', async ({ page }) => {
     test.skip(!fs.existsSync(BIN.wifi), 'wifi bin fixture not built');
+    // uno-r4-wifi.ino: scan -> WiFi.begin -> HTTP GET 127.0.0.1:18765.
+    // The browser FetchGateway maps the TCP exchange onto fetch().
     await runCell(page, {
-      type: 'openhw-uno-r4-wifi', code: BLINK_CODE,
-      needle: 'UNO_R4_TICK', binPath: BIN.wifi
+      type: 'openhw-uno-r4-wifi', code: 'void setup(){} void loop(){}',
+      needle: 'ALL-DONE', binPath: BIN.wifi, forMs: 45000
     });
   });
 });
