@@ -1755,11 +1755,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         const HELLO = [72, 101, 108, 108, 111, 85, 83, 66];
                         const WORLD = [87, 111, 114, 108, 100, 33, 33, 33];
                         const bump = () => { st.waits = Number(st.waits || 0) + 1; return Number(st.waits) > 3000; };
+                        const dbg = (m: string) => { try { console.log(`[USBDBG] phase=${st.phase} waits=${st.waits} ${m}`); } catch { /* ignore */ } };
                         report(uart.includes('USB enum done') ? 'enumerated' : (st.phase === 'init' || st.phase === 'waitRst' ? 'init' : 'reset'));
                         switch (st.phase) {
                             case 'init':
                                 if (uart.includes('USB init done')) {
                                     try { mcu.usbReset(); } catch { /* ignore */ }
+                                    dbg('init marker seen -> usbReset called');
                                     say('USB_HOST:reset');
                                     st.phase = 'waitRst'; st.waits = 0;
                                 } else if (bump()) fail('no init marker');
@@ -1767,6 +1769,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             case 'waitRst':
                                 if (uart.includes('USBRST')) {
                                     try { mcu.usbEnumerated(); } catch { /* ignore */ }
+                                    dbg('USBRST marker seen -> usbEnumerated called');
                                     st.phase = 'setupDev'; st.waits = 0;
                                 } else if (bump()) fail('no USBRST');
                                 break;
