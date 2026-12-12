@@ -66,7 +66,7 @@ export const ComponentContextMenu = ({
     if (kind === 'pi3' || kind === 'pi4' || kind === 'pi5' || kind === 'rp4b') {
       const rawEngine = resolveComponentAttrString(comp?.attrs, 'engine', '');
       const currentEngine = rawEngine || (kind === 'rp4b' ? 'sbc-emu' : 'pyodide');
-      const isPi4Selector = kind === 'pi4' || kind === 'rp4b';
+      const isPi4Selector = kind === 'pi4' || kind === 'rp4b' || kind === 'pi3';
       const engineOptions = [
         {
           label: 'Pyodide',

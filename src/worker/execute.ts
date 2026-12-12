@@ -80,6 +80,10 @@ export async function createRunnerForBoard(
         // merged RPi 4B identity; legacy rp4b types are caught above.
         const engine = resolveBoardEngineRequest(comp);
         if (engine.engine === 'sbc-emu' && engine.wired) {
+            if (engine.family === 'pi3') {
+                const { Pi3SbcEmuRunner } = await import('./runners/sbcemu-pi3-runner.ts');
+                return new Pi3SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+            }
             const { SbcEmuRunner } = await import('./runners/sbcemu-runner.ts');
             return new SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
         }

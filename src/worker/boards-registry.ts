@@ -607,8 +607,9 @@ export function resolveBoardEngineRequest(boardComp: any): BoardEngineRequest {
   const value = typeof raw === 'string' ? raw : (raw?.value ?? raw?.default);
   const rawNorm = String(value || '').trim().toLowerCase();
   // Merged RPi 4B: attrs.engine='sbc-emu' on rp4a boots the same Linux
-  // guest as the legacy fixed rp4b identity.
-  if (fam.family === 'rp4a' && (rawNorm === 'sbc-emu' || rawNorm === 'sbcemu')) {
+  // guest as the legacy fixed rp4b identity. Pi 3 (pi3 family) accepts
+  // the same selector value and boots the Pi3 snapshot guest instead.
+  if ((fam.family === 'rp4a' || fam.family === 'pi3') && (rawNorm === 'sbc-emu' || rawNorm === 'sbcemu')) {
     return {
       family: fam.family,
       requested: 'sbc-emu',
