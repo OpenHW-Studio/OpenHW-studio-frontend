@@ -47,7 +47,7 @@ const S3_WASM_URL = '/wasm/esp32sim.wasm';
  * reports failure (modem answers ERROR to the guest).
  */
 class FetchGateway {
-    private socks = new Map<number, { host: string; port: number; rx: Uint8Array; off: number; fetched: boolean }>();
+    private socks = new Map<number, { host: string; port: number; rx: Uint8Array; off: number; fetched: boolean; tls?: boolean }>();
     async scan() {
         return [{ ssid: 'test-ssid', bssid: '11:22:33:44:55:66', rssi: -55, channel: 6, encryption: 'WPA2' }];
     }
@@ -65,7 +65,7 @@ class FetchGateway {
         st.fetched = true;
         const firstLine = new TextDecoder().decode(bytes).split('\r\n')[0] || '';
         const path = (firstLine.split(' ')[1] || '/');
-        const res = await fetch(`http://${st.host}:${st.port}${path}`);
+        const res = await fetch(`${st.tls ? 'https' : 'http'}://${st.host}:${st.port}${path}`);
         st.rx = new Uint8Array(await res.arrayBuffer());
     }
     async available(sock: number) {
@@ -80,6 +80,14 @@ class FetchGateway {
         return out;
     }
     async close(sock: number) { this.socks.delete(sock); }
+    async tlsConnect(sock: number, host: string, port: number) {
+        // HTTPS fetch on first send (same deferred-fetch shape as TCP).
+        this.socks.set(sock, { host, port, rx: new Uint8Array(0), off: 0, fetched: false, tls: true });
+        return true;
+    }
+    async serverListen() { return false; /* browsers cannot listen; NodeGateway only */ }
+    async serverAccept() { return false; }
+    async serverEnd() { /* no-op */ }
     async udpBegin() { return false; }
     async udpPoll() { return null; }
     async udpSend() { return false; }
