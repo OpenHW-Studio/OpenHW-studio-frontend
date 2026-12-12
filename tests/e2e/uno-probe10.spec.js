@@ -70,7 +70,17 @@ test('probe T4 HP_CH2 trace', async ({ page }) => {
   await page.waitForTimeout(3500);
   const setup = await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), CIRCUIT);
   console.log('PROBE10_SETUP:', JSON.stringify(setup));
-  const verdict = await page.evaluate(() => window.OpenHWE2E.run({ forMs: 16000, selectTelemetry: ['mux16', 'ep1'], serialNeedle: 'T4_READY', telemetryMode: 'detail' }));
+  let verdict;
+  try {
+    verdict = await page.evaluate(() => window.OpenHWE2E.run({ forMs: 16000, selectTelemetry: ['mux16', 'ep1'], serialNeedle: 'T4_READY', telemetryMode: 'detail' }));
+  } catch (e) {
+    console.log('PROBE10_HMR_RETRY:', String(e?.message || e).slice(0, 120));
+    await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 60000 });
+    await page.waitForTimeout(3000);
+    await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), CIRCUIT);
+    verdict = await page.evaluate(() => window.OpenHWE2E.run({ forMs: 16000, selectTelemetry: ['mux16', 'ep1'], serialNeedle: 'T4_READY', telemetryMode: 'detail' }));
+  }
   console.log('PROBE10_SERIAL:', String(verdict.serial || '').slice(0, 900));
   console.log('PROBE10_MUXLIVE:', JSON.stringify((verdict.liveOop || {}).mux16));
   console.log('PROBE10_HPDBG:', JSON.stringify(logs.slice(0, 16), null, 1).slice(0, 6000));
