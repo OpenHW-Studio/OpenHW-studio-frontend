@@ -15,7 +15,7 @@ import { readdirSync, readFileSync } from 'fs';
 // network are proven in the clone. Frontend BLE (C3, built-in virtual
 // controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
-const PINNED_WASM_SHA256 = 'bae8a5c1e9193ef5800641d74b3d8769010db24608f94c5ae4e3c5d6659f5ae0';
+const PINNED_WASM_SHA256 = '325befc2b1133d7b8886cae1758601c9649bf9f0261e932f12f5e6825477b12b';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },
@@ -104,7 +104,7 @@ async function runCircuit(page, cfg, runOpts) {
   // rejects, rssAborted suppresses the HMR retry). Post-cell sampling was
   // proven too late (renderers ballooned to 1.9GB inside long cells).
   let rssAborted = false;
-  let proc0 = 0;
+  let proc0 = 0, max1 = 0;
   const rssCurve = [];
   // v2: CDP ProcessMemory too — v1 JS-heap polling missed WASM-pool growth.
   const rssCdp = await page.context().newCDPSession(page).catch(() => null);
@@ -133,9 +133,22 @@ async function runCircuit(page, cfg, runOpts) {
         if (sum > proc) proc = sum;
       } catch { /* /proc unavailable */ }
       if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      // /proc VmRSS: tree sum + largest single renderer (CDP underreports).
+      try {
+        let sum = 0; max1 = 0;
+        for (const n of readdirSync('/proc')) {
+          if (!/^\d+$/.test(n)) continue;
+          try {
+            if (!readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
+            const mm = /VmRSS:\s*(\d+) kB/.exec(readFileSync(`/proc/${n}/status`, 'utf8'));
+            if (mm) { const kb = Number(mm[1]) * 1024; sum += kb; if (kb > max1) max1 = kb; }
+          } catch { /* raced exit */ }
+        }
+        if (sum > proc) proc = sum;
+      } catch { /* /proc unavailable */ }
       if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
       if (!proc0 && proc) proc0 = proc;
-      if (heap > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
+      if (heap > 1_000_000_000 || max1 > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
         rssAborted = true;
         console.log(`RSS-WATCHDOG chips heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
         await page.close().catch(() => {});

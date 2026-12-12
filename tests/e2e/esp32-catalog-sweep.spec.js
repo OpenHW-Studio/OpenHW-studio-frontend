@@ -114,7 +114,7 @@ async function runCase(page, spec) {
   // 2s during the run; on breach, log the curve and close the page (the
   // in-flight evaluate rejects; rssAborted suppresses the retry below).
   let rssAborted = false;
-  let proc0 = 0;
+  let proc0 = 0, max1 = 0;
   const rssCurve = [];
   // v2: poll CDP ProcessMemory too — v1 (JS heap only) missed balloons
   // because the growth pool is WASM linear memory / process RSS, not V8 heap.
@@ -130,24 +130,23 @@ async function runCase(page, spec) {
           else if (e.name === 'ProcessMemory') proc = e.value * 1024;
         }
       }
-      // /proc VmRSS sum over this launch's browser tree: CDP ProcessMemory
-      // underreports vs RSS (missed the 1.68GB balloon at 15:11), /proc is truth.
+      if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
+      // /proc VmRSS: tree sum + largest single renderer (CDP underreports).
       try {
-        let sum = 0;
+        let sum = 0; max1 = 0;
         for (const n of fs.readdirSync('/proc')) {
           if (!/^\d+$/.test(n)) continue;
           try {
             if (!fs.readFileSync(`/proc/${n}/cmdline`, 'utf8').includes('chromiumdev_profile')) continue;
             const mm = /VmRSS:\s*(\d+) kB/.exec(fs.readFileSync(`/proc/${n}/status`, 'utf8'));
-            if (mm) sum += Number(mm[1]) * 1024;
+            if (mm) { const kb = Number(mm[1]) * 1024; sum += kb; if (kb > max1) max1 = kb; }
           } catch { /* raced exit */ }
         }
         if (sum > proc) proc = sum;
       } catch { /* /proc unavailable */ }
-      if (!heap) heap = await page.evaluate(() => (window.performance?.memory ? window.performance.memory.usedJSHeapSize : 0)).catch(() => 0);
       if (heap || proc) rssCurve.push([Date.now(), heap, proc]);
       if (!proc0 && proc) proc0 = proc;
-      if (heap > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
+      if (heap > 1_000_000_000 || max1 > 1_000_000_000 || proc > 1_600_000_000 || (proc0 && proc - proc0 > 900_000_000)) {
         rssAborted = true;
         console.log(`RSS-WATCHDOG ${spec.name} heap=${heap} proc=${proc} curve=${JSON.stringify(rssCurve)}`);
         await page.close().catch(() => {});
