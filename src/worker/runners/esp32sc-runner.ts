@@ -2524,6 +2524,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             } else {
                                 // publishGpio owns the dedup state; never pre-set it here.
                                 try { this.publishGpio(`GPIO${pin}`, high, undefined, cycles); } catch { /* ignore */ }
+                                try { this.dispatchOptionalProtocols(`GPIO${pin}`, high, cycles); } catch { /* ignore */ }
                             }
                         }
                         if (n < 128) break;
