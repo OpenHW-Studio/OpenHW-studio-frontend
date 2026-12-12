@@ -1228,7 +1228,11 @@ export class AVRRunner {
                     inst.setPinVoltage(realPin, v);
                     this.circuitDirty = true;
                     if (this.cpu && compId !== customCompId) {
-                        inst.onPinStateChange(compPin, v > 1.8, this.cpu.cycles);
+                        // Per-node guard: one component's pin callback
+                        // throwing must not abort propagation to the
+                        // rest of the net (observed: ST7735 CS never
+                        // driven in-chunk -> whole SPI bus read 0xFF).
+                        try { inst.onPinStateChange(compPin, v > 1.8, this.cpu.cycles); } catch { /* node callback never blocks propagation */ }
                     }
                     this.tickI2S(inst, compId, compPin, v > 1.8);
 
@@ -1708,7 +1712,7 @@ export class AVRRunner {
                             }
                         }
 
-                        try { updateOopPin(pin, isHigh); } catch { /* propagation never blocks the listener */ }
+                        updateOopPin(pin, isHigh);
                         try { this.dispatchOptionalProtocols(pin, isHigh, this.cpu!.cycles); } catch { /* dispatch never blocks propagation */ }
                         this.observeSoftSerialTx(pin, isHigh, this.cpu!.cycles);
                     }
