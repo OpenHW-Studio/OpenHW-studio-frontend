@@ -21,6 +21,7 @@
  */
 import { ArmRunnerBase, ArmEngineHooks } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
+import { GatewayLink, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/vendor/board-engines/sbc-emu/sbc-emu.wasm';
 const SNAPSHOT_URL = '/wasm/sbc-emu/rp4b-periph.snap';
@@ -106,6 +107,15 @@ class SbcEmuEngine implements ArmEngineHooks {
   private i2cInstalled = false;
   private i2cAddrs: number[] = [];
   private lastStats = 0;
+  // Gateway uplink (sbc_net_frame import): raw Ethernet frames to/from the
+  // OpenHW gateway in this boot's own room. The guest NIC is put into the
+  // engine's pure-L2 bridge mode only while the socket is up, so with no
+  // gateway running the guest keeps its stock isolated local network.
+  private gwLink: GatewayLink | null = null;
+  private gwUp = false;
+  private gwBridged = false;
+  private gwIp = '';
+  private netIngress: Uint8Array[] = [];
   private lastInsns = 0;
   private jitSlots: number[] = [];
   private jitFree: number[] = [];
@@ -115,6 +125,82 @@ class SbcEmuEngine implements ArmEngineHooks {
 
   /** Bytes of the pinned SD image; guest writes stay in sbc-emu's overlay. */
   private disk: Uint8Array = new Uint8Array(0);
+
+  /** Host telemetry line on the UART stream (labelled, like SBCSTAT). */
+  private gwTelemetry(text: string): void {
+    this.tx.push(...new TextEncoder().encode(`[SBCNET ${text}]\r\n`));
+  }
+
+  /** Open the gateway WebSocket for this boot (own room per boot). Never
+   *  blocks: frames queue bounded in GatewayLink while it connects. */
+  private openGateway(): void {
+    if (this.gwLink || typeof WebSocket !== 'function') return;
+    // 128-bit random room id: the sessionId is the room's only
+    // credential (the gateway must not let another guest guess/join
+    // this boot's isolated room), so Date.now()+Math.random is not enough.
+    const rb = new Uint8Array(16);
+    (globalThis.crypto?.getRandomValues(rb) ?? rb.fill(0x5b));
+    const room = `sbc-rp4b-${Date.now().toString(36)}-${Array.from(rb, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    try {
+      const link = new GatewayLink(resolveGatewayUrl(), room, {
+        onFrame: (frame) => {
+          if (frame.length <= 4096 && this.netIngress.length < 512) this.netIngress.push(frame);
+        },
+        onStatus: (s) => {
+          if (s.ip && s.ip !== this.gwIp) {
+            this.gwIp = s.ip;
+            this.gwTelemetry(`ip=${s.ip} room=${room}`);
+          }
+          this.gwUp = !!s.up;
+          this.applyGatewayBridge();
+        },
+      });
+      this.gwLink = link;
+      link.open();
+    } catch { /* gateway is opt-in infrastructure; its absence is isolated mode */ }
+  }
+
+  /** Enable/disable the engine's gateway bridge to match socket state. */
+  private applyGatewayBridge(): void {
+    const ex = this.ex;
+    if (!ex || typeof ex.sbc_net_bridge !== 'function') return;
+    const want = this.gwUp;
+    if (want === this.gwBridged) return;
+    try { ex.sbc_net_bridge(want ? 1 : 0); } catch { return; }
+    this.gwBridged = want;
+    this.gwTelemetry(want ? 'gateway up — guest NIC bridged (gateway DHCP/DNS/NAT)' : 'gateway offline — guest network isolated again');
+  }
+
+  /** The engine's `sbc_net_frame` import, called from inside `sbc_run`:
+   *  sends the guest frames wasm packed at `ptr` (u16 LE len + bytes each)
+   *  and copies queued gateway replies back into the same buffer. */
+  private netFrame(n: number, ptr: number): number {
+    if (!this.ex) return 0;
+    try {
+      if (n > 0 && this.gwLink) {
+        const m = this.mem();
+        let p = ptr >>> 0;
+        for (let i = 0; i < n; i++) {
+          const len = m[p] | (m[p + 1] << 8); p += 2;
+          if (len) this.gwLink.send(m.slice(p, p + len));
+          p += len;
+        }
+      }
+      let got = 0, dst = ptr >>> 0, room = 64 * 1024;
+      const m = this.mem();
+      while (this.netIngress.length && got < 256) {
+        const f = this.netIngress[0];
+        if (2 + f.length > room) break;
+        m[dst] = f.length & 0xff; m[dst + 1] = (f.length >> 8) & 0xff;
+        m.set(f, dst + 2);
+        dst += 2 + f.length; room -= 2 + f.length; got++;
+        this.netIngress.shift();
+      }
+      // The wasm parse bound is in BYTES written, not frames (returning the
+      // frame count truncated every reply to its first `count` bytes).
+      return dst - (ptr >>> 0);
+    } catch { return 0; }
+  }
 
   async loadFirmware(_firmware: string, _boardType: string): Promise<void> {
     this.t0 = performance.now();
@@ -144,7 +230,13 @@ class SbcEmuEngine implements ArmEngineHooks {
       sbc_jit_compile: (ptr: number, len: number) => this.jitCompile(ptr, len),
       sbc_jit_reset: () => this.jitReset(),
       sbc_host_now_ms: () => performance.now() - this.t0,
+      // Gateway uplink pump (present in the rebuilt engine; harmless if a
+      // pinned older wasm does not import it).
+      sbc_net_frame: (n: number, ptr: number) => this.netFrame(n, ptr),
     };
+    // Start connecting to the gateway in parallel with the asset fetch so
+    // the room is up by the guest's first network frame.
+    this.openGateway();
     const { instance } = await WebAssembly.instantiate(wasm, { env });
     this.ex = instance.exports;
     // The snapshot was taken with one core and no Bluetooth; sbc_restore builds
@@ -157,6 +249,9 @@ class SbcEmuEngine implements ArmEngineHooks {
       throw new Error('sbc-emu: Pi 4 B snapshot restore failed');
     }
     this.ex.sbc_jit(1);
+    // The restored snapshot's network lost its host-side bridge flags:
+    // bridge it now if the gateway socket is already up.
+    this.applyGatewayBridge();
     this.discoverHostHooks();
     this.stats.ready = true;
     this.stats.bootMs = performance.now() - this.t0;
@@ -369,7 +464,8 @@ class SbcEmuEngine implements ArmEngineHooks {
     if (wall - this.lastStats >= 2000) {
       const mips = (insns - this.lastInsns) / ((wall - this.lastStats) * 1e3);
       this.stats.mips = mips;
-      this.tx.push(...new TextEncoder().encode(`[SBCSTAT insns=${insns} simNs=${Math.round(this.stats.simNs)} mips=${mips.toFixed(2)}]\r\n`));
+      const gw = this.gwLink?.getStats();
+      this.tx.push(...new TextEncoder().encode(`[SBCSTAT insns=${insns} simNs=${Math.round(this.stats.simNs)} mips=${mips.toFixed(2)} nettx=${gw?.txPackets ?? 0} netrx=${gw?.rxPackets ?? 0} ingq=${this.netIngress.length} bridged=${this.gwBridged ? 1 : 0}]\r\n`));
       this.lastInsns = insns; this.lastStats = wall;
     }
     return Math.max(1, Math.floor(insns - before));
@@ -413,7 +509,12 @@ class SbcEmuEngine implements ArmEngineHooks {
     this.ex.sbc_gpio_input(pin, high ? 1 : 0);
   }
 
-  close(): void { this.running = false; }
+  close(): void {
+    this.running = false;
+    try { this.gwLink?.close(); } catch { /* ignore */ }
+    this.gwLink = null;
+    this.netIngress = [];
+  }
   private running = true;
 }
 

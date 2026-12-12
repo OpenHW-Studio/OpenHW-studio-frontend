@@ -1,4 +1,10 @@
-import { BaseComponent, HD44780Controller } from '@openhw/emulator';
+// Direct subpath imports (not the package root): the root index re-exports
+// ~160 components via `export *`, and in the worker bundle the
+// HD44780Controller binding from that star re-export does not resolve, so
+// Lcd2004ParallelLogic construction threw and the instance was skipped
+// silently (openhw-lcd2004 parallel showed empty state on every runner).
+import { BaseComponent } from '@openhw/emulator/src/components/BaseComponent';
+import { HD44780Controller } from '@openhw/emulator/src/protocol-handlers/hd44780-controller';
 // Micro:bit v2 board shell: edge-connector pins only (the nRF52833 core
 // is driven by MicrobitRunner; this shell carries pin state for wiring
 // + board telemetry like matrixLit). No package changes needed.
@@ -175,7 +181,6 @@ import { IRReceiverLogic } from '@openhw/emulator/src/components/openhw-ir-recei
 import { IRRemoteLogic } from '@openhw/emulator/src/components/openhw-ir-remote/logic';
 import { MFRC522Logic } from '@openhw/emulator/src/components/openhw-mfrc522/logic';
 import { SlideSwitchLogic } from '@openhw/emulator/src/components/openhw-slide-switch/logic';
-import { PhotoresistorLogic } from '@openhw/emulator/src/components/openhw-photoresistor/logic';
 import { NtcLogic } from '@openhw/emulator/src/components/openhw-ntc-temperature-sensor/logic';
 import { MPU6050Logic } from '@openhw/emulator/src/components/openhw-mpu6050/logic';
 import { BMP180Logic } from '@openhw/emulator/src/components/openhw-bmp180/logic';
@@ -212,20 +217,6 @@ import { SDCardLogic } from '../protocol-handlers/sd-card';
 import { SimulationMonitorLogic } from '../protocol-handlers/simulation-monitor';
 import { CameraModuleLogic } from '@openhw/emulator/src/components/openhw-camera-module/index';
 import { Mcp2518fdLogic } from '../components/mcp2518fd';
-import { ADS1115Logic } from '@openhw/emulator/src/components/openhw-ads1115/logic';
-import { SHT31Logic } from '@openhw/emulator/src/components/openhw-sht31/logic';
-import { BH1750Logic } from '@openhw/emulator/src/components/openhw-bh1750/logic';
-import { INA219Logic } from '@openhw/emulator/src/components/openhw-ina219/logic';
-import { DS3231Logic } from '@openhw/emulator/src/components/openhw-ds3231/logic';
-import { MCP3008Logic } from '@openhw/emulator/src/components/openhw-mcp3008/logic';
-import { MCP23017Logic } from '@openhw/emulator/src/components/openhw-mcp23017/logic';
-import { PCF8574Logic } from '@openhw/emulator/src/components/openhw-pcf8574/logic';
-import { ULN2003Logic } from '@openhw/emulator/src/components/openhw-uln2003/logic';
-import { TB6612FNGLogic } from '@openhw/emulator/src/components/openhw-tb6612fng/logic';
-import { TTP223Logic } from '@openhw/emulator/src/components/openhw-ttp223/logic';
-import { HC138Logic } from '@openhw/emulator/src/components/openhw-74hc138/logic';
-import { ST7735Logic } from '@openhw/emulator/src/components/openhw-st7735/logic';
-import { BufferGateLogic } from '@openhw/emulator/src/components/logic-buffer-gate/logic';
 
 // Provide fallback protocols since base protocols are now integrated directly into BaseComponent
 const I2CProtocol = BaseComponent;
@@ -525,6 +516,8 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-esp32-cam': [{ id: '5V.1', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '12' }, { id: '13' }, { id: '15' }, { id: '14' }, { id: '2' }, { id: '4' }, { id: '3V3', type: 'power' }, { id: '16' }, { id: '0' }, { id: 'GND.2', type: 'power' }, { id: 'VCC', type: 'power' }, { id: '3' }, { id: '1' }, { id: 'GND.3', type: 'power' }],
     'openhw-esp32c3': [{ id: 'EN' }, { id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }, { id: '6' }, { id: '7' }, { id: '8' }, { id: '9' }, { id: '10' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '12' }, { id: '13' }, { id: '14' }, { id: '15' }, { id: '16' }, { id: '17' }, { id: '18' }, { id: '19' }, { id: '20' }, { id: '21' }, { id: 'GND.3', type: 'power' }, { id: '5V', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-esp32c6': [{ id: 'EN' }, { id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }, { id: '6' }, { id: '7' }, { id: '8' }, { id: '9' }, { id: '10' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '12' }, { id: '13' }, { id: '14' }, { id: '15' }, { id: '16' }, { id: '18' }, { id: '19' }, { id: '20' }, { id: '21' }, { id: '22' }, { id: '23' }, { id: 'GND.3', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
+    'openhw-uno-r4-minima': [{ id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'D8' }, { id: 'D9' }, { id: 'D10' }, { id: 'D11' }, { id: 'D12' }, { id: 'D13' }, { id: 'A0', type: 'analog' }, { id: 'A1', type: 'analog' }, { id: 'A2', type: 'analog' }, { id: 'A3', type: 'analog' }, { id: 'A4', type: 'analog' }, { id: 'A5', type: 'analog' }, { id: '5V', type: 'power' }, { id: '3V3', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: 'GND.2', type: 'power' }, { id: 'RESET', type: 'power' }, { id: 'VIN', type: 'power' }],
+    'openhw-uno-r4-wifi': [{ id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'D8' }, { id: 'D9' }, { id: 'D10' }, { id: 'D11' }, { id: 'D12' }, { id: 'D13' }, { id: 'A0', type: 'analog' }, { id: 'A1', type: 'analog' }, { id: 'A2', type: 'analog' }, { id: 'A3', type: 'analog' }, { id: 'A4', type: 'analog' }, { id: 'A5', type: 'analog' }, { id: '5V', type: 'power' }, { id: '3V3', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: 'GND.2', type: 'power' }, { id: 'RESET', type: 'power' }, { id: 'VIN', type: 'power' }],
     'openhw-esp32s3': [{ id: 'EN' }, { id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }, { id: '5' }, { id: '6' }, { id: '7' }, { id: '8' }, { id: '9' }, { id: '10' }, { id: '11' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '12' }, { id: '13' }, { id: '14' }, { id: '15' }, { id: '16' }, { id: '17' }, { id: '18' }, { id: '19' }, { id: '20' }, { id: '21' }, { id: '45' }, { id: '47' }, { id: '48' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-esp32sc': [{ id: 'EN' }, { id: 'VP' }, { id: 'VN' }, { id: '34' }, { id: '35' }, { id: '32' }, { id: '33' }, { id: '25' }, { id: '26' }, { id: '27' }, { id: '14' }, { id: '12' }, { id: '13' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '23' }, { id: '22' }, { id: '1' }, { id: '3' }, { id: '21' }, { id: '19' }, { id: '18' }, { id: '5' }, { id: '17' }, { id: '16' }, { id: '4' }, { id: '2' }, { id: '15' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-hc-sr04': [{ id: 'VCC', type: 'power' }, { id: 'TRIG', type: 'digital' }, { id: 'ECHO', type: 'digital' }, { id: 'GND', type: 'power' }],
@@ -542,7 +535,7 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-l293d': [{ id: 'EN1,2', type: 'digital' }, { id: 'IN1', type: 'digital' }, { id: 'OUT1', type: 'digital' }, { id: 'GND1', type: 'power' }, { id: 'GND2', type: 'power' }, { id: 'OUT2', type: 'digital' }, { id: 'IN2', type: 'digital' }, { id: 'VCC2', type: 'power' }, { id: 'VCC1', type: 'power' }, { id: 'IN4', type: 'digital' }, { id: 'OUT4', type: 'digital' }, { id: 'GND4', type: 'power' }, { id: 'GND3', type: 'power' }, { id: 'OUT3', type: 'digital' }, { id: 'IN3', type: 'digital' }, { id: 'EN3,4', type: 'digital' }],
     'openhw-lcd1602': [{ id: 'VSS', type: 'power' }, { id: 'VDD', type: 'power' }, { id: 'V0', type: 'analog' }, { id: 'RS', type: 'digital' }, { id: 'RW', type: 'digital' }, { id: 'E', type: 'digital' }, { id: 'D0', type: 'digital' }, { id: 'D1', type: 'digital' }, { id: 'D2', type: 'digital' }, { id: 'D3', type: 'digital' }, { id: 'D4', type: 'digital' }, { id: 'D5', type: 'digital' }, { id: 'D6', type: 'digital' }, { id: 'D7', type: 'digital' }, { id: 'A', type: 'power' }, { id: 'K', type: 'power' }],
     'openhw-lcd1602-i2c': [{ id: 'GND', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'SDA', type: 'bidi' }, { id: 'SCL', type: 'bidi' }],
-    'openhw-lcd2004': [{ id: 'VSS' }, { id: 'VDD' }, { id: 'V0' }, { id: 'RS' }, { id: 'RW' }, { id: 'E' }, { id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'A' }, { id: 'K' }],
+    'openhw-lcd2004': [{ id: 'VSS', type: 'power' }, { id: 'VDD', type: 'power' }, { id: 'V0', type: 'analog' }, { id: 'RS', type: 'digital' }, { id: 'RW', type: 'digital' }, { id: 'E', type: 'digital' }, { id: 'D0', type: 'digital' }, { id: 'D1', type: 'digital' }, { id: 'D2', type: 'digital' }, { id: 'D3', type: 'digital' }, { id: 'D4', type: 'digital' }, { id: 'D5', type: 'digital' }, { id: 'D6', type: 'digital' }, { id: 'D7', type: 'digital' }, { id: 'A', type: 'power' }, { id: 'K', type: 'power' }],
     'openhw-lcd2004-i2c': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SDA' }, { id: 'SCL' }],
     'openhw-ldr-module': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'DO', type: 'output' }, { id: 'AO', type: 'analog' }],
     'openhw-led': [{ id: 'A', type: 'input' }, { id: 'K', type: 'input' }],
@@ -644,7 +637,7 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'wokwi-slide-potentiometer': [{ id: 'GND' }, { id: 'SIG' }, { id: 'VCC' }], // ORPHAN: no manifest — hand-checked
     'wokwi-lcd2004-i2c': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SDA' }, { id: 'SCL' }], // ORPHAN: no manifest — hand-checked
     'wokwi-lcd1602': [{ id: 'VSS' }, { id: 'VDD' }, { id: 'V0' }, { id: 'RS' }, { id: 'RW' }, { id: 'E' }, { id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'A' }, { id: 'K' }], // ORPHAN: no manifest — hand-checked
-    'wokwi-lcd2004': [{ id: 'VSS' }, { id: 'VDD' }, { id: 'V0' }, { id: 'RS' }, { id: 'RW' }, { id: 'E' }, { id: 'D0' }, { id: 'D1' }, { id: 'D2' }, { id: 'D3' }, { id: 'D4' }, { id: 'D5' }, { id: 'D6' }, { id: 'D7' }, { id: 'A' }, { id: 'K' }], // ORPHAN: no manifest — hand-checked
+    'wokwi-lcd2004': [{ id: 'VSS', type: 'power' }, { id: 'VDD', type: 'power' }, { id: 'V0', type: 'analog' }, { id: 'RS', type: 'digital' }, { id: 'RW', type: 'digital' }, { id: 'E', type: 'digital' }, { id: 'D0', type: 'digital' }, { id: 'D1', type: 'digital' }, { id: 'D2', type: 'digital' }, { id: 'D3', type: 'digital' }, { id: 'D4', type: 'digital' }, { id: 'D5', type: 'digital' }, { id: 'D6', type: 'digital' }, { id: 'D7', type: 'digital' }, { id: 'A', type: 'power' }, { id: 'K', type: 'power' }], // ORPHAN: no manifest — hand-checked
     'wokwi-lcd1602-i2c': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SDA' }, { id: 'SCL' }], // ORPHAN: no manifest — hand-checked
     'wokwi-ssd1306-oled': [{ id: 'GND' }, { id: 'VCC' }, { id: 'SCL' }, { id: 'SDA' }], // ORPHAN: no manifest — hand-checked
     'wokwi-max7219': [{ id: 'VCC' }, { id: 'GND' }, { id: 'DIN' }, { id: 'CS' }, { id: 'CLK' }, { id: 'VCC_OUT' }, { id: 'GND_OUT' }, { id: 'DOUT' }, { id: 'CS_OUT' }, { id: 'CLK_OUT' }], // ORPHAN: no manifest — hand-checked
@@ -1107,6 +1100,26 @@ export function getInternalBridgesForComponent(compId: string, type: string): st
                 bridges.push([`${compId}:${rail}_${i}`, `${compId}:${rail}_${i + 1}`]);
             }
         }
+    } else if (type === 'openhw-arduino-sensor-shield' || type === 'wokwi-arduino-sensor-shield') {
+        // Stacked shield: each *_IN header pin is hard-wired on the PCB to
+        // its S/V/G header pins. Without these bridges a shield stacked on
+        // the Uno is electrically inert (only manual jumpers conduct).
+        const channels: Array<[string, string]> = [];
+        for (let i = 0; i <= 13; i++) channels.push([`D${i}_IN`, `S_${i}`]);
+        for (let i = 0; i <= 5; i++) channels.push([`A${i}_IN`, `S_A${i}`]);
+        channels.push(['AREF_IN', 'S_AREF']);
+        for (const [inputPin, signalPin] of channels) {
+            bridges.push([`${compId}:${inputPin}`, `${compId}:${signalPin}`]);
+        }
+        const powerPins: string[] = [];
+        for (let i = 0; i <= 13; i++) powerPins.push(`V_${i}`, `G_${i}`);
+        for (let i = 0; i <= 5; i++) powerPins.push(`V_A${i}`, `G_A${i}`);
+        powerPins.push('V_AREF', 'G_AREF');
+        for (const p of powerPins) {
+            bridges.push(p.startsWith('V_')
+                ? [`${compId}:5V_IN`, `${compId}:${p}`]
+                : [`${compId}:GND1_IN`, `${compId}:${p}`]);
+        }
     }
     return bridges;
 }
@@ -1180,6 +1193,18 @@ export function collectConnectedComponentPins(
         }
     }
 
+    // Breadboard internal bridges are ideal conductors: without them the
+    // GPIO fan-out stopped at the first breadboard hole, so parts wired
+    // through a breadboard row/rail never saw board pin levels (observed:
+    // LEDs through breadboards stayed dark on ESP32 in the catalog sweep).
+    for (const [id, inst] of instances.entries()) {
+        const t = String((inst as any)?.type || '');
+        if (!t.includes('breadboard')) continue;
+        for (const bridge of getInternalBridgesForComponent(id, t)) {
+            if (bridge?.[0] && bridge?.[1]) connect(bridge[0], bridge[1]);
+        }
+    }
+
     const startNodes: string[] = [];
     for (const node of adjacency.keys()) {
         const [compId, pinId] = String(node).split(':');
@@ -1199,6 +1224,13 @@ export function collectConnectedComponentPins(
         const node = queue.shift()!;
         for (const n of adjacency.get(node) || []) {
             if (visited.has(n)) continue;
+            // Board pins are net TERMINALS, not transit: walking through
+            // a GND/5V board node would merge every net sharing that
+            // physical pin (e.g. PA0's publish energizing LED cathodes
+            // wired to GND.1 via a resistor bridge — F4 sweep misc-power:
+            // led2 K sat at 3.3V, differential zero, LED dark).
+            const [nComp] = String(n).split(':');
+            if (nComp === boardId) continue;
             visited.add(n);
             queue.push(n);
         }

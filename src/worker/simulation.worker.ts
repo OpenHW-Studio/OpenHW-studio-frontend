@@ -1420,6 +1420,13 @@ const coreMessageHandler = async (e: MessageEvent) => {
         // --- INJECT TEMPORARY SANDBOX LOGIC ---
         if (customLogics && Array.isArray(customLogics)) {
             customLogics.forEach((cl: any) => {
+                // Built-in classes win: a dynamically registered copy of a
+                // built-in type (backend-synced component shadowing e.g.
+                // openhw-lcd2004) carries transpiled logicCode whose
+                // require()s resolve to {} in this sandbox — overwriting the
+                // real LOGIC_REGISTRY class made its constructor throw, so
+                // the instance was silently skipped (empty state).
+                if (cl?.type && LOGIC_REGISTRY[cl.type]) return;
                 try {
                     assertSafeDynamicModule(cl.code, `${cl.type || 'custom'} logic`);
                     const exportsObj: any = {};

@@ -250,7 +250,7 @@ export function traversePassive(
         visit(`${compId}:1`, voltage);
       }
     }
-  } else if (inst.type === 'openhw-breadboard' || inst.type === 'openhw-breadboard-half' || inst.type === 'openhw-breadboard-mini' || inst.type === 'wokwi-breadboard' || inst.type === 'wokwi-breadboard-half' || inst.type === 'wokwi-breadboard-mini' || inst.type === 'via' || inst.type === 'openhw-via' || inst.type === 'wokwi-via' || inst.type === 'openhw-wire' || inst.type === 'wokwi-wire') {
+  } else if (inst.type === 'openhw-breadboard' || inst.type === 'openhw-breadboard-half' || inst.type === 'openhw-breadboard-mini' || inst.type === 'wokwi-breadboard' || inst.type === 'wokwi-breadboard-half' || inst.type === 'openhw-breadboard-mini' || inst.type === 'wokwi-breadboard-mini' || inst.type === 'openhw-arduino-sensor-shield' || inst.type === 'wokwi-arduino-sensor-shield' || inst.type === 'via' || inst.type === 'openhw-via' || inst.type === 'wokwi-via' || inst.type === 'openhw-wire' || inst.type === 'wokwi-wire') {
     const bridges = bridgesFor(compId, inst.type);
     for (const bridge of bridges) {
       if (bridge[0] === `${compId}:${pinId}`) visit(bridge[1], voltage);
@@ -291,13 +291,17 @@ export function traversePassive(
     const potVal = Number((inst as any).state?.value) ?? 50;
     const ratio = Math.max(0, Math.min(1, potVal / 100));
     if (pinId === '2') {
-      const gndV = inst.getPinVoltage('1') || 0;
-      const sigV = gndV + (voltage - gndV) * ratio;
+      const v1 = inst.getPinVoltage('1') || 0;
+      const sigV = v1 + (voltage - v1) * ratio;
       inst.setPinVoltage('SIG', sigV);
       visit(`${compId}:SIG`, sigV);
     } else if (pinId === '1') {
-      const vccV = inst.getPinVoltage('2') || 5.0;
-      const sigV = voltage + (vccV - voltage) * ratio;
+      // NOTE: no `|| 5.0` fallback here — a grounded '2' end legitimately
+      // reads 0.0V, and 0 is falsy, so the old fallback forced SIG to the
+      // full rail (potentiometer read 1023 at mid-position).
+      const v2 = inst.getPinVoltage('2');
+      const otherV = Number.isFinite(v2) ? v2 : 0;
+      const sigV = voltage + (otherV - voltage) * ratio;
       inst.setPinVoltage('SIG', sigV);
       visit(`${compId}:SIG`, sigV);
     }
@@ -310,10 +314,25 @@ export function traversePassive(
       inst.setPinVoltage('SIG', sigV);
       visit(`${compId}:SIG`, sigV);
     } else if (pinId === 'GND') {
-      const vccV = inst.getPinVoltage('VCC') || 5.0;
+      const vccRaw = inst.getPinVoltage('VCC');
+      const vccV = Number.isFinite(vccRaw) ? vccRaw : 0;
       const sigV = voltage + (vccV - voltage) * ratio;
       inst.setPinVoltage('SIG', sigV);
       visit(`${compId}:SIG`, sigV);
+    }
+  } else if (
+    inst.type === 'openhw-pushbutton-6mm' || inst.type === 'wokwi-pushbutton-6mm'
+    || inst.type === 'openhw-6mm-pushbutton' || inst.type === 'wokwi-6mm-pushbutton'
+  ) {
+    // 6mm tactile switch: 1A-1B and 2A-2B are the two contact pairs;
+    // pressing shorts 1A-2A (see Pushbutton6mmLogic.getMnaStamps). The
+    // big-pushbutton branch above never matched these type names, so the
+    // 6mm button was inert on AVR/ARM runners.
+    const pairs: Array<[string, string]> = [['1A', '1B'], ['2A', '2B']];
+    if ((inst as any).state?.pressed) pairs.push(['1A', '2A']);
+    for (const [a, b] of pairs) {
+      if (pinId === a) { inst.setPinVoltage(b, voltage); visit(`${compId}:${b}`, voltage); }
+      else if (pinId === b) { inst.setPinVoltage(a, voltage); visit(`${compId}:${a}`, voltage); }
     }
   } else if (inst.type === 'openhw-hc-sr04' || inst.type === 'wokwi-hc-sr04') {
     if (pinId === 'VCC') {

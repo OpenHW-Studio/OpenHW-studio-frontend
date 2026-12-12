@@ -130,6 +130,12 @@ export async function createRunnerForBoard(
         const { RetroRunner } = await import('./runners/retro-runner.ts');
         return new RetroRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
+    // Arduino UNO R4 (RA4M1) Minima + WiFi over @danish9661/uno-r4-emulator:
+    // dual-worker session (RA4M1 + ESP32-S3 coprocessor for WiFi).
+    if (t.includes('uno-r4') || t.includes('uno_r4') || t.includes('unor4') || t.includes('ra4m1')) {
+        const { UnoR4Runner } = await import('./runners/uno-r4-runner.ts');
+        return new UnoR4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+    }
     const { AVRRunner } = await import('./runners/avr-runner.ts');
     return new AVRRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
 }

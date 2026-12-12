@@ -492,6 +492,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private spiDcCarry = false;
     private spiDcApplied: boolean | null = null;
     private i2cAddrs: number[] = [];
+    /** Register-map I2C slaves served synchronously from an engine
+     *  register-file shadow (refreshed per tick via regfile_update). */
+    private regfileSlaves: Array<{ addr: number; inst: any }> = [];
     private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, i2cTxns: 0, spiBytes: 0, spiTxns: 0, gpioEdges: 0, adcSets: 0, pcmFrames: 0, i2sFrames: 0 };
     /** Samples already published from the cumulative I2S TX snapshot. */
     private i2sFed = 0;
@@ -511,7 +514,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private bleElfRc = -1;
     private bleNearbyRc = -1;
     private bleForwardRc = -1;
-    private bleForward = 0;
+    private bleForwardState = 0;
     private bleConnectCmd = '';
     private bleConnectRc = -1;
     private bleLines: string[] = [];
@@ -661,11 +664,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
         // board asks for that peer, so it defaults to forwarding off; hub
         // boards (no bleConnect) keep the forward default, and an explicit
         // bleForwardMode always wins.
-        this.bleForward = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
-        if (this.bleForward && typeof w.esp32sim_ble_forward_mode === 'function') {
-            this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForward)) || 0;
+        this.bleForwardState = Math.max(0, Math.min(2, Number(attrs.bleForwardMode ?? (wantH4 && !this.bleConnectCmd ? 2 : 0)) || 0));
+        if (this.bleForwardState && typeof w.esp32sim_ble_forward_mode === 'function') {
+            this.bleForwardRc = Number(w.esp32sim_ble_forward_mode(this.emu, this.bleForwardState)) || 0;
         }
-        if (this.bleForward && relay) this.bleHciRelay(relay);
+        if (this.bleForwardState && relay) this.bleHciRelay(relay);
         this.publishBleState();
     }
 
@@ -675,7 +678,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const w = this.w, m = Math.max(0, Math.min(2, Number(mode) || 0));
         if (!w || !this.emu || typeof w.esp32sim_ble_forward_mode !== 'function') return 1;
         const rc = Number(w.esp32sim_ble_forward_mode(this.emu, m)) || 0;
-        if (rc === 0) this.bleForward = m;
+        if (rc === 0) this.bleForwardState = m;
         this.publishBleState();
         return rc;
     }
@@ -683,13 +686,13 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Worker op `ble-hci-rx`: one complete H4 packet from the page controller. */
     public bleHciRx(data: ArrayBuffer | Uint8Array | number[]): number {
         const w = this.w;
-        if (!w || !this.emu || !this.bleForward || typeof w.esp32sim_ble_hci_rx_push !== 'function') return 1;
+        if (!w || !this.emu || !this.bleForwardState || typeof w.esp32sim_ble_hci_rx_push !== 'function') return 1;
         const bytes = data instanceof Uint8Array ? data
             : data instanceof ArrayBuffer ? new Uint8Array(data) : Uint8Array.from(data);
         if (!bytes.length || bytes.length > 1024) { this.bleHciRxRejects++; return 1; }
         const rc = this.withBytes(bytes, (p, n) => Number(w.esp32sim_ble_hci_rx_push(this.emu, p, n)) || 0) ?? 1;
         if (rc !== 0 && this.bleHciRxRejects < 3) {
-            console.warn('[Esp32ScRunner] BLE H4 push rejected', JSON.stringify({ rc, len: bytes.length, forward: this.bleForward }));
+            console.warn('[Esp32ScRunner] BLE H4 push rejected', JSON.stringify({ rc, len: bytes.length, forward: this.bleForwardState }));
         }
         if (rc === 0) {
             this.bleHciRxCount++;
@@ -761,7 +764,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
      *  Called only while forwarding is on, so a stock run pays no ABI call. */
     private pumpBleHci(): void {
         const w = this.w;
-        if (!w || !this.emu || !this.bleForward || typeof w.esp32sim_ble_hci_take !== 'function') return;
+        if (!w || !this.emu || !this.bleForwardState || typeof w.esp32sim_ble_hci_take !== 'function') return;
         try {
             const n = Number(w.esp32sim_ble_hci_take(this.emu)) || 0;
             for (let i = 0; i < n; i++) {
@@ -794,7 +797,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private publishBleState(): void {
         const state = { ble: {
             enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-            forward: this.bleForward, forwardRc: this.bleForwardRc,
+            forward: this.bleForwardState, forwardRc: this.bleForwardRc,
             connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
             relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
             hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
@@ -2150,6 +2153,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
         return [...out];
     }
 
+    /** Full 256-byte register snapshot for one register-map slave. */
+    private regfileSnapshot(inst: any): Uint8Array | null {
+        try {
+            const raw = inst?.onI2CReadRequest?.(0, 256);
+            if (!Array.isArray(raw)) return null;
+            const out = new Uint8Array(256);
+            out.set(raw.slice(0, 256).map((v: any) => Number(v) & 0xff));
+            return out;
+        } catch { return null; }
+    }
+
     /** Install the shared host bus bridges for the wired component models and
      *  pre-stage neutral reply bytes before the guest's first instruction. */
     private wireBusBridges(): void {
@@ -2175,6 +2189,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // 0xff idle reads until the model supplies real bytes in tickEnd.
                 this.withBytes(new Uint8Array(32).fill(0xff), (p, n) => this.w.esp32sim_bridge_i2c_set(this.emu, 0, a & 0x7f, p, n));
             }
+            // Register-map slaves (onI2CReadRequest) get a synchronous engine
+            // register file instead of the staged-reply queue: guest reads
+            // are served from the shadow at read time (no one-transaction
+            // lag, no 0xFF pre-stage). The shadow is refreshed per tick from
+            // the host model via regfile_update (pointer preserved).
+            try {
+                this.regfileSlaves = [];
+                const setRf = (this.w as any)?.esp32sim_bridge_i2c_regfile_set;
+                if (typeof setRf === 'function') {
+                    for (const inst of this.instances.values()) {
+                        if (typeof (inst as any)?.onI2CReadRequest !== 'function') continue;
+                        const attrs: any = this.compAttrById.get(String((inst as any)?.id || '')) || {};
+                        let addr: number = NaN;
+                        try { addr = Number((inst as any)?.getI2CAddress?.() ?? attrs?.address ?? attrs?.i2cAddress ?? attrs?.addr); } catch { addr = NaN; }
+                        if (!Number.isFinite(addr)) continue;
+                        addr &= 0x7f;
+                        if (!addrs.includes(addr)) continue;
+                        const data = this.regfileSnapshot(inst);
+                        if (!data) continue;
+                        const rc = Number(this.withBytes(data, (p, n) => setRf(this.emu, 0, addr, 1, p, n)));
+                        if (rc === 0) this.regfileSlaves.push({ addr, inst });
+                    }
+                }
+            } catch { /* regfile install never breaks boot */ }
         }
         let hasSpi = false;
         try {
@@ -2305,14 +2343,27 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 const gpio = this.adcGpio(String(node).slice(sep + 1));
                 if (gpio < 0) continue;
                 let volts: number | null = null;
-                for (const [node2, net2] of (this as any).pinToNet) {
-                    if (net2 !== netId) continue;
-                    const s2 = String(node2).indexOf(':');
-                    if (s2 < 0 || String(node2).slice(0, s2) === this.boardId) continue;
-                    const inst = this.instances.get(String(node2).slice(0, s2));
-                    const v = Number((inst as any)?.getPinVoltage?.(String(node2).slice(s2 + 1)));
-                    if (Number.isFinite(v)) { volts = v; break; }
-                }
+                // Prefer the member on the same wire-only solve net as the
+                // board pin: pinToNet bridges passive bodies (resistors,
+                // breadboard rows), so the first bridged member can be the
+                // far side of a divider (0 V) while the node itself sits at
+                // mid-rail — analogRead then wrongly returns 0 (observed:
+                // 10k/10k divider node read 0 on ESP32).
+                const solveNetOf = (this as any).inputSolveNetOf as Map<string, number> | undefined;
+                const mySolveNet = solveNetOf?.get(node);
+                const memberVolts = (sameSolveNet: boolean): number | null => {
+                    for (const [node2, net2] of (this as any).pinToNet) {
+                        if (net2 !== netId) continue;
+                        const s2 = String(node2).indexOf(':');
+                        if (s2 < 0 || String(node2).slice(0, s2) === this.boardId) continue;
+                        if (sameSolveNet && (mySolveNet === undefined || solveNetOf?.get(node2) !== mySolveNet)) continue;
+                        const inst = this.instances.get(String(node2).slice(0, s2));
+                        const v = Number((inst as any)?.getPinVoltage?.(String(node2).slice(s2 + 1)));
+                        if (Number.isFinite(v)) return v;
+                    }
+                    return null;
+                };
+                volts = memberVolts(true) ?? memberVolts(false);
                 if (volts === null) continue;
                 const raw = Math.max(0, Math.min(4095, Math.round((volts / 3.3) * 4095)));
                 if (w.esp32sim_bridge_adc_set(this.emu, gpio, raw) === 0) this.bridgeStats.adcSets++;
@@ -2362,6 +2413,21 @@ export class Esp32ScRunner extends ArmRunnerBase {
         // byte heuristics are needed: each record is one guest Wire transaction
         // with the exact bytes it wrote or received.
         if (this.i2cBridge) {
+            // Refresh slave addresses each tick: strap-addressed devices
+            // (MCP23017/PCF8574 A0-A2, ADXL345 SDO) resolve their address
+            // from live pin voltages, which are only seeded after the first
+            // tick — collecting once at start permanently mis-attached them
+            // at their default address.
+            try {
+                const prev = new Set(this.i2cAddrs);
+                this.i2cAddrs = this.i2cAddresses();
+                for (const a of this.i2cAddrs.slice(0, 8)) {
+                    if (prev.has(a)) continue;
+                    try {
+                        this.withBytes(new Uint8Array(32).fill(0xff), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, a & 0x7f, rp, rn));
+                    } catch { /* seed never breaks a tick */ }
+                }
+            } catch { /* address refresh never breaks a tick */ }
             const cap = 32768;
             const p = Number(w.esp32sim_alloc(cap)) || 0;
             if (p) {
@@ -2408,11 +2474,29 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         // Driven by real guest read records, not a synthetic poll.
                         for (const [addr, reply] of staged) {
                             if (!reply.length) continue;
+                            // Register-file slaves are served synchronously by
+                            // the engine shadow; staging a reply via i2c_set
+                            // would switch the slot back to queue mode
+                            // (set_queue clears the regfile), losing the
+                            // guest pointer and corrupting the next reads.
+                            if (this.regfileSlaves.some((s) => s.addr === addr)) continue;
                             this.bridgeStats.i2cReadBytes += reply.length;
                             try {
                                 this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr, rp, rn));
                             } catch { /* reply stage never breaks a tick */ }
                         }
+                        // Refresh register-file shadows from host models so the
+                        // guest's next reads see current measurement registers
+                        // (merge preserves the engine-side pointer).
+                        try {
+                            const upd = (w as any)?.esp32sim_bridge_i2c_regfile_update;
+                            if (typeof upd === 'function') {
+                                for (const s of this.regfileSlaves) {
+                                    const snap = this.regfileSnapshot(s.inst);
+                                    if (snap) this.withBytes(snap, (p, n) => upd(this.emu, 0, s.addr, 0, p, n));
+                                }
+                            }
+                        } catch { /* regfile refresh never breaks a tick */ }
                     }
                 } catch { /* I2C tap never breaks a tick */ }
                 finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
@@ -2924,7 +3008,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                       eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
                       rejects: this.radiusRejects, last: this.radiusLast },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-                   forward: this.bleForward, forwardRc: this.bleForwardRc,
+                   forward: this.bleForwardState, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
                    relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
                    hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
