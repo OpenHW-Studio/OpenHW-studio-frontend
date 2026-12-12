@@ -707,6 +707,12 @@ export class AVRRunner {
     // pins on ports E/F/G/H/J/K/L/A resolve instead of falling through.
     private resolveAvrPortBit(pin: string): { port: AVRIOPort | null; bit: number } | null {
         const clean = String(pin || '').replace(/^D/i, '');
+        // Power-rail names have no port bit. Without this guard parseInt
+        // maps '3V3' -> PD3 and '5V' -> PD5, so rails-last propagation
+        // (updateOopPin('3v3',3.3) / ('5V',5)) drove those pins HIGH on
+        // every repropagate — clobbering external LOW drivers (pressed
+        // pushbuttons on pin 3, logic gates on pin 5).
+        if (/^(5V|3V3|VIN|GND)/i.test(clean)) return null;
         if (this.isMegaBoard()) {
             for (const key of Object.keys(MEGA_PORT_TABLES)) {
                 const bit = MEGA_PORT_TABLES[key].indexOf(clean);
@@ -714,13 +720,17 @@ export class AVRRunner {
             }
             return null;
         }
-        const num = parseInt(clean, 10);
-        if (!isNaN(num)) {
+        // Rail names must NOT resolve to GPIO bits: parseInt('5V')===5 and
+        // parseInt('3V3')===3 aliased the 5V/3V3 rails onto PD5/PD3, so rail
+        // propagation (which runs last) forced those pins HIGH every pass
+        // and digitalRead(3)/(5) could never read external lows.
+        if (/^\d+$/.test(clean)) {
+            const num = parseInt(clean, 10);
             if (num >= 8 && num <= 13) return { port: this.portB, bit: num - 8 };
             if (num >= 0 && num <= 7) return { port: this.portD, bit: num };
             return null;
         }
-        if (clean.startsWith('A')) {
+        if (/^A\d+$/i.test(clean)) {
             const bit = parseInt(clean.slice(1), 10);
             if (!isNaN(bit)) return { port: this.portC, bit };
         }
@@ -765,7 +775,16 @@ export class AVRRunner {
         try {
             const r = this.resolveAvrPortBit(pin);
             if (r && r.port && r.bit >= 0) r.port.setPin(r.bit, high);
-            if (typeof this.repropagateAllVoltages === 'function') this.repropagateAllVoltages();
+            // Re-entrancy guard: model pin drives (bridge-drive) originate
+            // from onPinStateChange inside an active repropagate; nesting
+            // repropagateAllVoltages there recurses
+            // (visitNode -> onPinStateChange -> drive -> repropagate -> ...)
+            // and overflows the worker stack (TB6612FNG on Uno). The outer
+            // repropagate syncs the just-driven pin anyway.
+            if (typeof this.repropagateAllVoltages === 'function' && !(this as any)._inRepropagate) {
+                (this as any)._inRepropagate = true;
+                try { this.repropagateAllVoltages(); } finally { (this as any)._inRepropagate = false; }
+            }
         } catch { /* input inject never breaks sim */ }
     }
 
@@ -1196,6 +1215,15 @@ export class AVRRunner {
         this.updatePhysics = () => {};
 
         this.repropagateAllVoltages = () => {
+            // Re-entrancy guard: model drives from onPinStateChange (via
+            // bridge-drive _simUpdatePhysics) re-enter here mid-pass and
+            // recursed unbounded (74HC138 select flicker -> nested
+            // repropagate -> onPinStateChange -> ... stack overflow left
+            // the guest frozen mid-sketch). The outer pass (or the next
+            // tick's) syncs the driven pins; nesting adds nothing.
+            if ((this as any)._inRepropagate) return;
+            (this as any)._inRepropagate = true;
+            try {
             lowImpRails = getLowImpedanceRails();
             const getAvrPinModeState = (pinStr: string) => {
                 const r = this.resolveAvrPortBit(pinStr);
@@ -1292,7 +1320,35 @@ export class AVRRunner {
                         // repropagate pass (Mega INT4 storm root cause).
                         const isPullUp = port ? port.pinState(bit) === PinState.InputPullUp : false;
                         if (isPullUp) {
-                            updateOopPin(pin, true);
+                            // Do not let the pull-up clobber a net that a
+                            // connected component is actively holding LOW
+                            // (pressed button via rail, 74HC138 selected Y,
+                            // any bridge-driven output): their pin voltage
+                            // on this net is <1.8V and visitNode would
+                            // overwrite both the model pin and the guest PIN
+                            // back to HIGH every repropagate.
+                            let heldLow = false;
+                            try {
+                                const myNet = this.pinToNet.get(`${this.boardId}:${pin}`)
+                                    ?? this.pinToNet.get(`${this.boardId}:D${pin}`);
+                                if (myNet !== undefined) {
+                                    for (const [node, netId] of this.pinToNet) {
+                                        if (netId !== myNet) continue;
+                                        const sep = node.indexOf(':');
+                                        const cId = node.slice(0, sep);
+                                        if (cId === this.boardId) continue;
+                                        const cInst = this.instances.get(cId);
+                                        const cPin = node.slice(sep + 1);
+                                        const cv = cInst?.pins?.[cPin]?.voltage;
+                                        if (cv !== undefined && cv < 1.8) { heldLow = true; break; }
+                                    }
+                                }
+                            } catch { /* net scan never breaks the tick */ }
+                            if (heldLow) {
+                                this.pinStates[pin] = false;
+                            } else {
+                                updateOopPin(pin, true);
+                            }
                         }
                     }
                 }
@@ -1366,7 +1422,7 @@ export class AVRRunner {
                     Object.keys(inst.pins).forEach(pin => {
                         // Propagate all known output pins. The IC 74xx uses non-standard names
                         // (p1-p14), so we check if the pin mode is OUTPUT or if update() changed it.
-                        const isOutput = pin.startsWith('OUT') || pin.startsWith('out') || pin === 'Q' || pin === 'Q#';
+                        const isOutput = pin.startsWith('OUT') || pin.startsWith('out') || pin === 'Q' || pin === 'Q#' || pin === 'Qbar';
                         if (isOutput || inst.type === 'logic-ic-74xx') {
                             updateOopPin(pin, inst.pins[pin].voltage, compId);
                         }
@@ -1380,6 +1436,47 @@ export class AVRRunner {
                         const p5 = (pindVal >> 5) & 1;
                         console.log(`[repropagate MUX] D0=${d0} D1=${d1} SEL=${sel} OUT=${outV} d0High=${inst.getPinVoltage('D0')>=2.5} d1High=${inst.getPinVoltage('D1')>=2.5} selHigh=${inst.getPinVoltage('SEL')>=2.5} stateOut=${inst.state?.outputHigh} PIND2=${p2} PIND3=${p3} PIND4=${p4} PIND5=${p5} pins=${Object.keys(inst.pins).join(',')}`);
                     }
+                } else if (inst.type.includes('pushbutton') || inst.type.includes('slide-switch')) {
+                    // Passive switches (pushbutton / slide-switch) publish only
+                    // MNA stamps; the AVR runner has no stamp solver, and the
+                    // rail BFS does not traverse switch internals — so a closed
+                    // switch never drove the input pin (buttons were inert on
+                    // Uno, slide-switch state read as boot transients). Drive
+                    // the non-rail side of a closed pair to the rail voltage:
+                    // the rail side is in lowImpRails (reached via its wire),
+                    // the other side carries the pull-up voltage.
+                    const switchPairs: Array<[string, string]> = [];
+                    if (inst.type.includes('slide-switch')) {
+                        const isRight = (inst.state as any)?.value === '1' || (inst.state as any)?.value === 1 || (inst.state as any)?.value === true;
+                        switchPairs.push(isRight ? ['3', '2'] : ['1', '2']);
+                    } else if (inst.type.includes('6mm')) {
+                        if ((inst.state as any)?.pressed) switchPairs.push(['1A', '2A']);
+                    } else if ((inst.state as any)?.pressed) {
+                        switchPairs.push(['1l', '2l']);
+                    }
+                    for (const [pa, pb] of switchPairs) {
+                        const ra = lowImpRails.get(`${compId}:${pa}`);
+                        const rb = lowImpRails.get(`${compId}:${pb}`);
+                        // Drive the NON-rail side to the rail side's voltage
+                        // (updateOopPin starts propagation at compId:pin).
+                        if (ra !== undefined && rb === undefined) updateOopPin(pb, ra, compId);
+                        else if (rb !== undefined && ra === undefined) updateOopPin(pa, rb, compId);
+                    }
+                } else if (inst.type.includes('74hc138')) {
+                    // Decoder outputs: re-inject Y0-Y7 levels (selected line
+                    // is actively LOW); without this branch the guest only
+                    // ever sees the pull-up on Y pins wired to inputs.
+                    for (let i = 0; i < 8; i++) {
+                        const pin = `Y${i}`;
+                        if (inst.pins[pin]) updateOopPin(pin, inst.pins[pin].voltage, compId);
+                    }
+                } else if (inst.type.includes('74hc165')) {
+                    // Shift-register serial output: without this branch q7/q7n
+                    // pin voltages never re-enter the netlist and the guest
+                    // reads a permanent LOW on the data pin.
+                    ['q7', 'q7n'].forEach(pin => {
+                        if (inst.pins[pin]) updateOopPin(pin, inst.pins[pin].voltage, compId);
+                    });
                 } else if (inst.type.includes('hc-sr04')) {
                     if (inst.pins['ECHO']) {
                         updateOopPin('ECHO', inst.pins['ECHO'].voltage, compId);
@@ -1493,6 +1590,9 @@ export class AVRRunner {
                     if (inst.pins['3V3']) updateOopPin('3V3', inst.pins['3V3'].voltage, compId);
                 }
             });
+            } catch (e:any) {
+            }
+            (this as any)._inRepropagate = false;
         };
 
         const attachPort = (port: AVRIOPort, pinNames: string[]) => {
@@ -1513,6 +1613,16 @@ export class AVRRunner {
                     // input loop drives component-owned lines.
                     const state = port.pinState(i);
                     if (state === PinState.Input || (state as number) === 2) {
+                        // 1-Wire read slots end by releasing the line to INPUT
+                        // (DDR=0) after a short OUTPUT-low pulse, so no rising
+                        // edge ever fires through the OUTPUT paths below and
+                        // DS18B20 slots were never dispatched on Uno. Deliver
+                        // the protocol rising edge (timing listeners only —
+                        // the net is NOT driven here) when the previously
+                        // dispatched level was LOW.
+                        if (this.pinStates[pin] === false) {
+                            this.dispatchOptionalProtocols(pin, true, this.cpu!.cycles);
+                        }
                         return;
                     }
                     const isOutputOrPullUp = state === PinState.Low || state === PinState.High || state === PinState.InputPullUp;
@@ -1523,6 +1633,15 @@ export class AVRRunner {
                     // For open-drain buses (like 1-Wire / I2C), switching to
                     // INPUT_PULLUP releases the wire HIGH.
                     const isHigh = state === PinState.InputPullUp || state === PinState.High || ((state === PinState.Low || state === PinState.High) && (value & (1 << i)) !== 0);
+                    if (!isHigh && this.pinStates[pin] === false && state === PinState.Low) {
+                        // OUTPUT-low re-entry with the level already LOW in our
+                        // mirror (1-Wire read slots reuse the PORT=0 latch, so
+                        // MODE_OUTPUT+WRITE_LOW fire no change event): register
+                        // the falling edge with protocol timing listeners only,
+                        // or the following release-to-INPUT rising dispatch
+                        // finds no lowStartCycle and the slot is dropped.
+                        this.dispatchOptionalProtocols(pin, false, this.cpu!.cycles);
+                    }
                     if (this.pinStates[pin] !== isHigh) {
                         this.pinStates[pin] = isHigh;
                         this.pinsChanged = true;
@@ -1592,14 +1711,55 @@ export class AVRRunner {
                 ?? this.pinToNet.get(`${this.boardId}:A${i}`);
 
             if (targetNet !== undefined) {
+                // On nets containing a resistor, resistor-instance pin
+                // voltages are rail-propagation artifacts (traversePassive
+                // drop from the 5V rail lands ~4.9V on the far pin), not
+                // sources — taking max() over them pinned LDR-module AO
+                // and photoresistor dividers at ~1023 regardless of the
+                // driven sensor voltage. Exclude resistor instances when
+                // a non-resistor candidate exists; fall back to the board
+                // pin's propagated voltage for pure resistor dividers.
+                const netHasResistor = this.netHasResistor?.has(targetNet);
+                let bestNonResistor: number | undefined;
+                let bestAny = 0;
+                // Candidates are the components DIRECTLY WIRED to this ADC
+                // pin. The merged pinToNet net also contains every pin
+                // reachable through resistor bridges (buildNetGraph merges
+                // p1/p2 into one net), including other components' VCC pins
+                // at 5V — taking max() over the whole merged net pinned
+                // divider nodes at 1023 regardless of sensor voltage.
+                const neighborPins = new Set<string>();
+                for (const w of this.currentWires) {
+                    const ends = [String(w.from || ''), String(w.to || '')];
+                    for (let e = 0; e < 2; e++) {
+                        const [cId, pId] = ends[e].split(':');
+                        const isBoard = cId === this.boardId || cId === 'arduino' || cId === 'uno' || cId === 'board';
+                        if (isBoard && (pId === arduinoPin || pId === `A${i}` || pId === `D${arduinoPin}`)) {
+                            neighborPins.add(ends[1 - e]);
+                        }
+                    }
+                }
+                const useNeighbors = neighborPins.size > 0;
                 for (const [p, n] of this.pinToNet.entries()) {
                     if (n === targetNet && !p.startsWith(`${this.boardId}:`)) {
+                        if (useNeighbors && !neighborPins.has(p)) continue;
                         const [compId, pinId] = p.split(':');
                         const inst = this.instances.get(compId);
                         if (inst && typeof inst.getPinVoltage === 'function') {
-                            voltage = Math.max(voltage, inst.getPinVoltage(pinId) || 0);
+                            const v = inst.getPinVoltage(pinId) || 0;
+                            bestAny = Math.max(bestAny, v);
+                            const isResistor = inst.type === 'openhw-resistor' || inst.type === 'wokwi-resistor';
+                            if (!isResistor) bestNonResistor = Math.max(bestNonResistor ?? 0, v);
                         }
                     }
+                }
+                if (netHasResistor && bestNonResistor !== undefined) {
+                    voltage = bestNonResistor;
+                } else if (netHasResistor) {
+                    const boardInst: any = this.instances.get(this.boardId);
+                    voltage = boardInst?.pins?.[arduinoPin]?.voltage ?? boardInst?.getPinVoltage?.(arduinoPin) ?? bestAny;
+                } else {
+                    voltage = bestAny;
                 }
             } else {
                 for (const w of this.currentWires) {

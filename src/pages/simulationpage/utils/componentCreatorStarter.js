@@ -264,6 +264,8 @@ export class ${name}Logic extends BaseComponent {
 
     getSyncState() { return this.state; }
 
+    uiState() { return { f: {}, i: { outputHigh: this.state?.outputHigh ? 1 : 0 } }; }
+
     update(cpuCycles: number, wires: any[], allInstances: any[]) {
         const inputHigh = this.getPinVoltage('IN') >= 2.5;
         this.state = { outputHigh: inputHigh };
@@ -300,6 +302,8 @@ export class ${name}Logic extends BaseComponent {
     reset() { this.state = { a: false, b: false, y: false }; }
 
     getSyncState() { return this.state; }
+
+    uiState() { return { f: {}, i: { a: this.state?.a ? 1 : 0, b: this.state?.b ? 1 : 0, y: this.state?.y ? 1 : 0 } }; }
 
     update(cpuCycles: number, wires: any[], allInstances: any[]) {
         const a = (this.getPinVoltage('A') || 0) >= 2.5;

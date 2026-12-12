@@ -291,7 +291,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
             // core-ZIP preference below: their packed rows are source-only
             // or impostors (WiFiNINA), and `continue` here skipped the
             // sibling fetches (NetworkClientSecure for HTTPClient).
-            const CORE_BUNDLED_EARLY = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
+            const CORE_BUNDLED_EARLY = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'spiffs', 'sd', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
             if (!((board.family === 'esp32' || board.family === 'rp2040') && CORE_BUNDLED_EARLY.has(lower))) continue;
           }
         }
@@ -317,7 +317,11 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
         // (ld.lld R_XTENSA_SLOT0_OP out of range in BLEService.cpp.o,
         // esp32s3): keep BLE on the core-ZIP TU path until the pack is
         // regenerated. A/B-verified in compile-audit-esp32 BLE cell.
-        const packedExtensionBlocked = board.family === 'esp32' && lower === 'ble';
+        // SPIFFS/SD packed packs likewise fail in-browser: their headers
+        // include <FS.h>, which the pack does not mount (clang: FS.h not
+        // found) — keep them on the core-ZIP path too, where the FS
+        // sibling fetch below mounts the core FS library alongside.
+        const packedExtensionBlocked = board.family === 'esp32' && (lower === 'ble' || lower === 'spiffs' || lower === 'sd');
         if (hasPackedExtension && !packedExtensionBlocked) {
           // Packed HTTPClient does not bundle its sibling headers
           // (HTTPClient.h includes <NetworkClientSecure.h>); the lib
@@ -342,14 +346,14 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
         // WiFiNINA shield driver, a wrong-library impostor — prefer the
         // backend core ZIP (now served from the real core tree) even when
         // a packed row exists. Uploads shadow packs in resolve.
-        const CORE_BUNDLED = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
+        const CORE_BUNDLED = new Set(['wifi', 'ble', 'httpclient', 'preferences', 'fs', 'spiffs', 'sd', 'usb', 'usbserial', 'usbhid', 'webserver', 'update', 'esp8266wifi']);
         if ((board.family === 'esp32' || board.family === 'rp2040') && CORE_BUNDLED.has(lower)) {
           const coreFetched = await fetchAndCacheBackendLibraryZip(entry.name, board?.family || payload?.fqbn || '').catch(() => null);
           if (coreFetched) {
             haveNames.add(lower);
             // Core-bundled siblings: ESP32 3.x WiFi includes <Network.h>
             // (WiFiGeneric.h) — the Network library is a separate core dir.
-            const SIBLINGS = { wifi: ['Network'], network: [], ble: [], httpclient: ['Network', 'NetworkClientSecure'] };
+            const SIBLINGS = { wifi: ['Network'], network: [], ble: ['Preferences'], httpclient: ['Network', 'NetworkClientSecure'], spiffs: ['FS'], sd: ['FS', 'SPI'] };
             for (const sib of SIBLINGS[lower] ?? []) {
               if (!haveNames.has(sib.toLowerCase())) {
                 const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);
@@ -371,7 +375,7 @@ export async function compileInBrowser(payload, { onProgress = null, timeoutMs }
           haveNames.add(lower);
           // Same core-sibling rule as the preference branch (WiFi ->
           // Network, HTTPClient -> Network + NetworkClientSecure).
-          const SIBLINGS = { wifi: ['Network'], httpclient: ['Network', 'NetworkClientSecure'] };
+          const SIBLINGS = { wifi: ['Network'], ble: ['Preferences'], httpclient: ['Network', 'NetworkClientSecure'], spiffs: ['FS'], sd: ['FS', 'SPI'] };
           for (const sib of SIBLINGS[lower] ?? []) {
             if (!haveNames.has(sib.toLowerCase())) {
               const sibFetched = await fetchAndCacheBackendLibraryZip(sib, board?.family || payload?.fqbn || '').catch(() => null);

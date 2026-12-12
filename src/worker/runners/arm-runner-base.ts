@@ -202,6 +202,20 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * push these: it re-asserts the same level every tick, which cancels the
      * solve's boot-time edge (see solveInputNets). */
     private solveOwnedPins = new Set<string>();
+    /** Last DC-solve voltage per solve-net id (fixed nets + solutions), for
+     * runners whose ADC inject must read the solved wiper voltage rather
+     * than an arbitrary component pin voltage on the bridged pinToNet net
+     * (Pico GP26-28: resistor p1 reads 0 while the solved p2 net is 3.3V). */
+    protected solvedNetVolts = new Map<number, number>();
+    /** Solved voltage for the solve-net holding a board pin, if solved. */
+    protected solvedVoltageForBoardPin(pinId: string): number | null {
+        try {
+            const net = this.inputSolveNetOf.get(`${this.boardId}:${pinId}`);
+            if (net === undefined) return null;
+            const v = this.solvedNetVolts.get(net);
+            return (v !== undefined && Number.isFinite(v)) ? v : null;
+        } catch { return null; }
+    }
 
     protected readonly onStateUpdate: (state: any) => void;
     protected readonly onByteTransmitCb?: (payload: { boardId: string; value: number; char: string; source?: string }) => void;
@@ -813,8 +827,8 @@ export abstract class ArmRunnerBase implements BoardRunner {
         const out = new Set<string>([raw]);
         if (/^D\d+$/.test(raw)) out.add(raw.slice(1));
         else if (/^\d+$/.test(raw)) out.add(`D${raw}`);
-        if (/^GPIO\d+$/.test(raw)) out.add(raw.replace(/^GPIO/, 'GP'));
-        if (/^GP\d+$/.test(raw)) out.add(raw.replace(/^GP/, 'GPIO'));
+        if (/^GPIO\d+$/.test(raw)) { out.add(raw.replace(/^GPIO/, 'GP')); out.add(raw.slice(4)); }
+        if (/^GP\d+$/.test(raw)) { out.add(raw.replace(/^GP/, 'GPIO')); out.add(raw.slice(2)); }
         if (/^PA\d+$/.test(raw) || /^PB\d+$/.test(raw) || /^PC\d+$/.test(raw) || /^PD\d+$/.test(raw)) {
             out.add(raw.slice(1)); // PA9 → A9
         }
@@ -1203,6 +1217,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         this.netRailVolts.clear();
         this.inputSolveNetOf.clear();
         this.solveOwnedPins.clear();
+        this.solvedNetVolts.clear();
         const railVolts = (pin: string): number | null => {
             if (/^(GND|AGND)([._]?\d*)?$/i.test(pin)) return 0;
             if (/^(3V3|3\.3V|VCC|VDD)([._]?\d*)?$/i.test(pin)) return 3.3;
@@ -1232,6 +1247,21 @@ export abstract class ArmRunnerBase implements BoardRunner {
             for (const wire of this.currentWires) {
                 if (wire?.from && wire?.to) union(String(wire.from), String(wire.to));
             }
+            // Breadboard internal bridges are ideal conductors (rows a-e /
+            // f-j and power rails), unlike resistor bodies which must stay
+            // separate nets for the divider math below. Without them a
+            // board→breadboard→LED path never conducts in the solve (LEDs
+            // through breadboards stayed dark on ESP32; observed in the
+            // ESP32 catalog sweep, breadboards test).
+            try {
+                for (const [compId, inst] of this.instances) {
+                    const t = String((inst as any)?.type || '');
+                    if (!t.includes('breadboard')) continue;
+                    for (const bridge of getInternalBridgesForComponent(compId, t)) {
+                        if (bridge?.[0] && bridge?.[1]) union(bridge[0], bridge[1]);
+                    }
+                }
+            } catch { /* breadboard unions never block the solve cache */ }
             const netIds = new Map<string, number>();
             for (const node of parent.keys()) {
                 const root = find(node);
@@ -1367,13 +1397,37 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 netIndex.set(net, netIndex.size);
             }
             const n = netIndex.size;
+            // Record fixed-net voltages for ADC injects (see solvedNetVolts).
+            for (const node of group.nodes) {
+                const net0 = this.inputSolveNetOf.get(node);
+                if (net0 === undefined) continue;
+                const fv = fixedVolts(net0);
+                if (Number.isFinite(fv)) this.solvedNetVolts.set(net0, fv);
+            }
+            if (n < 1) {
+                // Source-only group (every net fixed — e.g. a GPIO driving a
+                // resistor end): no unknowns to solve, but the component
+                // pins on those nets still need the driven level written
+                // back. The legacy pump skips solve-owned pins, so without
+                // this the far pin reads the stale 0 forever (Pico resistor
+                // p1 mirror stuck at 0 while GP16 is HIGH).
+                for (const node of group.nodes) {
+                    const net0 = this.inputSolveNetOf.get(node);
+                    if (net0 === undefined) continue;
+                    const v = fixedVolts(net0);
+                    if (!Number.isFinite(v)) continue;
+                    const sep = node.indexOf(':');
+                    if (sep < 0) continue;
+                    const compId = node.slice(0, sep), pinId = node.slice(sep + 1);
+                    if (compId === this.boardId) continue;
+                    const inst = this.instances.get(compId) as any;
+                    if (!inst || typeof inst.setPinVoltage !== 'function') continue;
+                    if (inst._drivingBus === true) continue;
+                    try { inst.setPinVoltage(pinId, Math.max(0, v)); } catch { /* ignore */ }
+                }
+                continue;
+            }
             if (n > 24) continue;
-            // Seed writeback with fixed nets (rails + firmware-driven
-            // pins): component pins on those nets must still receive
-            // their voltages even when no unknowns remain to solve
-            // (e.g. KS2E relay: COIL1 rail 5V / COIL2 driven LOW are
-            // both fixed — skipping writeback left both at model
-            // defaults and the coil never energized).
             const netVolts = new Map<number, number>();
             for (const node of group.nodes) {
                 const net = this.inputSolveNetOf.get(node);
@@ -1381,6 +1435,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 const fv = fixedVolts(net);
                 if (Number.isFinite(fv)) netVolts.set(net, fv);
             }
+
             const G = new Float64Array(n * n);
             const I = new Float64Array(n);
             const stamp = (na: string, nb: string, g: number) => {
@@ -1425,6 +1480,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // nets with an engine sampler / driven pins, which is why the
             // solved level never reached the guest on its own).
             for (const [net, k] of netIndex) netVolts.set(net, sol[k]);
+            for (const [net, v] of netVolts) this.solvedNetVolts.set(net, v);
             const drivenNets = new Set<number>();
             for (const node of group.nodes) {
                 const sp = node.indexOf(':');
