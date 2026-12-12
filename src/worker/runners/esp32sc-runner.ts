@@ -2257,8 +2257,13 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 }
                             }
                         } catch { /* default host 2 */ }
-                        for (const cs of ent.csGpios) for (const dc of ent.dcGpios) {
-                            try { const rc = dcSet(this.emu, host, cs, dc); console.warn('[dcset] host=' + host + ' cs=' + cs + ' dc=' + dc + ' rc=' + rc); } catch { /* ignore */ }
+                        // Register on BOTH GP-SPI hosts: Arduino's default SPI
+                        // object routes HSPI (engine host 3) onto VSPI pins
+                        // (18/23/5), so SCK-pin derivation alone picks the
+                        // wrong host (proven by [spidbg]: transfers on host 3,
+                        // stamps keyed on host 2 never fired).
+                        for (const cs of ent.csGpios) for (const dc of ent.dcGpios) for (const h2 of [2, 3]) {
+                            try { const rc = dcSet(this.emu, h2, cs, dc); console.warn('[dcset] host=' + h2 + ' cs=' + cs + ' dc=' + dc + ' rc=' + rc); } catch { /* ignore */ }
                         }
                     }
                 }
@@ -2300,9 +2305,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             const parts = String(attrs.cardUID || 'DE AD BE EF').trim().split(/\s+/).map((s) => parseInt(s, 16)).filter((n) => Number.isFinite(n));
                             if (parts.length === 4) cfg = Uint8Array.from(parts);
                         }
-                        const rc = Number(this.withBytes(cfg, (rp2, rn2) => slaveSet(this.emu, host, csGpio, kind, rp2, rn2)));
+                        const rc = Number(this.withBytes(cfg, (rp2, rn2) => { const r1 = slaveSet(this.emu, host, csGpio, kind, rp2, rn2); slaveSet(this.emu, host === 2 ? 3 : 2, csGpio, kind, rp2, rn2); return r1; }));
                         console.warn('[slavereg] ' + type + ' id=' + id + ' cs=' + csGpio + ' host=' + host + ' kind=' + kind + ' rc=' + rc);
-                        if (rc === 0) this.spiSlaveHosts.add(host);
+                        if (rc === 0) { this.spiSlaveHosts.add(host); this.spiSlaveHosts.add(host === 2 ? 3 : 2); }
                     }
                 }
             } catch { /* slave registration never breaks wiring */ }
