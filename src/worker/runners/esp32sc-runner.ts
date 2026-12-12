@@ -2950,6 +2950,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (!w || !self.emu) return 0;
                 let want = Math.max(0, Math.min(4_000_000, Math.floor(budget)));
                 let ran = 0;
+                // Cycle-accurate responder scheduling (_scheduleBoardCycles:
+                // DHT22/OneWire/HC-SR04/IR). Targets live in simCycleCount
+                // space, which base only advances after stepBudget returns, so
+                // track intra-budget spent here, expose it via schedCursor (so
+                // mid-budget schedules absolute-date correctly), cap each slice
+                // at the next due target, and drain due pin drives at the exact
+                // slice boundary. Mirrors pico-runner fine-slicing.
+                const schedBase = self.simCycleCount;
+                let spent = 0;
+                try { (self as any).schedCursor = 0; } catch { /* ignore */ }
                 // Bounded slices: esp32sim_run takes a u32 cycle count and the
                 // proven harnesses use 1 M per call (pacing.mjs cap).
                 while (want > 0 && !self.runRc) {
@@ -2958,13 +2968,27 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // guest exhaust its poll timeouts on stale/empty replies
                     // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
                     const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
-                    const slice = Math.min(maxSlice, want);
+                    let slice = Math.min(maxSlice, want);
+                    try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
+                    try {
+                        const nxt = self.nextScheduledTarget();
+                        if (nxt !== null && nxt > schedBase + spent) slice = Math.min(slice, nxt - (schedBase + spent));
+                    } catch { /* ignore */ }
+                    if (slice < 1) slice = 1;
                     try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
                     catch { self.runRc = 1; break; }
-                    if (self.spiBridge || self.i2cBridge) self.tickBridge();
+                    spent += slice;
                     ran += slice;
                     want -= slice;
+                    try { (self as any).schedCursor = spent; } catch { /* ignore */ }
+                    // Drain guest GPIO edges every slice: bitbang receivers
+                    // (TM1637) lose bursts to per-frame level polling, and
+                    // responder logics must see start edges this slice so their
+                    // scheduled replies date from the right cycle.
+                    try { self.tickBridge(); } catch { /* ignore */ }
+                    try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
                 }
+                try { (self as any).schedCursor = 0; } catch { /* ignore */ }
                 self.drainOut();
                 if (self.isMicroPython) self.pumpPythonInject();
                 // Frame relay pump runs only when a gateway was configured.
