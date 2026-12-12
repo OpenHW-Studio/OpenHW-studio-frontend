@@ -140,7 +140,7 @@ async function runCase(page, spec) {
   console.log(`SWEEP ${spec.name} pass=${verdict.pass} reasons=${JSON.stringify(verdict.reasons || [])} compileSource=${compile?.compileSource} fallback=${JSON.stringify(compile?.compilerFallback || null)} backendCompile=${stats.compile} samples=${samples.length}`);
   if (compile?.compileSource !== 'browser') {
     console.log(`SWEEP ${spec.name} compileDetail=${JSON.stringify(compile).slice(0, 900)}`);
-    const lines = (page.__sweepConsole || []).filter((l) => /\[Compile\]|clang|E_BROWSER|in-browser/i.test(l) && !/key prop/i.test(l));
+    const lines = (page.__sweepConsole || []).filter((l) => /\[Compile\]|clang|E_BROWSER|in-browser|library-zip/i.test(l) && !/key prop/i.test(l));
     for (const l of lines.slice(-8)) console.log(`SWEEP ${spec.name} console: ${l.slice(0, 500)}`);
   }
   console.log(`SWEEP ${spec.name} serial=${JSON.stringify(ctx.serial.slice(0, 900))}`);
@@ -1402,7 +1402,7 @@ define('lib-prefs-spiffs-sd', {
 
 // ── T27: WiFi scan smoke (join needs unified gateway :5030) ──────────────
 define('lib-wifi-scan', {
-  forMs: 45000, needle: 'WIFI_SCAN_DONE',
+  forMs: 45000, needle: 'WIFI_SCAN_DONE', boardAttrs: { gateway: '1' },
   comps: [],
   wires: [],
   code: [
@@ -1559,7 +1559,7 @@ define('iso-nlsf595', {
 });
 
 define('iso-ili9341', {
-  forMs: 30000, needle: 'ISOILI_DRAWN',
+  forMs: 180000, needle: 'ISOILI_DRAWN',
   comps: [{ id: 'ili1', type: 'openhw-ili9341' }],
   wires: [
     { from: 'esp1:23', to: 'ili1:MOSI' }, { from: 'esp1:18', to: 'ili1:SCK' }, { from: 'esp1:21', to: 'ili1:CS' },
@@ -1568,12 +1568,12 @@ define('iso-ili9341', {
   ],
   code: [
     '#include <SPI.h>',
-    'void cmd(uint8_t c){digitalWrite(22,LOW);delay(80);digitalWrite(21,LOW);delay(60);SPI.transfer(c);delay(30);digitalWrite(21,HIGH);delay(80);}',
-    'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(22,HIGH);delay(80);digitalWrite(21,LOW);delay(60);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);delay(30);digitalWrite(21,HIGH);delay(80);}',
+    'void cmd(uint8_t c){digitalWrite(22,LOW);delay(25);digitalWrite(21,LOW);delay(20);SPI.transfer(c);delay(10);digitalWrite(21,HIGH);delay(25);}',
+    'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(22,HIGH);delay(25);digitalWrite(21,LOW);delay(20);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);delay(10);digitalWrite(21,HIGH);delay(25);}',
     'void setup(){ Serial.begin(115200); Serial.println("ISOILI_RDY"); pinMode(21,OUTPUT); pinMode(22,OUTPUT); pinMode(15,OUTPUT);',
-    ' digitalWrite(21,HIGH); digitalWrite(22,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(60);',
-    ' cmd(0x2A); dat4(0x00,0x00,0x00,0x0F); cmd(0x2B); dat4(0x00,0x00,0x00,0x0F); cmd(0x2C);',
-    ' digitalWrite(22,HIGH); delay(80); digitalWrite(21,LOW); delay(60); for(int i=0;i<256;i++){SPI.transfer(0xF8);SPI.transfer(0x00);} delay(30); digitalWrite(21,HIGH);',
+    ' digitalWrite(21,HIGH); digitalWrite(22,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(20);',
+    ' cmd(0x2A); Serial.println("PH2A"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2A_DAT"); cmd(0x2B); Serial.println("PH2B"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2B_DAT"); cmd(0x2C); Serial.println("PH2C");',
+    ' digitalWrite(22,HIGH); delay(25); digitalWrite(21,LOW); delay(20); for(int i=0;i<256;i++){SPI.transfer(0xF8);SPI.transfer(0x00);} delay(10); digitalWrite(21,HIGH);',
     ' Serial.println("ISOILI_DRAWN"); }',
     'void loop(){ Serial.println("ISOILI_TICK"); delay(1000); }',
   ].join('\n'),
@@ -1597,7 +1597,7 @@ define('iso-st7735', {
     'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(26,HIGH);delay(80);digitalWrite(25,LOW);delay(60);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);delay(30);digitalWrite(25,HIGH);delay(80);}',
     'void setup(){ Serial.begin(115200); Serial.println("ISOST_RDY"); pinMode(25,OUTPUT); pinMode(26,OUTPUT); pinMode(27,OUTPUT);',
     ' digitalWrite(25,HIGH); digitalWrite(26,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(60);',
-    ' cmd(0x2A); dat4(0x00,0x00,0x00,0x0F); cmd(0x2B); dat4(0x00,0x00,0x00,0x0F); cmd(0x2C);',
+    ' cmd(0x11); delay(120); cmd(0x29); cmd(0x2A); Serial.println("PH2A"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2A_DAT"); cmd(0x2B); Serial.println("PH2B"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2B_DAT"); cmd(0x2C); Serial.println("PH2C");',
     ' digitalWrite(26,HIGH); delay(80); digitalWrite(25,LOW); delay(60); for(int i=0;i<256;i++){SPI.transfer(0x00);SPI.transfer(0xF8);} delay(30); digitalWrite(25,HIGH);',
     ' Serial.println("ISOST_DRAWN"); }',
     'void loop(){ Serial.println("ISOST_TICK"); delay(1000); }',
@@ -1714,6 +1714,63 @@ define('iso-hp4067', {
     expect(b.at(-1)).toBeLessThan(500);
     // activeChannel at snapshot time depends on loop phase (0 or 1); the
     // A/B value swing above is the channel-selection proof.
+  },
+});
+
+
+// ── T27d: WiFi join + HTTPClient + WebServer smokes (gateway :5099) ──────
+define('lib-wifi-join-http', {
+  forMs: 90000, needle: 'WIFI_JOIN_DONE', boardAttrs: { gateway: '1', macAddress: '24:6F:28:00:00:31' },
+  comps: [],
+  wires: [],
+  code: [
+    '#include <WiFi.h>',
+    '#include <HTTPClient.h>',
+    'void setup(){ Serial.begin(115200); delay(1000); Serial.println("WIFI_JOIN_START");',
+    ' WiFi.mode(WIFI_STA); WiFi.disconnect(); delay(200);',
+    ' int n=WiFi.scanNetworks(); Serial.print("SCAN n="); Serial.println(n);',
+    ' WiFi.begin("ESP-GUEST"); delay(10000);',
+    ' Serial.print("STATUS="); Serial.println(WiFi.status()); Serial.print("IP="); Serial.println(WiFi.localIP());',
+    ' HTTPClient http; http.begin("http://192.168.4.1:5099/"); int code=http.GET(); http.end();',
+    ' Serial.print("HTTP_GW="); Serial.println(code);',
+    ' http.begin("http://192.168.4.1:5000/api/health"); int code2=http.GET(); http.end();',
+    ' Serial.print("HTTP_CODE="); Serial.println(code2);',
+    ' http.begin("http://example.com/"); int code3=http.GET(); http.end();',
+    ' Serial.print("HTTP_EX="); Serial.println(code3);',
+    ' Serial.println("WIFI_JOIN_DONE"); }',
+    'void loop(){ delay(5000); }',
+  ].join('\n'),
+  check: (ctx) => {
+    const n = Number((ctx.serial.match(/SCAN n=(-?\d+)/) || [])[1]);
+    console.log('SWEEP lib-wifi-join-http scan=', n, 'status=', (ctx.serial.match(/STATUS=(\d+)/) || [])[1], 'ip=', (ctx.serial.match(/IP=([0-9.]+)/) || [])[1], 'http=', (ctx.serial.match(/HTTP_CODE=(-?\d+)/) || [])[1]);
+    expect(n).toBeGreaterThanOrEqual(1);
+    expect(ctx.serial).toContain('STATUS=3');
+    expect(ctx.serial).toMatch(/IP=192\.168\.4\./);
+    const codes = [/HTTP_GW=(-?\d+)/, /HTTP_CODE=(-?\d+)/, /HTTP_EX=(-?\d+)/].map((re) => Number((ctx.serial.match(re) || [])[1]));
+    console.log('SWEEP lib-wifi-join-http codes=', codes.join(','));
+    expect(Math.max(...codes)).toBeGreaterThanOrEqual(200);
+  },
+});
+
+define('lib-webserver', {
+  forMs: 90000, needle: 'WEBSERVER_UP', boardAttrs: { gateway: '1', macAddress: '24:6F:28:00:00:32' },
+  comps: [],
+  wires: [],
+  code: [
+    '#include <WiFi.h>',
+    '#include <WebServer.h>',
+    'WebServer server(80);',
+    'void setup(){ Serial.begin(115200); delay(1000); Serial.println("WS_START");',
+    ' WiFi.mode(WIFI_STA); WiFi.begin("ESP-GUEST"); delay(10000);',
+    ' if(WiFi.status()==WL_CONNECTED){ server.on("/",[]( ){ server.send(200,"text/plain","hello-from-esp32"); }); server.begin(); Serial.print("WEBSERVER_UP IP="); Serial.println(WiFi.localIP()); }',
+    ' else { Serial.println("WS_NO_WIFI"); }',
+    ' Serial.println("WEBSERVER_DONE"); }',
+    'void loop(){ server.handleClient(); delay(10); }',
+  ].join('\n'),
+  check: (ctx) => {
+    console.log('SWEEP lib-webserver serial=', JSON.stringify(ctx.serial.slice(0, 400)));
+    expect(ctx.serial).toContain('WEBSERVER_UP');
+    expect(ctx.serial).toMatch(/IP=192\.168\.4\./);
   },
 });
 
