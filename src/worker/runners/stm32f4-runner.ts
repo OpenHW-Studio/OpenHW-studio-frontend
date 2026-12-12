@@ -217,11 +217,38 @@ export class Stm32f4Runner extends ArmRunnerBase {
             withAssets.i2c = addrs.slice(0, 8).filter((a) => !rtcAddrs.has(a & 0x7f)).map((a) => ({
                 peripheral: 'I2C1',
                 address: a,
-                onStart: () => { try { br.start(a, false); } catch { /* ignore */ } },
+                // Claim read-mode on EVERY start: the facade fires onStart
+                // for write and repeated-start-read alike (parseI2c passes
+                // false always), and I2CProtocol only drains the pointer
+                // write + fills its read queue when claimed with read=true.
+                // Claiming false starved every bridge-served read (queue
+                // never filled -> 0xFF; F4 sweep i2c1: BMP_ID:FF, ADXL:0).
+                // On a plain write START the pending buffer is empty and
+                // the stop-commit path is unchanged.
+                // Facade now passes the matched address: only the owning
+                // spec claims (other specs' starts would clobber the
+                // bridge's active slave with the wrong model). Claim
+                // mode by pending state: a repeated START with pointer
+                // bytes buffered is a read (drain+fill); a fresh START
+                // is a write (pointer bytes must land as register-select
+                // for custom models like ADXL345 whose expectingRegister
+                // resets on read-claims). Marker re-claims read-mode.
+                onStart: (addr: number) => { if (addr && addr !== a) return; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, br.pendingBytes() > 0); } catch { /* ignore */ } },
                 onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
-                onRead: () => { try { return [br.read() & 0xff]; } catch { return [0xff]; } },
-                onStop: () => { try { br.stop(); } catch { /* ignore */ } },
+                // One marker per read transaction (facade push_rx FIFO):
+                // return the model's whole queued chunk, not one byte.
+                // Non-owning specs stay silent (marker addr demux).
+                onRead: (addr: number) => { if (addr && addr !== a) return []; try { br.start(a, true); } catch { /* ignore */ } try { return br.readChunk(32); } catch { return [0xff]; } },
+                onStop: () => { try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
             }));
+            // Fine stepping while tap-served I2C devices exist: the facade
+            // drains bus events (fills) once per execute() call, so with
+            // SysTick-sized coarse slices a whole read transaction completes
+            // inside one slice and the guest consumes the PREVIOUS fill
+            // (shift-by-one-transaction: BMP ID read FF, UT read the ID
+            // bytes — facade doc prescribes small budgets around reads).
+            // stepCoarseChunked caps its slice at 4096 while this is set.
+            try { (this as any).f4I2cFine = withAssets.i2c.length > 0; } catch { /* ignore */ }
             // Virtual slaves (bus progress): the core stalls transactions
             // with no device attached, so attach the package's own devices
             // at the owned addresses — OLED pairs get oled, everything else
@@ -244,7 +271,11 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     ext.oled = { i2c: 'I2C1', addr: oled[0] };
                 }
                 if (sinks.length > 0) {
-                    ext.regfile = sinks.slice(0, 4).map((address) => ({
+                    // All tap addresses (was slice(0,4)): addresses past the
+                    // cap had no attached device and the core NACKed the
+                    // address outright (F4 sweep: BH1750/SHT31/ADS1115
+                    // endTransmission=3 at 0x23/0x44/0x48).
+                    ext.regfile = sinks.slice(0, 8).map((address) => ({
                         peripheral: 'I2C1', address, size: 256, init: [],
                     }));
                 }
@@ -297,7 +328,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 } catch { /* discovery never breaks boot */ }
                 const ext = (withAssets.ext_devices && typeof withAssets.ext_devices === 'object')
                     ? withAssets.ext_devices : {};
-                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: sdCs || 'PA4' }];
+                // cs:null (engine device always selected, as in the owner
+                // test_spi_sd_arduino harness): with cs:<pin> the engine
+                // device never answered SdFat's init sequence in-browser
+                // (SD.begin hang after FS_READY, F4 sweep) even though the
+                // same sketch passes engine-side. The JS bridge still
+                // CS-gates model telemetry; the wire-level device ignores
+                // CS edges it already tolerated in the owner harness.
+                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: null }];
                 // FS image seed (prebuilt FAT16, HELLO.TXT): turns the
                 // block device into a mountable volume for FS-level cells.
                 try {
@@ -336,24 +374,26 @@ export class Stm32f4Runner extends ArmRunnerBase {
             let lastMs = -1e9;
             // CS discovery (generic): the engine only frames transfers
             // between CS edges (parseSpi needs the assert to enter the
-            // transfer; without cs the byte stream is dropped). Trace the
-            // SPI peripheral model's CS pin net to the board pin label.
-            let csPin: string | null = null;
+            // transfer; without cs the byte stream is dropped). Trace each
+            // SPI peripheral model's CS pin net to its board pin label.
+            // One tap spec PER DISTINCT CS pin (shared bridge below gates
+            // per-instance by its own CS level): the previous singleton
+            // spec framed only the first device's window, starving every
+            // other SPI device on the bus (F4 sweep spi1/spi2 batches:
+            // Nokia/ILI/ST7735/ePaper received ~nothing).
+            const csPins: string[] = [];
             try {
                 for (const inst of this.instances.values()) {
                     if (typeof (inst as any)?.onSPIByte !== 'function'
                         && typeof (inst as any)?.onSPIByteExchange !== 'function') continue;
                     const pins: string[] = [];
                     try {
-                        const def = (this as any).compAttrById?.get?.(String((inst as any)?.id));
-                        void def;
-                    } catch { /* ignore */ }
-                    try {
                         const p = (inst as any)?.pins;
                         if (p && typeof p === 'object') pins.push(...Object.keys(p));
                     } catch { /* ignore */ }
-                    const cands = pins.filter((p) => /^(CS|CSN|NSS|SS|STE)$/i.test(String(p || '').trim()));
-                    for (const cp of [...cands, 'CS']) {
+                    const cands = pins.filter((p) => /^(CS|CSN|NSS|SS|STE|SCE)$/i.test(String(p || '').trim()));
+                    let found: string | null = null;
+                    for (const cp of [...cands, 'CS', 'CSN', 'SCE']) {
                         try {
                             const net = (this as any).pinToNet?.get?.(`${(inst as any)?.id}:${cp}`);
                             if (net === undefined) continue;
@@ -362,18 +402,16 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 const sep = node.indexOf(':');
                                 if (sep < 0) continue;
                                 if (node.slice(0, sep) !== this.boardId) continue;
-                                csPin = node.slice(sep + 1).toUpperCase();
+                                found = node.slice(sep + 1).toUpperCase();
                                 break;
                             }
                         } catch { /* ignore */ }
-                        if (csPin) break;
+                        if (found) break;
                     }
-                    if (csPin) break;
+                    if (found && !csPins.includes(found)) csPins.push(found);
                 }
             } catch { /* discovery never breaks boot */ }
-            withAssets.spi = [{
-                peripheral: 'SPI1',
-                ...(csPin ? { cs: csPin } : {}),
+            const spiHandlers = {
                 onTransfer: (_ch: string, _tx: number[], _rx: number[]) => {
                     // Frame close only: bytes already flowed per-byte
                     // through onByte below (single feed, no doubling).
@@ -404,7 +442,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (!live) { try { respond(r & 0xff); } catch { /* ignore */ } }
                     } catch { /* byte never breaks the tick */ }
                 },
-            }];
+            };
+            try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
+            withAssets.spi = (csPins.length ? csPins.slice(0, 8) : [null]).map((csPin) => ({
+                peripheral: 'SPI1',
+                ...(csPin ? { cs: csPin } : {}),
+                onTransfer: spiHandlers.onTransfer,
+                onByte: spiHandlers.onByte,
+            }));
         }
     }
 
@@ -479,6 +524,20 @@ export class Stm32f4Runner extends ArmRunnerBase {
         return false;
     }
 
+    /** Unified fine-stepping gate: while timing-sensitive models are on
+     *  the board (I2C/SPI taps, PWMProtocol, OneWire, NeoPixel, USB host),
+     *  coarse SysTick-sized slices quantize everything the facade drains
+     *  per execute() call — I2C/SPI read fills land a transaction late
+     *  (shift-by-one reads), DC/CS samples alias, sub-ms pulses (TM1637
+     *  half-bits, HC-SR04 echo, DS18B20 slots, servo pulses) vanish.
+     *  Presence is cached per boot (f4FinePresent, computed in
+     *  loadFirmware's sink scan + tap-spec flags); the execute wrapper
+     *  then slices at 512 instr (64 for NeoPixel bitbang) via
+     *  stepDhtFine. Measured cost: ~3x wall on affected circuits only. */
+    private f4FineEngaged(): boolean {
+        try { return (this as any).f4FinePresent === true; } catch { return false; }
+    }
+
     /** True while any one-wire model is on the board (even idle).
      * Gates coarse chunking for mid-tick WAKE detection; the fine gate
      * above decides slicing. */
@@ -509,11 +568,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
      * per slice so the scheduler domain matches firmware timing 1:1,
      * then return ~0 so the base runLoop adds only its +1 floor
      * instead of double-counting the budget. */
-    private stepDhtFine(budget: number): number {
+    private stepDhtFine(budget: number, slice = 512): number {
         const mcu = (this as any).mcu;
         if (!mcu) return 0;
         let remaining = Math.max(1, Math.floor(budget));
-        const slice = 512;
         let guard = 0;
         const maxSlices = 4096;
         while (remaining > 0 && guard++ < maxSlices) {
@@ -582,6 +640,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 }
             }
         } catch { /* default slice stands */ }
+        // I2C tap reads need small budgets (see buildBusSpecs): fills land
+        // per execute() call, so coarse slices shift every read by one
+        // transaction. 4096 keeps SysTick delivery (engine accumulates
+        // instCount across calls) at ~40% facade overhead worst-case,
+        // paid only on boots with tap-served I2C devices.
+        try { if ((this as any).f4I2cFine) slice = Math.min(slice, 4096); } catch { /* ignore */ }
         let done = 0;
         let remaining = Math.max(1, Math.floor(total));
         let guard = 0;
@@ -645,7 +709,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
         if ((this as any).f4DhtPresent === false) return;
         for (const [id, inst] of (this as any).instances) {
             let bidi = false;
-            try { bidi = typeof (inst as any)?.isTransactionActive === 'function'; } catch { bidi = false; }
+            try { bidi = typeof (inst as any)?.isTransactionActive === 'function' || typeof (inst as any)?.onOneWireReset === 'function'; } catch { bidi = false; }
             if (!bidi) continue;
             let modelDriving = false;
             let modelHigh = true;
@@ -654,7 +718,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 const lv = Number((inst as any)?._lastDrivenVoltage);
                 if (Number.isFinite(lv)) modelHigh = lv > 1.8;
             } catch { /* fall through to pull-up */ }
-            for (const cPin of ['DATA', 'SDA']) {
+            for (const cPin of ['DATA', 'SDA', 'DQ']) {
                 const net = (this as any).pinToNet.get(`${id}:${cPin}`);
                 if (net === undefined) continue;
                 for (const [node, netId] of (this as any).pinToNet) {
@@ -1095,6 +1159,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     delete (self as any).f4TickDiv; delete (self as any).f4TickRaw; delete (self as any).f4TickApplied;
                     delete (self as any).f4LastAbs;
                     delete (self as any).f4Sinks; delete (self as any).f4PwmInsts; delete (self as any).f4DhtPresent;
+                    delete (self as any).f4FinePresent; delete (self as any).f4NeoPresent;
+                    delete (self as any).f4SpiFine; delete (self as any).f4I2cFine; delete (self as any).f4I2cBusy;
                     delete (self as any).f4RtcMirror; delete (self as any).f4RtcKey; delete (self as any).f4DhtDrive;
                     delete (self as any).f4SaiTick;
                     delete (self as any).f4NeedsLevel; delete (self as any).f4AdcLast; delete (self as any).f4DrainCount;
@@ -1137,6 +1203,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         let ltdcSink: any = null, usbSink: any = null, rtcMirror: any = null;
                         const pwmInsts: any[] = [];
                         let dhtPresent = false;
+                        // Unified fine-stepping presence (see f4FineEngaged):
+                        // any timing-sensitive model class on the board.
+                        let finePresent = false;
+                        let neoPresent = false;
                         for (const inst of self.instances.values()) {
                             try {
                                 const t = String((inst as any)?.type || '').toLowerCase();
@@ -1151,6 +1221,17 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 try {
                                     if (typeof (inst as any)?.isTransactionActive === 'function') dhtPresent = true;
                                 } catch { /* ignore */ }
+                                try {
+                                    const anyFn = (...ns: string[]) => ns.some((n) => typeof (inst as any)?.[n] === 'function');
+                                    if (anyFn('getPWMPinNames', 'onOneWireReset', 'onNeoPixelFrame', 'onI2CStart', 'onSPIByte', 'onSPIByteExchange')) finePresent = true;
+                                    if (typeof (inst as any)?.onNeoPixelFrame === 'function') neoPresent = true;
+                                    if (t.includes('usb-device')) finePresent = true;
+                                    // Pin-timing parts with no protocol hooks:
+                                    // HC-SR04 echo widths, TM1637 half-bits and
+                                    // the HP4067 mux SIG path all alias away
+                                    // at coarse slice granularity.
+                                    if (t.includes('hc-sr04') || t.includes('tm1637') || t.includes('hp4067')) finePresent = true;
+                                } catch { /* ignore */ }
                             } catch { /* ignore */ }
                         }
                         (self as any).f4Sinks = { ltdc: ltdcSink, usb: usbSink };
@@ -1158,6 +1239,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         try { delete (self as any).f4RtcKey; } catch { /* ignore */ }
                         (self as any).f4PwmInsts = pwmInsts;
                         (self as any).f4DhtPresent = dhtPresent;
+                        // Tap-spec presence counts too (buildBusSpecs ran
+                        // earlier in loadFirmware and set these flags).
+                        try {
+                            if ((self as any).f4I2cFine || (self as any).f4SpiFine) finePresent = true;
+                        } catch { /* ignore */ }
+                        // DHT-22 keeps its tuned coarse-handoff + fine-on-
+                        // transaction path: always-fine broke its WAKE
+                        // negotiation (measured NaN x3 on F407 with
+                        // DS18B20-triggered always-fine; passes on the
+                        // tuned path). Tap/neopixel presence still wins.
+                        try {
+                            if (dhtPresent && !neoPresent && !(self as any).f4SpiFine && !(self as any).f4I2cFine) finePresent = false;
+                        } catch { /* ignore */ }
+                        (self as any).f4FinePresent = finePresent;
+                        (self as any).f4NeoPresent = neoPresent;
                     } catch { /* ignore */ }
                     // ADC net cache: nets are static per boot — resolve once
                     // here so the 8ms drain never scans pinToNet.
@@ -1263,6 +1359,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // slots — slice + drain mid-tick (see stepDhtFine).
                     try {
                         if ((self as any).dhtFineEngaged?.()) return (self as any).stepDhtFine(total);
+                    } catch { /* gate never breaks stepping */ }
+                    // I2C-busy gate: between tap START and STOP, slice at
+                    // 64 instr so facade fills land between the guest's
+                    // ADDR phase and DR reads (512 still loses that race:
+                    // BMP_ID stayed FF cold-first-byte at 512).
+                    try {
+                        if ((self as any).f4I2cBusy) return (self as any).stepDhtFine(total, 64);
+                    } catch { /* gate never breaks stepping */ }
+                    // Unified fine gate (see f4FineEngaged): presence-cached
+                    // timing-sensitive models slice at 512 (64 for NeoPixel).
+                    try {
+                        if ((self as any).f4FineEngaged?.()) {
+                            const sl = (self as any).f4NeoPresent ? 16 : 512;
+                            return (self as any).stepDhtFine(total, sl);
+                        }
                     } catch { /* gate never breaks stepping */ }
                     if (!((self as any).f4SpiHot > 0) || total <= 512) {
                         // Coarse path with mid-tick WAKE handoff when a
@@ -1458,6 +1569,9 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 }
                             } catch { /* one instance never breaks pwm */ }
                         }
+                        // PWMProtocol-class consumers on TIM3_CH1 (PA6) get
+                        // the same tap as settled meta (pulseUs derived).
+                        try { (self as any).f4FeedTapPwm?.(Math.max(0, Math.min(1, duty)), freqTrue); } catch { /* ignore */ }
                     }
                 } catch { /* PWM observe never breaks the drain */ }
                 // Per-tick ADC inject (facade setAdcChannel, raw 12-bit):
@@ -2154,6 +2268,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         }
                     });
                     if (typeof u === 'function') unsubs.push(u);
+                    // Seed the initial level: hooks are change-only, so a
+                    // pin resting at its reset level (e.g. PB13 driven LOW
+                    // == reset LOW) never publishes — pinStates stays
+                    // empty and the DC solver treats the net as floating
+                    // (KS2E COIL2 solved to 5.0V through the coil instead
+                    // of the driven 0V, relay never energized).
+                    try { this.publishGpio(`P${bank}${pin}`, !!h.read()); } catch { /* ignore */ }
                 } catch { /* skip missing pin */ }
             }
         }
@@ -2168,6 +2289,92 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 if (typeof u === 'function') unsubs.push(u);
             } catch { /* skip missing pin */ }
         }
+    }
+
+    // PWM edge measurement for PWMProtocol-class consumers (servo, buzzer,
+    // speaker, tb6612): the base dispatchOptionalProtocols funnel calls
+    // onPWM(pin, {boardPin, isHigh}) with NO freq/duty/pulseUs, which
+    // PWMProtocol can never settle on (proven live: servo/buzzer/speaker
+    // pinToggles advance while pwmFrequencyHz/pulseUs stay 0). Measure
+    // real edges here instead: hook stamps are simCycleCount-domain, and
+    // slice quantization is absorbed by averaging the last 8 periods
+    // before feeding settled meta (the protocol's own 4-sample stability
+    // window then sees <5% jitter on a steady signal). Timer-AF outputs
+    // (analogWrite) produce no GPIO change hooks at all — those pins are
+    // served by the TIM3 tap extension (f4FeedTapPwm) when they land on
+    // TIM3_CH1 (PA6), the one timer the engine tap reports.
+    private f4PwmEdges = new Map<string, { level: boolean; lastRise: number; lastFall: number; pulses: number[]; periods: number[] }>();
+
+    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
+        try { this.f4MeasurePwmEdge(pinId, !!isHigh, Number.isFinite(stampOverride as number) ? Math.floor(stampOverride as number) : Math.floor(Number((this as any).simCycleCount) || 0)); } catch { /* measurement never breaks publishing */ }
+        super.publishGpio(pinId, isHigh, analogV, stampOverride);
+    }
+
+    private f4MeasurePwmEdge(pinId: string, isHigh: boolean, stamp: number): void {
+        if (!Number.isFinite(stamp)) return;
+        let e = this.f4PwmEdges.get(pinId);
+        if (!e) { e = { level: isHigh, lastRise: -1, lastFall: -1, pulses: [], periods: [] }; this.f4PwmEdges.set(pinId, e); return; }
+        if (e.level === isHigh) return; // same-level re-delivery (publishGpio dedups identically)
+        e.level = isHigh;
+        if (isHigh) {
+            if (e.lastRise >= 0) {
+                const period = stamp - e.lastRise;
+                if (period > 0) { e.periods.push(period); if (e.periods.length > 8) e.periods.shift(); }
+                if (e.lastFall > e.lastRise) {
+                    const pulse = e.lastFall - e.lastRise;
+                    if (pulse > 0) { e.pulses.push(pulse); if (e.pulses.length > 8) e.pulses.shift(); }
+                }
+            }
+            e.lastRise = stamp;
+        } else {
+            if (e.lastRise >= 0 && stamp > e.lastRise) {
+                e.pulses.push(stamp - e.lastRise);
+                if (e.pulses.length > 8) e.pulses.shift();
+            }
+            e.lastFall = stamp;
+        }
+        if (e.pulses.length < 2 || e.periods.length < 2) return;
+        const perUs = Math.max(1, Number(this.cyclesPerMicrosecond()) || 168);
+        const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+        const periodUs = avg(e.periods) / perUs;
+        const pulseUs = avg(e.pulses) / perUs;
+        if (!(periodUs > 1) || !(pulseUs >= 1) || pulseUs >= periodUs) return;
+        const frequencyHz = 1e6 / periodUs;
+        if (!(frequencyHz > 0) || frequencyHz > 1e6) return;
+        const dutyCycle = pulseUs / periodUs;
+        for (const ep of this.getProtocolEndpointsForPin(pinId)) {
+            try {
+                const inst: any = ep.inst as any;
+                if (typeof inst?.onPWM !== 'function' || typeof inst?.getPWMPinNames !== 'function') continue;
+                const names = (inst.getPWMPinNames() as any[]).map((n) => String(n).toUpperCase());
+                if (!names.includes(String(ep.pinId).toUpperCase())) continue;
+                inst.onPWM(ep.pinId, { frequencyHz, dutyCycle, pulseUs, periodUs, widthExact: true, cycles: stamp });
+            } catch { /* one instance never breaks pwm measurement */ }
+        }
+    }
+
+    /** TIM3-tap extension: feed PWMProtocol-class endpoints wired to a
+     *  TIM3_CH1 board pin (PA6) from the engine buzzer tap's freq/duty
+     *  (pulseUs derived duty×period — the tap reports the modeled timer
+     *  regs, so this is measured, not synthesized). */
+    private f4FeedTapPwm(duty: number, freqTrue: number): void {
+        try {
+            if (!(duty > 0) || !(freqTrue > 0)) return;
+            const periodUs = 1e6 / freqTrue;
+            const pulseUs = duty * periodUs;
+            if (!(pulseUs >= 1)) return;
+            for (const pinId of ['PA6']) {
+                for (const ep of this.getProtocolEndpointsForPin(pinId)) {
+                    try {
+                        const inst: any = ep.inst as any;
+                        if (typeof inst?.onPWM !== 'function' || typeof inst?.getPWMPinNames !== 'function') continue;
+                        const names = (inst.getPWMPinNames() as any[]).map((n) => String(n).toUpperCase());
+                        if (!names.includes(String(ep.pinId).toUpperCase())) continue;
+                        inst.onPWM(ep.pinId, { frequencyHz: freqTrue, dutyCycle: duty, pulseUs, periodUs, widthExact: true });
+                    } catch { /* ignore */ }
+                }
+            }
+        } catch { /* tap feed never breaks the drain */ }
     }
 
     // Closed-loop pace state (runner-local; the shared base governor in

@@ -51,6 +51,15 @@ export interface I2CBridge {
     start(addr: number, read: boolean): void;
     write(byte: number): void;
     read(): number;
+    /** Drain up to `max` queued read bytes (queue-backed models only;
+     *  single byte otherwise). For facades that ask once per read
+     *  transaction instead of per byte (stm32f4 marker queue). */
+    readChunk(max: number): number[];
+    /** Bytes buffered since the last START/STOP (pointer writes in
+     *  flight). Runners use this at repeated START: pending bytes mean
+     *  the START is a repeated-start read, so the claim must be
+     *  read-mode (drains the pointer) not write-mode (resets it). */
+    pendingBytes(): number;
     stop(): void;
 }
 
@@ -103,11 +112,34 @@ export function createI2CBridge(ctx: BridgeCtx): I2CBridge {
                     const b = activeSlave.onI2CReadByte() & 0xff;
                     return b;
                 }
+                // Models with their own byte-read hook (ili9341-touch
+                // FT6206: onI2CByteRead(addr)) never matched the
+                // onI2CReadByte-only probe above — every such read
+                // returned idle 0xFF (F4 sweep: TS_ID:FF).
+                if (activeSlave && typeof activeSlave.onI2CByteRead === 'function') {
+                    const b = activeSlave.onI2CByteRead(activeAddr ?? undefined) & 0xff;
+                    return b;
+                }
                 if (activeSlave && typeof activeSlave.readByte === 'function') {
                     return activeSlave.readByte() & 0xff;
                 }
             } catch { /* read faults return idle */ }
             return 0xff;
+        },
+        pendingBytes(): number {
+            return buf.length;
+        },
+        readChunk(max: number): number[] {
+            try {
+                const q = (activeSlave as any)?.readQueue;
+                if (Array.isArray(q) && q.length > 0) {
+                    const out: number[] = [];
+                    const n = Math.min(max, q.length);
+                    for (let i = 0; i < n; i++) out.push(this.read() & 0xff);
+                    return out;
+                }
+            } catch { /* fall through to single byte */ }
+            return [this.read() & 0xff];
         },
         stop(): void {
             try {

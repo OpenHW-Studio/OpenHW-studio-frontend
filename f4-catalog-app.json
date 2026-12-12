@@ -1,0 +1,266 @@
+{
+  "viaImport": [
+    {
+      "group": "Boards",
+      "items": [
+        "openhw-6502",
+        "openhw-8051",
+        "openhw-8085",
+        "openhw-8086",
+        "openhw-8088",
+        "openhw-arduino-mega",
+        "openhw-arduino-nano",
+        "openhw-arduino-uno",
+        "openhw-attiny85",
+        "openhw-esp32",
+        "openhw-esp32c3",
+        "openhw-esp32c6",
+        "openhw-esp32-cam",
+        "openhw-esp32s3",
+        "openhw-esp32sc",
+        "openhw-microbit-v2",
+        "openhw-pi3",
+        "openhw-pi4",
+        "openhw-pi5",
+        "openhw-pico",
+        "openhw-pico-2",
+        "openhw-pico-2-eth",
+        "openhw-pico-2-w",
+        "openhw-pico-w",
+        "openhw-rp4a",
+        "openhw-rp4b",
+        "openhw-rv32",
+        "openhw-stm32-bluepill",
+        "openhw-stm32-nucleo-f103rb",
+        "openhw-stm32f4",
+        "openhw-stm32f429",
+        "openhw-z80"
+      ]
+    },
+    {
+      "group": "Board Variants",
+      "items": [
+        "openhw-pico-eth",
+        "openhw-stm32-gd32f103c8",
+        "openhw-stm32-gd32f103cb",
+        "openhw-stm32-gd32f103rb",
+        "openhw-stm32-maple-mini",
+        "openhw-stm32f103cb",
+        "openhw-stm32f103rc",
+        "openhw-stm32f401",
+        "openhw-stm32f407ve",
+        "openhw-stm32f411"
+      ]
+    },
+    {
+      "group": "Sensor",
+      "items": [
+        "openhw-camera-module",
+        "openhw-simulation-monitor"
+      ]
+    },
+    {
+      "group": "Actuators",
+      "items": [
+        "openhw-a4988",
+        "openhw-l293d",
+        "openhw-motor-driver",
+        "openhw-pca9685",
+        "openhw-pca9865",
+        "openhw-servo",
+        "openhw-stepper-motor",
+        "openhw-tb6612fng",
+        "openhw-uln2003"
+      ]
+    },
+    {
+      "group": "Misc",
+      "items": [
+        "openhw-image",
+        "openhw-text"
+      ]
+    },
+    {
+      "group": "Audio",
+      "items": [
+        "openhw-5w-speaker",
+        "openhw-inmp441",
+        "openhw-max98357",
+        "openhw-pcm5102",
+        "openhw-sph0645"
+      ]
+    },
+    {
+      "group": "basic",
+      "items": [
+        "openhw-pushbutton-6mm",
+        "openhw-battery",
+        "openhw-breadboard",
+        "openhw-breadboard-half",
+        "openhw-breadboard-mini",
+        "openhw-charger",
+        "openhw-diode",
+        "openhw-npn-transistor",
+        "openhw-power-supply",
+        "openhw-pushbutton",
+        "openhw-resistor"
+      ]
+    },
+    {
+      "group": "Custom",
+      "items": [
+        "openhw-create-component",
+        "openhw-create-wasm-component"
+      ]
+    },
+    {
+      "group": "Debug",
+      "items": [
+        "openhw-logic-analyzer"
+      ]
+    },
+    {
+      "group": "display",
+      "items": [
+        "openhw-ePaperDisplay",
+        "openhw-ili9341",
+        "openhw-ili9341-touch",
+        "openhw-lcd1602",
+        "openhw-lcd1602-i2c",
+        "openhw-ltdc-display",
+        "openhw-nokia-5110",
+        "openhw-st7735",
+        "openhw-tm1637-7segment"
+      ]
+    },
+    {
+      "group": "input",
+      "items": [
+        "openhw-74hc165",
+        "openhw-74hc595",
+        "openhw-hx711_5",
+        "openhw-hx711_50",
+        "openhw-ir-remote",
+        "openhw-membrane-keypad",
+        "openhw-rotary-encoder",
+        "openhw-slide-switch"
+      ]
+    },
+    {
+      "group": "Interfaces",
+      "items": [
+        "openhw-usb-device"
+      ]
+    },
+    {
+      "group": "logic",
+      "items": [
+        "logic-and-gate",
+        "logic-buffer-gate",
+        "logic-clock-generator",
+        "logic-d-flipflop",
+        "logic-d-flipflop-dsr",
+        "logic-d-flipflop-r",
+        "logic-ic-74xx",
+        "logic-mux-2to1",
+        "logic-nand-gate",
+        "logic-nor-gate",
+        "logic-not-gate",
+        "logic-or-gate",
+        "logic-xnor-gate",
+        "logic-xor-gate",
+        "openhw-74hc138"
+      ]
+    },
+    {
+      "group": "misc",
+      "items": [
+        "openhw-sd-card"
+      ]
+    },
+    {
+      "group": "Modules",
+      "items": [
+        "openhw-arduino-sensor-shield",
+        "openhw-mcp23017",
+        "openhw-pcf8574"
+      ]
+    },
+    {
+      "group": "Network",
+      "items": [
+        "openhw-ble-network",
+        "openhw-cc1101",
+        "openhw-nrf24l01"
+      ]
+    },
+    {
+      "group": "output",
+      "items": [
+        "openhw-7segment",
+        "openhw-biaxial-stepper",
+        "openhw-buzzer",
+        "openhw-ks2e-m-dc5",
+        "openhw-led",
+        "openhw-max7219",
+        "openhw-motor",
+        "openhw-neopixel-matrix",
+        "openhw-neopixel-ring",
+        "openhw-rgb-led",
+        "openhw-relay-module",
+        "openhw-ssd1306-oled"
+      ]
+    },
+    {
+      "group": "sensor",
+      "items": [
+        "max30102",
+        "openhw-ads1115",
+        "openhw-analog-joystick",
+        "openhw-bh1750",
+        "openhw-bmp180-breakout",
+        "openhw-ds3231",
+        "openhw-dht22",
+        "openhw-ds1307-rtc",
+        "openhw-ds18b20",
+        "openhw-hc-sr04",
+        "openhw-ina219",
+        "openhw-ir-receiver",
+        "openhw-ldr-module",
+        "openhw-mcp3008",
+        "openhw-mfrc522",
+        "openhw-mpu6050",
+        "openhw-mq2-gas-sensor",
+        "openhw-ntc-temperature-sensor",
+        "openhw-ntc-thermistor",
+        "openhw-photodiode",
+        "openhw-photoresistor",
+        "wokwi-pir-motion-sensor",
+        "openhw-potentiometer",
+        "openhw-raindrop-module",
+        "openhw-raindrop-pad",
+        "openhw-sht31",
+        "openhw-slide-potentiometer",
+        "openhw-soil-moisture-sensor",
+        "openhw-ttp223"
+      ]
+    }
+  ],
+  "error": null,
+  "keys": [
+    "BUILTIN_COMPONENT_TYPES",
+    "COMPONENT_RAW_SOURCES",
+    "COMPONENT_REGISTRY",
+    "LOCAL_CATALOG",
+    "LOCAL_PIN_DEFS",
+    "buildCatalog",
+    "buildRegistryInto",
+    "collectRawComponentSources",
+    "ensureEmulatorRegistry",
+    "getEmulator",
+    "isEmulatorRegistryReady",
+    "preloadEmulator",
+    "registerCreateComponentStarter",
+    "sortCatalog"
+  ]
+}

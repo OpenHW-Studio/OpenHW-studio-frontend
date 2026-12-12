@@ -722,6 +722,18 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 if (!(inst as any)._boardCyclesPerUs) {
                     (inst as any)._boardCyclesPerUs = () => this.cyclesPerMicrosecond();
                 }
+                // NeoPixelProtocol freq detection defaults non-Pico/ESP32
+                // boards to 16MHz (bit threshold 9 cycles) — preset the
+                // runner's real cycles/us so WS2812 decode thresholds
+                // match the stamp domain on STM32F1/F4 (72/84-180MHz).
+                // (Emulator-package detection now prefers the service too;
+                // this keeps older bundles correct via freqDetected.)
+                if (typeof (inst as any)?.onNeoPixelFrame === 'function' && !(inst as any)?.freqDetected) {
+                    try {
+                        (inst as any).cpuFreqMHz = this.cyclesPerMicrosecond();
+                        (inst as any).freqDetected = true;
+                    } catch { /* preset never breaks boot */ }
+                }
                 if (!(inst as any)._boardNetOf) {
                     (inst as any)._boardNetOf = (componentPin: string): string | null => {
                         try {
@@ -1418,6 +1430,14 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 continue;
             }
             if (n > 24) continue;
+            const netVolts = new Map<number, number>();
+            for (const node of group.nodes) {
+                const net = this.inputSolveNetOf.get(node);
+                if (net === undefined || netVolts.has(net)) continue;
+                const fv = fixedVolts(net);
+                if (Number.isFinite(fv)) netVolts.set(net, fv);
+            }
+
             const G = new Float64Array(n * n);
             const I = new Float64Array(n);
             const stamp = (na: string, nb: string, g: number) => {
@@ -1455,13 +1475,12 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // Leak to ground keeps an isolated terminal (a button's far
             // contact) a defined row instead of a singular matrix.
             for (let k = 0; k < n; k++) G[k * n + k] += 1e-12;
-            const sol = ArmRunnerBase.linearSolve(G, I, n);
+            const sol = n >= 1 ? ArmRunnerBase.linearSolve(G, I, n) : [];
             if (!sol) continue;
             // The solve owns these nets end to end: write the levels onto the
             // component pins and push the board pins (the legacy pump skips
             // nets with an engine sampler / driven pins, which is why the
             // solved level never reached the guest on its own).
-            const netVolts = new Map<number, number>();
             for (const [net, k] of netIndex) netVolts.set(net, sol[k]);
             for (const [net, v] of netVolts) this.solvedNetVolts.set(net, v);
             const drivenNets = new Set<number>();

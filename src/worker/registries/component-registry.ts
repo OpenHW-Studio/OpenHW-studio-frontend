@@ -1224,6 +1224,13 @@ export function collectConnectedComponentPins(
         const node = queue.shift()!;
         for (const n of adjacency.get(node) || []) {
             if (visited.has(n)) continue;
+            // Board pins are net TERMINALS, not transit: walking through
+            // a GND/5V board node would merge every net sharing that
+            // physical pin (e.g. PA0's publish energizing LED cathodes
+            // wired to GND.1 via a resistor bridge — F4 sweep misc-power:
+            // led2 K sat at 3.3V, differential zero, LED dark).
+            const [nComp] = String(n).split(':');
+            if (nComp === boardId) continue;
             visited.add(n);
             queue.push(n);
         }
