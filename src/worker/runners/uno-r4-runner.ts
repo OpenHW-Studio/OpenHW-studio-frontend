@@ -157,6 +157,10 @@ export class UnoR4Runner extends ArmRunnerBase {
         this.lastInstr = 0;
         this.pollCache = null;
         this.session = new mod.UnoR4BoardSession({
+            // Fresh START must carry the UI speed (ArmRunnerBase opts.speed);
+            // without it the session PaceController defaults to 1x and a
+            // UI-set 2x silently runs at 1x (found 2026-12-12, pace audit).
+            speed: this.speed,
             gateway: this.variant === 'wifi' ? new FetchGateway() : undefined,
             variant: this.variant,
             firmware: this.firmwareBytes,
@@ -174,6 +178,9 @@ export class UnoR4Runner extends ArmRunnerBase {
             onLog: (t: string) => console.warn('[uno-r4]', t)
         });
         await this.session.ready;
+        // Belt-and-braces: a SET_SPEED that raced construction (session
+        // existed but pace not yet anchored) is re-applied at its target.
+        if (this.session.speed !== this.speed) this.session.setSpeed(this.speed);
     }
 
     private makeEngine() {
