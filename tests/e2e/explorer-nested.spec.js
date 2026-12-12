@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { execSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,6 +41,20 @@ async function openSimulator(page) {
   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
 }
 
+// Per-cell RSS guard (main-session directive after the 1.53 GB renderer
+// balloon): poll this cell's Chromium tree RSS (processes carrying our
+// playwright profile dir); past 1 GB, close the page to stop growth and
+// fail the cell with a clear guard message instead of OOM-ing the host.
+const RSS_CAP_KB = 1024 * 1024;
+function chromiumTreeRSSKB() {
+  try {
+    const out = execSync(
+      "for p in $(pgrep -f chromiumdev_profile 2>/dev/null); do awk '/VmRSS/{s+=$2} END{print s+0}' /proc/$p/status 2>/dev/null; done",
+      { encoding: 'utf8', timeout: 5000 });
+    return out.trim().split('\n').reduce((a, b) => a + (parseInt(b, 10) || 0), 0);
+  } catch { return 0; }
+}
+
 async function uploadViaExplorer(page, filePath) {
   const chooserP = page.waitForEvent('filechooser', { timeout: 15000 });
   await page.locator('[data-file-id], div.code-explorer-container').first().waitFor({ state: 'attached' }).catch(() => {});
@@ -54,6 +69,16 @@ test.describe('Explorer nested multi-file project (SBC)', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
   test('nested dirs, badges/sizes, binary guard, hidden toggle, guest sees nested file', async ({ page }) => {
+    let rssAborted = false;
+    const rssTimer = setInterval(() => {
+      const kb = chromiumTreeRSSKB();
+      if (kb > RSS_CAP_KB && !rssAborted) {
+        rssAborted = true;
+        console.log(`RSSGUARD abort: chromium tree ${Math.round(kb / 1024)}MB > 1024MB cap — closing page`);
+        page.close().catch(() => {});
+      }
+    }, 2000);
+    try {
     const errors = [];
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
     page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`); });
@@ -138,6 +163,11 @@ test.describe('Explorer nested multi-file project (SBC)', () => {
     expect(verdict.ok).toBe(true);
     expect(verdict.serial || '').toContain('HELPER_GUEST_OK');
     try { await page.evaluate(() => window.OpenHWE2E.stop()); } catch { /* navigation */ }
+    clearInterval(rssTimer);
+    if (rssAborted) throw new Error('RSSGUARD: chromium tree exceeded 1GB during explorer cell (see RSSGUARD log line)');
     expect(errors.filter((e) => !IGNORED.test(e))).toEqual([]);
+    } finally {
+      clearInterval(rssTimer);
+    }
   });
 });
