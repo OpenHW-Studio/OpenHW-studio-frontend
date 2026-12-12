@@ -108,6 +108,9 @@ test.describe('uno r4', () => {
   test.beforeAll(async () => {
     browser = await chromium.launchPersistentContext(PROFILE_DIR, {
       headless: true,
+      // TLS cell fetches https://127.0.0.1:18443 with a self-signed
+      // cert (FetchGateway) — must not fail cert validation.
+      ignoreHTTPSErrors: true,
       args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
     });
   });
@@ -145,19 +148,28 @@ test.describe('uno r4', () => {
   });
 
   test('wifi tls https GET (dual-engine, FetchGateway)', async () => {
+    const tlsBin = process.env.UNO_R4_TLS_BIN || '/tmp/uno-r4-e2e/tls/uno-r4-tls.ino.bin';
     test.skip(!fs.existsSync(BIN.wifi), 'wifi bin fixture not built');
+    test.skip(!fs.existsSync(tlsBin), 'tls bin fixture not built');
     test.skip(!fs.existsSync('/tmp/uno-tls-cert.pem'), 'tls fixtures not generated (openssl req -x509 ... /tmp/uno-tls-{key,cert}.pem)');
     const tlsServer = https.createServer(
       { key: fs.readFileSync('/tmp/uno-tls-key.pem'), cert: fs.readFileSync('/tmp/uno-tls-cert.pem') },
-      (req, res) => { res.end('tls-browser-ok'); }
+      // FetchGateway fetch()es from the http://localhost:5225 origin:
+      // without ACAO the browser blocks reading the body (CORS).
+      (req, res) => { res.writeHead(200, { 'Access-Control-Allow-Origin': '*' }); res.end('tls-browser-ok'); }
     );
     await new Promise((r) => tlsServer.listen(18443, '127.0.0.1', r));
     const { ctx, page } = await cellPage();
     try {
       // uno-r4-tls.ino: WiFiSSLClient GET https://127.0.0.1:18443/ -> TLS-BROWSER-OK
+      // Code MUST differ from the wifi cell's stub: the FE compile cache
+      // (offlineCache hexKey = hash(code+board)) is shared across cells in
+      // this persistent profile, and identical code+board returned the
+      // cached WIFI firmware for this cell (2026-12-12 baseline failure).
+      const tlsCode = fs.readFileSync(path.join(here, 'fixtures', 'uno-r4-tls', 'uno-r4-tls.ino'), 'utf8');
       await runCell(page, {
-        type: 'openhw-uno-r4-wifi', code: 'void setup(){} void loop(){}',
-        needle: 'TLS-BROWSER-OK', binPath: process.env.UNO_R4_TLS_BIN || '/tmp/uno-r4-e2e/tls/uno-r4-tls.ino.bin', forMs: 45000
+        type: 'openhw-uno-r4-wifi', code: tlsCode,
+        needle: 'TLS-BROWSER-OK', binPath: tlsBin, forMs: 45000
       });
     } finally {
       await page.close();
