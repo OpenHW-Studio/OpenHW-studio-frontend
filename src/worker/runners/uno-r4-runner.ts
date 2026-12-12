@@ -37,6 +37,55 @@ import { AVRRunnerOptions } from '../registries/component-registry.ts';
 const VENDOR = '/vendor/board-engines/uno-r4/';
 const S3_WASM_URL = '/wasm/esp32sim.wasm';
 
+/**
+ * Browser gateway for WiFi cells: browsers have no raw TCP, so
+ * connect/send are mapped onto fetch() against the target host:port
+ * (first send fetches the request path; response body becomes the
+ * recv stream). Sufficient for HTTP-GET-style sketches; raw-socket
+ * fidelity needs the platform gateway (esp32sc-style virtual station)
+ * — tracked as remaining work. UDP has no browser equivalent and
+ * reports failure (modem answers ERROR to the guest).
+ */
+class FetchGateway {
+    private socks = new Map<number, { host: string; port: number; rx: Uint8Array; off: number; fetched: boolean }>();
+    async scan() {
+        return [{ ssid: 'test-ssid', bssid: '11:22:33:44:55:66', rssi: -55, channel: 6, encryption: 'WPA2' }];
+    }
+    async dns(host: string) {
+        return (host === '127.0.0.1' || host === 'localhost') ? '127.0.0.1' : null;
+    }
+    async connect(sock: number, host: string, port: number) {
+        this.socks.set(sock, { host, port, rx: new Uint8Array(0), off: 0, fetched: false });
+        return true;
+    }
+    async send(sock: number, bytes: Uint8Array) {
+        const st = this.socks.get(sock);
+        if (!st) throw new Error('no such socket');
+        if (st.fetched) return;
+        st.fetched = true;
+        const firstLine = new TextDecoder().decode(bytes).split('\r\n')[0] || '';
+        const path = (firstLine.split(' ')[1] || '/');
+        const res = await fetch(`http://${st.host}:${st.port}${path}`);
+        st.rx = new Uint8Array(await res.arrayBuffer());
+    }
+    async available(sock: number) {
+        const st = this.socks.get(sock);
+        return st ? st.rx.length - st.off : 0;
+    }
+    async recv(sock: number, max: number) {
+        const st = this.socks.get(sock);
+        if (!st) return new Uint8Array(0);
+        const out = st.rx.subarray(st.off, st.off + max);
+        st.off += out.length;
+        return out;
+    }
+    async close(sock: number) { this.socks.delete(sock); }
+    async udpBegin() { return false; }
+    async udpPoll() { return null; }
+    async udpSend() { return false; }
+    async udpClose() { /* no-op */ }
+}
+
 function decodeFirmware(fw: any): Uint8Array {
     if (typeof fw !== 'string') return new Uint8Array(fw || []);
     const t = fw.trim();
@@ -100,6 +149,7 @@ export class UnoR4Runner extends ArmRunnerBase {
         this.lastInstr = 0;
         this.pollCache = null;
         this.session = new mod.UnoR4BoardSession({
+            gateway: this.variant === 'wifi' ? new FetchGateway() : undefined,
             variant: this.variant,
             firmware: this.firmwareBytes,
             s3Wasm,
