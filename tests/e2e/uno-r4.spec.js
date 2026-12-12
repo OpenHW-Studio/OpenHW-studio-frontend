@@ -1,21 +1,45 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, chromium } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // UNO R4 cells (Minima + WiFi dual-engine). Compile responses are
-// intercepted with locally arduino-cli-built .bin artifacts
-// (fixtures compiled in the harness shell before playwright runs):
+// intercepted with locally arduino-cli-built .bin artifacts:
 //   arduino-cli compile --fqbn arduino:renesas_uno:minima \
 //     --output-dir /tmp/uno-r4-e2e/minima tests/e2e/fixtures/uno-r4-blink
 //   arduino-cli compile --fqbn arduino:renesas_uno:unor4wifi \
-//     --output-dir /tmp/uno-r4-e2e/wifi  tests/e2e/fixtures/uno-r4-blink
-// (same sketch source; WiFi cell uses uno-r4-wifi.ino instead).
+//     --output-dir /tmp/uno-r4-e2e/wifi  tests/e2e/fixtures/uno-r4-wifi.ino
+// (wifi.ino must live in a same-named sketch dir for arduino-cli).
+//
+// RAM GUARD (2026-12-12 crash lessons): this spec owns ONE browser
+// with a unique persistent profile dir, ONE context+page per cell
+// (closed between cells), workers=1 (config), and samples the
+// renderer RSS from /proc during each cell — aborting the cell if
+// the browser tree for THIS profile exceeds 1 GiB. Renderer RSS is
+// summed over processes whose cmdline carries our profile dir.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BIN = {
   minima: process.env.UNO_R4_MINIMA_BIN || '/tmp/uno-r4-e2e/minima/uno-r4-blink.ino.bin',
   wifi: process.env.UNO_R4_WIFI_BIN || '/tmp/uno-r4-e2e/wifi/uno-r4-wifi.ino.bin'
 };
+const PROFILE_DIR = `/tmp/uno-r4-pw-profile-${process.pid}`;
+const RSS_CAP = 1024 * 1024 * 1024; // 1 GiB for this browser tree
+
+function profileRssBytes() {
+  let total = 0;
+  for (const pid of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(pid)) continue;
+    let cmdline;
+    try { cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { continue; }
+    if (!cmdline.includes(PROFILE_DIR)) continue;
+    try {
+      const st = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      const m = /VmRSS:\s+(\d+) kB/.exec(st);
+      if (m) total += Number(m[1]) * 1024;
+    } catch { /* process exited mid-scan */ }
+  }
+  return total;
+}
 
 function interceptCompile(page, binPath) {
   const b64 = fs.readFileSync(binPath).toString('base64');
@@ -26,59 +50,95 @@ function interceptCompile(page, binPath) {
     const fulfill = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.includes('/compile/async')) return fulfill({ jobId: 'uno-r4-test' });
     if (url.includes('/compile/jobs/')) return fulfill({ status: 'done', result: { hex: b64, buildId: 'uno-r4-test' } });
-    if (url.includes('/compile')) return fulfill({ hex: b64, buildId: 'uno-r4-test' });
-    return route.continue();
+    return fulfill({ hex: b64, buildId: 'uno-r4-test' });
   });
 }
 
 async function runCell(page, { type, code, needle, binPath, forMs = 20000 }) {
-  await page.addInitScript(() => {
-    window.localStorage.setItem('openhw-tour-completed', 'true');
-  });
-  page.on('pageerror', (err) => console.log('UNO-PAGEERROR:', String(err).slice(0, 300)));
-  await page.route('**/api/**', async (route) => {
-    const url = route.request().url();
-    if (url.includes('/compile')) return route.continue();
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
-  });
-  await interceptCompile(page, binPath);
-  await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.waitForFunction(() => window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
-  await page.waitForTimeout(2000);
-  const setup = await page.evaluate(({ t, c }) => window.OpenHWE2E.setupCircuit({
-    components: [{ id: 'uno1', type: t, attrs: {}, x: 100, y: 100 }],
-    wires: [],
-    code: c
-  }), { t: type, c: code });
-  expect(setup.ok).toBe(true);
-  const verdict = await page.evaluate(({ ms, n }) => window.OpenHWE2E.run({ forMs: ms, serialNeedle: n }), { ms: forMs, n: needle });
-  console.log(`UNO-R4 ${type}:`, JSON.stringify({
-    pass: verdict.pass, reasons: verdict.reasons,
-    head: (verdict.serial || '').slice(0, 120)
-  }));
-  expect(verdict.pass).toBe(true);
-  await page.evaluate(() => window.OpenHWE2E.stop());
-  await page.waitForTimeout(1500);
+  const rssTimer = setInterval(() => {
+    const rss = profileRssBytes();
+    if (rss > RSS_CAP) {
+      console.log(`UNO-R4 RSS-ABORT: ${Math.round(rss / 1048576)}MB > 1024MB cap`);
+      process.kill(process.pid, 'SIGTERM');
+    }
+  }, 1500);
+  try {
+    await page.addInitScript(() => {
+      window.localStorage.setItem('openhw-tour-completed', 'true');
+    });
+    page.on('pageerror', (err) => console.log('UNO-PAGEERROR:', String(err).slice(0, 300)));
+    page.on('console', (msg) => {
+      const t = msg.text();
+      if (/\[uno-r4\]|BackendCompile|UNO_R4|error/i.test(t)) console.log('UNO-CONSOLE:', t.slice(0, 300));
+    });
+    await page.route('**/api/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/compile')) return route.continue();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+    await interceptCompile(page, binPath);
+    await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForFunction(() => window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
+    await page.waitForTimeout(2000);
+    const setup = await page.evaluate(({ t, c }) => window.OpenHWE2E.setupCircuit({
+      components: [{ id: 'uno1', type: t, attrs: {}, x: 100, y: 100 }],
+      wires: [],
+      code: c
+    }), { t: type, c: code });
+    expect(setup.ok).toBe(true);
+    const verdict = await page.evaluate(({ ms, n }) => window.OpenHWE2E.run({ forMs: ms, serialNeedle: n }), { ms: forMs, n: needle });
+    console.log(`UNO-R4 ${type}:`, JSON.stringify({
+      pass: verdict.pass, reasons: verdict.reasons,
+      head: (verdict.serial || '').slice(0, 120)
+    }));
+    expect(verdict.pass).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    await page.waitForTimeout(1500);
+  } finally {
+    clearInterval(rssTimer);
+  }
 }
 
 const BLINK_CODE = 'void setup(){Serial.begin(115200);pinMode(13,OUTPUT);Serial.println("UNO_R4_READY");}void loop(){digitalWrite(13,HIGH);Serial.println("UNO_R4_TICK");delay(500);digitalWrite(13,LOW);delay(500);}';
 
 test.describe('uno r4', () => {
   test.setTimeout(300000);
-  test('minima boots + serial ticks', async ({ page }) => {
-    test.skip(!fs.existsSync(BIN.minima), 'minima bin fixture not built');
-    await runCell(page, {
-      type: 'openhw-uno-r4-minima', code: BLINK_CODE,
-      needle: 'UNO_R4_TICK', binPath: BIN.minima
+  let browser;
+  test.beforeAll(async () => {
+    browser = await chromium.launchPersistentContext(PROFILE_DIR, {
+      headless: true,
+      args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
     });
   });
-  test('wifi boots + scan/connect/http (dual-engine)', async ({ page }) => {
+  test.afterAll(async () => {
+    await browser?.close();
+    fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
+  });
+  async function cellPage() {
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    return { ctx, page };
+  }
+  test('minima boots + serial ticks', async () => {
+    test.skip(!fs.existsSync(BIN.minima), 'minima bin fixture not built');
+    const { ctx, page } = await cellPage();
+    try {
+      await runCell(page, {
+        type: 'openhw-uno-r4-minima', code: BLINK_CODE,
+        needle: 'UNO_R4_TICK', binPath: BIN.minima
+      });
+    } finally { await ctx.close(); }
+  });
+  test('wifi boots + scan/connect/http (dual-engine)', async () => {
     test.skip(!fs.existsSync(BIN.wifi), 'wifi bin fixture not built');
-    // uno-r4-wifi.ino: scan -> WiFi.begin -> HTTP GET 127.0.0.1:18765.
-    // The browser FetchGateway maps the TCP exchange onto fetch().
-    await runCell(page, {
-      type: 'openhw-uno-r4-wifi', code: 'void setup(){} void loop(){}',
-      needle: 'ALL-DONE', binPath: BIN.wifi, forMs: 45000
-    });
+    const { ctx, page } = await cellPage();
+    try {
+      // uno-r4-wifi.ino: scan -> WiFi.begin -> HTTP GET 127.0.0.1:18765.
+      // The browser FetchGateway maps the TCP exchange onto fetch().
+      await runCell(page, {
+        type: 'openhw-uno-r4-wifi', code: 'void setup(){} void loop(){}',
+        needle: 'ALL-DONE', binPath: BIN.wifi, forMs: 45000
+      });
+    } finally { await ctx.close(); }
   });
 });
