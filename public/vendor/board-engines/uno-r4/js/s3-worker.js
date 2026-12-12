@@ -10,10 +10,13 @@
 //
 // Host protocol (uno-r4-rpc/1):
 //   in : {type:'init', wasm:ArrayBuffer, board?, flashMb?, firmware?:
-//         [{kind,data}]} | {type:'runUntil', targetCycles} |
+//         [{kind,data}], s3BleElf?, bleForward?} |
+//        {type:'runUntil', targetCycles} |
 //        {type:'modemRx', bytes, vtimeUs} | {type:'gwResult', id, ok,
 //         value} | {type:'console', text} | {type:'close'}
-//   out: {type:'ready', hz} | {type:'slice', cycles, busyMs, console} |
+//   out: {type:'ready', hz, booted, firmwareLoaded, bleVirtualRc,
+//         bleForwardRc, bleForwarding} |
+//        {type:'slice', cycles, busyMs, console} |
 //        {type:'modemTx', bytes, reqVtimeUs} |
 //        {type:'gwCall', id, method, args} | {type:'log', text} |
 //        {type:'rpc', cmd, vtimeUs, wallMs, op}
@@ -94,6 +97,43 @@ async function init(msg) {
   if (!emu) throw new Error('esp32sim_new failed for board ' + (msg.board || 'none'));
   if (wasm.esp32sim_set_jit) { try { wasm.esp32sim_set_jit(emu, 0); } catch {} }
   if (wasm.esp32sim_cpu_hz) hz = wasm.esp32sim_cpu_hz(emu) || hz;
+  // BLE virtual controller (optional, host-supplied): s3BleElf is the
+  // guest *application* ELF whose symbols locate the VHCI controller
+  // hooks (esp32sim_ble_virtual); for packets to flow the same bytes
+  // should also be loaded as a kind-4 firmware image above, but
+  // forwarding installs from the ELF argument alone (probed: app ELF
+  // rc=0 -> forwarding=1; ROM ELF rc=1). bleForward is the forwarding
+  // mode (0 off / 1 external-only / 2 Bluedroid-compat); it defaults
+  // to 1 when s3BleElf is present. With neither option the historical
+  // behaviour is preserved exactly: forward(emu,1) best-effort only
+  // when firmware images were loaded, silently.
+  // Both calls must happen BEFORE boot; either order works in
+  // esp32sim (forward-first is remembered and applied by virtual),
+  // we use virtual-then-forward.
+  const bleElfBytes = msg.s3BleElf ? new Uint8Array(msg.s3BleElf) : null;
+  const bleMode = typeof msg.bleForward === 'number' ? msg.bleForward : (bleElfBytes ? 1 : null);
+  let bleVirtualRc = null, bleForwardRc = null, bleForwarding = null;
+  function setupBleForwarding(mode) {
+    if (bleElfBytes) {
+      if (typeof wasm.esp32sim_ble_virtual === 'function') {
+        try { bleVirtualRc = withBytes(bleElfBytes, (p, n) => wasm.esp32sim_ble_virtual(emu, p, n)); }
+        catch (e) { bleVirtualRc = 1; send({ type: 'log', text: 'esp32sim_ble_virtual threw: ' + (e && e.message || e) }); }
+        send({ type: 'log', text: `esp32sim_ble_virtual rc=${bleVirtualRc}` });
+      } else {
+        send({ type: 'log', text: 'esp32sim_ble_virtual absent in this esp32sim build; BLE forwarding cannot install' });
+      }
+    }
+    if (mode !== null && typeof wasm.esp32sim_ble_forward === 'function') {
+      try { bleForwardRc = wasm.esp32sim_ble_forward(emu, mode); }
+      catch { bleForwardRc = 1; /* forwarding is best-effort pre-boot */ }
+      if (bleElfBytes || typeof msg.bleForward === 'number') {
+        send({ type: 'log', text: `esp32sim_ble_forward(${mode}) rc=${bleForwardRc}` });
+      }
+    }
+    if (typeof wasm.esp32sim_ble_forwarding === 'function') {
+      try { bleForwarding = wasm.esp32sim_ble_forwarding(emu); } catch { /* best-effort */ }
+    }
+  }
   // Optional coprocessor firmware images (host-supplied; esp32sim kinds:
   // 0 rom / 1 bootloader / 2 ptable / 3 app / 4 elf / 5 flash).
   let booted = false;
@@ -102,12 +142,11 @@ async function init(msg) {
       const rc = withBytes(new Uint8Array(f.data), (p, n) => wasm.esp32sim_load(emu, f.kind, p, n));
       if (rc !== 0) send({ type: 'log', text: `esp32sim_load kind=${f.kind} rc=${rc}` });
     }
-    if (typeof wasm.esp32sim_ble_forward === 'function') {
-      try { wasm.esp32sim_ble_forward(emu, 1); } catch { /* forwarding is best-effort pre-boot */ }
-    }
+    setupBleForwarding(bleMode ?? 1); // legacy: forward(1) after loads, before boot
     booted = wasm.esp32sim_boot(emu, 0) === 0;
     send({ type: 'log', text: `coprocessor firmware boot ${booted ? 'ok' : 'failed'}` });
   } else {
+    if (bleElfBytes || bleMode !== null) setupBleForwarding(bleMode ?? 1);
     // Bare S3 (ROM only): cycles advance; the modem endpoint below is
     // what the RA guest talks to. Boot so run/cycles behave normally.
     try { booted = wasm.esp32sim_boot(emu, 0) === 0; } catch { booted = false; }
@@ -146,8 +185,11 @@ async function init(msg) {
     // esp32sim_ble_hci_* with indexed ptr/len after take(); the plain
     // build may not — then these throw and the modem answers ERROR, a
     // documented missing mechanism: HCI forwarding also needs the
-    // virtual-controller ELF loaded + esp32sim_ble_forward(emu,1)
-    // before boot, which the host may supply via s3Firmware kinds.)
+    // virtual-controller application ELF installed via
+    // esp32sim_ble_virtual + esp32sim_ble_forward(emu,mode) before
+    // boot, which the host supplies via the s3BleElf session option
+    // (usually the same bytes also loaded via s3Firmware kind 4);
+    // see BLE-ARTIFACT.md.)
     bleHciAvailable: async () => {
       if (!emu || typeof wasm.esp32sim_ble_hci_take !== 'function') throw new Error('ble hci unavailable in this esp32sim build');
       hciFill();
@@ -177,7 +219,7 @@ async function init(msg) {
     onTx: (bytes, reqVtimeUs) => send({ type: 'modemTx', bytes, reqVtimeUs }),
     onEvent: (e) => send({ type: 'rpc', ...e })
   });
-  send({ type: 'ready', hz, booted, firmwareLoaded: !!(msg.firmware && msg.firmware.length) });
+  send({ type: 'ready', hz, booted, firmwareLoaded: !!(msg.firmware && msg.firmware.length), bleVirtualRc, bleForwardRc, bleForwarding });
 }
 
 function runUntil(targetCycles) {

@@ -7,6 +7,12 @@
 //     // ESP32-S3 (variant 'wifi'; also allowed for 'minima' tooling):
 //     s3Wasm: ArrayBuffer,           // esp32sim.wasm bytes (host-supplied)
 //     s3Firmware: [{kind, data}],    // optional coprocessor images
+//     s3BleElf: Uint8Array,          // optional BLE virtual-controller
+//                                    // application ELF (esp32sim_ble_virtual);
+//                                    // for packets also load it kind 4 via
+//                                    // s3Firmware. See BLE-ARTIFACT.md.
+//     bleForward: 0|1|2,             // HCI forwarding mode (default 1
+//                                    // when s3BleElf present)
 //     gateway: {...},                // modem gateway ops (default: NodeGateway in Node)
 //     onSerial: (text, channel) => {},
 //     onLog: (text) => {},
@@ -101,6 +107,7 @@ export class UnoR4BoardSession {
     this.rpcVirtual = [];   // virtual ms per modem command (req->reply stamp)
     this.rpcEvents = [];
     this.serialTail = '';   // last user-serial text (bounded)
+    this.s3Ble = null;      // {bleVirtualRc, bleForwardRc, bleForwarding} from S3 ready
     this.lastPoll = null;
     this._pollWaiters = [];
     this._closed = false;
@@ -144,10 +151,19 @@ export class UnoR4BoardSession {
           ? (await import('node:fs')).readFileSync(s3Bytes).buffer
           : await (await fetch(s3Bytes)).arrayBuffer();
       }
+      // Same resolution as s3Wasm: bytes, or a path/URL string.
+      let bleElfBytes = opts.s3BleElf;
+      if (typeof bleElfBytes === 'string') {
+        bleElfBytes = isNode
+          ? (await import('node:fs')).readFileSync(bleElfBytes)
+          : await (await fetch(bleElfBytes)).arrayBuffer();
+      }
       this.s3.postMessage({
         type: 'init', wasm: s3Bytes ? new Uint8Array(s3Bytes) : null,
         board: opts.s3Board || 'none', flashMb: opts.s3FlashMb ?? 4,
         firmware: (opts.s3Firmware || []).map((f) => ({ kind: f.kind, data: new Uint8Array(f.data) })),
+        s3BleElf: bleElfBytes ? new Uint8Array(bleElfBytes) : undefined,
+        bleForward: opts.bleForward,
         mac: opts.mac
       });
     }
@@ -226,7 +242,14 @@ export class UnoR4BoardSession {
 
   _onS3(m) {
     switch (m.type) {
-      case 'ready': this._s3Ready = true; this.s3Hz = m.hz; this._maybeReady(); break;
+      case 'ready':
+        this._s3Ready = true; this.s3Hz = m.hz;
+        this.s3Ble = {
+          bleVirtualRc: m.bleVirtualRc ?? null,
+          bleForwardRc: m.bleForwardRc ?? null,
+          bleForwarding: m.bleForwarding ?? null
+        };
+        this._maybeReady(); break;
       case 'slice': this._s3InFlight = false; this.s3Cycles = m.cycles; this.s3BusyMs = m.busyMs; queueMicrotask(() => this._tick()); break;
       case 'console': break;
       case 'modemTx': {
@@ -366,6 +389,7 @@ export class UnoR4BoardSession {
         s3BusyPct: wallSec > 0 ? (this.s3BusyMs / 1000 / wallSec) * 100 : 0
       },
       faultPc: this.faultPc,
+      s3Ble: this.s3Ble,
       serialTail: this.serialTail
     };
   }
