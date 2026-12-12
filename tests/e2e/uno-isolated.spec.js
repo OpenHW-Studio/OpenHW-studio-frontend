@@ -835,6 +835,178 @@ test.describe('Uno isolated diagnoses', () => {
     expect(verdict.serial).toContain('MOTION:0');
   });
 
+  test('J15 T14 subset neo+595+165', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 40, y: 60 },
+        { id: 'neo1', type: 'openhw-neopixel-matrix', attrs: {}, x: 400, y: 40 },
+        { id: 'neo2', type: 'openhw-neopixel-ring', attrs: {}, x: 400, y: 140 },
+        { id: 'sr595', type: 'openhw-74hc595', attrs: {}, x: 400, y: 240 },
+        { id: 'sr165', type: 'openhw-74hc165', attrs: {}, x: 400, y: 320 },
+      ],
+      wires: [
+        { from: 'uno1:6', to: 'neo1:DIN' }, { from: 'uno1:5V', to: 'neo1:VCC' }, { from: 'uno1:gnd_1', to: 'neo1:GND' },
+        { from: 'uno1:6', to: 'neo2:DIN' }, { from: 'uno1:5V', to: 'neo2:VCC' }, { from: 'uno1:gnd_1', to: 'neo2:GND' },
+        { from: 'uno1:2', to: 'sr595:ser' }, { from: 'uno1:3', to: 'sr595:srclk' }, { from: 'uno1:4', to: 'sr595:rclk' },
+        { from: 'uno1:5V', to: 'sr595:srclr' }, { from: 'uno1:gnd_1', to: 'sr595:oe' }, { from: 'uno1:5V', to: 'sr595:vcc' }, { from: 'uno1:gnd_1', to: 'sr595:gnd' },
+        { from: 'uno1:5V', to: 'sr165:vcc' }, { from: 'uno1:gnd_1', to: 'sr165:gnd' }, { from: 'uno1:gnd_1', to: 'sr165:ce' },
+        { from: 'uno1:5V', to: 'sr165:d7' }, { from: 'uno1:gnd_1', to: 'sr165:d0' },
+        { from: 'sr165:q7', to: 'uno1:5' }, { from: 'uno1:6', to: 'sr165:cp' }, { from: 'uno1:7', to: 'sr165:pl' },
+      ],
+      code: [
+        '#include <Adafruit_NeoPixel.h>',
+        'Adafruit_NeoPixel p(8,6,NEO_GRB+NEO_KHZ800);',
+        'void wbit(int v){digitalWrite(2,v);delayMicroseconds(50);digitalWrite(3,HIGH);delayMicroseconds(50);digitalWrite(3,LOW);delayMicroseconds(50);}',
+        'void setup(){Serial.begin(9600);Serial.println("J15_READY");',
+        'p.begin();p.setPixelColor(0,p.Color(255,0,0));p.setPixelColor(1,p.Color(0,255,0));p.show();Serial.println("NEO_OK");',
+        'pinMode(2,OUTPUT);pinMode(3,OUTPUT);pinMode(4,OUTPUT);pinMode(6,OUTPUT);pinMode(7,OUTPUT);pinMode(5,INPUT);',
+        'int b[]={1,0,1,0,1,0,1,0};for(int i=0;i<8;i++)wbit(b[i]);digitalWrite(4,HIGH);delayMicroseconds(50);digitalWrite(4,LOW);Serial.println("595_OK");',
+        'digitalWrite(7,LOW);delayMicroseconds(100);digitalWrite(7,HIGH);delay(5);Serial.print("165_Q7_FIRST:");Serial.println(digitalRead(5));',
+        'Serial.println("J15_OK");}',
+        'void loop(){delay(3000);}',
+      ].join('\n'),
+      librariesTxt: 'Adafruit NeoPixel\n',
+    });
+    const { verdict } = await run(page, 'J15', { forMs: 12000, selectTelemetry: ['neo1', 'neo2', 'sr595', 'sr165'], serialNeedle: 'J15_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.serial).toContain('J15_OK');
+    console.log('J15 neo1:', JSON.stringify(custom(telem(verdict, 'neo1'))).slice(0, 160), '595:', JSON.stringify((verdict.liveOop || {}).sr595));
+  });
+
+  test('J16 T14 subset LCD parallels', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 40, y: 60 },
+        { id: 'lc2', type: 'openhw-lcd1602', attrs: {}, x: 400, y: 60 },
+        { id: 'lc3', type: 'openhw-lcd2004', attrs: {}, x: 400, y: 200 },
+      ],
+      wires: [
+        { from: 'uno1:8', to: 'lc2:RS' }, { from: 'uno1:9', to: 'lc2:E' }, { from: 'uno1:10', to: 'lc2:D4' }, { from: 'uno1:11', to: 'lc2:D5' }, { from: 'uno1:12', to: 'lc2:D6' }, { from: 'uno1:13', to: 'lc2:D7' },
+        { from: 'uno1:5V', to: 'lc2:VDD' }, { from: 'uno1:gnd_1', to: 'lc2:VSS' },
+        { from: 'uno1:A0', to: 'lc3:RS' }, { from: 'uno1:A1', to: 'lc3:E' }, { from: 'uno1:A2', to: 'lc3:D4' }, { from: 'uno1:A3', to: 'lc3:D5' }, { from: 'uno1:A4', to: 'lc3:D6' }, { from: 'uno1:A5', to: 'lc3:D7' },
+        { from: 'uno1:5V', to: 'lc3:VDD' }, { from: 'uno1:gnd_1', to: 'lc3:VSS' },
+      ],
+      code: [
+        '#include <LiquidCrystal.h>',
+        'LiquidCrystal lcd2(8,9,10,11,12,13);',
+        'LiquidCrystal lcd3(A0,A1,A2,A3,A4,A5);',
+        'void setup(){Serial.begin(9600);Serial.println("J16_READY");',
+        'lcd2.begin(16,2);lcd2.print("Hi1602P");Serial.println("LC2_OK");',
+        'lcd3.begin(20,4);lcd3.print("Hello20x4");Serial.println("LC3_OK");',
+        'Serial.println("J16_OK");}',
+        'void loop(){delay(3000);}',
+      ].join('\n'),
+      librariesTxt: 'LiquidCrystal\n',
+    });
+    const { verdict } = await run(page, 'J16', { forMs: 12000, selectTelemetry: ['lc2', 'lc3'], serialNeedle: 'J16_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.serial).toContain('J16_OK');
+    console.log('J16 lc2:', JSON.stringify(String(custom(telem(verdict, 'lc2')).textContent || '').slice(0, 40)), 'lc3:', JSON.stringify(String(custom(telem(verdict, 'lc3')).textContent || '').slice(0, 40)));
+  });
+
+  test('J17 T14 subset pinless placement + LED', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 },
+        { id: 'led1', type: 'openhw-led', attrs: { color: 'red' }, x: 400, y: 100 },
+        { id: 'txt1', type: 'openhw-text', attrs: {}, x: 550, y: 60 },
+        { id: 'img1', type: 'openhw-image', attrs: {}, x: 550, y: 140 },
+        { id: 'usb1', type: 'openhw-usb-device', attrs: {}, x: 550, y: 220 },
+        { id: 'ble1', type: 'openhw-ble-network', attrs: {}, x: 550, y: 300 },
+        { id: 'ltdc1', type: 'openhw-ltdc-display', attrs: {}, x: 700, y: 140 },
+        { id: 'cre1', type: 'openhw-create-component', attrs: {}, x: 700, y: 240 },
+      ],
+      wires: [
+        { from: 'uno1:2', to: 'led1:A' }, { from: 'uno1:gnd_1', to: 'led1:K' },
+        { from: 'uno1:5V', to: 'usb1:VCC' }, { from: 'uno1:gnd_1', to: 'usb1:GND' },
+        { from: 'uno1:5V', to: 'ltdc1:VCC' }, { from: 'uno1:gnd_1', to: 'ltdc1:GND' },
+      ],
+      code: 'void setup(){Serial.begin(9600);Serial.println("J17_READY");pinMode(2,OUTPUT);digitalWrite(2,HIGH);}\nvoid loop(){delay(3000);}\n',
+    });
+    const { verdict } = await run(page, 'J17', { forMs: 9000, selectTelemetry: ['led1', 'usb1', 'ltdc1'], serialNeedle: 'J17_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    const placed = await page.evaluate(() => ['txt1', 'img1', 'usb1', 'ble1', 'ltdc1', 'cre1'].map((id) => !!document.getElementById(`comp-master-${id}`)));
+    console.log('J17 placement:', JSON.stringify(placed));
+    expect(placed.every(Boolean)).toBe(true);
+  });
+
+  test('J18 LCD1602 parallel solo pins8-13', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 },
+        { id: 'lc2', type: 'openhw-lcd1602', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'uno1:8', to: 'lc2:RS' }, { from: 'uno1:9', to: 'lc2:E' }, { from: 'uno1:10', to: 'lc2:D4' },
+        { from: 'uno1:11', to: 'lc2:D5' }, { from: 'uno1:12', to: 'lc2:D6' }, { from: 'uno1:13', to: 'lc2:D7' },
+        { from: 'uno1:5V', to: 'lc2:VDD' }, { from: 'uno1:gnd_1', to: 'lc2:VSS' },
+      ],
+      code: '#include <LiquidCrystal.h>\nLiquidCrystal lcd(8,9,10,11,12,13);\nvoid setup(){Serial.begin(9600);Serial.println("J18_READY");lcd.begin(16,2);lcd.print("Hi1602P");Serial.println("J18_OK");}\nvoid loop(){delay(3000);}\n',
+      librariesTxt: 'LiquidCrystal\n',
+    });
+    const { verdict } = await run(page, 'J18', { forMs: 10000, selectTelemetry: ['lc2'], serialNeedle: 'J18_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.serial).toContain('J18_OK');
+    console.log('J18 lc2 text:', JSON.stringify(String(custom(telem(verdict, 'lc2')).textContent || '').slice(0, 40)));
+  });
+
+  test('J19 LCD2004 parallel solo A-pins', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 },
+        { id: 'lc3', type: 'openhw-lcd2004', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'uno1:A0', to: 'lc3:RS' }, { from: 'uno1:A1', to: 'lc3:E' }, { from: 'uno1:A2', to: 'lc3:D4' },
+        { from: 'uno1:A3', to: 'lc3:D5' }, { from: 'uno1:A4', to: 'lc3:D6' }, { from: 'uno1:A5', to: 'lc3:D7' },
+        { from: 'uno1:5V', to: 'lc3:VDD' }, { from: 'uno1:gnd_1', to: 'lc3:VSS' },
+      ],
+      code: '#include <LiquidCrystal.h>\nLiquidCrystal lcd(A0,A1,A2,A3,A4,A5);\nvoid setup(){Serial.begin(9600);Serial.println("J19_READY");lcd.begin(20,4);lcd.print("Hello20x4");Serial.println("J19_OK");}\nvoid loop(){delay(3000);}\n',
+      librariesTxt: 'LiquidCrystal\n',
+    });
+    const { verdict } = await run(page, 'J19', { forMs: 10000, selectTelemetry: ['lc3'], serialNeedle: 'J19_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.serial).toContain('J19_OK');
+    console.log('J19 lc3 text:', JSON.stringify(String(custom(telem(verdict, 'lc3')).textContent || '').slice(0, 40)));
+  });
+
+  test('J20 LCD1602 parallel pins7-12 (peripherals replica)', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 },
+        { id: 'lc2', type: 'openhw-lcd1602', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'uno1:7', to: 'lc2:RS' }, { from: 'uno1:8', to: 'lc2:E' }, { from: 'uno1:9', to: 'lc2:D4' },
+        { from: 'uno1:11', to: 'lc2:D5' }, { from: 'uno1:12', to: 'lc2:D6' }, { from: 'uno1:13', to: 'lc2:D7' },
+        { from: 'uno1:5V', to: 'lc2:VDD' }, { from: 'uno1:gnd_1', to: 'lc2:VSS' },
+      ],
+      code: '#include <LiquidCrystal.h>\nLiquidCrystal lcd(7,8,9,11,12,13);\nvoid setup(){Serial.begin(9600);Serial.println("J20_READY");lcd.begin(16,2);lcd.print("Hi1602P");Serial.println("J20_OK");}\nvoid loop(){delay(3000);}\n',
+      librariesTxt: 'LiquidCrystal\n',
+    });
+    const { verdict } = await run(page, 'J20', { forMs: 10000, selectTelemetry: ['lc2'], serialNeedle: 'J20_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.serial).toContain('J20_OK');
+  });
+
+  test('J21 pin10 OUTPUT blink with LCD wired on D4 (no LiquidCrystal lib)', async ({ page }) => {
+    await boot(page, {
+      components: [
+        { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 },
+        { id: 'lc2', type: 'openhw-lcd1602', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [
+        { from: 'uno1:7', to: 'lc2:RS' }, { from: 'uno1:8', to: 'lc2:E' }, { from: 'uno1:10', to: 'lc2:D4' },
+        { from: 'uno1:11', to: 'lc2:D5' }, { from: 'uno1:12', to: 'lc2:D6' }, { from: 'uno1:13', to: 'lc2:D7' },
+        { from: 'uno1:5V', to: 'lc2:VDD' }, { from: 'uno1:gnd_1', to: 'lc2:VSS' },
+      ],
+      code: 'void setup(){Serial.begin(9600);Serial.println("J21_READY");pinMode(10,OUTPUT);pinMode(7,OUTPUT);pinMode(8,OUTPUT);}\nvoid loop(){digitalWrite(10,HIGH);digitalWrite(7,HIGH);digitalWrite(8,HIGH);delay(200);digitalWrite(10,LOW);digitalWrite(7,LOW);digitalWrite(8,LOW);Serial.println("J21_TICK");delay(800);}\n',
+    });
+    const { verdict } = await run(page, 'J21', { forMs: 9000, selectTelemetry: ['lc2'], serialNeedle: 'J21_READY', telemetryMode: 'detail' });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.serial).toContain('J21_TICK');
+  });
+
   test('J3 HX711_50 solo', async ({ page }) => {
     await boot(page, {
       components: [
