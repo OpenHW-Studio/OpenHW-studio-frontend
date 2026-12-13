@@ -112,6 +112,30 @@ const CHIPS = {
         sdio: true, dcmi: true, crc: true, cryp: true, hash: true,
         rng: true, fsmc: true, dma2d: true, qspi: true,
     },
+    // STM32F746 (Cortex-M7 @216MHz, 1M/320K). Instance lists derived from
+    // the SVD itself; sai:[1]/i2c:[1,2,3] reflect MODELLED instances only
+    // (SAI2/I2C4 silicon exists but is unmodelled — benign-0 holes).
+    // M7 cache maintenance ops are unmodelled (benign for compiler code).
+    stm32f746: {
+        svd: 'stm32f746.svd', flash_size: 0x100000, ram_size: 0x50000,
+        maxClockMHz: 216, label: 'STM32F746 (1M/320K)', idcode: 0x449,
+        usarts: [1, 2, 3, 4, 5, 6, 7, 8], timers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+        can: [1, 2], dac: true, ltdc: true, gpioBanks: 11, // A-K
+        spi: [1, 2, 3, 4, 5, 6], i2c: [1, 2, 3], uart78: [7, 8], i2s: [2, 3], sai: [1],
+        sdio: true, dcmi: true, crc: true, cryp: true, hash: true,
+        rng: true, fsmc: true, dma2d: true, qspi: true,
+    },
+    // STM32WB55RG CM4 side only (M0+ radio core = later dual-core slice).
+    // cryp:false is honest-to-model (AES1/2 unclaimed: name mismatch).
+    stm32wb55: {
+        svd: 'stm32wb55xx.svd', flash_size: 0x80000, ram_size: 0x40000,
+        maxClockMHz: 64, label: 'STM32WB55RG CM4 (512K/256K)', idcode: 0x495,
+        usarts: [1], timers: [1, 2],
+        can: [], dac: false, ltdc: false, gpioBanks: 8, // A-E,H (F/G benign)
+        spi: [1, 2], i2c: [1, 3], uart78: [], i2s: [1, 2], sai: [1],
+        sdio: false, dcmi: false, crc: true, cryp: false, hash: false,
+        rng: true, fsmc: false, dma2d: false, qspi: true,
+    },
 };
 
 function resolveChip(opts = {}) {
@@ -1190,6 +1214,15 @@ export class STM32F4 {
             throw new Error(`timPwmPulseUs: TIM${timer} absent on ${this.chip.key} (SVD census)`);
         }
         return this._bindings.tim_pwm_pulse_us(`TIM${timer}`, ch, clockHz);
+    }
+    // Complementary (OCxN) pulse width in µs — dead-time-shaped by the
+    // model (raw-CCR probes like Pwm.duty cannot see DTG). Guarded for
+    // older bundles without the export (returns 0).
+    timPwmPulseUsN(timer, ch, clockHz) {
+        if (!this.chip.timers.includes(timer | 0)) {
+            throw new Error(`timPwmPulseUsN: TIM${timer} absent on ${this.chip.key} (SVD census)`);
+        }
+        return this._bindings.tim_pwm_pulse_us_n ? this._bindings.tim_pwm_pulse_us_n(`TIM${timer}`, ch, clockHz) : 0;
     }
     timOcMode(timer, ch) {
         if (!this.chip.timers.includes(timer | 0)) {
