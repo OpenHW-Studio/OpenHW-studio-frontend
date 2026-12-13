@@ -61,6 +61,20 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Powered by rp2040js engine with PIO support.'
   },
 
+  'openhw-pico-2354b': {
+    status: 'beta',
+    summary: 'Clintech Pico class board on RP2354B (QFN-80, 48 GPIO, 2MB stacked flash, no radio) via pico-emu chip=4',
+    working: [
+      'Dual-Core Cortex-M33 / RP2350-family execution (chip variant _picoemu_set_chip(4))',
+      'Digital GPIO (Pico 2 header layout), Hardware PWM, ADC, UART, I2C, SPI, PIO',
+      'Opt-in QSPI PSRAM (Board options: 2/4/8/16 MB, off by default) and RP2350 secure-boot verification (off by default; unsigned images boot unchanged)',
+      'MicroPython & C/C++ (arduino-pico rpipico2 compile target)'
+    ],
+    inProgress: [],
+    limitations: ['No radio (CYW43/W5500 off unless defined by board attrs)', 'Sketches compile as rpipico2 — no arduino-pico RP2354B board entry'],
+    notes: 'RP2354B silicon via pico-emu; see boards-registry family rp2354b.'
+  },
+
   'openhw-pi3': {
     status: 'beta',
     summary: 'Raspberry Pi 3 B+ on the Pyodide board-level simulator (BCM2837, 1.2 GHz, 540 MHz PWM, 1.8k pulls)',

@@ -5067,7 +5067,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
   const visibleCategories = [
     ...CATEGORIES.filter(c => {
       if (c.id === 'esp32' || c.id === 'esp32cam') return boardProfile.family.includes('esp32')
-      if (c.id === 'pico') return /pico|rp2040|rp2350/.test(boardProfile.family)
+      if (c.id === 'pico') return /pico|rp2040|rp2350|rp2354|2354|clintech/.test(boardProfile.family)
       return true
     }),
     ...boardCategoriesFor(boardProfile),

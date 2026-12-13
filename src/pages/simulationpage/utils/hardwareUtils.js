@@ -20,6 +20,8 @@ export function normalizeBoardKind(source) {
   // W5500-EVB-Pico carriers before bare pico (type contains 'pico' too).
   if (s.includes('pico-2-eth') || s.includes('pico2-eth') || s.includes('5500_evb_pico2') || s.includes('pico2eth')) return 'pico_2_eth';
   if (s.includes('pico-eth') || s.includes('picoeth') || s.includes('5500_evb_pico') || s.includes('w5500')) return 'pico_eth';
+  // RP2354B (Clintech Pico class) before Pico 2 / bare pico.
+  if (s.includes('2354b') || s.includes('clintech') || s.includes('pico-2354')) return 'rp2354b';
   // Pico W before bare pico ('pico-w' contains 'pico'; 'rpipicow' too).
   if (s.includes('pico-2-w') || s.includes('pico2w') || s.includes('rpipico2w')) return 'pico_2_w';
   if (s.includes('pico-w') || s.includes('picow') || s.includes('rpipicow')) return 'pico_w';
@@ -87,7 +89,7 @@ export function resolveBoardFqbnForComponent(boardComp, boardKind) {
   // present) so the firmware matches the Hazard3 core the runner boots.
   try {
     const archAttr = String(boardComp?.attrs?.arch || '').toLowerCase();
-    if ((typeKey === 'rp2350' || String(boardKind || '').toLowerCase().includes('rp2350'))
+    if ((typeKey === 'rp2350' || typeKey === 'rp2354b' || String(boardKind || '').toLowerCase().includes('rp2350') || String(boardKind || '').toLowerCase().includes('rp2354b'))
       && (archAttr === 'rv32' || archAttr === 'riscv' || archAttr === 'risc-v')) {
       if (BOARD_FQBN.pico_2_rv32) return BOARD_FQBN.pico_2_rv32;
     }
@@ -178,7 +180,7 @@ export function isProgrammableBoardType(type) {
   // boards (see protocol-routing.js): keep page/worker classification
   // identical or the START payload/board list diverges.
   if (s.includes('sensor-shield')) return false;
-  return /(arduino|uno-r4|unor4|ra4m1|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
+  return /(arduino|uno-r4|unor4|ra4m1|rp2040|rp2354|2354|clintech|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function isBreadboardType(type) {

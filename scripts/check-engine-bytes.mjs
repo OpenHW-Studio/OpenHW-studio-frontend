@@ -166,7 +166,10 @@ const ENGINES = [
             name: 'picoemu.wasm.wasm',
             role: 'wasm',
             pinned: 'src/engines/pico-emu/picoemu.wasm.wasm',
-            copies: ['public/wasm/picoemu.wasm.wasm'],
+            copies: [
+              'public/wasm/picoemu.wasm.wasm',
+              'public/vendor/board-engines/pico-emu/picoemu.wasm.wasm',
+            ],
             owner: 'picoemu.wasm.wasm',
           },
         ],

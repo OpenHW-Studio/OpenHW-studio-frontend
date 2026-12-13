@@ -35,6 +35,12 @@ export interface BoardFamily {
   capabilities: string[];
   /** Firmware kinds accepted without backend compile. */
   firmware: string[];
+  /** pico-emu chip variant (`_picoemu_set_chip` id) for Pico families:
+    * 0=rp2040, 1=rp2350a (QFN-60, Pico 2 / Pico 2 W / Pico2 eth),
+    * 2=rp2350b (QFN-80), 3=rp2354a, 4=rp2354b (QFN-80, 48 GPIO, 2MB
+    * stacked flash — Clintech Pico class). Omitted = runner default.
+    * A board `chip` attr overrides this per-instance (see pico-runner). */
+  chip?: number;
   /** Source language edited by this family. Optional: omitted rows default
     to 'arduino' (see src/utils/boardLanguageUtils.js). */
   language?: 'python' | 'assembly' | 'arduino';
@@ -159,11 +165,33 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     ],
   },
   {
+    // RP2354B (QFN-80, 48 GPIO, 2MB stacked flash) — the Clintech Pico
+    // class board. No radio: CYW43/W5500 stay off unless a board instance
+    // defines them (attrs cyw43=1 / ethChip). Must precede the generic
+    // rp2350 row ('2354b' has no '2350', but keep chip rows specific-first).
+    // Firmware compiles as rpipico2 (no arduino-pico RP2354B entry exists);
+    // the runner selects the silicon via _picoemu_set_chip(4).
+    family: 'rp2354b',
+    match: ['rp2354b', '2354b', 'pico-2354', 'clintech'],
+    railVoltage: 3.3,
+    engine: 'pico-emu',
+    runner: 'runners/pico-runner.ts',
+    chip: 4,
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch', 'micropython-script'],
+    limits: [
+      { code: 'rp2354b-compile-target', detail: 'RP2354B chip=4 (48 GPIO, 2MB stacked flash) via _picoemu_set_chip(4); sketches compile as rp2040:rp2040:rpipico2 (no arduino-pico RP2354B board entry). Header pin table follows the Pico 2 layout; chip-only GPIOs beyond the header are not wired pins.' },
+      { code: 'psram-opt-in', detail: 'QSPI PSRAM off by default (engine default 0). Board attr psram=<MB 2|4|8|16> (BoardConfigModal QSPI PSRAM) calls _picoemu_psram_set_size(mb) after init, before load; XIP window 0x11000000, 16 MiB aperture max.' },
+      { code: 'secure-boot-opt-in', detail: 'Secure boot off by default (unsigned images boot as before). Board attrs secureBoot=1 (+ optional secureBootOtpPubkeyHash=<64 hex>) call _picoemu_set_secure_boot at init; the engine load then verifies picobin HASH_DEF/SIGNATURE and refuses unsigned/unverified images.' },
+    ],
+  },
+  {
     family: 'pico_2_eth',
     match: ['pico-2-eth', 'pico2-eth', '5500_evb_pico2'],
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 1,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'ethernet'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'ethernet-gateway', detail: 'W5500 MACRAW via unified gateway (:5030); sockets 1-7 offload deferred. W6300 carrier: board attr ethChip=w6300 (same room/pool/pump).' }],
@@ -174,16 +202,21 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 0,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'ethernet'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'ethernet-gateway', detail: 'W5500 MACRAW via unified gateway (:5030); sockets 1-7 offload deferred. W6300 carrier: board attr ethChip=w6300 (same room/pool/pump).' }],
   },
   {
+    // Distinct board from pico-2 (rp2350 row): RP2350A (chip=1) + CYW43.
+    // Onboard LED is CYW43 chip GPIO0 (WL_GPIO0), NOT GP25 — the runner
+    // polls _picoemu_cyw43_gpio_out() bit0 for these W boards.
     family: 'pico_2_w',
     match: ['pico-2-w', 'pico2w', 'rpipico2w'],
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 1,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'wifi'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'wifi-gateway', detail: 'CYW43 via unified gateway (:5030); BLE HCI deferred.' }],
@@ -194,19 +227,23 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 0,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'wifi'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'wifi-gateway', detail: 'CYW43 via unified gateway (:5030); BLE HCI deferred.' }],
   },
   {
+    // Pico 2 = RP2350A (QFN-60, chip=1): an explicit board/RP2350B silicon
+    // is selected per-instance via the `chip` attr (see pico-runner).
     family: 'rp2350',
     match: ['pico-2', 'pico2', 'rp2350', '2350'],
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 1,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch', 'micropython-script'],
-    limits: NO_LIMITS,
+    limits: [{ code: 'secure-boot-opt-in', detail: 'Secure boot off by default (unsigned images boot as before). Board attrs secureBoot=1 (+ optional secureBootOtpPubkeyHash=<64 hex>) call _picoemu_set_secure_boot at init; the engine load then verifies picobin HASH_DEF/SIGNATURE and refuses unsigned/unverified images. QSPI PSRAM via board attr psram=<MB> (_picoemu_psram_set_size; UI-exposed on RP2354B).' }],
   },
   {
     family: 'rp2040',
@@ -214,6 +251,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 0,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: NO_LIMITS,

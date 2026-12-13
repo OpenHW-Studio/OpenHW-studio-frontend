@@ -385,7 +385,7 @@ export function getBoardBlockProfile(boardKind, options = {}) {
   ).toLowerCase()
   const isSbcEmu = family === 'rp4b' || engineAttr === 'sbc-emu' || engineAttr === 'sbcemu' || /rp4b|raspberry-pi-4-linux/.test(raw)
   const categories = ['peripherals']
-  const isMcu = /pico|rp2040|rp2350|esp32/.test(`${family} ${raw}`)
+  const isMcu = /pico|rp2040|rp2350|rp2354|2354|clintech|esp32/.test(`${family} ${raw}`)
 
   if (def.language === 'python') {
     if (isSbcEmu) {
@@ -404,7 +404,7 @@ export function getBoardBlockProfile(boardKind, options = {}) {
   } else {
     if (/stm32/.test(family) || raw.includes('stm32')) categories.unshift('stm32')
     if (/esp32/.test(family) || raw.includes('esp32')) categories.unshift('esp32v')
-    if (/pico|rp2040|rp2350/.test(family) || raw.includes('pico') || raw.includes('rp2')) {
+    if (/pico|rp2040|rp2350|rp2354|2354|clintech/.test(family) || raw.includes('pico') || raw.includes('rp2')) {
       categories.unshift('picov')
     }
   }

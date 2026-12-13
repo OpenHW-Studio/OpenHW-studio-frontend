@@ -31,24 +31,28 @@ OPENHW_ENGINE_FROM=owner npm run dev   # aliases back to the owner's folder
 
 Never in CI — CI must build from the committed snapshot.
 
-## Provenance (measured 2026-10-20)
+## Provenance (measured 2026-12-13)
 
 Copied **verbatim** from the engine owner's checkout
-`/home/danish1075/Documents/rp2350/Pico-emu/web/` (same files, same md5; build of 2026-11-08 — adds the
-HC-SR04 IT-ordering fix (an exception taken between `it_check_skip` consuming an IT slot and the
-follower executing used to corrupt predication and drop a return value), plus effective-pad
-edge recording: the edge ring now fires on OE transitions too, so a guest pinMode(OUTPUT) on a
-pin whose pad sat LOW produces the LOW edge component models watch (e-Paper DC/CS/RST):
+`/home/danish1075/Documents/rp2350/Pico-emu/web/` (same files, same md5/sha256;
+build of 2026-12-13 — adds chip variants via `_picoemu_set_chip`
+(0=rp2040, 1=rp2350a, 2=rp2350b, 3=rp2354a, 4=rp2354b), CYW43 chip-GPIO LED
+state via `_picoemu_cyw43_gpio_out()`, SPI mirror provenance via
+`_picoemu_spimirror_set_byte_reverse(on)` (engine-side reversal at the mirror
+boundary, cleared on every firmware load), PSRAM via
+`_picoemu_psram_set_size(mb)`, secure boot via
+`_picoemu_set_secure_boot(enabled, otp_hex|null)`):
 
-| file | md5 | role |
-|---|---|---|
-| `picoemu.wasm.js` | `6db7199b024e96c67dcd67f652c0c9d7` | emscripten glue (imports the wasm) |
-| `picoemu.wasm.wasm` | `c52436a0055dcc413c616379594e0732` | engine wasm (CPU + peripherals) |
+| file | md5 | sha256 | role |
+|---|---|---|---|
+| `picoemu.wasm.js` | `d076e6d650e968e92c9a070c1fb5cef0` | `6ba44c4ed235b266891cab569c43acb5b3b5d43410b10fe3cffea00e5f21db38` | emscripten glue (imports the wasm) |
+| `picoemu.wasm.wasm` | `fa4698dce7d0f9d9197cf7ac5bf33aa0` | `a700d5a8fa5c61109a2ef3fb8052bcae1d3ef9422a225c4cb77b7f6709084b60` | engine wasm (663604 B, CPU + peripherals) |
 
-Rebuilt 2026-11-28 from ONE `./build_wasm.sh` run on the owner tree
-(`b83786f` + the RP2350 SIO GPIO map fix): RV32 `gpio_put(HIGH)` / `OE_SET`
-now land on the engine's RP2040 slots, so the Hazard3 core can drive pins.
-All three repo mirrors are byte-identical to this pair.
+Previous refresh 2026-11-28 (`b83786f` + the RP2350 SIO GPIO map fix): RV32
+`gpio_put(HIGH)` / `OE_SET` land on the engine's RP2040 slots, so the Hazard3
+core can drive pins. All repo mirrors (`src/engines/pico-emu/`,
+`public/vendor/board-engines/pico-emu/`, `public/wasm/picoemu.wasm.wasm`) are
+byte-identical to this pair (verified 2026-12-13 with `cmp` + sha256sum).
 
 The same two files were already committed in this repo under
 `public/vendor/board-engines/pico-emu/picoemu.wasm.js` (glue, md5 equal) and
@@ -97,8 +101,9 @@ MIRROR="public/vendor/board-engines/pico-emu"
 cp "$OWNER/picoemu.wasm.js"   "$DEST/picoemu.wasm.js"
 cp "$OWNER/picoemu.wasm.wasm"  "$DEST/picoemu.wasm.wasm"
 cp "$OWNER/picoemu.wasm.js"   "$MIRROR/picoemu.wasm.js"     # runtime fallback
+cp "$OWNER/picoemu.wasm.wasm" "$MIRROR/picoemu.wasm.wasm"
 cp "$OWNER/picoemu.wasm.wasm" "public/wasm/picoemu.wasm.wasm"
-md5sum "$DEST"/* public/wasm/picoemu.wasm.wasm "$MIRROR/picoemu.wasm.js"
+sha256sum "$OWNER/picoemu.wasm.js" "$OWNER/picoemu.wasm.wasm" "$DEST"/* "$MIRROR/picoemu.wasm.js" "$MIRROR/picoemu.wasm.wasm" public/wasm/picoemu.wasm.wasm
 ```
 
 Keep the glue and the wasm from the SAME build (same mtime/build window).

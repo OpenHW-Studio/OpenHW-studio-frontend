@@ -5,6 +5,7 @@ export const BOARD_BAUD_PRESETS = {
   arduino_nano: ['300', '1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200', '921600'],
   rp2040: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   rp2350: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  rp2354b: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32s3: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c3: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
@@ -26,6 +27,7 @@ export const BOARD_DEFAULT_BAUD = {
   arduino_nano: '9600',
   rp2040: '115200',
   rp2350: '115200',
+  rp2354b: '115200',
   esp32: '115200',
   esp32s3: '115200',
   esp32c3: '115200',
@@ -55,6 +57,9 @@ export const BOARD_FQBN = {
   arduino_mega: 'arduino:avr:mega:cpu=atmega2560',
   rp2040: 'rp2040:rp2040:rpipico',
   rp2350: 'rp2040:rp2040:rpipico2',
+  // RP2354B (Clintech Pico class, chip=4): no arduino-pico board entry —
+  // compiles as rpipico2; the runner selects RP2354B silicon engine-side.
+  rp2354b: 'rp2040:rp2040:rpipico2',
   // RP2350 RISC-V (Hazard3): arduino-pico riscv menu (toolchain present).
   // Selected per-board via attrs arch=rv32 (see resolveBoardFqbnForComponent).
   pico_2_rv32: 'rp2040:rp2040:rpipico2:arch=riscv',
@@ -115,6 +120,7 @@ export const BOARD_DISPLAY_NAME = {
   pi4: 'Raspberry Pi 4 B (Pyodide)',
   pi5: 'Raspberry Pi 5 (Pyodide)',
   rp2350: 'Raspberry Pi Pico 2',
+  rp2354b: 'Clintech Pico (RP2354B)',
   pico_w: 'Raspberry Pi Pico W',
   pico_2_w: 'Raspberry Pi Pico 2 W',
   pico_eth: 'WIZnet W5500-EVB-Pico',
