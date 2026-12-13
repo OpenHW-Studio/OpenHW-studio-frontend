@@ -25,7 +25,7 @@ const frontendRoot = path.resolve(here, '../../..');
 // GPREGRET POR, trace cap; glue unchanged).
 const OWNER_PKG_SHA256 = {
   glue: '9a50c29f713def7764d5d8a230e5b6904b488f6a2ac2244ef76fd31072275026',
-  wasm: '968470e0416a5aaa74944ad1fdfd44f7aaa3fcc743b8b687c23a216d4d09f8cf',
+  wasm: 'a3858ba16d802745034540ec011346f2a3e76baddf9dae69f4964ae5080c041e',
 };
 
 const GLUE_COPIES = [
