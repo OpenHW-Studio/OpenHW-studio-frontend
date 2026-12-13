@@ -49,17 +49,17 @@ Emulator (`wt-uno-emu-root/openhw-studio-emulator`, branch `test/uno-components`
   `test/uno-components` by main session. EMU md integration: `ee07829`
   (F1 emu integration `8bfb1f2`) merged into emu `test/uno-components`.
   Both merges are ancestors of current HEADs. Nothing pushed by this lane.
-- **Emu OneWire expiry fix `0e76409` (main session, on emu md, pushed):
-  DS18B20 J2 STILL FAILS after it** — main-run J2 `FOUND:0` (verified by
-  main). This lane's follow-up fixes on top (`1a981bc` expiry in handlers,
-  `ee4edb9` transition-only arming, `3d8a06b` same-cycle guard, `675ffdd`
-  pulse-generation guard) restored correct byte *decode* (model now decodes
-  0xCC/0xF0/0xBE correctly — `ow_romCmd=204/240, ow_funcCmd=190` in live
-  state) but guest library-slot *reads* still corrupt (J2 `SKIP_B0:40`,
-  `TEMP:196` on raw search path with `FOUND:1 ADDR0:28` in one run;
-  I9 `DS_TEMP:-127.00`). Final dsverify rerun after `675ffdd` was cancelled
-  by the STOP order — **DS18B20 is NOT yet re-verified PASS post-`675ffdd`**.
-  Treat DS as open/regressed-until-rerun (see Resume steps).
+- **DS18B20 regression FIXED + re-verified Dec 13 (main session).**
+  Emu expiry fix `0e76409` alone was insufficient (main-run J2 `FOUND:0`);
+  lane stack on top (`1a981bc` expiry in handlers, `ee4edb9`
+  transition-only arming, `3d8a06b` same-cycle guard, `675ffdd`
+  pulse-generation guard) merged to emu md `afbe779` cured decode AND
+  library-slot reads. Verified Dec 13: J2 `PRESENCE:1 FOUND:1 ADDR0:28
+  TEMP:25.00 J2_OK`, I9 `DS_TEMP:25.00` standalone PASS; J2/I9/I8 PASS
+  under `--max-old-space-size=256` heap cap; full isolated suite 36/38
+  in-suite with I8/I9 standalone PASS (the 2 suite failures were
+  host-load flakes: I9 setupCircuit 300s timeout, I8 telemetry poll miss
+  under multi-lane load). **DS CLOSED.**
 
 ## Working & proven (pre-regression baseline, all with cell evidence)
 
@@ -86,7 +86,9 @@ Emulator (`wt-uno-emu-root/openhw-studio-emulator`, branch `test/uno-components`
   ingress; timing-validated UART framing (`1cce1c69`). Full T14 passes.
 - DS18B20 (✅ pre-merge): WriteBit release-first (`1b896dd`) + serve-1
   drive-HIGH (`e945921`) — J2 `FOUND:1 ADDR0:28 TEMP:25.00`, I9 25.00.
-  **Regressed by emu md union merge (expiry echo guards) — see above.**
+  Regressed by emu md union merge; **FIXED by lane stack
+  `1a981bc`+`ee4edb9`+`3d8a06b`+`675ffdd` (emu md `afbe779`), re-verified
+  PASS Dec 13 (J2/I9 standalone + heap-capped).**
 - CC1101 (✅): live status registers JS+WASM (`f2a4de3`).
 - Phase-B AVR features (✅ cells in `tests/e2e/uno-phaseb.spec.js`):
   PB1 EEPROM write timing/readback, PB2 watchdog reset loop,
@@ -102,7 +104,7 @@ Emulator (`wt-uno-emu-root/openhw-studio-emulator`, branch `test/uno-components`
 
 ## Missing features NEXT (priority order)
 
-1. **DS18B20 regression pinpoint + fix (TOP).** Evidence so far:
+1. **DS18B20 regression — FIXED + verified Dec 13 (main session).** Evidence chain:
    - Probe (state `dbgEcho`, since removed): presence release arms 2 echo
      credits; first guest WriteBit swallowed at deltaUs=491 (cntBefore=2),
      Slot swallowed (cntBefore=1) — every transaction's first slot eaten
@@ -115,14 +117,16 @@ Emulator (`wt-uno-emu-root/openhw-studio-emulator`, branch `test/uno-components`
    - Then: timed backstop (+120µs) fired during slot N+2, releasing the
      current pulse and re-arming credits that ate slot N+3 (library slots
      corrupt, manual long slots fine). Generation guard in `675ffdd`.
-   - Post-`675ffdd` state: byte decode correct (0xCC/0xF0/0xBE, search
-     completes, `FOUND:1 ADDR0:28` in one J2 run) but library-slot
-     scratchpad reads still corrupt (`SKIP_B0:40 RAW:3136`, I9 -127).
-     **Unverified** — dsverify rerun cancelled by STOP. Resume step 1.
+   - Post-`675ffdd` verified Dec 13 (main session reruns on merged md):
+     J2 PASS (`FOUND:1 ADDR0:28 TEMP:25.00 J2_OK`, SKIP_B0:90), I9 PASS
+     (`DS_TEMP:25.00`), heap-capped (256MB) J2/I9/I8 PASS; full isolated
+     36/38 in-suite + I8/I9 standalone PASS (suite failures = load flakes).
 2. Phase-B leftovers:
-   - Constrained-heap verification (runner under capped heap/memory
-     budgets with RSS numbers; budget targets: idle worker ≤512MB,
-     page+Uno ≤2GB peak) — not yet measured post-crash-loop era.
+   - Constrained-heap verification: MEASURED Dec 13 — J2/I9/I8 cells PASS
+     with Chromium `--max-old-space-size=256`; sampled peak headless RSS
+     ~1.06GB (includes concurrent F4-lane renderer, confounded). Isolated
+     idle-worker RSS not separately measured (budget targets: idle worker
+     ≤512MB, page+Uno ≤2GB peak).
    - DTR/1200bps-touch reset: not modelled in runner (no DTR path found
      in audit); needs design decision (page serial-connect hook vs
      runner API).
