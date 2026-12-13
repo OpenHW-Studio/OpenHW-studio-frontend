@@ -24,8 +24,8 @@ const frontendRoot = path.resolve(here, '../../..');
 // (pace-gate peripheral fixes, SAADC BUSY semantics, NVMC bounds,
 // GPREGRET POR, trace cap; glue unchanged).
 const OWNER_PKG_SHA256 = {
-  glue: '9e5167925303be87dd522464c3ecf4d46d3f5025052b66caf590fc25371645e2',
-  wasm: '51ec4eae80005f49dc6f48238ccb4051cbea1ac0c6aeb8ad720fed18e9b55a6b',
+  glue: 'e3fdef31e1fcf006935bfd9d7750d94b63fe7b312c57d20a6efc5c4a9ff5d130',
+  wasm: '667816d8cbbcdac72a3c41dfa265c6f76de320d6cb6659a3b375606eb7d4ccae',
 };
 
 const GLUE_COPIES = [
