@@ -439,7 +439,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           y={hasSchool ? 400 : 392}
           textAnchor="middle"
           fill="#1b4332"
-          fontSize="20"
+          fontSize={String(trackTitle || '').length > 55 ? '16' : String(trackTitle || '').length > 42 ? '18' : '20'}
           fontWeight="bold"
           fontStyle="italic"
           fontFamily="Georgia, 'Times New Roman', serif"
@@ -482,9 +482,11 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           fontFamily="Georgia, 'Times New Roman', serif"
         >
           This credential is authenticated at{' '}
-          <tspan fill="#0284c7" fontWeight="bold" fontStyle="italic">
-            {liveVerificationUrl}
-          </tspan>
+          <a href={liveVerificationUrl} target="_blank" rel="noopener noreferrer">
+            <tspan fill="#0284c7" fontWeight="bold" fontStyle="italic" textDecoration="underline">
+              {liveVerificationUrl}
+            </tspan>
+          </a>
         </text>
       </g>
 
@@ -577,7 +579,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
       </g>
 
       {/* ── FOOTER COMPUTER-GENERATED DISCLAIMER ───────────────────────── */}
-      <g transform="translate(572, 692)">
+      <g transform="translate(572, 688)">
         <text
           x="0"
           y="0"
@@ -587,9 +589,22 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           fontFamily="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
         >
           <tspan fontWeight="bold">* This is a computer generated certificate and requires no signature.</tspan>
-          <tspan fill="#334155"> To verify, scan the QR code or Visit: </tspan>
-          <tspan fill="#0284c7" fontWeight="bold">https://openhw-studio.fossee.in/verify</tspan>
+          <tspan fill="#334155"> To verify authenticity, scan the QR code or visit:</tspan>
         </text>
+        <a href={liveVerificationUrl} target="_blank" rel="noopener noreferrer">
+          <text
+            x="0"
+            y="18"
+            textAnchor="middle"
+            fill="#0284c7"
+            fontSize="10.5"
+            fontWeight="bold"
+            textDecoration="underline"
+            fontFamily="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+          >
+            {liveVerificationUrl}
+          </text>
+        </a>
       </g>
     </svg>
   );

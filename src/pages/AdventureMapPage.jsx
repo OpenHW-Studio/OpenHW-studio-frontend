@@ -2562,8 +2562,14 @@ export default function AdventureMapPage() {
         onClose={() => setShowCertModal(false)}
         user={user}
         track={customMapData ? 'arduino' : (journeyParam === 'esp32' ? 'esp32' : 'arduino')}
-        trackTitle={customMapData?.certification?.title || (journeyParam === 'esp32' ? 'Certified IoT Systems Architect — ESP32 & FreeRTOS' : 'Certified Embedded Systems Specialist — Arduino Architecture')}
+        trackTitle={customMapData?.certification?.title || customMapData?.title || (journeyParam === 'esp32' ? 'Certified IoT Systems Architect — ESP32 & FreeRTOS' : 'Certified Embedded Systems Specialist — Arduino Architecture')}
         completedProjects={completedProjects}
+        totalLabs={customMapData ? resolvedProjects.length : undefined}
+        customSvg={customMapData?.certification?.customSvg}
+        issuerName={customMapData?.certification?.issuerName}
+        description={customMapData?.certification?.description}
+        accentColor={customMapData?.certification?.accentColor}
+        adventureMapId={customMapData?._id}
       />
     </div>
   )

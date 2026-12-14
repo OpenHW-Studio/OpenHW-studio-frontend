@@ -11,6 +11,9 @@ import { createAdventureMap, updateAdventureMap } from '../../services/adventure
 import { COMPONENTS } from '../../services/gamification/ComponentsConfig';
 import { extractProjectMetaFromPng } from '../../utils/projectCompilerUtils';
 import { buildEvaluationCriteriaFromMeta, buildDefaultScoring, generate3EvaluationTasks } from '../../utils/circuitCriteriaUtils';
+import { renderCustomCertificateSvg, buildVerificationUrl, scopeSvgIds, validateCustomCertificateSvg } from '../../utils/certificateSvgUtils';
+import { CERTIFICATE_TEMPLATES, findCertificateTemplateBySvg } from '../../utils/certificateTemplates';
+import SvgCertificate from '../certification/SvgCertificate';
 
 export const ISLAND_PRESETS = [
   { id: 'island_led', label: 'Circuit Forest', file: '/gamification_images/island_led.png' },
@@ -40,13 +43,79 @@ const DEFAULT_CAMPAIGN = {
   tags: 'sensors, arduino, beginner',
 };
 
+export const STARTER_CERTIFICATE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 660" width="100%" height="100%">
+  <defs>
+    <linearGradient id="certBgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f8fafc"/>
+    </linearGradient>
+    <linearGradient id="certAccentGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="{{ACCENT_COLOR}}"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background Canvas -->
+  <rect width="900" height="660" rx="14" fill="url(#certBgGrad)"/>
+
+  <!-- Outer & Inner Borders -->
+  <rect x="22" y="22" width="856" height="616" rx="10" fill="none" stroke="{{ACCENT_COLOR}}" stroke-width="2.2" stroke-opacity="0.35"/>
+  <rect x="32" y="32" width="836" height="596" rx="8" fill="none" stroke="{{ACCENT_COLOR}}" stroke-width="1" stroke-dasharray="8,5"/>
+
+  <!-- Top Decorative Header Strip -->
+  <rect x="32" y="32" width="836" height="10" rx="4" fill="url(#certAccentGrad)"/>
+
+  <!-- Organization and Title Header -->
+  <text x="450" y="88" font-family="'Inter', -apple-system, sans-serif" font-size="12.5" font-weight="800" fill="#64748b" text-anchor="middle" letter-spacing="4">{{ISSUER_NAME}}</text>
+  <text x="450" y="136" font-family="'Georgia', serif" font-size="33" font-weight="700" fill="#0f172a" text-anchor="middle">CERTIFICATE OF COMPLETION</text>
+
+  <text x="450" y="182" font-family="'Inter', -apple-system, sans-serif" font-size="13.5" fill="#64748b" text-anchor="middle">This credential is formally awarded to</text>
+  <text x="450" y="232" font-family="'Georgia', serif" font-size="34" font-weight="700" font-style="italic" fill="{{ACCENT_COLOR}}" text-anchor="middle">{{STUDENT_NAME}}</text>
+  <text x="450" y="264" font-family="'Inter', -apple-system, sans-serif" font-size="14" font-weight="600" fill="#334155" text-anchor="middle">{{SCHOOL_NAME}}</text>
+
+  <!-- Central Ornamental Divider -->
+  <line x1="270" y1="286" x2="630" y2="286" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <!-- Competency & Track Description -->
+  <text x="450" y="324" font-family="'Inter', -apple-system, sans-serif" font-size="19" font-weight="800" fill="#1e293b" text-anchor="middle">{{CERT_TITLE}}</text>
+  <text x="450" y="356" font-family="'Inter', -apple-system, sans-serif" font-size="13" fill="#64748b" text-anchor="middle" data-wrap="76">{{DESCRIPTION}}</text>
+
+  <!-- Metadata Row -->
+  <text x="58" y="424" font-family="'Inter', -apple-system, sans-serif" font-size="12" font-weight="700" fill="#0f172a">Issued by {{ISSUER_NAME}}</text>
+  <text x="842" y="424" font-family="'Inter', -apple-system, sans-serif" font-size="11.5" font-weight="700" fill="#64748b" text-anchor="end">Issued: {{DATE}}  •  ID: {{SERIAL_NO}}</text>
+  <line x1="58" y1="436" x2="842" y2="436" stroke="#cbd5e1" stroke-width="1"/>
+
+  <!-- QR + Prominent Institutional Logos Row -->
+  <rect x="58" y="454" width="78" height="78" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <image href="{{QR_CODE}}" x="62" y="458" width="70" height="70" preserveAspectRatio="xMidYMid meet"/>
+
+  <g transform="translate(164, 458)">
+    <image href="{{LOGO_IITB}}" x="0" y="0" width="84" height="66" preserveAspectRatio="xMidYMid meet"/>
+    <image href="{{LOGO_FOSSEE}}" x="118" y="4" width="152" height="58" preserveAspectRatio="xMidYMid meet"/>
+    <image href="{{LOGO_OPENHW}}" x="304" y="4" width="156" height="58" preserveAspectRatio="xMidYMid meet"/>
+    <image href="{{LOGO_NMEICT}}" x="494" y="6" width="184" height="54" preserveAspectRatio="xMidYMid meet"/>
+  </g>
+
+  <!-- Official Computer-Generated Verification Disclaimer -->
+  <g transform="translate(450, 574)">
+    <text x="0" y="0" text-anchor="middle" fill="#1e3a8a" font-size="10.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+      <tspan font-weight="bold">* This is a computer generated certificate and requires no signature.</tspan>
+      <tspan fill="#334155"> To verify authenticity, scan the QR code or visit:</tspan>
+    </text>
+    <a href="{{VERIFY_URL}}" target="_blank" rel="noopener noreferrer">
+      <text x="0" y="18" text-anchor="middle" fill="#0284c7" font-size="10.5" font-weight="bold" text-decoration="underline" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">{{VERIFY_URL}}</text>
+    </a>
+  </g>
+</svg>`;
+
 const DEFAULT_CERTIFICATION = {
   enabled: true,
-  title: 'Certified Embedded Systems Specialist',
+  title: '',
   issuerName: 'OpenHW Community Studio',
   description: 'Awarded for exceptional mastery and successful completion of all world missions.',
   accentColor: '#6366f1',
-  badgeIcon: 'Award'
+  badgeIcon: 'Award',
+  customSvg: ''
 };
 
 const DEFAULT_WORLDS = [
@@ -202,12 +271,16 @@ export default function AdventureCreatorModal({
 
   const fileInputRef = useRef(null);
   const guideFileInputRef = useRef(null);
+  const certSvgFileInputRef = useRef(null);
 
   // Form State
   const [campaign, setCampaign] = useState(DEFAULT_CAMPAIGN);
   const [worlds, setWorlds] = useState(DEFAULT_WORLDS);
   const [certification, setCertification] = useState(DEFAULT_CERTIFICATION);
   const [selectedClassroomId, setSelectedClassroomId] = useState('');
+  const [certPreviewMode, setCertPreviewMode] = useState('auto'); // 'auto' | 'svg' | 'standard'
+  const [previewStudentName, setPreviewStudentName] = useState('Shivam Jadhav');
+  const [previewSchoolName, setPreviewSchoolName] = useState('IIT Bombay • OpenHW Academy');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -295,13 +368,16 @@ export default function AdventureCreatorModal({
       }
 
       if (editingMap.certification) {
+        const savedCertTitle = (editingMap.certification.title || '').trim();
+        const savedMapTitle = (editingMap.title || '').trim();
         setCertification({
           enabled: editingMap.certification.enabled !== false,
-          title: editingMap.certification.title || 'Certified Embedded Systems Specialist',
+          title: savedCertTitle && savedCertTitle !== savedMapTitle ? savedCertTitle : '',
           issuerName: editingMap.certification.issuerName || 'OpenHW Community Studio',
           description: editingMap.certification.description || 'Awarded for exceptional mastery and successful completion of all world missions.',
           accentColor: editingMap.certification.accentColor || '#6366f1',
-          badgeIcon: editingMap.certification.badgeIcon || 'Award'
+          badgeIcon: editingMap.certification.badgeIcon || 'Award',
+          customSvg: editingMap.certification.customSvg || editingMap.certification.svgCode || ''
         });
       }
       setSelectedClassroomId(editingMap.classroomId ? String(editingMap.classroomId) : (defaultClassroomId ? String(defaultClassroomId) : ''));
@@ -322,8 +398,6 @@ export default function AdventureCreatorModal({
       setActiveStageTab('theory');
     }
   }, [isOpen, editingMap, defaultClassroomId]);
-
-  if (!isOpen) return null;
 
   // Board Architecture auto-mapping
   const handleBoardChange = (board) => {
@@ -696,6 +770,15 @@ export default function AdventureCreatorModal({
       return;
     }
 
+    if (certification.enabled) {
+      const svgValidation = validateCustomCertificateSvg(certification.customSvg);
+      if (!svgValidation.isValid) {
+        setError(svgValidation.errorMessage);
+        setStep(4);
+        return;
+      }
+    }
+
     try {
       setSubmitting(true);
       const tagList = campaign.tags
@@ -747,7 +830,10 @@ export default function AdventureCreatorModal({
         badgeColor: campaign.badgeColor,
         worlds: sanitizedWorlds,
         islands: flatIslands,
-        certification,
+        certification: {
+          ...certification,
+          title: (certification.title || '').trim() || (campaign.title || '').trim() || 'Certified Embedded Systems Specialist'
+        },
         tags: tagList,
         ...(selectedClassroomId
           ? { classroomId: selectedClassroomId, isPublic: false }
@@ -809,12 +895,89 @@ export default function AdventureCreatorModal({
   const activeClassroomObj = classrooms.find(c => String(c._id || c.id) === String(selectedClassroomId));
   const classroomTitle = activeClassroomObj ? (activeClassroomObj.name || activeClassroomObj.title) : 'Specific Classroom';
 
+  const previewSerialNo = '2026-EXP-001';
+  const previewVerifyUrl = useMemo(() => buildVerificationUrl(previewSerialNo), []);
+  const resolvedCertTitle = (certification.title || '').trim() || (campaign.title || '').trim() || 'Certified Embedded Systems Specialist';
+
+  // Helper to replace template tags in custom certificate SVG and inject guaranteed QR + link
+  const getRenderedCertificateSvg = (svgTemplate) => {
+    if (!svgTemplate || typeof svgTemplate !== 'string') return '';
+    const formattedDate = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return renderCustomCertificateSvg(svgTemplate, {
+      studentName: previewStudentName || 'Shivam Jadhav',
+      schoolName: previewSchoolName || '',
+      certTitle: resolvedCertTitle,
+      issuerName: certification.issuerName || 'OpenHW Community Studio',
+      description: certification.description || 'Awarded for exceptional mastery and successful completion of all world missions.',
+      accentColor: certification.accentColor || '#6366f1',
+      date: formattedDate,
+      serialNo: previewSerialNo,
+      verificationUrl: previewVerifyUrl,
+    });
+  };
+
+  const activeCertTemplate = useMemo(
+    () => findCertificateTemplateBySvg(certification.customSvg),
+    [certification.customSvg]
+  );
+
+  const customSvgValidation = useMemo(
+    () => validateCustomCertificateSvg(certification.customSvg),
+    [certification.customSvg]
+  );
+
+  const templateThumbnails = useMemo(() => {
+    const formattedDate = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return CERTIFICATE_TEMPLATES.map(tpl => {
+      const rendered = renderCustomCertificateSvg(tpl.svg, {
+        studentName: previewStudentName || 'Shivam Jadhav',
+        schoolName: previewSchoolName || '',
+        certTitle: resolvedCertTitle,
+        issuerName: certification.issuerName || 'OpenHW Community Studio',
+        description: certification.description || 'Awarded for exceptional mastery and successful completion of all world missions.',
+        accentColor: certification.accentColor || '#6366f1',
+        date: formattedDate,
+        serialNo: previewSerialNo,
+        verificationUrl: previewVerifyUrl,
+      });
+      return {
+        ...tpl,
+        scopedThumbSvg: scopeSvgIds(rendered, `thumb_${tpl.id}_`)
+      };
+    });
+  }, [
+    previewStudentName,
+    previewSchoolName,
+    resolvedCertTitle,
+    certification.issuerName,
+    certification.description,
+    certification.accentColor,
+    previewVerifyUrl
+  ]);
+
+  const handleCertSvgUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const text = event.target?.result;
+      if (typeof text === 'string') {
+        setCertification(prev => ({ ...prev, customSvg: text }));
+        setCertPreviewMode('svg');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   const stepsList = [
     { num: 1, label: 'Overview', icon: Compass, title: 'Campaign Setup' },
     { num: 2, label: 'Worlds & Islands', icon: Globe, title: 'Worlds & Island Architect' },
     { num: 3, label: '5-Stage Studio', icon: Layers, title: '5-Stage Island Studio' },
     { num: 4, label: 'Certification', icon: Award, title: 'Credential Studio' }
   ];
+
+  if (!isOpen) return null;
 
   return (
     <div style={{
@@ -3066,12 +3229,13 @@ export default function AdventureCreatorModal({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: 'var(--text2, #475569)', marginBottom: '6px' }}>
-                          Certificate Title
+                          Certificate Title (Defaults to Campaign Title)
                         </label>
                         <input
                           type="text"
                           value={certification.title}
                           onChange={(e) => setCertification({ ...certification, title: e.target.value })}
+                          placeholder={campaign.title?.trim() ? `Using Campaign Title: "${campaign.title.trim()}"` : 'Defaults to Campaign Title (Step 1)'}
                           style={{
                             width: '100%',
                             padding: '12px 14px',
@@ -3083,6 +3247,13 @@ export default function AdventureCreatorModal({
                             fontWeight: '700'
                           }}
                         />
+                        {!certification.title?.trim() && (
+                          <p style={{ margin: '5px 0 0 0', fontSize: '11px', color: 'var(--text2, #64748b)' }}>
+                            {campaign.title?.trim()
+                              ? `Synced with Campaign Title: "${campaign.title.trim()}"`
+                              : 'Set Campaign Title in Step 1 to update this automatically (currently showing fallback: "Certified Embedded Systems Specialist").'}
+                          </p>
+                        )}
                       </div>
 
                       <div>
@@ -3142,6 +3313,443 @@ export default function AdventureCreatorModal({
                           </span>
                         </div>
                       </div>
+
+                      {/* ── Mockup Preview Student & School Name ── */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: 'var(--text2, #475569)', marginBottom: '6px' }}>
+                            Preview Student Name
+                          </label>
+                          <input
+                            type="text"
+                            value={previewStudentName}
+                            onChange={(e) => setPreviewStudentName(e.target.value)}
+                            placeholder="e.g. Shivam Jadhav"
+                            style={{
+                              width: '100%',
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              backgroundColor: 'var(--bg, #f8fafc)',
+                              border: '1px solid var(--border, #cbd5e1)',
+                              color: 'var(--text, #0f172a)',
+                              fontSize: '13px'
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ display: 'block', fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: 'var(--text2, #475569)', marginBottom: '6px' }}>
+                            Preview School / Institution
+                          </label>
+                          <input
+                            type="text"
+                            value={previewSchoolName}
+                            onChange={(e) => setPreviewSchoolName(e.target.value)}
+                            placeholder="e.g. IIT Bombay • OpenHW Academy"
+                            style={{
+                              width: '100%',
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              backgroundColor: 'var(--bg, #f8fafc)',
+                              border: '1px solid var(--border, #cbd5e1)',
+                              color: 'var(--text, #0f172a)',
+                              fontSize: '13px'
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* ── 5 Curated Certificate Templates Selector ── */}
+                      <div style={{
+                        marginTop: '4px',
+                        padding: '16px',
+                        borderRadius: '12px',
+                        backgroundColor: 'var(--bg, #f8fafc)',
+                        border: '1px solid var(--border, #cbd5e1)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '12px'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <Award size={16} color="#4f46e5" />
+                              <label style={{ fontSize: '12px', fontWeight: '800', textTransform: 'uppercase', color: 'var(--text, #0f172a)' }}>
+                                Certificate Templates (5 Designs)
+                              </label>
+                            </div>
+                            <p style={{ margin: '3px 0 0 0', fontSize: '11px', color: 'var(--text2, #64748b)' }}>
+                              Select a ready-to-issue diploma design below, or customize the SVG code underneath.
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCertification(prev => ({ ...prev, customSvg: '' }));
+                              setCertPreviewMode('standard');
+                            }}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '6px 11px',
+                              borderRadius: '8px',
+                              fontSize: '11px',
+                              fontWeight: '700',
+                              backgroundColor: !certification.customSvg?.trim() ? '#4f46e5' : 'var(--card, #ffffff)',
+                              color: !certification.customSvg?.trim() ? '#ffffff' : 'var(--text, #334155)',
+                              border: !certification.customSvg?.trim() ? '1px solid #4f46e5' : '1px solid var(--border, #cbd5e1)',
+                              cursor: 'pointer'
+                            }}
+                            title="Use the built-in Official OpenHW Studio diploma"
+                          >
+                            {!certification.customSvg?.trim() && <Check size={12} />}
+                            Official Default
+                          </button>
+                        </div>
+
+                        <div style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(162px, 1fr))',
+                          gap: '10px'
+                        }}>
+                          {templateThumbnails.map((tpl) => {
+                            const isSelected = activeCertTemplate?.id === tpl.id;
+                            return (
+                              <button
+                                key={tpl.id}
+                                type="button"
+                                onClick={() => {
+                                  setCertification(prev => ({ ...prev, customSvg: tpl.svg }));
+                                  setCertPreviewMode('svg');
+                                }}
+                                style={{
+                                  textAlign: 'left',
+                                  padding: '8px',
+                                  borderRadius: '11px',
+                                  backgroundColor: isSelected ? 'rgba(79, 70, 229, 0.06)' : 'var(--card, #ffffff)',
+                                  border: isSelected ? '2px solid #4f46e5' : '1px solid var(--border, #cbd5e1)',
+                                  boxShadow: isSelected ? '0 6px 16px -6px rgba(79, 70, 229, 0.35)' : '0 1px 3px rgba(0,0,0,0.04)',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '7px',
+                                  position: 'relative',
+                                  transition: 'all 0.15s ease'
+                                }}
+                              >
+                                <div style={{
+                                  width: '100%',
+                                  aspectRatio: '900 / 660',
+                                  borderRadius: '7px',
+                                  overflow: 'hidden',
+                                  border: '1px solid rgba(15, 23, 42, 0.08)',
+                                  backgroundColor: '#ffffff',
+                                  pointerEvents: 'none'
+                                }}>
+                                  <div
+                                    style={{ width: '100%', height: '100%' }}
+                                    dangerouslySetInnerHTML={{ __html: tpl.scopedThumbSvg }}
+                                  />
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                                  <span style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: '800',
+                                    color: isSelected ? '#4f46e5' : 'var(--text, #0f172a)',
+                                    lineHeight: '1.2'
+                                  }}>
+                                    {tpl.name}
+                                  </span>
+                                  {isSelected && (
+                                    <span style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      width: '16px',
+                                      height: '16px',
+                                      borderRadius: '50%',
+                                      backgroundColor: '#4f46e5',
+                                      color: '#ffffff',
+                                      flexShrink: 0
+                                    }}>
+                                      <Check size={10} strokeWidth={3} />
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                                  <span style={{
+                                    fontSize: '9.5px',
+                                    fontWeight: '700',
+                                    color: 'var(--text2, #64748b)'
+                                  }}>
+                                    {tpl.category}
+                                  </span>
+                                  <div style={{ display: 'flex', gap: '3px' }}>
+                                    {tpl.palette.map((hex, i) => (
+                                      <span
+                                        key={i}
+                                        style={{
+                                          width: '8px',
+                                          height: '8px',
+                                          borderRadius: '50%',
+                                          backgroundColor: hex,
+                                          border: '1px solid rgba(0,0,0,0.15)'
+                                        }}
+                                      />
+                                    ))}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* ── Custom Certificate SVG Code ── */}
+                      <div style={{
+                        marginTop: '10px',
+                        padding: '20px',
+                        borderRadius: '14px',
+                        backgroundColor: 'var(--card, #ffffff)',
+                        border: '2px solid rgba(79, 70, 229, 0.25)',
+                        boxShadow: '0 8px 24px -10px rgba(79, 70, 229, 0.16)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '14px'
+                      }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                              <div style={{
+                                width: '36px',
+                                height: '36px',
+                                borderRadius: '10px',
+                                backgroundColor: '#eef2ff',
+                                border: '1px solid #c7d2fe',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0
+                              }}>
+                                <FileCode size={20} color="#4f46e5" />
+                              </div>
+                              <div>
+                                <label style={{ display: 'block', fontSize: '15px', fontWeight: '900', letterSpacing: '0.02em', textTransform: 'uppercase', color: 'var(--text, #0f172a)' }}>
+                                  Custom Certificate SVG Code (Optional)
+                                </label>
+                                <p style={{ margin: '2px 0 0 0', fontSize: '13px', fontWeight: '500', color: 'var(--text2, #475569)' }}>
+                                  Paste raw <code style={{ fontWeight: '700', color: '#4f46e5' }}>&lt;svg&gt;...&lt;/svg&gt;</code> code or upload an SVG file.
+                                </p>
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCertification(prev => ({ ...prev, customSvg: STARTER_CERTIFICATE_SVG }));
+                                  setCertPreviewMode('svg');
+                                }}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '7px',
+                                  padding: '8px 14px',
+                                  borderRadius: '9px',
+                                  fontSize: '12.5px',
+                                  fontWeight: '800',
+                                  backgroundColor: '#eef2ff',
+                                  color: '#4f46e5',
+                                  border: '1px solid #c7d2fe',
+                                  cursor: 'pointer'
+                                }}
+                                title="Populate with standard high-fidelity certificate SVG template"
+                              >
+                                <Sparkles size={15} /> Load Starter Template
+                              </button>
+
+                              <input
+                                type="file"
+                                ref={certSvgFileInputRef}
+                                accept=".svg,image/svg+xml"
+                                onChange={handleCertSvgUpload}
+                                style={{ display: 'none' }}
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() => certSvgFileInputRef.current?.click()}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '7px',
+                                  padding: '8px 14px',
+                                  borderRadius: '9px',
+                                  fontSize: '12.5px',
+                                  fontWeight: '800',
+                                  backgroundColor: 'var(--bg, #f8fafc)',
+                                  color: 'var(--text, #1e293b)',
+                                  border: '1px solid var(--border, #cbd5e1)',
+                                  cursor: 'pointer'
+                                }}
+                                title="Upload .svg file from your computer"
+                              >
+                                <UploadCloud size={15} /> Upload .SVG
+                              </button>
+
+                              {certification.customSvg?.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCertification({ ...certification, customSvg: '' })}
+                                  style={{
+                                    padding: '8px 13px',
+                                    borderRadius: '9px',
+                                    fontSize: '12.5px',
+                                    fontWeight: '800',
+                                    backgroundColor: '#fef2f2',
+                                    color: '#dc2626',
+                                    border: '1px solid #fecaca',
+                                    cursor: 'pointer'
+                                  }}
+                                  title="Clear custom SVG code"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div style={{
+                            padding: '12px 14px',
+                            borderRadius: '10px',
+                            backgroundColor: 'var(--bg, #f8fafc)',
+                            border: '1px solid var(--border, #e2e8f0)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '8px'
+                          }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                              <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text, #1e293b)' }}>
+                                Supported placeholders:
+                              </span>
+                              <span style={{ fontSize: '11px', fontWeight: '700', color: '#dc2626' }}>
+                                * &#123;&#123;STUDENT_NAME&#125;&#125; and &#123;&#123;SCHOOL_NAME&#125;&#125; are required for custom certificates
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              {[
+                                { tag: '{{STUDENT_NAME}}', required: true },
+                                { tag: '{{SCHOOL_NAME}}', required: true },
+                                { tag: '{{CERT_TITLE}}', required: false },
+                                { tag: '{{ISSUER_NAME}}', required: false },
+                                { tag: '{{DESCRIPTION}}', required: false },
+                                { tag: '{{ACCENT_COLOR}}', required: false },
+                                { tag: '{{DATE}}', required: false },
+                                { tag: '{{SERIAL_NO}}', required: false },
+                                { tag: '{{QR_CODE}}', required: false },
+                                { tag: '{{VERIFY_URL}}', required: false }
+                              ].map(({ tag, required }) => {
+                                const hasCustom = !customSvgValidation.isEmpty;
+                                const isPresent = hasCustom && certification.customSvg.includes(tag);
+                                const isMissingReq = hasCustom && required && !isPresent;
+                                return (
+                                  <code
+                                    key={tag}
+                                    style={{
+                                      fontSize: '12px',
+                                      fontWeight: '700',
+                                      color: isMissingReq ? '#b91c1c' : (required && isPresent ? '#047857' : '#4338ca'),
+                                      backgroundColor: isMissingReq ? '#fef2f2' : (required && isPresent ? '#ecfdf5' : '#eef2ff'),
+                                      border: isMissingReq ? '1px solid #fca5a5' : (required && isPresent ? '1px solid #6ee7b7' : '1px solid #c7d2fe'),
+                                      padding: '3px 8px',
+                                      borderRadius: '6px',
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: '4px'
+                                    }}
+                                  >
+                                    {tag}
+                                    {required && (
+                                      <span style={{ fontSize: '10px', fontWeight: '800', opacity: 0.9 }}>
+                                        {isMissingReq ? '• Missing' : isPresent ? '✓' : '* Required'}
+                                      </span>
+                                    )}
+                                  </code>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '10px 14px',
+                            borderRadius: '10px',
+                            backgroundColor: '#ecfdf5',
+                            border: '1px solid #a7f3d0',
+                            color: '#047857',
+                            fontSize: '12.5px',
+                            fontWeight: '700',
+                            lineHeight: '1.45'
+                          }}>
+                            <ShieldCheck size={17} style={{ flexShrink: 0 }} />
+                            <span>
+                              A top verification header (with OpenHW-Studio logo on the left and scannable QR code &amp; link on the right) is always included—even if omitted from your custom SVG.
+                            </span>
+                          </div>
+                        </div>
+
+                        <textarea
+                          rows={12}
+                          value={certification.customSvg || ''}
+                          onChange={(e) => setCertification({ ...certification, customSvg: e.target.value })}
+                          placeholder="<svg xmlns=&quot;http://www.w3.org/2000/svg&quot; viewBox=&quot;0 0 900 660&quot;>&#10;  <!-- Your custom certificate vector SVG markup -->&#10;</svg>"
+                          style={{
+                            width: '100%',
+                            minHeight: '240px',
+                            padding: '14px 16px',
+                            borderRadius: '12px',
+                            backgroundColor: '#0f172a',
+                            border: '1px solid #1e293b',
+                            color: '#38bdf8',
+                            fontFamily: "'Fira Code', Menlo, Monaco, Consolas, monospace",
+                            fontSize: '13px',
+                            lineHeight: '1.6',
+                            resize: 'vertical'
+                          }}
+                          spellCheck={false}
+                        />
+
+                        {/* Status bar / validity indicator */}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '12px' }}>
+                          {certification.customSvg?.trim() ? (
+                            !customSvgValidation.hasSvgTags ? (
+                              <span style={{ color: '#d97706', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <AlertTriangle size={14} /> Warning: Markup should include both &lt;svg&gt; and &lt;/svg&gt;
+                              </span>
+                            ) : customSvgValidation.missingRequired.length > 0 ? (
+                              <span style={{ color: '#dc2626', fontWeight: '800', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                <AlertTriangle size={15} /> Cannot use until {customSvgValidation.missingRequired.join(' and ')} {customSvgValidation.missingRequired.length > 1 ? 'are' : 'is'} added to the SVG
+                              </span>
+                            ) : (
+                              <span style={{ color: '#16a34a', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <CheckCircle size={14} /> {activeCertTemplate ? `Template active: ${activeCertTemplate.name}` : 'Valid SVG — Student Name & College placeholders included'}
+                              </span>
+                            )
+                          ) : (
+                            <span style={{ color: 'var(--text2, #64748b)' }}>
+                              No custom SVG provided — official OpenHW Studio certificate will be issued.
+                            </span>
+                          )}
+                          <span style={{ color: 'var(--text2, #94a3b8)', fontFamily: 'monospace' }}>
+                            {certification.customSvg?.length || 0} characters
+                          </span>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -3158,6 +3766,7 @@ export default function AdventureCreatorModal({
                 <div style={{
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'space-between',
                   gap: '8px',
                   color: 'var(--text2, #64748b)',
                   fontSize: '12px',
@@ -3165,71 +3774,121 @@ export default function AdventureCreatorModal({
                   textTransform: 'uppercase',
                   letterSpacing: '0.05em'
                 }}>
-                  <Award size={15} style={{ color: '#eab308' }} /> Certificate Diploma Mockup
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Award size={15} style={{ color: '#eab308' }} /> Certificate Diploma Mockup
+                  </div>
+
+                  {certification.customSvg?.trim() && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      backgroundColor: 'var(--bg, #f1f5f9)',
+                      border: '1px solid var(--border, #cbd5e1)',
+                      borderRadius: '8px',
+                      padding: '2px',
+                      gap: '2px'
+                    }}>
+                      <button
+                        type="button"
+                        onClick={() => setCertPreviewMode('svg')}
+                        style={{
+                          padding: '3px 10px',
+                          fontSize: '10px',
+                          fontWeight: '800',
+                          border: 'none',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          backgroundColor: certPreviewMode === 'svg' || certPreviewMode === 'auto' ? '#4f46e5' : 'transparent',
+                          color: certPreviewMode === 'svg' || certPreviewMode === 'auto' ? '#ffffff' : 'var(--text2, #64748b)'
+                        }}
+                      >
+                        {activeCertTemplate ? activeCertTemplate.name : 'Custom SVG'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCertPreviewMode('standard')}
+                        style={{
+                          padding: '3px 10px',
+                          fontSize: '10px',
+                          fontWeight: '800',
+                          border: 'none',
+                          borderRadius: '6px',
+                          cursor: 'pointer',
+                          backgroundColor: certPreviewMode === 'standard' ? '#4f46e5' : 'transparent',
+                          color: certPreviewMode === 'standard' ? '#ffffff' : 'var(--text2, #64748b)'
+                        }}
+                      >
+                        Official Default
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <div style={{
-                  padding: '36px 32px',
-                  borderRadius: '20px',
-                  backgroundColor: '#ffffff',
-                  border: `4px double ${certification.accentColor || '#6366f1'}`,
-                  boxShadow: '0 20px 40px -15px rgba(0,0,0,0.12)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  textAlign: 'center',
-                  gap: '16px',
-                  position: 'relative'
-                }}>
-                  <div style={{
-                    width: '60px',
-                    height: '60px',
-                    borderRadius: '50%',
-                    backgroundColor: `${certification.accentColor || '#6366f1'}15`,
-                    color: certification.accentColor || '#6366f1',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow: '0 4px 14px rgba(99, 102, 241, 0.2)'
-                  }}>
-                    <Award size={32} />
-                  </div>
-
-                  <div>
-                    <span style={{ fontSize: '11px', fontWeight: '800', letterSpacing: '0.2em', textTransform: 'uppercase', color: '#64748b' }}>
-                      CERTIFICATE OF COMPLETION
-                    </span>
-                    <h3 style={{ margin: '8px 0 0 0', fontSize: '20px', fontWeight: '900', color: '#0f172a' }}>
-                      {certification.title || 'Certified Embedded Systems Specialist'}
-                    </h3>
-                  </div>
-
-                  <p style={{ margin: 0, fontSize: '13px', color: '#475569', maxWidth: '380px', lineHeight: '1.5' }}>
-                    {certification.description}
-                  </p>
-
+                {/* Live Preview Display */}
+                {certification.customSvg?.trim() && certPreviewMode !== 'standard' ? (
+                  <>
+                    {!customSvgValidation.isValid && (
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '10px',
+                        padding: '12px 14px',
+                        borderRadius: '12px',
+                        backgroundColor: '#fef2f2',
+                        border: '1.5px solid #fca5a5',
+                        color: '#991b1b',
+                        fontSize: '12.5px',
+                        fontWeight: '700',
+                        lineHeight: '1.45'
+                      }}>
+                        <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: '1px', color: '#dc2626' }} />
+                        <span>
+                          {customSvgValidation.errorMessage}
+                        </span>
+                      </div>
+                    )}
+                    <div style={{
+                      width: '100%',
+                      borderRadius: '16px',
+                      overflow: 'hidden',
+                      boxShadow: '0 20px 40px -15px rgba(0,0,0,0.15)',
+                      border: !customSvgValidation.isValid ? '2px solid #ef4444' : '1px solid var(--border, #cbd5e1)',
+                      backgroundColor: '#ffffff',
+                      opacity: !customSvgValidation.isValid ? 0.85 : 1
+                    }}>
+                      <div
+                        style={{
+                          width: '100%',
+                          height: 'auto',
+                          display: 'block'
+                        }}
+                        dangerouslySetInnerHTML={{
+                          __html: getRenderedCertificateSvg(certification.customSvg)
+                        }}
+                      />
+                    </div>
+                  </>
+                ) : (
                   <div style={{
                     width: '100%',
-                    paddingTop: '20px',
-                    marginTop: '8px',
-                    borderTop: '1px solid #e2e8f0',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    fontSize: '12px',
-                    color: '#64748b'
+                    borderRadius: '16px',
+                    overflow: 'hidden',
+                    boxShadow: '0 20px 40px -15px rgba(0,0,0,0.15)',
+                    border: '1px solid var(--border, #cbd5e1)',
+                    backgroundColor: '#ffffff'
                   }}>
-                    <div>
-                      <div style={{ fontWeight: '800', color: '#0f172a' }}>{certification.issuerName}</div>
-                      <div style={{ fontSize: '10px' }}>Authorized Instructor</div>
-                    </div>
-
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontWeight: '800', color: '#6366f1' }}>OPENHW-VERIFIED</div>
-                      <div style={{ fontSize: '10px' }}>Serial: 2026-EXP-001</div>
-                    </div>
+                    <SvgCertificate
+                      recipientName={previewStudentName || 'Shivam Jadhav'}
+                      recipientSchool={previewSchoolName || ''}
+                      certId={previewSerialNo}
+                      track={campaign.board === 'esp32' ? 'esp32' : 'arduino'}
+                      trackTitle={resolvedCertTitle}
+                      issueDate={new Date()}
+                      verificationUrl={previewVerifyUrl}
+                      totalLabs={totalIslands || 1}
+                    />
                   </div>
-                </div>
+                )}
               </div>
             </div>
           )}
