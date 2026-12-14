@@ -270,65 +270,7 @@ export function GamificationProvider({ children }) {
     return () => debouncedSave.cancel();
   }, [state, user, storageKey]);
 
-  // ── DEV TEST CONSOLE COMMANDS ───────────────────────────────────────────────
-  useEffect(() => {
-    // Command 1: Max out all 21 Arduino islands so user only needs to complete the last one
-    window.unlockAllArduinoExceptLast = () => {
-      const allExceptLast = ALL_ARDUINO_CERT_SLUGS.slice(0, 21);
-      const lastOne = ALL_ARDUINO_CERT_SLUGS[21];
-      console.log('⚡ [DEV] Unlocking 21/22 Arduino islands! Remaining last node:', lastOne);
-      setState(prev => {
-        const merged = Array.from(new Set([...(prev.completedProjects || []), ...allExceptLast])).filter(s => s !== lastOne);
-        const nextState = {
-          ...prev,
-          xp: Math.max(prev.xp, 3500),
-          currentLevel: 5,
-          coins: Math.max(prev.coins || 0, 1200),
-          gems: Math.max(prev.gems || 0, 80),
-          completedProjects: merged,
-        };
-        setTimeout(() => saveImmediately(nextState, user), 0);
-        return nextState;
-      });
-      console.log('✅ Progress updated: 21/22 Arduino nodes completed. Go complete the last node ("mpu6050-tilt") to unlock certification!');
-      return `Done! 21/22 nodes completed. Last remaining node to complete: ${lastOne}`;
-    };
 
-    // Command 2: Max out all 22 Arduino islands directly to immediately see the certified state
-    window.unlockAllArduino = () => {
-      console.log('⚡ [DEV] Unlocking all 22/22 Arduino islands!');
-      setState(prev => {
-        const merged = Array.from(new Set([...(prev.completedProjects || []), ...ALL_ARDUINO_CERT_SLUGS]));
-        const nextState = {
-          ...prev,
-          xp: Math.max(prev.xp, 4500),
-          currentLevel: 5,
-          coins: Math.max(prev.coins || 0, 1500),
-          gems: Math.max(prev.gems || 0, 100),
-          completedProjects: merged,
-        };
-        setTimeout(() => saveImmediately(nextState, user), 0);
-        return nextState;
-      });
-      console.log('🏅 22/22 Complete! Arduino Certification is now fully unlocked.');
-      return 'Done! All 22 Arduino nodes completed. Certification unlocked!';
-    };
-
-    // Inform developer in console
-    console.log('%c[OpenHW Studio Dev]%c Type %cunlockAllArduinoExceptLast()%c to max out all except the final certification level, or %cunlockAllArduino()%c to unlock certification directly.',
-      'background:#2563eb;color:#fff;padding:2px 6px;border-radius:4px;font-weight:bold',
-      'color:#94a3b8',
-      'color:#f59e0b;font-weight:bold;font-family:monospace',
-      'color:#94a3b8',
-      'color:#10b981;font-weight:bold;font-family:monospace',
-      'color:#94a3b8'
-    );
-
-    return () => {
-      delete window.unlockAllArduinoExceptLast;
-      delete window.unlockAllArduino;
-    };
-  }, [saveImmediately, user]);
 
   const [notifications, setNotifications] = useState([]);
 
