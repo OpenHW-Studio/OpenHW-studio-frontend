@@ -1,5 +1,7 @@
 import React, { useState, useRef, useEffect, memo } from 'react';
-import { isComponentHidden, getComponentWarning } from './utils/componentVisibilityConfig';
+import { isComponentHidden, getComponentWarning, getComponentTooltip } from './utils/componentVisibilityConfig';
+import { PalettePreviewGuard } from './components/PalettePreviewGuard';
+import { CREATE_COMPONENT_TYPE } from './utils/componentCreatorStarter';
 
 const PalettePanel = memo(({
   isPaletteHovered,
@@ -7,6 +9,7 @@ const PalettePanel = memo(({
   theme,
   liveEditingDisabled,
   addComponentAtCenter,
+  emulatorReady = true,
   onPaletteDragStart,
   handleUploadZip,
   openComponentEditor,
@@ -24,7 +27,9 @@ const PalettePanel = memo(({
   buildValidationSourceFromRegistry,
   buildIndexSourceFromRegistry,
   writeEditCopyPayload,
-  forceExpand = false
+  onDeleteCreatorComponent,
+  forceExpand = false,
+  showRpiBoards = false,
 }) => {
 
   useEffect(() => {
@@ -38,10 +43,29 @@ const PalettePanel = memo(({
   const [activeGroupFilter, setActiveGroupFilter] = useState('All');
   const [paletteViewMode, setPaletteViewMode] = useState('grid');
   const [showFavorites, setShowFavorites] = useState(true);
+  // 'Board Variants' group starts collapsed and can never auto-expand:
+  // the 11 footprint-clone tiles stay one tap away without crowding Boards.
+  const [variantsOpen, setVariantsOpen] = useState(false);
   const [favoriteComponents, setFavoriteComponents] = useState(() => {
     try { return new Set(JSON.parse(localStorage.getItem('openhw_fav_components') || '[]')); }
     catch (e) { return new Set(); }
   });
+
+  // Delete is offered ONLY for user/creator components (creator-folder
+  // entries incl. pre-Apply placeholders, and other dynamically registered
+  // customs) — never builtins and never the "Create Component" starter tile.
+  const isDeletableCreatorItem = React.useCallback((item) => {
+    if (!item?.type || item.type === CREATE_COMPONENT_TYPE) return false;
+    const reg = COMPONENT_REGISTRY[item.type];
+    return !!(
+      item.creatorFolder ||
+      item.isCreatorComponent ||
+      item.isCreatorPlaceholder ||
+      reg?.creatorFolder ||
+      reg?.isCreatorPlaceholder ||
+      reg?.isDynamic
+    );
+  }, [COMPONENT_REGISTRY]);
 
   const toggleFavorite = React.useCallback((type) => {
     setFavoriteComponents(prev => {
@@ -90,7 +114,7 @@ const PalettePanel = memo(({
               onDragStart={e => onPaletteDragStart(e, item)}
               onClick={() => { addComponentAtCenter(item); }}
               onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item }); }}
-              title={warning ? `${item.label}\n⚠️ ${warning}` : item.label}
+              title={getComponentTooltip(item.type, item)}
               style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: '6px 4px', borderRadius: 7, border: `1px solid ${gColor}44`, background: 'var(--bg)', cursor: 'pointer', userSelect: 'none', transition: 'border-color 0.15s, background-color 0.15s, transform 0.15s', minHeight: 38, boxSizing: 'border-box', position: 'relative' }}
               onMouseEnter={e => { e.currentTarget.style.borderColor = gColor; e.currentTarget.style.background = `${gColor}14`; }}
               onMouseLeave={e => { e.currentTarget.style.borderColor = `${gColor}44`; e.currentTarget.style.background = 'var(--bg)'; }}
@@ -126,15 +150,43 @@ const PalettePanel = memo(({
       });
       if (filteredItems.length === 0) return null;
       const groupColor = GROUP_COLORS[group.group] || 'var(--accent)';
+      const isVariantsGroup = group.group === 'Board Variants';
+      const variantItems = isVariantsGroup ? filteredItems : null;
+      const variantVisible = isVariantsGroup ? variantsOpen : true;
       return (
-        <div key={group.group || `group-${index}`} style={{ marginBottom: paletteViewMode === 'grid' ? 10 : 4 }}>
-          <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-widest px-2 py-1 flex items-center gap-1" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+        <div
+          key={group.group || `group-${index}`}
+          style={{
+            marginBottom: isVariantsGroup && !variantVisible ? 18 : (paletteViewMode === 'grid' ? 10 : 4),
+            marginTop: isVariantsGroup && !variantVisible ? 14 : 0,
+            paddingTop: isVariantsGroup && !variantVisible ? 10 : 0,
+            paddingBottom: isVariantsGroup && !variantVisible ? 8 : 0,
+            borderTop: isVariantsGroup && !variantVisible ? '1px solid var(--border)' : 'none',
+            borderBottom: isVariantsGroup && !variantVisible ? '1px solid var(--border)' : 'none',
+          }}
+        >
+          <div
+            className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-widest px-2 py-1 flex items-center gap-1"
+            style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: isVariantsGroup ? 'pointer' : 'default' }}
+            onClick={isVariantsGroup ? () => setVariantsOpen(v => !v) : undefined}
+            title={isVariantsGroup ? (variantsOpen ? 'Collapse board variants' : 'Expand board variants') : undefined}
+          >
             <span style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
               {GROUP_ICON_SVG[group.group]?.(groupColor) || <span style={{ width: 6, height: 6, borderRadius: '50%', background: groupColor, display: 'inline-block' }} />}
             </span>
             {group.group}
+            {isVariantsGroup && (
+              <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600, textTransform: 'none', letterSpacing: 0 }}>
+                <span style={{ fontSize: 9, color: 'var(--text3)' }}>{variantItems.length} variants</span>
+                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{ transform: variantsOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>
+                  <path d="M2 3l3 4 3-4" stroke="var(--text3)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            )}
           </div>
 
+          {(!isVariantsGroup || variantVisible) && (
+          <>
           {paletteViewMode === 'grid' ? (
             /* GRID VIEW */
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, padding: '4px 0' }}>
@@ -159,7 +211,7 @@ const PalettePanel = memo(({
                       addComponentAtCenter(item);
                     }}
                     onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setPaletteContextMenu({ x: e.clientX, y: e.clientY, item: { ...item, group: group.group } }); }}
-                    title={warning ? `${item.label}\n⚠️ ${warning}` : item.label}
+                    title={getComponentTooltip(item.type, item)}
                     style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', padding: '0 4px 7px', borderRadius: 8, border: warning ? '1px solid #f59e0b88' : '1px solid var(--border)', background: 'var(--card)', cursor: locked ? 'not-allowed' : 'pointer', userSelect: 'none', transition: 'border-color 0.15s, background-color 0.15s, transform 0.15s, opacity 0.15s', height: 104, boxSizing: 'border-box', minWidth: 0, overflow: 'hidden', position: 'relative', opacity: locked ? 0.4 : 1, filter: locked ? 'grayscale(1)' : 'none' }}
                     onMouseEnter={e => { if (!locked) { e.currentTarget.style.borderColor = warning ? '#f59e0b' : groupColor; e.currentTarget.style.background = `${groupColor}14`; } }}
                     onMouseLeave={e => { if (!locked) { e.currentTarget.style.borderColor = warning ? '#f59e0b88' : 'var(--border)'; e.currentTarget.style.background = 'var(--card)'; } }}
@@ -180,10 +232,21 @@ const PalettePanel = memo(({
                         </svg>
                       </div>
                     )}
-                    {/* Component SVG — absolutely centred in upper area, no inner box */}
+                    {/* Component SVG — absolutely centred in upper area, no inner box.
+                        Guarded: one bad dynamic UI can't unmount the whole page. */}
                     {hasUI ? (
                       <div style={{ position: 'absolute', top: 'calc(50% - 7px)', left: '50%', transform: `translate(-50%, -50%) scale(${scale})`, transformOrigin: 'center center', pointerEvents: 'none', lineHeight: 0, width: compW, height: compH }}>
-                        {React.createElement(COMPONENT_REGISTRY[item.type].UI, { state: {}, attrs: {}, isRunning: false, isPalette: true })}
+                        <PalettePreviewGuard
+                          key={item.type}
+                          type={item.type}
+                          fallback={
+                            <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)' }}>
+                              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke={groupColor} strokeWidth="1.2" opacity="0.5"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg>
+                            </div>
+                          }
+                        >
+                          {React.createElement(COMPONENT_REGISTRY[item.type].UI, { state: {}, attrs: {}, isRunning: false, isPalette: true })}
+                        </PalettePreviewGuard>
                       </div>
                     ) : (
                       <div style={{ position: 'absolute', top: 'calc(50% - 7px)', left: '50%', transform: 'translate(-50%, -50%)' }}>
@@ -240,10 +303,12 @@ const PalettePanel = memo(({
               )
             })
           )}
+          </>
+          )}
         </div>
       );
     });
-  }, [CATALOG, activeGroupFilter, paletteSearch, paletteViewMode, GROUP_COLORS, GROUP_ICON_SVG, COMPONENT_REGISTRY, isPaletteItemLocked, onPaletteDragStart, showLockToast, WOKWI_TO_COMP_ID, addComponentAtCenter, COMPONENT_DESCRIPTIONS]);
+  }, [CATALOG, activeGroupFilter, paletteSearch, paletteViewMode, GROUP_COLORS, GROUP_ICON_SVG, COMPONENT_REGISTRY, isPaletteItemLocked, onPaletteDragStart, showLockToast, WOKWI_TO_COMP_ID, addComponentAtCenter, COMPONENT_DESCRIPTIONS, variantsOpen]);
 
   return (
     <>
@@ -251,6 +316,7 @@ const PalettePanel = memo(({
       <aside
         className="bg-[var(--bg2)] border-r border-[var(--border)] overflow-y-auto overflow-x-hidden flex flex-col shrink-0"
         data-tour-id="palette-panel"
+        aria-busy={!emulatorReady}
         style={{
           width: 340,
           position: 'fixed',
@@ -270,17 +336,27 @@ const PalettePanel = memo(({
         }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        {/* Collapsed indicator — visible only when closed */}
-        <div style={{
-          position: 'absolute', 
+        {/* Collapsed indicator — visible only when closed.
+            On touch widths hover never fires, so the rail itself is the button. */}
+        <button
+          type="button"
+          aria-label="Open components"
+          aria-expanded={isPaletteHovered}
+          onClick={() => setIsPaletteHovered(true)}
+          style={{
+          position: 'absolute',
           top: 0,
           right: 0,
           bottom: 0,
-          width: 38,
+          width: 44,
+          border: 'none',
+          background: 'transparent',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-          opacity: isPaletteHovered ? 0 : 1, 
-          transition: 'opacity 0.2s ease-in-out', 
-          pointerEvents: 'none',
+          opacity: isPaletteHovered ? 0 : 1,
+          transition: 'opacity 0.2s ease-in-out',
+          pointerEvents: isPaletteHovered ? 'none' : 'auto',
+          cursor: 'pointer',
+          padding: 0,
         }}>
           <span style={{ 
             fontSize: 10, 
@@ -294,7 +370,7 @@ const PalettePanel = memo(({
           }}>
             COMPONENTS
           </span>
-        </div>
+        </button>
 
         {/* Full palette content */}
         <div style={{
@@ -306,7 +382,9 @@ const PalettePanel = memo(({
         }}>
             {/* Sticky top section */}
             <div style={{ flexShrink: 0, padding: '10px 8px 0', background: 'var(--bg2)' }}>
-              <div className="text-[11px] font-bold text-[var(--text3)] uppercase tracking-widest px-2 pt-1 pb-2">Components</div>
+              <div className="text-[11px] font-bold text-[var(--text3)] uppercase tracking-widest px-2 pt-1 pb-2">
+                Components{!emulatorReady && <span className="ml-2 normal-case tracking-normal">· loading engine…</span>}
+              </div>
 
               {/* Search + Filter + View Toggle */}
               <div style={{ display: 'flex', gap: 6, marginBottom: 12, alignItems: 'center' }}>
@@ -452,7 +530,8 @@ const PalettePanel = memo(({
 
       {/* Palette right-click context menu */}
       {paletteContextMenu && (() => {
-        const menuH = 175;
+        const deletable = isDeletableCreatorItem(paletteContextMenu.item);
+        const menuH = deletable ? 215 : 175;
         const adjustedY = paletteContextMenu.y + menuH > window.innerHeight
           ? paletteContextMenu.y - menuH
           : paletteContextMenu.y;
@@ -534,6 +613,20 @@ const PalettePanel = memo(({
                   setIsPaletteHovered(false);
                 }
               },
+              // Creator/user components only: delete everywhere (palette
+              // entry + Explorer folder + canvas instances + registration).
+              // The shared handler owns the single confirm dialog.
+              ...(deletable ? [{
+                icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>,
+                label: 'Delete',
+                color: '#ef4444',
+                action: () => {
+                  const item = paletteContextMenu.item;
+                  setPaletteContextMenu(null);
+                  setIsPaletteHovered(false);
+                  onDeleteCreatorComponent?.(item.creatorFolder || item.type);
+                }
+              }] : []),
             ].map(({ icon, label, color, action }) => (
               <button
                 key={label}

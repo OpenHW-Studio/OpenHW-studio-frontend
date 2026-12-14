@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactDOM from 'react-dom';
-import { isComponentHidden, getComponentWarning } from './utils/componentVisibilityConfig';
+import { isComponentHidden, getComponentWarning, getComponentTooltip } from './utils/componentVisibilityConfig';
 
 /**
  * QuickAddPortal — the double-click-on-canvas component search popup.
@@ -19,11 +19,12 @@ import { isComponentHidden, getComponentWarning } from './utils/componentVisibil
  * Theme: all colours use CSS custom properties so the panel automatically
  * follows light / dark mode without needing a theme prop.
  */
-const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddComponentRef, isPaletteItemLocked, showLockToast }) {
+const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddComponentRef, emulatorReady = true, isPaletteItemLocked, showLockToast }) {
   const [quickAdd, setQuickAdd] = useState(null); // { screenX, screenY, canvasX, canvasY }
   const [search, setSearch]     = useState('');
   const [selIdx, setSelIdx]     = useState(0);
   const inputRef                = useRef(null);
+  const pendingAddRef           = useRef(null);
 
   // ── Read & watch the document theme (light / dark) ──────────────────────
   const [isLight, setIsLight] = useState(
@@ -42,15 +43,31 @@ const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddCompon
   const inputBg  = isLight ? 'rgba(255, 255, 255, 0.60)' : 'rgba(0, 0, 0, 0.25)';
   const divider  = isLight ? '1px solid rgba(203,213,225,0.7)' : '1px solid var(--border)';
 
+  // ── Registry readiness: hold a quick-add until the emulator is warm ─────
+  useEffect(() => {
+    if (!emulatorReady || !pendingAddRef.current) return;
+    const { item, x, y } = pendingAddRef.current;
+    pendingAddRef.current = null;
+    onAddComponentRef.current?.(item, x, y);
+  }, [emulatorReady, onAddComponentRef]);
+
   // ── Listen for open events from the canvas ──────────────────────────────
   useEffect(() => {
     const open = (e) => {
+      window.dispatchEvent(new CustomEvent('openhw:close-floating-panels', { detail: { except: 'quick-add' } }));
       setQuickAdd(e.detail);
       setSearch('');
       setSelIdx(0);
     };
+    const close = (e) => {
+      if (e?.detail?.except !== 'quick-add') setQuickAdd(null);
+    };
     window.addEventListener('quick-add-open', open);
-    return () => window.removeEventListener('quick-add-open', open);
+    window.addEventListener('openhw:close-floating-panels', close);
+    return () => {
+      window.removeEventListener('quick-add-open', open);
+      window.removeEventListener('openhw:close-floating-panels', close);
+    };
   }, []);
 
   // ── Auto-focus input when panel opens ───────────────────────────────────
@@ -104,7 +121,11 @@ const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddCompon
       setQuickAdd(null);
       return;
     }
-    onAddComponentRef.current?.(item, quickAdd.canvasX, quickAdd.canvasY);
+    if (!emulatorReady) {
+      pendingAddRef.current = { item, x: quickAdd.canvasX, y: quickAdd.canvasY };
+    } else {
+      onAddComponentRef.current?.(item, quickAdd.canvasX, quickAdd.canvasY);
+    }
     setQuickAdd(null);
   };
 
@@ -178,7 +199,7 @@ const QuickAddPortal = React.memo(function QuickAddPortal({ catalog, onAddCompon
             data-quickadd="true"
             onMouseEnter={() => setSelIdx(i)}
             onMouseDown={e => { e.preventDefault(); addItem(item); }}
-            title={warning ? `⚠️ ${warning}` : undefined}
+            title={getComponentTooltip(item.type, item)}
             style={{
               background: i === clampedIdx ? (locked ? 'rgba(239,68,68,0.15)' : (warning ? '#f59e0b22' : 'var(--accent)')) : 'transparent',
               color:      i === clampedIdx ? (locked ? '#ef4444' : (warning ? '#f59e0b' : '#fff')) : (locked ? 'var(--text3)' : (warning ? '#f59e0b' : 'var(--text)')),

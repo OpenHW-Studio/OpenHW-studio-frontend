@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Btn } from '../Btn';
+import { runBrowserCompileBenchmark } from '../../../compile/browserBenchmark.js';
 
 function F1MenuOverlayBase({
   showF1Menu,
@@ -8,8 +9,6 @@ function F1MenuOverlayBase({
   generateTeacherKey,
   openFirmwareDownloadDialog,
   openFirmwareUploadDialog,
-  rp2040DebugTelemetryEnabled,
-  setRp2040DebugTelemetryEnabled,
   componentTelemetryEnabled,
   setComponentTelemetryEnabled,
   deepSiliconDebuggingEnabled,
@@ -18,6 +17,14 @@ function F1MenuOverlayBase({
   setTelemetryMode,
   respectExitSide,
   setRespectExitSide,
+  compilerMode = 'backend',
+  onSelectCompiler,
+  releaseCompilerOnRun = true,
+  onToggleReleaseCompilerOnRun,
+  showRpiBoards = false,
+  onToggleRpiBoards,
+  showDebugPanel = false,
+  onToggleDebugPanel,
   onOpenTelemetryModal,
   setShowSpeedDialog,
   simulationSpeed,
@@ -25,9 +32,18 @@ function F1MenuOverlayBase({
   isRunning,
   workerRef,
   handleStartGDB,
-  esp32SimulationMode = 'qemu',
-  setEsp32SimulationMode,
 }) {
+  const [benchResult, setBenchResult] = useState(null);
+
+  useEffect(() => {
+    if (!showF1Menu || compilerMode !== 'browser') return;
+    let cancelled = false;
+    runBrowserCompileBenchmark().then((res) => {
+      if (!cancelled) setBenchResult(res);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [showF1Menu, compilerMode]);
+
   if (!showF1Menu) return null;
 
   const closeMenu = () => setShowF1Menu(false);
@@ -104,15 +120,6 @@ function F1MenuOverlayBase({
           >
             Download Firmware
           </Btn>
-          <Btn
-            onClick={() => {
-              openFirmwareUploadDialog?.();
-              closeMenu();
-            }}
-            style={{ width: '100%', justifyContent: 'flex-start', padding: '12px 16px' }}
-          >
-            Board Firmware Manager
-          </Btn>
 
           <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
             Component Telemetry & Diagnostics
@@ -178,6 +185,77 @@ function F1MenuOverlayBase({
           </Btn>
 
           <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
+            Compiler
+          </div>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Compiler">
+            {[
+              { id: 'backend', label: 'Backend compiler' },
+              { id: 'browser', label: 'In-browser compiler' },
+            ].map(({ id, label }) => {
+              const selected = id === 'browser' ? compilerMode === 'browser' : compilerMode !== 'browser';
+              return (
+                <Btn
+                  key={id}
+                  data-testid={`compiler-mode-${id}`}
+                  aria-pressed={selected}
+                  onClick={() => onSelectCompiler?.(id)}
+                  style={{
+                    justifyContent: 'center',
+                    padding: '10px 12px',
+                    background: selected ? 'color-mix(in srgb, var(--accent) 12%, var(--card))' : 'var(--bg)',
+                    border: selected ? '1px solid var(--accent)' : '1px solid var(--border)',
+                    color: selected ? 'var(--accent)' : 'var(--text2)',
+                    fontWeight: selected ? 700 : 500,
+                  }}
+                >
+                  {label}
+                </Btn>
+              );
+            })}
+          </div>
+          <div
+            className="text-[10px] text-[var(--text3)] px-1 leading-snug"
+            data-testid="compiler-mode-note"
+          >
+            {compilerMode === 'browser'
+              ? 'Applies to the next compile/run. The WASM toolchain compiles first; unsupported boards and failures fall back to the backend with a logged reason.'
+              : 'Applies to the next compile/run. Compiles on the server (default).'}
+          </div>
+          {compilerMode === 'browser' && benchResult && (
+            <div
+              className="text-[10px] px-1 leading-snug"
+              data-testid="compiler-benchmark-note"
+              style={{
+                color: benchResult.tier === 'capable'
+                  ? 'var(--accent, #22c55e)'
+                  : benchResult.tier === 'limited'
+                    ? '#f59e0b'
+                    : '#ef4444',
+              }}
+            >
+              {benchResult.summary}
+            </div>
+          )}
+          {compilerMode === 'browser' && (
+            <Btn
+              data-testid="toggle-release-compiler-on-run"
+              aria-pressed={!!releaseCompilerOnRun}
+              onClick={() => onToggleReleaseCompilerOnRun?.()}
+              style={{
+                width: '100%',
+                justifyContent: 'space-between',
+                padding: '10px 14px',
+                background: releaseCompilerOnRun ? 'var(--card)' : 'var(--bg)',
+                border: releaseCompilerOnRun ? '1px solid var(--accent)' : '1px solid var(--border)',
+                color: releaseCompilerOnRun ? 'var(--accent)' : 'var(--text2)',
+              }}
+            >
+              <span>Unload Compiler Before Run</span>
+              <span className="text-xs font-bold font-mono">{releaseCompilerOnRun ? 'ON' : 'OFF'}</span>
+            </Btn>
+          )}
+
+          <div className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider mt-2 mb-1 px-1">
             System & Emulation Controls
           </div>
           
@@ -201,40 +279,6 @@ function F1MenuOverlayBase({
             Network: Join Multiplayer Room
           </Btn>
 
-          <div className="flex flex-col gap-1.5 mb-2">
-            <span className="text-[10px] font-bold text-[var(--text3)] uppercase tracking-wider px-1">ESP32 Sim Engine</span>
-            <div className="flex gap-2">
-              <Btn
-                onClick={() => setEsp32SimulationMode?.('qemu')}
-                style={{ 
-                  flex: 1, 
-                  padding: '10px', 
-                  background: esp32SimulationMode === 'qemu' ? 'var(--card)' : 'var(--bg)',
-                  border: esp32SimulationMode === 'qemu' ? '1px solid var(--accent)' : '1px solid var(--border)',
-                  fontSize: '11px',
-                  fontWeight: esp32SimulationMode === 'qemu' ? 'bold' : 'normal'
-                }}
-                className={esp32SimulationMode === 'qemu' ? 'text-[var(--accent)]' : 'text-[var(--text2)]'}
-              >
-                Backend QEMU
-              </Btn>
-              <Btn
-                onClick={() => setEsp32SimulationMode?.('frontend')}
-                style={{ 
-                  flex: 1, 
-                  padding: '10px', 
-                  background: esp32SimulationMode === 'frontend' ? 'var(--card)' : 'var(--bg)',
-                  border: esp32SimulationMode === 'frontend' ? '1px solid var(--accent)' : '1px solid var(--border)',
-                  fontSize: '11px',
-                  fontWeight: esp32SimulationMode === 'frontend' ? 'bold' : 'normal'
-                }}
-                className={esp32SimulationMode === 'frontend' ? 'text-[var(--accent)]' : 'text-[var(--text2)]'}
-              >
-                Frontend Engine
-              </Btn>
-            </div>
-          </div>
-
           <Btn
             onClick={() => {
               setRespectExitSide?.((prev) => !prev);
@@ -252,14 +296,39 @@ function F1MenuOverlayBase({
           </Btn>
 
           <Btn
-            onClick={() => {
-              setRp2040DebugTelemetryEnabled?.((prev) => !prev);
-              closeMenu();
+            data-testid="toggle-rpi-boards"
+            aria-pressed={!!showRpiBoards}
+            onClick={() => onToggleRpiBoards?.()}
+            style={{
+              width: '100%',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              background: showRpiBoards ? 'var(--card)' : 'var(--bg)',
+              border: showRpiBoards ? '1px solid var(--accent)' : '1px solid var(--border)',
+              color: showRpiBoards ? 'var(--accent)' : 'var(--text2)',
             }}
-            style={{ width: '100%', justifyContent: 'flex-start', padding: '12px 16px' }}
           >
-            {rp2040DebugTelemetryEnabled ? 'Disable RP2040 dbg Telemetry' : 'Enable RP2040 dbg Telemetry'}
+            <span>Show Raspberry Pi Boards (3/4/5)</span>
+            <span className="text-xs font-bold font-mono">{showRpiBoards ? 'ON' : 'OFF'}</span>
           </Btn>
+
+          <Btn
+            data-testid="toggle-debug-panel"
+            aria-pressed={!!showDebugPanel}
+            onClick={() => onToggleDebugPanel?.()}
+            style={{
+              width: '100%',
+              justifyContent: 'space-between',
+              padding: '12px 16px',
+              background: showDebugPanel ? 'var(--card)' : 'var(--bg)',
+              border: showDebugPanel ? '1px solid var(--accent)' : '1px solid var(--border)',
+              color: showDebugPanel ? 'var(--accent)' : 'var(--text2)',
+            }}
+          >
+            <span>Show Debug Panel</span>
+            <span className="text-xs font-bold font-mono">{showDebugPanel ? 'ON' : 'OFF'}</span>
+          </Btn>
+
           <Btn
             onClick={() => {
               setShowSpeedDialog?.(true);

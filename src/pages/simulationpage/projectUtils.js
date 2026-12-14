@@ -1,4 +1,5 @@
 import { normalizeProjectFiles } from '../../utils/projectCompilerUtils';
+import { getBoardMainFileName } from '../../utils/boardLanguageUtils.js';
 import { COMPONENT_REGISTRY } from './utils/componentRegistry';
 import { allocateComponentId } from './utils/simulatorUtils';
 import * as hardwareUtils from './utils/hardwareUtils';
@@ -678,14 +679,8 @@ function injectI2cPullups(compId, bb, boardId, updatedComponents, updatedWires, 
 }
 */
 export function getDefaultMainFileName(boardKind, boardId, options = {}) {
-  if (boardKind === 'rp2040') {
-    const rp2040Mode = hardwareUtils.normalizeRp2040Env(options?.rp2040Mode || 'native');
-    if (hardwareUtils.isRp2040PythonEnv(rp2040Mode)) {
-      return hardwareUtils.getRp2040PythonEntryFileName(rp2040Mode);
-    }
-    return `${boardId}.ino`;
-  }
-  return `${boardId}.ino`;
+  // Single board→language/extension mapping (boards-registry.ts backed).
+  return getBoardMainFileName(boardKind, boardId, options);
 }
 
 export function toBoardRelativePath(boardId, fullPath) {
@@ -732,7 +727,10 @@ export function buildProjectPayload({
   projectFiles = [],
   openCodeTabs = [],
   activeCodeFileId = '',
-  exportedAt = ''
+  exportedAt = '',
+  author = '',
+  description = '',
+  exportedFrom = '',
 } = {}) {
   const componentsArray = Array.isArray(components) ? components : [];
   const detectedBoardComponent = componentsArray.find((component) => hardwareUtils.isProgrammableBoardType(component?.type));
@@ -800,7 +798,37 @@ export function buildProjectPayload({
   }
 
   if (name) payload.name = String(name);
-  if (exportedAt) payload.exportedAt = String(exportedAt);
+  if (description) payload.description = String(description);
+  if (exportedAt) {
+    payload.exportedAt = String(exportedAt);
+    payload.exportedFrom = String(exportedFrom || 'https://openhw-studio.fossee.in');
+    payload.exportedNote = 'Exported from OpenHW Studio';
+    if (author) payload.author = String(author);
+    if (!payload.description) payload.description = '';
+  }
+
+  const bleBoards = componentsArray
+    .filter((c) => c?.attrs?.ble && c.attrs.ble !== 'off')
+    .map((c) => {
+      let gattDb = c.attrs.gattDb;
+      if (typeof gattDb === 'string') {
+        try { gattDb = JSON.parse(gattDb); } catch { /* keep raw string */ }
+      }
+      return {
+        componentId: String(c.id || ''),
+        boardType: String(c.type || ''),
+        mode: String(c.attrs.ble),
+        engine: c.attrs.bleWorkerEngine || undefined,
+        deviceName: c.attrs.bleDeviceName || undefined,
+        macAddress: c.attrs.macAddress || undefined,
+        gatewayUrl: c.attrs.bleGatewayUrl || c.attrs.bleBridge || undefined,
+        gattDb: gattDb || undefined,
+      };
+    });
+  if (bleBoards.length > 0) {
+    payload.bleConfig = bleBoards;
+  }
+
   return payload;
 }
 
@@ -924,10 +952,6 @@ export function normalizeImportedCircuitData(rawComponents, rawConnections) {
       if (icModel) {
         attrs.icType = icModel;
       }
-      if (hardwareUtils.normalizeBoardKind(type) === 'rp2040') {
-        attrs.env = hardwareUtils.normalizeRp2040Env(hardwareUtils.resolveComponentAttrString(attrs, 'env', 'native'));
-      }
-
       return {
         ...component,
         id,

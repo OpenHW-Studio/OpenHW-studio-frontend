@@ -5,6 +5,7 @@ const DOCS_URL =
 
 import { Btn } from "./Btn";
 import AutofixPreviewPanel from "../../components/AutofixPreviewPanel.jsx";
+import { useWindowClass } from "../../hooks/useWindowClass.js";
 
 const MenuDropdown = ({
   items,
@@ -14,43 +15,41 @@ const MenuDropdown = ({
   setActiveMenu,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState(null);
+  const [openIdx, setOpenIdx] = useState(null);
 
   useEffect(() => {
-    if (!visible) setHoveredIdx(null);
+    if (!visible) { setHoveredIdx(null); setOpenIdx(null); }
   }, [visible]);
 
   if (!visible) return null;
+
+  // Submenus fly out to the right on desktop; on phones they drop below
+  // the parent item instead (rightward would leave the viewport).
+  const compactDrop = isSubmenu && typeof window !== "undefined" && window.innerWidth < 600;
 
   return (
     <div
       style={{
         position: "absolute",
-        top: isSubmenu ? 0 : "100%",
-        left: isSubmenu ? "100%" : 0,
+        top: isSubmenu ? (compactDrop ? "100%" : 0) : "100%",
+        left: isSubmenu ? (compactDrop ? 0 : "100%") : 0,
+        right: compactDrop ? 0 : undefined,
         zIndex: 10000,
-        paddingTop: isSubmenu ? 0 : "4px",
-        paddingLeft: isSubmenu ? "4px" : 0,
+        paddingTop: isSubmenu ? (compactDrop ? "4px" : 0) : "4px",
+        paddingLeft: isSubmenu && !compactDrop ? "4px" : 0,
       }}
     >
       <div
         className="canvas-menu bg-[var(--bg2)] border border-[var(--border)] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] min-w-[200px]"
         style={{
-          background:
-            theme === "light"
-              ? "rgba(248, 250, 252, 0.95)"
-              : "rgba(13, 21, 37, 0.94)",
+          background: "var(--bg2)",
           backdropFilter: "blur(16px) saturate(1.4)",
           WebkitBackdropFilter: "blur(16px) saturate(1.4)",
-          border:
-            theme === "light"
-              ? "1px solid rgba(203, 213, 225, 0.8)"
-              : "1px solid rgba(30, 45, 71, 0.8)",
+          border: "1px solid var(--border)",
           borderRadius: "12px",
-          boxShadow:
-            theme === "light"
-              ? "0 8px 32px rgba(0, 0, 0, 0.08)"
-              : "0 10px 40px rgba(0,0,0,0.5)",
-          minWidth: "200px",
+          boxShadow: "var(--shadow)",
+          minWidth: "min(200px, calc(100vw - 24px))",
+          maxWidth: "calc(100vw - 24px)",
           padding: "5px",
           transformOrigin: "top left",
           fontFamily: "'Space Grotesk', sans-serif",
@@ -78,12 +77,29 @@ const MenuDropdown = ({
             >
               <button
                 className="canvas-menu-item"
+                // Stable tour hooks: the guided tour must be able to point at
+                // real menu entries instead of guessing pixel coordinates.
+                data-tour-id={
+                  item.label === "Schematic View"
+                    ? "menu-item-schematic-view"
+                    : item.label === "Assist"
+                      ? "menu-item-assist"
+                      : String(item.label).startsWith("Auto-Wiring")
+                        ? "menu-item-autowiring"
+                        : undefined
+                }
                 onMouseDown={(e) => {
                   e.stopPropagation();
                   if (!item.submenu) {
                     item.onClick?.();
                     setActiveMenu(null);
                   }
+                }}
+                onClick={(e) => {
+                  // Touch: tap toggles the submenu (hover-only was unreachable)
+                  e.stopPropagation();
+                  if (item.submenu) setOpenIdx((cur) => (cur === idx ? null : idx));
+                  else if (!item.disabled) { item.onClick?.(); setActiveMenu(null); }
                 }}
                 style={{
                   background: hoveredIdx === idx ? "var(--bg3)" : "none",
@@ -120,7 +136,7 @@ const MenuDropdown = ({
                   </svg>
                 )}
               </button>
-              {item.submenu && hoveredIdx === idx && (
+              {item.submenu && (openIdx === idx || (hoveredIdx === idx && typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches)) && (
                 <MenuDropdown
                   items={item.submenu}
                   visible={true}
@@ -144,18 +160,33 @@ const MenuButton = ({
   activeMenu,
   setActiveMenu,
   theme,
-}) => (
+  closeOnLeave = true,
+}) => {
+  const pressOpenedRef = React.useRef(false);
+  return (
   <div
     style={{ position: "relative", pointerEvents: "auto" }}
-    onMouseLeave={() => setActiveMenu(null)}
+    onMouseLeave={() => { if (closeOnLeave) setActiveMenu(null); }}
   >
     <button
+      data-tour-id={`menu-${menuKey}`}
       onMouseDown={(e) => {
         e.stopPropagation();
+        // Remember whether THIS press opened the menu, so the click that
+        // follows doesn't immediately toggle it shut/open again.
+        pressOpenedRef.current = activeMenu !== menuKey;
+        if (activeMenu !== menuKey) setActiveMenu(menuKey);
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        const openedByThisPress = pressOpenedRef.current;
+        pressOpenedRef.current = false;
+        if (openedByThisPress) return; // this tap opened it — keep open
+        // Menu was already open before this press -> tap toggles it shut.
         setActiveMenu(activeMenu === menuKey ? null : menuKey);
       }}
       style={{
-        background: activeMenu === menuKey ? "rgba(255,255,255,0.05)" : "none",
+        background: activeMenu === menuKey ? "var(--overlay-1)" : "none",
         border: "none",
         color: activeMenu === menuKey ? "var(--text)" : "var(--text3)",
         fontSize: "14px",
@@ -167,7 +198,7 @@ const MenuButton = ({
         pointerEvents: "auto",
       }}
       onMouseEnter={(e) => {
-        e.target.style.background = "rgba(255,255,255,0.05)";
+        e.target.style.background = "var(--overlay-1)";
         e.target.style.color = "var(--text)";
       }}
       onMouseLeave={(e) => {
@@ -186,20 +217,28 @@ const MenuButton = ({
       setActiveMenu={setActiveMenu}
     />
   </div>
-);
+  );
+};
 
-const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
+const FloatingPanel = ({
+  title, show, onClose, children, width = 350,
+  maxHeight, top = "80px", right = "20px", bodyStyle,
+}) => {
   if (!show) return null;
+  const panelWidth = typeof width === "number" ? `${width}px` : width;
   return (
     <div
+      data-testid={title === "Schematic View" ? "schematic-panel" : undefined}
       style={{
         position: "fixed",
-        top: "80px",
-        right: "20px",
-        width: `${width}px`,
-        background: "rgba(23, 23, 23, 0.85)",
+        top,
+        right,
+        width: panelWidth,
+        maxWidth: "calc(100vw - 24px)",
+        ...(maxHeight ? { maxHeight } : {}),
+        background: "var(--card)",
         backdropFilter: "blur(20px)",
-        border: "1px solid rgba(255, 255, 255, 0.1)",
+        border: "1px solid var(--overlay-2)",
         borderRadius: "16px",
         boxShadow: "0 20px 50px rgba(0,0,0,0.5)",
         zIndex: 9999,
@@ -212,18 +251,18 @@ const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
       <div
         style={{
           padding: "16px 20px",
-          borderBottom: "1px solid rgba(255, 255, 255, 0.1)",
+          borderBottom: "1px solid var(--overlay-2)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          background: "rgba(255, 255, 255, 0.03)",
+          background: "var(--overlay-1)",
         }}
       >
         <span
           style={{
             fontSize: "13px",
             fontWeight: "800",
-            color: "#fff",
+            color: "var(--text)",
             textTransform: "uppercase",
             letterSpacing: "0.05em",
           }}
@@ -236,9 +275,9 @@ const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
             onClose();
           }}
           style={{
-            background: "rgba(255, 255, 255, 0.05)",
-            border: "1px solid rgba(255, 255, 255, 0.1)",
-            color: "rgba(255, 255, 255, 0.6)",
+            background: "var(--overlay-1)",
+            border: "1px solid var(--overlay-2)",
+            color: "var(--text2)",
             cursor: "pointer",
             padding: "6px",
             borderRadius: "8px",
@@ -248,14 +287,14 @@ const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
             transition: "all 0.2s",
           }}
           onMouseEnter={(e) => {
-            e.currentTarget.style.color = "#fff";
+            e.currentTarget.style.color = "var(--text)";
             e.currentTarget.style.background = "rgba(239, 68, 68, 0.2)";
             e.currentTarget.style.borderColor = "rgba(239, 68, 68, 0.3)";
           }}
           onMouseLeave={(e) => {
-            e.currentTarget.style.color = "rgba(255, 255, 255, 0.6)";
-            e.currentTarget.style.background = "rgba(255, 255, 255, 0.05)";
-            e.currentTarget.style.borderColor = "rgba(255, 255, 255, 0.1)";
+            e.currentTarget.style.color = "var(--text2)";
+            e.currentTarget.style.background = "var(--overlay-1)";
+            e.currentTarget.style.borderColor = "var(--overlay-2)";
           }}
         >
           <svg
@@ -275,23 +314,29 @@ const FloatingPanel = ({ title, show, onClose, children, width = 350 }) => {
           width: 8px;
         }
         .custom-scrollbar::-webkit-scrollbar-track {
-          background: rgba(255, 255, 255, 0.02);
+          background: var(--overlay-1);
           border-radius: 10px;
         }
         .custom-scrollbar::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.1);
+          background: var(--overlay-2);
           border-radius: 10px;
           border: 2px solid transparent;
           background-clip: content-box;
         }
         .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-          background: rgba(255, 255, 255, 0.2);
+          background: var(--overlay-3);
           background-clip: content-box;
         }
       `}</style>
       <div
         className="custom-scrollbar"
-        style={{ padding: "20px", maxHeight: "70vh", overflowY: "auto" }}
+        style={{
+          padding: "20px",
+          maxHeight: "70vh",
+          overflowY: "auto",
+          minHeight: 0,
+          ...(bodyStyle || {}),
+        }}
       >
         {children}
       </div>
@@ -303,6 +348,7 @@ function TopToolboxInternal(props) {
   // --- UI CONFIG ---
   const TITLE_WIDTH = "180px"; // Adjust this to change the project title area width
   // -----------------
+  const { isCompact: isCompactWindow } = useWindowClass();
 
   const {
     board,
@@ -314,6 +360,7 @@ function TopToolboxInternal(props) {
     handleResume,
     handleStop,
     isCompiling,
+    compileStatus = null,
     isBooting,
     assessmentMode,
     assessmentProjectName,
@@ -358,6 +405,7 @@ function TopToolboxInternal(props) {
     handleLoadProject,
     handleDeleteProject,
     handleBackupWorkflow,
+    onOpenPublishCommunity,
     backupRestoreInputRef,
     wokwiImportInputRef,
     handleImportWokwiZip,
@@ -437,8 +485,36 @@ function TopToolboxInternal(props) {
   const [showAdvancedFlash, setShowAdvancedFlash] = useState(false);
   const [activeMenu, setActiveMenu] = useState(null);
   const [showSchematic, setShowSchematic] = useState(false);
+  const [schematicZoom, setSchematicZoom] = useState(0.7);
   const [showComponentList, setShowComponentList] = useState(false);
   const menuRef = useRef(null);
+
+  // The generator hands us an SVG data URL; decode it so the Schematic View
+  // can show the real drawing (pin labels are DOM nodes, inspectable/tests).
+  const schematicMarkup = React.useMemo(() => {
+    const prefix = "data:image/svg+xml;base64,";
+    if (!schematicDataUrl?.startsWith(prefix)) return "";
+    try {
+      const bin = atob(schematicDataUrl.slice(prefix.length));
+      return new TextDecoder().decode(
+        Uint8Array.from(bin, (ch) => ch.charCodeAt(0)),
+      );
+    } catch {
+      return "";
+    }
+  }, [schematicDataUrl]);
+  const schematicNetCount = React.useMemo(
+    () => (schematicMarkup.match(/class="net"/g) || []).length,
+    [schematicMarkup],
+  );
+
+  // The guided tour opens menus through this event so its spotlight can land
+  // on a visible Tool/Help menu entry. No pixel offsets or DOM spelunking.
+  useEffect(() => {
+    const onSetActiveMenu = (event) => setActiveMenu(event.detail ?? null);
+    window.addEventListener("openhw:set-active-menu", onSetActiveMenu);
+    return () => window.removeEventListener("openhw:set-active-menu", onSetActiveMenu);
+  }, []);
 
   useEffect(() => {
     const handleOutsideClick = (event) => {
@@ -508,8 +584,10 @@ function TopToolboxInternal(props) {
     { label: "Make a copy", onClick: () => handleSave() }, // Placeholder for copy
     { type: "separator" },
     { label: "Save Local Copy (ZIP)", onClick: handleBackupWorkflow },
+    onOpenPublishCommunity && { label: "Publish to Community...", onClick: onOpenPublishCommunity },
     { type: "separator" },
     { label: "📂 Examples Gallery", onClick: () => navigate("/examples") },
+    { label: "🌐 Community Examples", onClick: () => navigate("/explore") },
   ].filter(Boolean);
 
   const toolMenuItems = [
@@ -569,9 +647,118 @@ function TopToolboxInternal(props) {
     { type: "separator" },
     { label: "About OpenHW Studio", onClick: () => navigate("/about") },
   ];
+  const compactOverflowItems = [
+    { label: "Undo", disabled: !(history?.past?.length) || isRunning || editingDisabled, onClick: undo },
+    { label: "Redo", disabled: !(history?.future?.length) || isRunning || editingDisabled, onClick: redo },
+    {
+      label: "Delete selected",
+      disabled: !selected || isRunning || editingDisabled,
+      danger: true,
+      onClick: () => {
+        if (!selected || isRunning || editingDisabled) return;
+        saveHistory?.();
+        if (/^w\d+$/.test(selected)) setWires?.((prev) => prev.filter((w) => w.id !== selected));
+        else {
+          setComponents?.((prev) => prev.filter((c) => c.id !== selected));
+          setWires?.((prev) => prev.filter((w) => !w.from.startsWith(`${selected}:`) && !w.to.startsWith(`${selected}:`)));
+        }
+        setSelected?.(null);
+      },
+    },
+    {
+      label: "Rotate 90°",
+      disabled: !selected || !(components || []).find((c) => c.id === selected) || isRunning || editingDisabled,
+      onClick: () => rotateComponent?.(selected),
+    },
+    { type: "separator" },
+    { label: "Component list", onClick: () => setShowComponentList((v) => !v) },
+    { label: "Connect hardware", onClick: () => setShowConnectPanel(true) },
+    { label: isSharingSimulation ? "Sharing…" : "Share simulation", disabled: isSharingSimulation, onClick: handleShareSimulation },
+    { label: "Schematic view", onClick: () => { setShowSchematic(true); generateSchematic?.(); } },
+    { label: "Keyboard shortcuts", onClick: () => setShowShortcuts?.(true) },
+    { label: theme === "dark" ? "Switch to light mode" : "Switch to dark mode", onClick: toggleTheme },
+  ];
+
+  // ── Compact header (phones): one row — logo · menus · project · Run.
+  // The full desktop toolbar (undo/redo/zoom/publish…) wraps to 3 rows
+  // at phone widths; those actions live in the bottom nav / menus here.
+  if (isCompactWindow) {
+    return (
+      <header
+        data-sim-toolbar
+        className="relative z-[1000] flex items-center gap-1 px-2 py-1.5 bg-[var(--bg2)] border-b border-[var(--border)] shrink-0"
+      >
+        <img
+          src="/logo-Photoroom.png"
+          alt="OpenHW Studio Logo"
+          title="Go to Landing Page"
+          draggable="false"
+          style={{ height: "28px", width: "auto", flexShrink: 0, cursor: "pointer" }}
+          onClick={() => navigate("/")}
+        />
+        <div className="flex items-center gap-0.5" ref={menuRef} style={{ position: "relative", zIndex: 1500, flexShrink: 0 }}>
+          {/* One menu on compact: categories as submenus (tap to open),
+              reusing the exact desktop menu item arrays — one source. */}
+          <MenuButton
+            label="⋯"
+            menuKey="overflow"
+            items={[
+              { label: "File", submenu: fileMenuItems },
+              { label: "Tool", submenu: toolMenuItems },
+              { label: "Edit & view", submenu: compactOverflowItems },
+              { label: "Help", submenu: helpMenuItems },
+            ]}
+            activeMenu={activeMenu}
+            setActiveMenu={setActiveMenu}
+            theme={theme}
+            closeOnLeave={false}
+          />
+        </div>
+        <div style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "14px", fontWeight: 600, color: "var(--text)", padding: "0 6px" }} title={projectName}>
+          {projectName}
+        </div>
+        {user?.role && user.role !== "student" && (
+          <button
+            type="button"
+            onClick={handleShareSimulation}
+            disabled={isSharingSimulation}
+            title={isAuthenticated ? "Create a share link for this simulator page" : "Sign in to share this simulator page"}
+            aria-label={isSharingSimulation ? "Sharing simulation" : "Share simulation"}
+            style={{
+              width: 40, height: 40, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center",
+              border: "1px solid var(--border)", borderRadius: 999, background: "var(--card)", color: "var(--green)", cursor: isSharingSimulation ? "wait" : "pointer",
+            }}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98M15.41 6.51l-6.82 3.98" /></svg>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            refreshProjectList?.();
+            setProjectsSidebarTab?.("projects");
+            setShowProjectsSidebar?.((v) => !v);
+          }}
+          title="View and manage your saved projects"
+          aria-label={isAuthenticated ? `Open ${user?.name || "User"} projects` : "Open local projects"}
+          style={{
+            width: 40, height: 40, flexShrink: 0, borderRadius: "50%", overflow: "hidden", padding: 0,
+            border: "1px solid var(--border)", background: "var(--accent)", color: "#fff", cursor: "pointer",
+            display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "inherit", fontWeight: 700, fontSize: 13,
+          }}
+        >
+          {isAuthenticated && (user?.photoURL || user?.profileImage || user?.avatar) ? (
+            <img src={user.photoURL || user.profileImage || user.avatar} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          ) : (
+            (isAuthenticated ? (user?.name || "U").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase() : "L")
+          )}
+        </button>
+      </header>
+    );
+  }
 
   return (
-    <header className="relative z-[1000] flex items-center gap-4 px-5 py-3 bg-[var(--bg2)] border-b border-[var(--border)] shrink-0 flex-wrap">
+    <header data-sim-toolbar className="relative z-[1000] flex items-center gap-4 px-5 py-3 bg-[var(--bg2)] border-b border-[var(--border)] shrink-0 flex-wrap">
       <style>{`
         @keyframes panel-appear {
           from { opacity: 0; transform: translateX(20px) scale(0.98); }
@@ -699,7 +886,8 @@ function TopToolboxInternal(props) {
       </div>
 
       <div className="flex items-center gap-2 flex-1 flex-wrap" style={{ minWidth: 0, overflowX: 'auto' }}>
-        {/* RUN button */}
+        {/* RUN / COMPILE button — wrapped so the tour has a stable target */}
+        <div data-tour-id="toolbar-run" style={{ display: "inline-flex" }}>
         <Btn
           color={
             isRunning || isCompiling || isBooting
@@ -717,7 +905,7 @@ function TopToolboxInternal(props) {
           title={
             isRunning || isCompiling || isBooting
               ? isCompiling
-                ? "Compiling…"
+                ? compileStatus?.detail || "Compiling…"
                 : isBooting
                   ? "Booting…"
                   : isPaused
@@ -744,7 +932,7 @@ function TopToolboxInternal(props) {
                 >
                   <path d="M21 12a9 9 0 1 1-4.5-7.8" />
                 </svg>
-                Compiling…
+                {compileStatus?.label || "Compiling…"}
               </>
             ) : isBooting ? (
               <>
@@ -785,6 +973,7 @@ function TopToolboxInternal(props) {
             </>
           )}
         </Btn>
+        </div>
 
         {/* STOP button — SVG icon only */}
         <Btn
@@ -1081,7 +1270,7 @@ function TopToolboxInternal(props) {
             borderRadius: 8,
             border: "1px solid var(--accent)",
             background: "var(--accent)",
-            color: "#fff",
+            color: "var(--text)",
             fontWeight: 700,
             cursor: "pointer",
             fontSize: 13,
@@ -1493,7 +1682,9 @@ function TopToolboxInternal(props) {
           accept=".png,image/png,.json,application/json"
           style={{ display: "none" }}
           onChange={(e) => {
-            if (e.target.files?.[0]) importPng(e.target.files[0]);
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) importPng(file);
           }}
         />
         <input
@@ -1521,6 +1712,16 @@ function TopToolboxInternal(props) {
           }}
         />
 
+        {onOpenPublishCommunity && (
+          <Btn
+            color="var(--accent, #3b82f6)"
+            onClick={onOpenPublishCommunity}
+            title="Publish to Community & share as a link or JSON file"
+          >
+            Publish
+          </Btn>
+        )}
+
         {user?.role && user.role !== "student" && (
           <Btn
             color="var(--green)"
@@ -1535,6 +1736,7 @@ function TopToolboxInternal(props) {
             {isSharingSimulation ? "Sharing..." : "Share"}
           </Btn>
         )}
+
 
         <Btn
           onClick={() => {
@@ -1570,39 +1772,104 @@ function TopToolboxInternal(props) {
         title="Schematic View"
         show={showSchematic}
         onClose={() => setShowSchematic(false)}
-        width={420}
+        width="min(900px, calc(100vw - 24px))"
+        maxHeight="min(650px, calc(100vh - 24px))"
+        top="12px"
+        right="12px"
+        bodyStyle={{
+          padding: 0,
+          maxHeight: "none",
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
+        }}
       >
         <div
+          data-testid="schematic-view"
           style={{
-            textAlign: "center",
-            padding: "40px 20px",
-            color: "rgba(255,255,255,0.7)",
-            fontSize: "16px",
-            fontWeight: "500",
             display: "flex",
             flexDirection: "column",
-            alignItems: "center",
-            gap: "12px",
+            minHeight: 0,
+            flex: 1,
           }}
         >
-          <svg
-            width="48"
-            height="48"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ color: "var(--accent)" }}
+          <style>{`.schematic-preview svg{width:100%;height:auto;display:block}`}</style>
+          {/* Fixed toolbar: never scrolls with the drawing. */}
+          <div
+            data-testid="schematic-toolbar"
+            style={{
+              flex: "0 0 auto",
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              flexWrap: "wrap",
+              padding: "8px 12px",
+              borderBottom: "1px solid var(--overlay-2)",
+              background: "var(--overlay-1)",
+            }}
           >
-            <circle cx="12" cy="12" r="10"></circle>
-            <line x1="12" y1="8" x2="12" y2="12"></line>
-            <line x1="12" y1="16" x2="12.01" y2="16"></line>
-          </svg>
-          <div>Coming Soon...</div>
-          <div style={{ fontSize: "13px", color: "rgba(255,255,255,0.4)" }}>
-            We are working hard to bring you the best schematic generation experience.
+            <span style={{ fontSize: "11px", color: "var(--text3)", marginRight: "auto" }}>
+              Wiring view · {schematicNetCount} nets · not a SPICE netlist
+            </span>
+            <button
+              data-testid="schematic-zoom-out"
+              onClick={() => setSchematicZoom((z) => Math.max(0.25, Math.round((z - 0.1) * 100) / 100))}
+              title="Zoom out"
+              style={{ padding: "4px 9px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--overlay-2)", color: "var(--text)", cursor: "pointer" }}
+            >−</button>
+            <span data-testid="schematic-zoom-level" style={{ fontSize: "11px", minWidth: "38px", textAlign: "center", color: "var(--text2)" }}>
+              {Math.round(schematicZoom * 100)}%
+            </span>
+            <button
+              data-testid="schematic-zoom-in"
+              onClick={() => setSchematicZoom((z) => Math.min(2, Math.round((z + 0.1) * 100) / 100))}
+              title="Zoom in"
+              style={{ padding: "4px 9px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--overlay-2)", color: "var(--text)", cursor: "pointer" }}
+            >+</button>
+            <button
+              data-testid="schematic-zoom-reset"
+              onClick={() => setSchematicZoom(0.7)}
+              title="Fit width"
+              style={{ padding: "4px 9px", border: "1px solid var(--border)", borderRadius: "6px", background: "transparent", color: "var(--text2)", cursor: "pointer" }}
+            >Fit</button>
+            <span style={{ width: "1px", height: "18px", background: "var(--border)" }} />
+            <button
+              data-testid="schematic-download-png"
+              onClick={downloadSchematicPng}
+              style={{ padding: "5px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--bg3, rgba(0,0,0,0.15))", color: "var(--text)", fontWeight: 600, cursor: "pointer" }}
+            >PNG</button>
+            <button
+              data-testid="schematic-download-pdf"
+              onClick={downloadSchematicPdf}
+              style={{ padding: "5px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "var(--accent)", color: "white", fontWeight: 600, cursor: "pointer" }}
+            >PDF</button>
+            <button
+              data-testid="schematic-regenerate"
+              onClick={() => generateSchematic()}
+              style={{ padding: "5px 10px", border: "1px solid var(--border)", borderRadius: "6px", background: "transparent", color: "var(--text2)", cursor: "pointer" }}
+            >Refresh</button>
+          </div>
+          {/* Scrollable drawing surface. */}
+          <div
+            data-testid="schematic-canvas"
+            style={{ flex: 1, minHeight: 0, overflow: "auto", background: "white" }}
+          >
+            {schematicLoading ? (
+              <div style={{ padding: "32px", textAlign: "center", color: "#666" }}>
+                Generating Schematic...
+              </div>
+            ) : schematicMarkup ? (
+              <div
+                className="schematic-preview"
+                data-testid="schematic-svg"
+                style={{ width: `${Math.round(1122 * schematicZoom)}px`, margin: "0 auto" }}
+                dangerouslySetInnerHTML={{ __html: schematicMarkup }}
+              />
+            ) : (
+              <div style={{ padding: "32px", textAlign: "center", color: "#666" }}>
+                Failed to load schematic. Add components and try again.
+              </div>
+            )}
           </div>
         </div>
       </FloatingPanel>
@@ -1618,7 +1885,7 @@ function TopToolboxInternal(props) {
             style={{
               textAlign: "center",
               padding: "40px 0",
-              color: "rgba(255,255,255,0.4)",
+              color: "var(--text3)",
               fontSize: "13px",
             }}
           >
@@ -1630,7 +1897,7 @@ function TopToolboxInternal(props) {
           >
             <div
               style={{
-                border: "1px solid rgba(255,255,255,0.1)",
+                border: "1px solid var(--overlay-2)",
                 borderRadius: "12px",
                 overflow: "hidden",
                 background: "rgba(0,0,0,0.2)",
@@ -1644,14 +1911,14 @@ function TopToolboxInternal(props) {
                 }}
               >
                 <thead>
-                  <tr style={{ background: "rgba(255,255,255,0.05)" }}>
+                  <tr style={{ background: "var(--overlay-1)" }}>
                     {["#", "Component", "Type", "Qty"].map((h) => (
                       <th
                         key={h}
                         style={{
                           padding: "10px 14px",
                           textAlign: "left",
-                          color: "rgba(255,255,255,0.5)",
+                          color: "var(--text3)",
                           fontWeight: "700",
                           fontSize: "10px",
                           textTransform: "uppercase",
@@ -1663,7 +1930,7 @@ function TopToolboxInternal(props) {
                     ))}
                   </tr>
                 </thead>
-                <tbody style={{ color: "rgba(255,255,255,0.8)" }}>
+                <tbody style={{ color: "var(--text2)" }}>
                   {(() => {
                     const counts = {};
                     components.forEach((c) => {
@@ -1679,13 +1946,13 @@ function TopToolboxInternal(props) {
                       <tr
                         key={row.type}
                         style={{
-                          borderBottom: "1px solid rgba(255,255,255,0.05)",
+                          borderBottom: "1px solid var(--overlay-1)",
                         }}
                       >
                         <td
                           style={{
                             padding: "10px 14px",
-                            color: "rgba(255,255,255,0.4)",
+                            color: "var(--text3)",
                           }}
                         >
                           {i + 1}
@@ -1694,7 +1961,7 @@ function TopToolboxInternal(props) {
                           style={{
                             padding: "10px 14px",
                             fontWeight: "600",
-                            color: "#fff",
+                            color: "var(--text)",
                           }}
                         >
                           {row.label}
@@ -1723,9 +1990,9 @@ function TopToolboxInternal(props) {
               style={{
                 padding: "12px",
                 borderRadius: "12px",
-                background: "rgba(255,255,255,0.05)",
-                color: "#fff",
-                border: "1px solid rgba(255,255,255,0.1)",
+                background: "var(--overlay-1)",
+                color: "var(--text)",
+                border: "1px solid var(--overlay-2)",
                 cursor: "pointer",
                 fontSize: "12px",
                 fontWeight: "600",
@@ -1736,10 +2003,10 @@ function TopToolboxInternal(props) {
                 transition: "all 0.2s",
               }}
               onMouseEnter={(e) =>
-                (e.currentTarget.style.background = "rgba(255,255,255,0.1)")
+                (e.currentTarget.style.background = "var(--overlay-2)")
               }
               onMouseLeave={(e) =>
-                (e.currentTarget.style.background = "rgba(255,255,255,0.05)")
+                (e.currentTarget.style.background = "var(--overlay-1)")
               }
             >
               <svg
@@ -1828,28 +2095,28 @@ function TopToolboxInternal(props) {
                       justifyContent: "space-between",
                       alignItems: "center",
                       padding: "6px 8px",
-                      background: "rgba(255,255,255,0.03)",
+                      background: "var(--overlay-1)",
                       borderRadius: "6px",
-                      border: "1px solid rgba(255,255,255,0.05)",
+                      border: "1px solid var(--overlay-1)",
                     }}
                   >
                     <span
                       style={{
                         fontSize: "13px",
-                        color: "rgba(255,255,255,0.7)",
+                        color: "var(--text2)",
                       }}
                     >
                       {s.desc}
                     </span>
                     <kbd
                       style={{
-                        background: "rgba(255,255,255,0.1)",
+                        background: "var(--overlay-2)",
                         padding: "2px 6px",
                         borderRadius: "4px",
                         fontSize: "11px",
                         fontFamily: "JetBrains Mono, monospace",
-                        color: "#fff",
-                        border: "1px solid rgba(255,255,255,0.1)",
+                        color: "var(--text)",
+                        border: "1px solid var(--overlay-2)",
                         boxShadow: "0 2px 0 rgba(0,0,0,0.2)",
                       }}
                     >

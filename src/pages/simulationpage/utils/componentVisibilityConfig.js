@@ -40,6 +40,9 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Cycle-accurate AVR simulation powered by avr8js. Standard reference board.'
   },
 
+  // Board UI stays visible while execution is AVR-only: the svg/manifest/ui
+  // artwork returns from the emulator shells; CPU/runner logic for these
+  // boards returns from scratch later (pico-emu / esp32-emu / stm32f1-emu).
   'openhw-raspberry-pi-pico': {
     status: 'verified',
     summary: 'Dual-core ARM Cortex-M0+ RP2040 @ 133 MHz',
@@ -58,10 +61,113 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Powered by rp2040js engine with PIO support.'
   },
 
+  'openhw-pi3': {
+    status: 'beta',
+    summary: 'Raspberry Pi 3 B+ on the Pyodide board-level simulator (BCM2837, 1.2 GHz, 540 MHz PWM, 1.8k pulls)',
+    working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
+    inProgress: [],
+    limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
+    notes: 'Board-level Python simulation, not instruction-level emulation.'
+  },
+
+  // DEPRECATED palette entry. `openhw-pi4` is kept as a runtime alias so
+  // saved circuits and e2e fixtures using the old type still boot, but it is
+  // hidden from the Boards palette / Quick Add: `openhw-rp4a` is the single
+  // visible Pyodide Pi 4 tile. (componentVisibilityConfig hide pattern.)
+  'openhw-pi4': {
+    hide: true,
+    status: 'beta',
+    summary: 'Raspberry Pi 4 B on the Pyodide board-level simulator (BCM2711, 1.5 GHz, 540 MHz PWM, 1.8k pulls)',
+    working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
+    inProgress: [],
+    limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
+    notes: 'Backward-compatible runtime alias for openhw-rp4a; hidden from the palette (use the rp4a tile).'
+  },
+
+  'openhw-rp4a': {
+    status: 'beta',
+    summary: 'Raspberry Pi 4 B (rp4a) — the Pyodide peripheral model, formerly openhw-pi4 (alias kept)',
+    tooltip: 'Raspberry Pi 4 B — Pyodide / CPython peripheral model (rp4a).\nPython scripts + deterministic GPIO/I2C/SPI/PWM models, virtual time.\nNo Linux, no ARM CPU, no guest boot. Legacy openhw-pi4 is a hidden runtime alias.',
+    working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
+    inProgress: [],
+    limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
+    notes: 'Canonical name for the Pyodide Pi 4; openhw-pi4 is a backward-compatible alias.'
+  },
+
+  'openhw-rp4b': {
+    status: 'experimental',
+    summary: 'Raspberry Pi 4 B (rp4b) — real Linux on sbc-emu WASM, booted from a 15 MB snapshot',
+    tooltip: 'Raspberry Pi 4 B — real Linux guest on sbc-emu WASM (rp4b).\nBoots AArch64 Linux from a snapshot; UART shell + GPIO/IIO host hooks.\nDistinct engine from rp4a/Pyodide — this is the Linux Pi 4 tile.',
+    working: ['Linux guest boot + UART console', 'GPIO17 LED', 'GPIO27 button', 'BME280 IIO', 'MCP3008 IIO'],
+    inProgress: ['Other board peripherals', 'Persistent guest filesystem'],
+    limitations: ['Snapshot-only (no SD image)', 'Four host hooks only', 'No Pi 3 / Pi 5 sbc-emu modes'],
+    notes: 'Opt-in second Pi 4 mode; distinct engine from rp4a/Pyodide.'
+  },
+
+  'openhw-pi5': {
+    status: 'beta',
+    summary: 'Raspberry Pi 5 on the Pyodide board-level simulator (BCM2712 + RP1, 2.4 GHz, 200 MHz PWM, 50k pulls)',
+    working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
+    inProgress: [],
+    limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
+    notes: 'Board-level Python simulation, not instruction-level emulation.'
+  },
+
+  'openhw-esp32sc': {
+    status: 'verified',
+    summary: 'Classic ESP32 (Xtensa LX6 @ 240 MHz) on the esp32sim engine',
+    working: [
+      'Merged-bin boot from the esp32sim mask ROM',
+      'UART Serial Communication & millis()/delay() pacing',
+      'Digital GPIO LED & Pushbutton, ADC, SPI, I2C (SSD1306, LCD1602)',
+      'LEDC PWM + L298N Motor Driver',
+      'Deep Sleep timer wakeup (DEEPSLEEP_RESET)',
+      'WiFi STA/DHCP/DNS/HTTP/WebServer via Unified Gateway'
+    ],
+    inProgress: ['Standard DHT.h bit-bang timing & same-board GPIO interrupt loopback'],
+    limitations: [
+      'Bit-banged 1-wire/DHT.h microsecond loops cannot cross worker boundary yet'
+    ],
+    notes: 'Primary classic ESP32 board powered by esp32sim.'
+  },
+
+  'openhw-esp32s3': {
+    status: 'beta',
+    summary: 'ESP32-S3 (Xtensa LX7 @ 240 MHz) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the S3 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'none' (bare S3 module), S3 GPIO pin map; same runner as classic esp32sc."
+  },
+
+  'openhw-esp32c3': {
+    status: 'beta',
+    summary: 'ESP32-C3 (RISC-V @ 160 MHz) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the C3 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'esp32c3'; C3 GPIO pin map with bridge-mapped SPI pins 12–15."
+  },
+
+  'openhw-esp32c6': {
+    status: 'beta',
+    summary: 'ESP32-C6 (RISC-V @ 160 MHz, Wi-Fi 6 / 802.15.4) on the esp32sim host-bridge engine',
+    working: ['Merged-bin boot with the C6 mask ROM', 'UART Serial Communication', 'GPIO LED / button, I2C SSD1306 + EEPROM, SPI MAX7219, LEDC PWM, ADC potentiometer host cells'],
+    inProgress: ['Radio host cells (WiFi/BLE/802.15.4 are proven in the clone, not in this frontend)'],
+    limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
+    notes: "Board arg 'esp32c6'; C6 GPIO pin map."
+  },
+
+  // DEPRECATED palette entry. `openhw-esp32` (esp32-emu DevKit shell) is
+  // superseded by `openhw-esp32sc` (esp32sim): classic ESP32 now boots on
+  // the esp32sc runner/engine. Kept registered so saved circuits and e2e
+  // fixtures using the old type still resolve, but hidden from the Boards
+  // palette / Quick Add. Runtime family resolution for the legacy type
+  // lives in boards-registry ('esp32' family, esp32-emu).
   'openhw-esp32': {
     hide: true,
     status: 'beta',
-    summary: 'Tensilica Xtensa Dual-Core 32-bit LX6 @ 240 MHz',
+    summary: 'Classic ESP32 (Xtensa LX6 @ 240 MHz) on esp32-emu',
     working: [
       'Digital GPIO Input & Output',
       'LEDC Hardware PWM Channels',
@@ -71,18 +177,17 @@ export const COMPONENT_STATUS_CONFIG = {
       'UART Serial Communication'
     ],
     inProgress: [
-      'WiFi Station & Access Point Simulation',
       'FreeRTOS Multi-Tasking Scheduler Timing',
       'Deep Sleep & Wakeup Triggers'
     ],
     limitations: [
-      'Bluetooth BLE Subsystem (Planned)'
+      'Bluetooth BLE Subsystem (Planned)',
+      'WiFi / Ethernet (removed pending engine reimplementation)'
     ],
-    notes: 'Microcontroller core and GPIO peripherals run reliably. WiFi networking stack is currently undergoing active implementation.'
+    notes: 'Legacy shell, hidden from palette. Use openhw-esp32sc (esp32sim) for classic ESP32. Kept registered so saved circuits/fixtures still resolve.'
   },
 
   'openhw-esp32-cam': {
-    hide: true,
     status: 'in-development',
     summary: 'ESP32 with OV2640 Camera Module & MicroSD Card Socket',
     working: [
@@ -97,8 +202,10 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Camera sensor frame emulation under active development.'
   },
 
+
+
+
   'openhw-arduino-nano': {
-    hide: true,
     status: 'in-development',
     summary: 'ATmega328P Compact Breadboard-Friendly Board',
     working: ['Core AVR Simulation (AVR8js)'],
@@ -108,7 +215,6 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-arduino-mega': {
-    hide: true,
     status: 'in-development',
     summary: 'ATmega2560 High-I/O Board (54 Digital I/O, 16 Analog Inputs)',
     working: ['AVR2560 Memory Model'],
@@ -118,7 +224,6 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-attiny85': {
-    hide: true,
     status: 'in-development',
     summary: '8-pin Low-Power AVR Microcontroller',
     working: ['AVR Tiny Core Execution'],
@@ -127,19 +232,8 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Minimalist AVR board model undergoing palette integration.'
   },
 
-  'openhw-stm32-blue-pill (frontend)': {
-    hide: true,
-    status: 'in-development',
-    summary: 'STM32F103C8T6 ARM Cortex-M3 @ 72 MHz',
-    working: ['Visual Breadboard Form-Factor Model'],
-    inProgress: ['ARM Cortex-M3 GDB / Emulation Core Integration'],
-    limitations: ['ARM backend runner connection'],
-    notes: 'Cortex-M3 simulation backend is currently being linked to the web emulator.'
-  },
-
   // Audio Components
   'openhw-sph0645': {
-    hide: true,
     status: 'in-development',
     summary: 'I2S MEMS Microphone Breakout',
     working: [],
@@ -149,7 +243,6 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-pcm5102': {
-    hide: true,
     status: 'in-development',
     summary: 'High-Quality Stereo I2S DAC Module',
     working: [],
@@ -159,7 +252,6 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-max98357': {
-    hide: true,
     status: 'in-development',
     summary: 'I2S Class-D Mono Amplifier',
     working: [],
@@ -169,7 +261,6 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-inmp441': {
-    hide: true,
     status: 'in-development',
     summary: 'Omnidirectional I2S Microphone with Bottom Port',
     working: [],
@@ -179,7 +270,6 @@ export const COMPONENT_STATUS_CONFIG = {
   },
 
   'openhw-5w-speaker': {
-    hide: true,
     status: 'in-development',
     summary: '4 Ohm 5W Dynamic Audio Speaker',
     working: [],
@@ -200,13 +290,63 @@ export function getComponentStatus(type) {
 }
 
 /**
+ * Palette/Quick-Add tooltip for a component. Most tiles keep their manifest
+ * label; board types with a `tooltip` override get an explicit engine note
+ * (e.g. rp4a = Pyodide/Python, rp4b = real Linux on sbc-emu) so two boards
+ * with the same silhouette can never be confused in the UI.
+ * @param {string} type
+ * @param {object} [item] - catalog item (label/description)
+ * @returns {string|undefined}
+ */
+export function getComponentTooltip(type, item = {}) {
+  const config = type ? (COMPONENT_STATUS_CONFIG[type] || {}) : {};
+  const warning = getComponentWarning(type);
+  // The emulator manifests ship the authoritative tooltip for the two Pi 4
+  // variants; the local config is the fallback for custom/user comps.
+  const tooltip = item.tooltip || config.tooltip;
+  if (tooltip) {
+    return warning ? `${tooltip}\n⚠️ ${warning}` : tooltip;
+  }
+  const label = item.label || item.name || type || '';
+  return warning ? `${label}\n⚠️ ${warning}` : label || undefined;
+}
+
+const RPI_BOARD_TYPES = new Set([
+  'openhw-pi3',
+  'openhw-rp4a',
+  'openhw-rp4b',
+  'openhw-pi5',
+]);
+const SHOW_RPI_KEY = 'openhw.boards.showRpi';
+
+export function getShowRpiBoards() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SHOW_RPI_KEY) : null;
+    if (raw === 'true' || raw === '1') return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
+export function setShowRpiBoards(enabled) {
+  const next = !!enabled;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SHOW_RPI_KEY, next ? 'true' : 'false');
+    }
+  } catch { /* ignore */ }
+  return next;
+}
+
+/**
  * Checks if a component should be hidden from Palette Panel & Quick Add search.
  * @param {string} type 
  * @returns {boolean}
  */
 export function isComponentHidden(type) {
   if (!type) return false;
-  return !!COMPONENT_STATUS_CONFIG[type]?.hide;
+  if (COMPONENT_STATUS_CONFIG[type]?.hide) return true;
+  if (RPI_BOARD_TYPES.has(type) && !getShowRpiBoards()) return true;
+  return false;
 }
 
 /**

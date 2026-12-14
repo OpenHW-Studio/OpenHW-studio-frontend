@@ -83,27 +83,34 @@ const BoardFolder = React.memo(({
   onOpenCodeFile,
   setCodeTab,
   setFileMenu,
-  setFolderMenu
+  setFolderMenu,
+  folderKind = 'board'
 }) => {
-  const isCollapsed = Boolean(collapsedBoards[group.boardId]);
-  const isSelected = selected === group.boardId;
+  const isComponentFolder = folderKind === 'component';
+  const folderKey = isComponentFolder ? `component:${group.boardId}` : group.boardId;
+  const isCollapsed = Boolean(collapsedBoards[folderKey]);
+  const isSelected = selected === folderKey;
 
   const handleClick = React.useCallback((e) => {
     e.stopPropagation();
     if (setCollapsedBoards) {
-      setCollapsedBoards((prev) => ({ ...prev, [group.boardId]: !prev[group.boardId] }));
+      setCollapsedBoards((prev) => ({ ...prev, [folderKey]: !prev[folderKey] }));
     }
-    if (setSelected) setSelected(group.boardId);
+    if (setSelected) setSelected(folderKey);
     if (setFileMenu) setFileMenu(null);
     if (setFolderMenu) setFolderMenu(null);
-  }, [group.boardId, setCollapsedBoards, setFileMenu, setFolderMenu, setSelected]);
+  }, [folderKey, setCollapsedBoards, setFileMenu, setFolderMenu, setSelected]);
 
   const handleContextMenu = React.useCallback((e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (setFolderMenu) setFolderMenu({ x: e.clientX, y: e.clientY, boardId: group.boardId });
+    if (setFolderMenu) {
+      setFolderMenu(isComponentFolder
+        ? { x: e.clientX, y: e.clientY, boardId: group.boardId, kind: 'component', componentFolder: group.boardId }
+        : { x: e.clientX, y: e.clientY, boardId: group.boardId });
+    }
     if (setFileMenu) setFileMenu(null);
-  }, [group.boardId, setFileMenu, setFolderMenu]);
+  }, [group.boardId, isComponentFolder, setFileMenu, setFolderMenu]);
 
   const folderColor = boardColors[group.boardId] || (theme === 'light' ? '#475569' : '#94a3b8');
 
@@ -168,6 +175,7 @@ export const FileExplorerSidebar = React.memo(({
   projectName,
   projectRootFiles,
   projectBoardFiles,
+  projectComponentFiles = [],
   activeCodeFileId,
   selected,
   setSelected,
@@ -314,6 +322,32 @@ export const FileExplorerSidebar = React.memo(({
               setFolderMenu={setFolderMenu}
             />
           ))}
+
+          {projectComponentFiles.length > 0 && (
+            <div style={{ marginTop: 6 }}>
+              <div style={{ padding: '6px 12px 2px', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: 1, color: theme === 'light' ? '#0284c7' : '#00d4ff', opacity: 0.85 }}>
+                Components
+              </div>
+              {projectComponentFiles.map((group) => (
+                <BoardFolder
+                  key={`component-${group.boardId}`}
+                  group={group}
+                  folderKind="component"
+                  collapsedBoards={collapsedBoards}
+                  setCollapsedBoards={setCollapsedBoards}
+                  selected={selected}
+                  setSelected={setSelected}
+                  boardColors={boardColors}
+                  theme={theme}
+                  activeCodeFileId={activeCodeFileId}
+                  onOpenCodeFile={onOpenCodeFile}
+                  setCodeTab={setCodeTab}
+                  setFileMenu={setFileMenu}
+                  setFolderMenu={setFolderMenu}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Libraries Button at bottom of Explorer */}

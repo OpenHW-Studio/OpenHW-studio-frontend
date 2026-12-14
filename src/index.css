@@ -57,10 +57,44 @@
   --radius-lg: 16px;
   --shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
   --glow: 0 0 20px rgba(2, 132, 199, 0.15);
+  /* Role tokens (adaptive/mobile UI). Aliases of the palette above —
+     new code should use these names; values change in one place. */
+  --role-bg: var(--bg);
+  --role-panel: var(--card);
+  --role-panel-2: var(--card2);
+  --role-ink: var(--text);
+  --role-muted: var(--text2);
+  --role-faint: var(--text3);
+  --role-border: var(--border);
+  --role-signal: var(--accent);
+  --role-warn: var(--orange);
+  --role-danger: var(--red);
+  --touch-min: 48px;
+  --nav-h: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  /* Canvas / chrome surfaces that must follow the theme without a React
+     re-render (wire glow, board artwork, menu overlays). */
+  --wire-glow: none;
+  --overlay-1: rgba(15, 23, 42, 0.05);
+  --overlay-2: rgba(15, 23, 42, 0.10);
+  --overlay-3: rgba(15, 23, 42, 0.20);
+  --canvas-handle: #ffffff;
+  --canvas-handle-muted: rgba(15, 23, 42, 0.35);
+  --board-body: color-mix(in srgb, var(--canvas-bg) 70%, #1e293b);
+  --board-stroke: color-mix(in srgb, var(--canvas-bg) 45%, var(--text3));
+  --board-ink: var(--text);
+  --board-pin: var(--text2);
 }
 
 [data-theme="dark"] {
   /* Dark Mode Overrides */
+  --wire-glow: drop-shadow(0 0 2px currentColor) drop-shadow(0 0 6px currentColor);
+  --overlay-1: rgba(255, 255, 255, 0.05);
+  --overlay-2: rgba(255, 255, 255, 0.10);
+  --overlay-3: rgba(255, 255, 255, 0.20);
+  --canvas-handle: #0f1c2e;
+  --canvas-handle-muted: rgba(232, 237, 245, 0.35);
   --bg: #070b14;
   --bg2: #0d1525;
   --bg3: #111827;
@@ -84,6 +118,21 @@
   --radius-lg: 16px;
   --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
   --glow: 0 0 20px rgba(0, 212, 255, 0.15);
+  /* Role tokens — dark (aliases; same names as light block) */
+  --role-bg: var(--bg);
+  --role-panel: var(--card);
+  --role-panel-2: var(--card2);
+  --role-ink: var(--text);
+  --role-muted: var(--text2);
+  --role-faint: var(--text3);
+  --role-border: var(--border);
+  --role-signal: var(--accent);
+  --role-warn: var(--orange);
+  --role-danger: var(--red);
+  --touch-min: 48px;
+  --nav-h: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
 }
 
 html {
@@ -99,6 +148,24 @@ body {
   transition:
     background-color 0.3s ease,
     color 0.3s ease;
+}
+
+html.theme-transitioning body,
+html.theme-transitioning header,
+html.theme-transitioning aside,
+html.theme-transitioning main {
+  transition-property: background-color, color, border-color;
+  transition-duration: 200ms;
+  transition-timing-function: ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-transitioning body,
+  html.theme-transitioning header,
+  html.theme-transitioning aside,
+  html.theme-transitioning main {
+    transition-duration: 0ms;
+  }
 }
 
 /* ─── CUSTOM SCROLLBAR ────────────────────────────────────────────────────── */
@@ -14866,4 +14933,430 @@ html[data-theme="light"] .landing {
 .project-bank-card--new:hover .roster-card--join__circle {
   background: #2563eb;
   color: #fff;
+}
+
+/* ─── ADAPTIVE / MOBILE FOUNDATIONS (window classes) ─────────────────────────
+   Breakpoints mirror hooks/useWindowClass.js:
+     compact  < 600px · medium 600–839px · expanded ≥ 840px
+   Rules here are additive and scoped to the app shell / shared chrome;
+   page-level components opt in via these classes over time. */
+@media (max-width: 599px) {
+  /* Bottom-nav clearance for pages with fixed bottom chrome */
+  .has-mobile-bottom-nav {
+    padding-bottom: calc(var(--nav-h) + var(--safe-bottom));
+  }
+  /* Auth: single column, full-width card, inputs ≥16px (iOS zoom guard) */
+  .auth-shell,
+  .auth-shell--reverse {
+    grid-template-columns: 1fr;
+  }
+  .auth-showcase {
+    padding: 28px 24px;
+  }
+  .auth-panel {
+    padding: 24px 20px;
+  }
+  .auth-field input,
+  .auth-form input,
+  .auth-form select,
+  .auth-form textarea {
+    font-size: 16px;
+    min-height: var(--touch-min);
+  }
+  /* Dashboard: sidebar becomes a top strip instead of a 240px rail */
+  .dashboard {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    min-height: auto;
+    position: static;
+  }
+  .dashboard-main {
+    padding: 20px 16px calc(var(--nav-h) + var(--safe-bottom) + 16px);
+  }
+  /* Landing type scale down */
+  .section-title,
+  .cta-section h2 {
+    font-size: 28px;
+  }
+  /* Tables never force sideways page scroll on compact */
+  .responsive-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 599px) and (orientation: landscape) {
+  /* Phones landscape: keep chrome slim so the canvas keeps the long axis */
+  .has-mobile-bottom-nav {
+    padding-bottom: calc(56px + var(--safe-bottom));
+  }
+  .component-sheet {
+    max-height: calc(100dvh - 12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sim-palette,
+  .sim-right-panel,
+  .sim-panel-toggle,
+  .btn,
+  .btn-primary,
+  .feature-card,
+  .project-card,
+  .cta-card,
+  .component-sheet,
+  .component-sheet-item {
+    transition-duration: 0ms !important;
+  }
+  .sim-panel-content,
+  .canvas-menu {
+    animation-duration: 0ms !important;
+  }
+}
+
+/* ─── SIMULATOR TOOLBAR — COMPACT (converged page) ───────────────────────────
+   The desktop TopToolbox wraps to ~3 rows at phone widths. On compact
+   windows compress it to two tight rows: brand+title+menus, actions.
+   Scoped to the simulator toolbar only; desktop layout untouched. */
+@media (max-width: 599px) {
+  header[data-sim-toolbar] {
+    padding: calc(6px + var(--safe-top)) 10px 6px;
+    gap: 6px 10px;
+  }
+  header[data-sim-toolbar] > div:first-child {
+    gap: 8px;
+    min-width: 0;
+  }
+  header[data-sim-toolbar] input {
+    max-width: 118px;
+  }
+
+  /* Simulator dialogs become bottom sheets on compact windows. */
+  .sim-dialog-backdrop {
+    align-items: flex-end !important;
+    justify-content: center !important;
+    padding: 0 !important;
+  }
+  .sim-dialog-panel {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: calc(100dvh - 24px) !important;
+    overflow-y: auto;
+    border-radius: 18px 18px 0 0 !important;
+    padding-bottom: calc(16px + var(--safe-bottom)) !important;
+  }
+  .sim-dialog-panel input,
+  .sim-dialog-panel select,
+  .sim-dialog-panel textarea,
+  .sim-editor-input {
+    font-size: 16px !important;
+    min-height: var(--touch-min);
+  }
+  .sim-dialog-panel button {
+    min-height: 44px;
+  }
+
+  /* Serial controls wrap instead of forcing sideways page scroll. */
+  .serial-send-row {
+    flex-wrap: wrap;
+  }
+  .serial-send-row input {
+    flex: 1 1 180px !important;
+    min-width: 0;
+    font-size: 16px !important;
+    min-height: 44px;
+  }
+  .serial-send-row button,
+  .serial-send-row select {
+    min-height: 44px;
+  }
+}
+
+/* ─── COMPONENT SHEET (compact add-component picker) ─────────────────────── */
+.component-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.component-sheet {
+  width: 100%;
+  max-width: 720px;
+  max-height: min(78dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: var(--role-panel, var(--card));
+  color: var(--role-ink, var(--text));
+  border: 1px solid var(--role-border, var(--border));
+  border-radius: 18px 18px 0 0;
+  overflow: hidden;
+  padding-bottom: var(--safe-bottom);
+}
+.component-sheet-grip {
+  width: 40px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--role-border, var(--border));
+  margin: 8px auto 2px;
+  flex-shrink: 0;
+}
+.component-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 4px;
+}
+.component-sheet-head h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.component-sheet-close {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--role-muted, var(--text2));
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.component-sheet-tools {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding: 6px 14px 8px;
+}
+.component-sheet-search { flex: 1; min-width: 0; }
+.component-sheet-mode {
+  display: flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--role-border, var(--border));
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--role-panel-2, var(--card2));
+}
+.component-sheet-mode button {
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--role-muted, var(--text2));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.component-sheet-mode button.is-active {
+  background: var(--role-signal, var(--accent));
+  color: #fff;
+}
+.component-sheet-search input {
+  width: 100%;
+  min-height: 48px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--role-border, var(--border));
+  background: var(--role-panel-2, var(--card2));
+  color: var(--role-ink, var(--text));
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px;
+}
+.component-sheet-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+  padding: 0 14px 8px;
+}
+.component-sheet-groups::-webkit-scrollbar { display: none; }
+.component-sheet-groups button {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--role-border, var(--border));
+  background: var(--role-panel-2, var(--card2));
+  color: var(--role-muted, var(--text2));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.component-sheet-groups button.is-active {
+  background: var(--role-signal, var(--accent));
+  border-color: var(--role-signal, var(--accent));
+  color: #fff;
+}
+.component-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 14px 16px;
+  -webkit-overflow-scrolling: touch;
+}
+.component-sheet-section h3 {
+  margin: 12px 0 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.component-sheet-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.component-sheet-item {
+  min-height: 48px;
+  padding: 10px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--role-border, var(--border));
+  background: var(--role-panel-2, var(--card2));
+  color: var(--role-ink, var(--text));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.component-sheet-item:disabled { opacity: 0.45; cursor: not-allowed; }
+.component-sheet-item.has-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 104px;
+}
+.component-sheet-preview {
+  height: 66px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--role-panel, var(--card));
+  pointer-events: none;
+}
+.component-sheet-preview > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  transform-origin: center center;
+  line-height: 0;
+}
+.component-sheet-item small { display: block; margin-top: 4px; color: var(--role-danger, var(--red)); font-size: 11px; }
+.component-sheet-empty { color: var(--role-muted, var(--text2)); padding: 24px 0; text-align: center; }
+@media (min-width: 600px) {
+  .component-sheet-backdrop { align-items: center; padding: 20px; }
+  .component-sheet { border-radius: 18px; }
+  .component-sheet-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (pointer: coarse) {
+  /* Wider invisible wire hit area for fingers (16 → 28 canvas units). */
+  .canvas-wire-hit-area { stroke-width: 28; }
+}
+
+/* Network banner must clear the compact simulator bottom nav. */
+@media (max-width: 839px) {
+  .network-status-banner {
+    bottom: calc(76px + var(--safe-bottom)) !important;
+    max-width: calc(100vw - 32px) !important;
+  }
+}
+@media (max-width: 599px) and (orientation: landscape) {
+  .network-status-banner {
+    bottom: calc(64px + var(--safe-bottom)) !important;
+  }
+}
+
+@keyframes mobile-run-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes mobile-run-pulse {
+  /* Transform-only pulse (scale the halo ring, never repaint shadows) */
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.18); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mobile-run-disc { animation: none !important; }
+}
+
+/* ─── CONSOLE — compact header wraps, rows wrap text ─────────────────────── */
+.console-head { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+@media (max-width: 839px) {
+  .console-head { gap: 8px; }
+  .console-head > div:nth-child(2) { flex-wrap: wrap; }
+  .console-head button { min-height: 36px; }
+}
+
+/* Run disc: rotating rim arc + stage icon pop (compile feedback).
+   GPU-friendly: transforms/opacity only, promoted layers, no repaints. */
+.run-disc-rim {
+  animation: mobile-run-spin 1.1s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+.run-stage-pop { animation: run-stage-pop 200ms cubic-bezier(0.2, 0.9, 0.3, 1.2); will-change: transform, opacity; }
+@keyframes run-stage-pop {
+  from { opacity: 0; transform: scale(0.55) rotate(-8deg); }
+  to { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+.run-disc-halo {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  border: 2px solid rgba(16, 185, 129, 0.6);
+  animation: mobile-run-pulse 1.6s ease-in-out infinite;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .run-disc-rim, .run-stage-pop { animation: none !important; }
+}
+
+/* ─── SWITCH (share dialog Live Link) ────────────────────────────────────────
+   Fixed geometry, no Tailwind translate math: track 48×28, inset border 2px,
+   thumb 20px, travel = 48 − 20 − 2×2(border) − 2×2(pad) = 20px. */
+.sim-switch {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: var(--border);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 180ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.sim-switch[data-on="true"] { background: var(--accent); }
+.sim-switch:disabled { opacity: 0.55; cursor: wait; }
+.sim-switch-thumb {
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transform: translateY(-50%) translateX(0);
+  transition: transform 200ms cubic-bezier(0.3, 0.9, 0.3, 1);
+  will-change: transform;
+}
+.sim-switch[data-on="true"] .sim-switch-thumb {
+  transform: translateY(-50%) translateX(20px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sim-switch-thumb { transition: none; }
 }

@@ -151,8 +151,9 @@ export default function ProjectGuidePage() {
   const boardColors = { [BOARD_ID]: '#1a5276' };
 
   const serialHistory = useMemo(() =>
-    serialEntries.map(e => ({
+    serialEntries.map((e, i) => ({
       ...e,
+      id: e.id ?? `guide-${i}`,
       ts: '',
       boardId: BOARD_ID,
       source: 'simulation',
@@ -192,6 +193,9 @@ export default function ProjectGuidePage() {
 
   useEffect(() => {
     const handler = (e) => {
+      // SECURITY: the embedded simulator iframe is same-origin; ignore
+      // serial/circuit messages from any other origin (spoofed output).
+      if (e.origin && e.origin !== window.location.origin) return;
       if (e.data?.type === 'serial-entry') {
         setSerialEntries(prev => {
           const next = [...prev, ...e.data.entries];
@@ -226,7 +230,7 @@ export default function ProjectGuidePage() {
     const payload = txt + (lineEndings[serialLineEnding] ?? "\n");
     iframeRef.current?.contentWindow?.postMessage({
       type: "serial-send", data: payload,
-    }, "*");
+    }, window.location.origin);
     setSerialInput("");
   }, [serialInput, serialLineEnding]);
 
@@ -406,7 +410,7 @@ export default function ProjectGuidePage() {
                   if (!v) setSerialEntries([])
                   return !v
                 })
-                iframeRef.current?.contentWindow?.postMessage({ type: 'serial-toggle' }, '*')
+                iframeRef.current?.contentWindow?.postMessage({ type: 'serial-toggle' }, window.location.origin)
               }}
               style={{
                 display: 'flex', alignItems: 'center', gap: 5,
@@ -571,7 +575,7 @@ export default function ProjectGuidePage() {
               onClick={() => {
                 setSerialEntries([])
                 setSerialOpen(false)
-                iframeRef.current?.contentWindow?.postMessage({ type: 'serial-toggle' }, '*')
+                iframeRef.current?.contentWindow?.postMessage({ type: 'serial-toggle' }, window.location.origin)
               }}
               style={{
                 display: 'flex', alignItems: 'center', gap: 4,

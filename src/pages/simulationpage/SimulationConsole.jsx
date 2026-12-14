@@ -4,6 +4,60 @@ const MAX_CONSOLE_ENTRIES = 1500;
 const CONSOLE_OPEN_KEY = 'sim.console.open';
 const CONSOLE_HEIGHT_KEY = 'sim.console.height';
 
+// Pi-family board types -> the engine-facing family name used by the
+// registry (pi3 / rp4a / pi5 / rp4b). Kept here (not in boards-registry.ts)
+// so the console UI can label its own terminal tab without touching engine
+// code. `openhw-pi4` is the backward-compatible alias of `openhw-rp4a`.
+const PI_CONSOLE_FAMILIES = [
+  [/(?:^|[-_/])pi3(?:$|[-_/])|raspberry-pi-3/, 'pi3'],
+  [/(?:^|[-_/])rp4b(?:$|[-_/])|raspberry-pi-4-linux/, 'rp4b'],
+  [/(?:^|[-_/])rp4a(?:$|[-_/])|(?:^|[-_/])pi4(?:$|[-_/])|raspberry-pi-4/, 'rp4a'],
+  [/(?:^|[-_/])pi5(?:$|[-_/])|raspberry-pi-5/, 'pi5'],
+];
+
+export function piConsoleFamily(type) {
+  const s = String(type || '').toLowerCase();
+  for (const [re, family] of PI_CONSOLE_FAMILIES) {
+    if (re.test(s)) return family;
+  }
+  return null;
+}
+
+function ConsoleTabIcon({ kind }) {
+  const common = {
+    width: 14,
+    height: 14,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 2.5,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+    'aria-hidden': true,
+    style: { flexShrink: 0 },
+  };
+  if (kind === 'telemetry') {
+    return (
+      <svg {...common}>
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+      </svg>
+    );
+  }
+  if (kind === 'pi') {
+    return (
+      <svg {...common}>
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" y1="19" x2="20" y2="19" />
+      </svg>
+    );
+  }
+  return (
+    <svg {...common}>
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+
 function stringifyArg(arg) {
   if (typeof arg === 'string') return arg;
   if (arg === null) return 'null';
@@ -87,7 +141,9 @@ export function useSimulationConsole() {
   const [consoleHeight, setConsoleHeight] = useState(() => {
     try {
       const v = Number(localStorage.getItem(CONSOLE_HEIGHT_KEY));
-      if (Number.isFinite(v)) return Math.max(140, Math.min(540, v));
+      // Number(null) === 0 on first run (no stored key) — must fall through
+      // to the 220 default instead of clamping 0 up to the 140 minimum.
+      if (Number.isFinite(v) && v > 0) return Math.max(140, Math.min(540, v));
       return 220;
     } catch (e) {
       return 220;
@@ -295,9 +351,14 @@ export function SimulationConsolePanel({
   onClear,
   onDownload,
   onDownloadLog,
+  piConsoleBoards = [],
+  serialHistory = [],
+  onSendSerialInput,
 }) {
   const bodyRef = useRef(null);
   const shouldAutoScrollRef = useRef(true);
+  /** Per-board drafts: switching Pi tabs must not cross-fill a command. */
+  const [piInputs, setPiInputs] = useState({});
   const [activeTab, setActiveTab] = useState('console');
   const [filterLevel, setFilterLevel] = useState('all'); // all | error | warn
   const [expandedDetails, setExpandedDetails] = useState({});
@@ -325,6 +386,24 @@ export function SimulationConsolePanel({
     return entries.filter(e => e.source === 'telemetry');
   }, [entries]);
 
+  // One terminal tab per placed Pi board. The family (pi3/rp4a/pi5/rp4b)
+  // comes from the component type, so the same section works for every
+  // engine (Pyodide, sbc-emu, and unkernel once it is wired).
+  const piTerminalTabs = useMemo(() => (piConsoleBoards || []).map((b) => ({
+    key: `board:${b.id}`,
+    id: String(b.id),
+    family: b.family,
+    label: `Pi Console (${b.family})`,
+  })), [piConsoleBoards]);
+  const activePiTab = piTerminalTabs.find((t) => t.key === activeTab) || null;
+
+  const boardSerialLines = useMemo(() => {
+    if (!activePiTab) return [];
+    return (serialHistory || [])
+      .filter((e) => String(e?.boardId) === activePiTab.id && String(e?.text ?? '').trim())
+      .slice(-300);
+  }, [serialHistory, activePiTab]);
+
   useEffect(() => {
     if (!isOpen || !bodyRef.current) return;
     if (!shouldAutoScrollRef.current) return;
@@ -338,7 +417,27 @@ export function SimulationConsolePanel({
     shouldAutoScrollRef.current = distanceFromBottom < 40;
   }, []);
 
+  const piInputValue = activePiTab ? (piInputs[activePiTab.id] || '') : '';
+  const handlePiSend = useCallback((event) => {
+    event?.preventDefault?.();
+    if (!activePiTab) return;
+    const text = String(piInputs[activePiTab.id] || '').trim();
+    if (!text) return;
+    // Reuse the app's existing host → guest serial path (SERIAL_INPUT →
+    // runner.serialRx), targeted at THIS board. No new protocol.
+    try { onSendSerialInput?.(activePiTab.id, text); } catch { /* UI never breaks the console */ }
+    setPiInputs((prev) => ({ ...prev, [activePiTab.id]: '' }));
+    shouldAutoScrollRef.current = true;
+  }, [activePiTab, onSendSerialInput, piInputs]);
+
   const emptyState = useMemo(() => {
+    if (activePiTab) {
+      return (
+        <div style={{ color: 'var(--text3)', fontSize: 12, padding: '14px 16px' }}>
+          Waiting for guest serial output from {activePiTab.id} ({activePiTab.family}). Run the board sketch or type into its console.
+        </div>
+      );
+    }
     if (activeTab === 'telemetry') {
       return (
         <div style={{ color: 'var(--text3)', fontSize: 12, padding: '14px 16px' }}>
@@ -351,7 +450,7 @@ export function SimulationConsolePanel({
         No logs yet. Actions like ZIP upload, compile, flashing, and Web Serial status will appear here.
       </div>
     );
-  }, [activeTab]);
+  }, [activeTab, activePiTab]);
 
   if (!isOpen) return null;
 
@@ -395,7 +494,7 @@ export function SimulationConsolePanel({
         }}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }} onMouseDown={e => e.stopPropagation()}>
+        <div className="console-head" style={{ display: 'flex', alignItems: 'center', gap: 16 }} onMouseDown={e => e.stopPropagation()}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <TerminalIcon size={14} />
             <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: 'var(--text)' }}>
@@ -408,25 +507,39 @@ export function SimulationConsolePanel({
             {[
               { key: 'console', label: 'System Logs' },
               { key: 'telemetry', label: 'Telemetry & Protocol' },
-            ].map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => startTransition(() => setActiveTab(tab.key))}
-                style={{
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: activeTab === tab.key ? 700 : 500,
-                  background: activeTab === tab.key ? 'var(--card)' : 'transparent',
-                  color: activeTab === tab.key ? 'var(--text)' : 'var(--text3)',
-                  border: activeTab === tab.key ? '1px solid var(--border)' : 'none',
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                }}
-              >
-                {tab.label}
-              </button>
-            ))}
+              ...piTerminalTabs,
+            ].map((tab) => {
+              const isActive = activeTab === tab.key;
+              const iconKind = tab.family ? 'pi' : tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  data-testid={tab.family ? `pi-console-tab-${tab.family}` : undefined}
+                  title={tab.family ? `${tab.label} — ${tab.id} guest serial output` : tab.label}
+                  aria-label={tab.label}
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.key)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: isActive ? 6 : 0,
+                    padding: isActive ? '4px 10px' : '4px 7px',
+                    borderRadius: 6,
+                    fontSize: 11,
+                    fontWeight: isActive ? 700 : 500,
+                    background: isActive ? 'var(--card)' : 'transparent',
+                    color: isActive ? 'var(--text)' : 'var(--text3)',
+                    border: isActive ? '1px solid var(--border)' : 'none',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s',
+                  }}
+                >
+                  <ConsoleTabIcon kind={iconKind} />
+                  {isActive && <span style={{ whiteSpace: 'nowrap' }}>{tab.label}</span>}
+                </button>
+              );
+            })}
           </div>
 
           {/* Tab-specific sub-toolbars */}
@@ -663,6 +776,33 @@ export function SimulationConsolePanel({
       >
         <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'auto' }}>
           <tbody>
+            {activePiTab && (
+              <>
+                <tr
+                  data-testid="pi-console-section"
+                  data-board-family={activePiTab.family}
+                  data-board-id={activePiTab.id}
+                >
+                  <td colSpan={2} style={{ padding: '8px 12px', borderBottom: '1px solid var(--border)', color: 'var(--accent)', fontWeight: 700, fontSize: 11, letterSpacing: '0.03em' }}>
+                    {activePiTab.label} — guest serial output ({activePiTab.id})
+                  </td>
+                </tr>
+                {boardSerialLines.length === 0 ? (
+                  <tr><td colSpan={2} style={{ padding: 20 }}>{emptyState}</td></tr>
+                ) : boardSerialLines.map((line) => (
+                  <tr key={`board-${line.id}`} data-testid="pi-console-line" style={{ borderBottom: '1px solid var(--border)', color: 'var(--text2)', verticalAlign: 'top' }}>
+                    <td style={{ padding: '6px 10px', whiteSpace: 'nowrap', color: 'var(--text3)', width: 190 }}>
+                      <span style={{ display: 'inline-block', width: 110 }}>{line.ts}</span>
+                      <span style={{ display: 'inline-block', width: 60, marginLeft: 10, textTransform: 'uppercase' }}>[{line.dir}]</span>
+                    </td>
+                    <td style={{ padding: '6px 10px', color: 'var(--text)', whiteSpace: 'pre-wrap', width: '100%' }}>
+                      {String(line.text ?? '')}
+                    </td>
+                  </tr>
+                ))}
+              </>
+            )}
+
             {activeTab === 'console' && (
               filteredEntries.length === 0 ? (
                 <tr><td style={{ padding: 20 }}>{emptyState}</td></tr>
@@ -877,6 +1017,69 @@ export function SimulationConsolePanel({
           </tbody>
         </table>
       </div>
+
+      {activePiTab && (
+        <form
+          data-testid="pi-console-input-row"
+          data-board-family={activePiTab.family}
+          data-board-id={activePiTab.id}
+          onSubmit={handlePiSend}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          style={{
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 10px',
+            borderTop: '1px solid var(--border)',
+            background: 'var(--bg2)',
+          }}
+        >
+          <span style={{ color: 'var(--text3)', fontSize: 11, fontFamily: 'JetBrains Mono, monospace', whiteSpace: 'nowrap' }}>
+            {activePiTab.id} $
+          </span>
+          <input
+            data-testid="pi-console-input"
+            aria-label={`Command for ${activePiTab.id}`}
+            value={piInputValue}
+            onChange={(e) => setPiInputs((prev) => ({ ...prev, [activePiTab.id]: e.target.value }))}
+            placeholder="Type a command and press Enter…"
+            autoComplete="off"
+            spellCheck={false}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              padding: '5px 8px',
+              border: '1px solid var(--border)',
+              borderRadius: 6,
+              background: 'var(--bg)',
+              color: 'var(--text)',
+              fontFamily: 'JetBrains Mono, monospace',
+              fontSize: 12,
+              outline: 'none',
+            }}
+          />
+          <button
+            data-testid="pi-console-send"
+            type="submit"
+            title={`Send to ${activePiTab.id} (Enter) — SERIAL_INPUT`}
+            style={{
+              padding: '5px 12px',
+              borderRadius: 6,
+              border: '1px solid var(--accent)',
+              background: 'var(--card)',
+              color: 'var(--accent)',
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Send
+          </button>
+        </form>
+      )}
     </div>
   );
 }

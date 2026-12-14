@@ -278,6 +278,7 @@ export default function ExamplesPage() {
       <PublicNavbar
         links={[
           { label: '← Home', path: '/' },
+          { label: '🌐 Community Examples', path: '/explore' },
           { label: 'About Us', path: '/about' },
         ]}
         actions={

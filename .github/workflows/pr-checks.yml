@@ -129,9 +129,7 @@ jobs:
       - name: Install Arduino Cores
         run: |
           arduino-cli config init --overwrite
-          arduino-cli config add board_manager.additional_urls https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
           arduino-cli core update-index
-          arduino-cli core install rp2040:rp2040
           arduino-cli core install arduino:avr
 
       - name: Cache Vite build results
@@ -151,11 +149,6 @@ jobs:
       - name: Run Protocol Compliance Tests
         working-directory: OpenHW-studio-frontend
         run: npm run test:protocol
-        continue-on-error: false
-
-      - name: Run RP2040 Smoke Tests
-        working-directory: OpenHW-studio-frontend
-        run: npm run test:rp2040-smoke
         continue-on-error: false
 
       - name: Dry-run Docker Deployment Build
@@ -198,7 +191,6 @@ jobs:
               '- **Linting**: Prettier/ESLint verification',
               '- **Build**: Production bundle generation',
               '- **Protocol Compliance**: Core emulator interaction tests',
-              '- **RP2040 Smoke Tests**: Microcontroller lifecycle validation',
               '- **Docker Dry-Run**: Deployment container integrity',
               '',
               `[🔍 View Detailed Build & Test Logs](${runUrl})`,

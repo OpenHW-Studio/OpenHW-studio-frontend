@@ -11,66 +11,71 @@ import { useIsMobile } from "./hooks/useIsMobile";
 
 import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
+import { getToken, getAdminToken } from "./services/authService.js";
 import { GamificationProvider } from "./context/GamificationContext.jsx";
 import { GamificationToasts } from "./services/gamification/Gamificationpanel.jsx";
 // Pages
+// Perf (bundle-split): ONLY LandingPage ("/") is statically imported — it is
+// the entry route and must paint fast. Every other route is React.lazy so the
+// 7.5MB index chunk splits into per-route chunks that load on demand.
+// Verified: vite build chunk list + boot/run probes.
 import LandingPage from "./pages/LandingPage.jsx";
-import UserLoginPage from "./pages/auth/UserLoginPage.jsx";
-import UserSignupPage from "./pages/auth/UserSignupPage.jsx";
-import ReactivationPage from "./pages/auth/ReactivationPage.jsx";
+const UserLoginPage = React.lazy(() => import("./pages/auth/UserLoginPage.jsx"));
+const UserSignupPage = React.lazy(() => import("./pages/auth/UserSignupPage.jsx"));
+const ReactivationPage = React.lazy(() => import("./pages/auth/ReactivationPage.jsx"));
 
-import RoleSelectPage from "./pages/RoleSelectPage.jsx";
-import ProjectTheoryPage from "./pages/ProjectTheoryPage.jsx";
-import ProjectQuizPage from "./pages/ProjectQuizPage.jsx";
-import ProjectComponentUnlockPage from "./pages/ProjectComponentUnlockPage.jsx";
-import TeacherProjectContentEditor from "./pages/teacher/TeacherProjectContentEditor.jsx";
-import TeacherProjectBankPage from "./pages/teacher/TeacherProjectBankPage.jsx";
+const RoleSelectPage = React.lazy(() => import("./pages/RoleSelectPage.jsx"));
+const ProjectTheoryPage = React.lazy(() => import("./pages/ProjectTheoryPage.jsx"));
+const ProjectQuizPage = React.lazy(() => import("./pages/ProjectQuizPage.jsx"));
+const ProjectComponentUnlockPage = React.lazy(() => import("./pages/ProjectComponentUnlockPage.jsx"));
+const TeacherProjectContentEditor = React.lazy(() => import("./pages/teacher/TeacherProjectContentEditor.jsx"));
+const TeacherProjectBankPage = React.lazy(() => import("./pages/teacher/TeacherProjectBankPage.jsx"));
 // Lazy-loaded routes to drastically improve LCP
-import ExamplesPage from "./pages/ExamplesPage.jsx";
-import SigninPage from "./pages/auth/SigninPage.jsx";
-import SignupPage from "./pages/auth/SignupPage.jsx";
-import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage.jsx";
-import ResetPasswordPage from "./pages/auth/ResetPasswordPage.jsx";
-import AuthSuccess from "./pages/auth/AuthSuccess.jsx";
-import UserDashboard from "./pages/user/UserDashboard.jsx";
-import UserProfilePage from "./pages/user/UserProfilePage.jsx";
-import StudentDashboard from "./pages/student/StudentDashboard.jsx";
-import StudentProfilePage from "./pages/student/StudentProfilePage.jsx";
-import TeacherDashboard from "./pages/teacher/TeacherDashboard.jsx";
-import TeacherProfilePage from "./pages/teacher/TeacherProfilePage.jsx";
-import TeacherClassDetailPage from "./pages/teacher/TeacherClassDetailPage.jsx";
-import StudentClassDetailPage from "./pages/student/StudentClassDetailPage.jsx";
+const ExamplesPage = React.lazy(() => import("./pages/ExamplesPage.jsx"));
+const SigninPage = React.lazy(() => import("./pages/auth/SigninPage.jsx"));
+const SignupPage = React.lazy(() => import("./pages/auth/SignupPage.jsx"));
+const ForgotPasswordPage = React.lazy(() => import("./pages/auth/ForgotPasswordPage.jsx"));
+const ResetPasswordPage = React.lazy(() => import("./pages/auth/ResetPasswordPage.jsx"));
+const AuthSuccess = React.lazy(() => import("./pages/auth/AuthSuccess.jsx"));
+const UserDashboard = React.lazy(() => import("./pages/user/UserDashboard.jsx"));
+const UserProfilePage = React.lazy(() => import("./pages/user/UserProfilePage.jsx"));
+const StudentDashboard = React.lazy(() => import("./pages/student/StudentDashboard.jsx"));
+const StudentProfilePage = React.lazy(() => import("./pages/student/StudentProfilePage.jsx"));
+const TeacherDashboard = React.lazy(() => import("./pages/teacher/TeacherDashboard.jsx"));
+const TeacherProfilePage = React.lazy(() => import("./pages/teacher/TeacherProfilePage.jsx"));
+const TeacherClassDetailPage = React.lazy(() => import("./pages/teacher/TeacherClassDetailPage.jsx"));
+const StudentClassDetailPage = React.lazy(() => import("./pages/student/StudentClassDetailPage.jsx"));
 
 const SimulatorPage = React.lazy(
   () => import("./pages/simulationpage/SimulatorPage.jsx"),
 );
-import AdminPage from "./pages/admin/AdminPage.jsx";
-import AdminLoginPage from "./pages/admin/AdminLoginPage.jsx";
-import AdminLandingPage from "./pages/admin/AdminLandingPage.jsx";
-import ProjectAssessmentPage from "./pages/ProjectAssessmentPage.jsx";
-import ProjectsGallery from "./pages/ProjectsGallery.jsx";
-import ComponentsPage from "./pages/ComponentsPage.jsx";
-import ComponentEditorPage from "./pages/ComponentEditorPage.jsx";
-import AdventureMapPage from "./pages/AdventureMapPage.jsx";
+// Lazy for all heavy pages (bundle-split perf); develop's new creator page
+// joins the same lazy group.
+const AdminPage = React.lazy(() => import("./pages/admin/AdminPage.jsx"));
+const AdminLoginPage = React.lazy(() => import("./pages/admin/AdminLoginPage.jsx"));
+const AdminLandingPage = React.lazy(() => import("./pages/admin/AdminLandingPage.jsx"));
+const ProjectAssessmentPage = React.lazy(() => import("./pages/ProjectAssessmentPage.jsx"));
+const ProjectsGallery = React.lazy(() => import("./pages/ProjectsGallery.jsx"));
+const ComponentsPage = React.lazy(() => import("./pages/ComponentsPage.jsx"));
+const ComponentEditorPage = React.lazy(() => import("./pages/ComponentEditorPage.jsx"));
+const AdventureMapPage = React.lazy(() => import("./pages/AdventureMapPage.jsx"));
 const AdventureCreatorPage = React.lazy(
   () => import("./pages/adventure/AdventureCreatorPage.jsx")
 );
 const ProjectGuidePage = React.lazy(
   () => import("./pages/ProjectGuidePage.jsx"),
 );
-import ExploreCommunity from "./pages/ExploreCommunity.jsx";
+const ExploreCommunity = React.lazy(() => import("./pages/ExploreCommunity.jsx"));
 const GuidedSimulatorPage = React.lazy(
   () => import("./pages/GuidedSimulatorPage.jsx"),
 );
-const MobileSimulatorPage = React.lazy(
-  () => import("./pages/mobileui/SimulatorPage.jsx"),
-);
-import ComponentLab from "./pages/simulationpage/ComponentLab.jsx";
+const ComponentLab = React.lazy(() => import("./pages/simulationpage/ComponentLab.jsx"));
 const GradingPage = React.lazy(() => import("./pages/GradingPage.jsx"));
-import MaintenancePage from "./pages/MaintenancePage.jsx";
-import AboutUsNew from "./pages/AboutUsNewPage.jsx";
-import ContributorsPage from "./pages/ContributorsPage.jsx";
-import AnalyticsPage from "./pages/AnalyticsPage.jsx";
+const MaintenancePage = React.lazy(() => import("./pages/MaintenancePage.jsx"));
+const ReportPage = React.lazy(() => import("./pages/ReportPage.jsx"));
+const AboutUsNew = React.lazy(() => import("./pages/AboutUsNewPage.jsx"));
+const ContributorsPage = React.lazy(() => import("./pages/ContributorsPage.jsx"));
+const AnalyticsPage = React.lazy(() => import("./pages/AnalyticsPage.jsx"));
 const ComponentStatusPage = React.lazy(() => import("./pages/ComponentStatusPage.jsx"));
 const BugTrackerPage = React.lazy(() => import("./pages/BugTrackerPage.jsx"));
 const FeedbackReviewsPage = React.lazy(() => import("./pages/FeedbackReviewsPage.jsx"));
@@ -79,13 +84,18 @@ const CertificationsPage = React.lazy(() => import("./pages/CertificationsPage.j
 import VisitorTracker from "./components/VisitorTracker.jsx";
 import BetaBanner from "./components/BetaBanner.jsx";
 import VersionWatcher from "./components/VersionWatcher.jsx";
+import NetworkStatusBanner from "./components/NetworkStatusBanner.jsx";
 import ThemeToggleSlider from "./components/ThemeToggleSlider.jsx";
 
 import { fetchMaintenanceStatus } from "./services/simulatorService.js";
 import axios from "axios";
 
 const ResponsiveSimulatorRoute = ({ desktopElement, mobileElement }) => {
-  const isMobile = useIsMobile();
+  // Converged simulator: ONE page (desktopElement) adapts internally to
+  // the window class (compact one-pane + bottom nav, medium docked
+  // panel, expanded full layout). Legacy /mobile-simulator URLs redirect
+  // to /simulator regardless of width. mobileElement is retained only
+  // as an unused prop for call-site compatibility.
   const location = useLocation();
 
   // If embedded in an iframe (e.g. Project Guide canvas), always render desktopElement without redirect
@@ -94,15 +104,12 @@ const ResponsiveSimulatorRoute = ({ desktopElement, mobileElement }) => {
     return desktopElement;
   }
 
-  // Only handle explicit root simulator path redirects
-  if (location.pathname === "/simulator" && isMobile) {
-    return <Navigate to={`/mobile-simulator${location.search}`} replace />;
-  }
-  if (location.pathname === "/mobile-simulator" && !isMobile) {
-    return <Navigate to={`/simulator${location.search}`} replace />;
+  if (location.pathname.startsWith("/mobile-simulator")) {
+    const rest = location.pathname.slice("/mobile-simulator".length);
+    return <Navigate to={`/simulator${rest}${location.search}`} replace />;
   }
 
-  return isMobile ? mobileElement : desktopElement;
+  return desktopElement;
 };
 
 const MaintenanceGuard = ({ children }) => {
@@ -117,6 +124,13 @@ const MaintenanceGuard = ({ children }) => {
   React.useEffect(() => {
     let isMounted = true;
     const check = async () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        if (isMounted) {
+          setMaintenance(false);
+          setChecking(false);
+        }
+        return;
+      }
       const isMaint = await fetchMaintenanceStatus();
       if (isMounted) {
         setMaintenance(isMaint);
@@ -133,13 +147,28 @@ const MaintenanceGuard = ({ children }) => {
         const reqUrl = error.config?.url || "";
 
         if (error.response?.status === 401 && reqUrl.includes("/api")) {
-          const isAdm = location.pathname.startsWith("/admin");
-          const message = error.response.data?.message || "";
+          const currentPath = window.location.pathname || "/";
+          const isAdm = currentPath.startsWith("/admin");
+          const isAuthPage =
+            currentPath === "/login" ||
+            currentPath === "/admin/login" ||
+            currentPath === "/signin" ||
+            currentPath === "/signup";
+          const hadAuthHeader = Boolean(
+            error.config?.headers?.Authorization ||
+            error.config?.headers?.authorization
+          );
+          const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
+          const message = String(
+            error.response.data?.message || error.response.data?.error || ""
+          ).toLowerCase();
 
           if (
-            message.toLowerCase().includes("expired") ||
-            message.toLowerCase().includes("invalid") ||
-            message.toLowerCase().includes("no token")
+            !isAuthPage &&
+            (hadAuthHeader || hasStoredToken) &&
+            (message.includes("expired") ||
+              message.includes("invalid") ||
+              message.includes("no token"))
           ) {
             if (isMounted) {
               if (isAdm) adminLogout();
@@ -153,9 +182,13 @@ const MaintenanceGuard = ({ children }) => {
               navigate(isAdm ? "/admin/login" : "/login");
             }
           }
-        } else if (!error.response || error.response.status === 503) {
-          // Only trigger maintenance mode for API requests
-          if (isMounted && reqUrl.includes("/api")) {
+        } else if (error.response?.status === 503) {
+          // Only trigger maintenance mode when the backend explicitly returns
+          // a maintenance payload (never on slow network / gateway 503 / offline).
+          const isExplicitMaintenance =
+            error.response?.data?.enabled === true ||
+            error.response?.data?.maintenance === true;
+          if (isMounted && reqUrl.includes("/api") && isExplicitMaintenance) {
             setMaintenance(true);
           }
         }
@@ -201,7 +234,10 @@ function ThemeToggleButton() {
     location.pathname === '/examples';
 
   const isSimulator =
-    location.pathname.includes('/simulator') ||
+    location.pathname === '/simulator' ||
+    location.pathname.startsWith('/simulator/') ||
+    location.pathname === '/mobile-simulator' ||
+    location.pathname.startsWith('/mobile-simulator/') ||
     location.pathname.includes('/demo') ||
     location.pathname.includes('/guided');
 
@@ -232,7 +268,7 @@ function ThemeToggleButton() {
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <VisitorTracker>
         <AuthProvider>
           <GamificationProvider>
@@ -272,6 +308,7 @@ export default function App() {
                   <Route path="/reviews" element={<Navigate to="/feedback" replace />} />
                   <Route path="/examples" element={<ExamplesPage />} />
                   <Route path="/analytics" element={<AnalyticsPage />} />
+                  <Route path="/report" element={<ReportPage />} />
                   <Route path="/login" element={<UserLoginPage />} />
                   <Route path="/signup" element={<UserSignupPage />} />
                   <Route path="/user/signup" element={<UserSignupPage />} />
@@ -324,7 +361,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -333,7 +369,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -343,7 +378,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -352,7 +386,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -362,7 +395,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -371,7 +403,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -381,7 +412,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -390,7 +420,6 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -399,19 +428,18 @@ export default function App() {
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
 
                   <Route path="/explore" element={<ExploreCommunity />} />
+                  <Route path="/community/:id" element={<ExploreCommunity />} />
 
                   <Route
                     path="/:projectName/demo"
                     element={
                       <ResponsiveSimulatorRoute
                         desktopElement={<SimulatorPage />}
-                        mobileElement={<MobileSimulatorPage />}
                       />
                     }
                   />
@@ -584,6 +612,7 @@ export default function App() {
                 </Routes>
               </React.Suspense>
             </MaintenanceGuard>
+            <NetworkStatusBanner />
           </GamificationProvider>
         </AuthProvider>
       </VisitorTracker>

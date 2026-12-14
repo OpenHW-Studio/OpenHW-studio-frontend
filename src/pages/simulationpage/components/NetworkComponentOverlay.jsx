@@ -1,17 +1,114 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useRef, useEffect } from 'react';
+import { isProgrammableBoardType } from '../utils/hardwareUtils';
 
-// Format bytes for the UI
-const formatBytes = (bytes) => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+const BleTabContent = lazy(() => import('./BleConfigOverlay'));
+
+const hasWifiOrEth = (type) => {
+  const t = String(type || '').toLowerCase();
+  return (
+    t.includes('esp32') ||
+    t.includes('pico-w') ||
+    t.includes('pico-2-w') ||
+    t.includes('pico2-w') ||
+    t.includes('pico-eth') ||
+    t.includes('pico-2-eth') ||
+    t.includes('stm32f4') ||
+    t.includes('openhw-ap')
+  );
 };
 
-// Main Panel Component that exactly mimics the mockup image
-const NetworkPanel = ({ comp, networkStatus, onClose, onToggleGateway, onDownloadPcap, gatewayIp }) => {
-  const panelRef = useRef(null);
+const hasBle = (type) => {
+  const t = String(type || '').toLowerCase();
+  return (
+    t.includes('esp32sc') ||
+    t.includes('esp32s3') ||
+    t.includes('esp32c3') ||
+    t.includes('esp32c6') ||
+    t.includes('pico-w') ||
+    t.includes('pico-2-w') ||
+    t.includes('pico2-w') ||
+    t.includes('microbit') ||
+    t === 'openhw-ble-network'
+  );
+};
 
-  // Close on click outside
+const formatBytes = (bytes) => {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+const formatRate = (bps) => {
+  const n = Math.max(0, Number(bps) || 0);
+  if (n < 1024) return `${Math.round(n)} B/s`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB/s`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB/s`;
+};
+
+const NetworkPanel = ({
+  comp,
+  sharedBleNetworkComp,
+  isRunning,
+  networkStatus,
+  onClose,
+  onToggleGateway,
+  onDownloadPcap,
+  gatewayAddress,
+  updateComponentAttr,
+}) => {
+  const panelRef = useRef(null);
+  const wifiCapable = hasWifiOrEth(comp.type);
+  const bleCapable = hasBle(comp.type);
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(`openhw-net-tab-${comp.id}`);
+      if (saved === 'wifi' && wifiCapable) return 'wifi';
+      if (saved === 'ble' && bleCapable) return 'ble';
+    } catch { /* ignore */ }
+    return wifiCapable ? 'wifi' : 'ble';
+  });
+  const selectTab = (tab) => {
+    setActiveTab(tab);
+    try { window.localStorage.setItem(`openhw-net-tab-${comp.id}`, tab); } catch { /* ignore */ }
+  };
+  const [detectMsg, setDetectMsg] = useState('');
+
+  const currentUrl = String(comp.attrs?.netGatewayUrl || gatewayAddress || 'ws://127.0.0.1:5099/api/network-gateway');
+  const portMatch = currentUrl.match(/:(\d+)/);
+  const currentPort = portMatch ? portMatch[1] : '5099';
+
+  const applyPortOrUrl = (raw) => {
+    const val = String(raw || '').trim();
+    if (!val) return;
+    const nextUrl = /^\d+$/.test(val)
+      ? `ws://127.0.0.1:${val}/api/network-gateway`
+      : val;
+    updateComponentAttr?.(comp.id, 'netGatewayUrl', nextUrl);
+  };
+
+  const handleDetectGateway = async () => {
+    setDetectMsg('Scanning...');
+    const candidates = ['5099', '5030', '5031', '5032', '5033', '5034', '5035'];
+    for (const p of candidates) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${p}/api/status`, { signal: AbortSignal.timeout(600) });
+        if (res.ok) {
+          applyPortOrUrl(p);
+          setDetectMsg(`Found :${p}`);
+          return;
+        }
+      } catch { /* try next */ }
+    }
+    setDetectMsg('Not found');
+  };
+
+  useEffect(() => {
+    if (networkStatus?.room) {
+      try { window.localStorage.setItem('NETWORK_ROOM_CODE', networkStatus.room); } catch { /* ignore */ }
+    }
+  }, [networkStatus?.room]);
+
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (panelRef.current && !panelRef.current.contains(e.target)) {
@@ -22,249 +119,466 @@ const NetworkPanel = ({ comp, networkStatus, onClose, onToggleGateway, onDownloa
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [onClose]);
 
-  // Prevent event bubbling so canvas doesn't drag
   const stopPropagation = (e) => e.stopPropagation();
 
   return (
     <div
       ref={panelRef}
+      className="openhw-net-panel"
+      data-testid={`network-panel-${comp.id}`}
+      data-no-canvas-scroll="true"
       onMouseDown={stopPropagation}
       onClick={stopPropagation}
       onDoubleClick={stopPropagation}
+      onWheelCapture={stopPropagation}
+      onWheel={stopPropagation}
+      onTouchStartCapture={stopPropagation}
+      onTouchMoveCapture={stopPropagation}
       style={{
         position: 'absolute',
-        top: '24px', // right below the icon
-        right: 0,
-        width: '260px',
-        background: '#2A2A2A',
-        borderRadius: '4px',
-        boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+        top: '28px',
+        ...((comp.x || 0) < 260 ? { left: 0 } : { right: 0 }),
+        width: activeTab === 'ble' ? '330px' : '270px',
+        maxWidth: 'calc(100vw - 32px)',
+        maxHeight: 'min(540px, calc(100vh - 140px))',
+        overflowX: 'hidden',
+        overflow: 'hidden',
+        boxSizing: 'border-box',
+        background: 'var(--bg2)',
+        border: '1px solid var(--border)',
+        borderRadius: '10px',
+        boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
         zIndex: 1000,
         display: 'flex',
         flexDirection: 'column',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        color: '#E0E0E0',
-        overflow: 'hidden',
+        color: 'var(--text)',
         pointerEvents: 'auto',
       }}
     >
-      {/* Stats Header (Dark Grey Banner) */}
-      <div style={{
-        background: '#454545',
-        padding: '12px 16px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        fontSize: '14px',
-        fontWeight: 500
-      }}>
+      <style>{'.openhw-net-scroll::-webkit-scrollbar{display:none;}'}</style>
+      {/* Two-Column Tabs (Wi-Fi | BLE) */}
+      {(wifiCapable || bleCapable) && (
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: wifiCapable && bleCapable ? '1fr 1fr' : '1fr',
+            background: 'var(--bg, #0f172a)',
+            borderBottom: '1px solid var(--border)',
+            flexShrink: 0,
+          }}
+        >
+          {wifiCapable && (
+            <button
+              type="button"
+              data-testid={`wifi-tab-${comp.id}`}
+              onClick={() => selectTab('wifi')}
+              style={{
+                padding: '7px 10px',
+                border: 'none',
+                borderBottom: activeTab === 'wifi' ? '2px solid var(--accent, #3b82f6)' : '2px solid transparent',
+                background: activeTab === 'wifi' ? 'var(--card)' : 'transparent',
+                color: activeTab === 'wifi' ? 'var(--text)' : 'var(--text2)',
+                fontWeight: 700,
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              Wi-Fi
+            </button>
+          )}
+          {bleCapable && (
+            <button
+              type="button"
+              data-testid={`ble-tab-${comp.id}`}
+              onClick={() => selectTab('ble')}
+              style={{
+                padding: '7px 10px',
+                border: 'none',
+                borderBottom: activeTab === 'ble' ? '2px solid #3b82f6' : '2px solid transparent',
+                background: activeTab === 'ble' ? 'var(--card)' : 'transparent',
+                color: activeTab === 'ble' ? 'var(--text)' : 'var(--text2)',
+                fontWeight: 700,
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              BLE
+            </button>
+          )}
+        </div>
+      )}
+
+      <div
+        className="openhw-net-scroll"
+        onWheelCapture={stopPropagation}
+        onWheel={stopPropagation}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          overflowX: 'hidden',
+          overscrollBehavior: 'contain',
+          touchAction: 'pan-y',
+          scrollbarWidth: 'none',
+          msOverflowStyle: 'none',
+        }}
+      >
+      {activeTab === 'ble' && bleCapable ? (
+        <Suspense fallback={<div style={{ padding: '12px', fontSize: '12px', color: 'var(--text2)' }}>Loading BLE config…</div>}>
+          <BleTabContent
+            comp={comp}
+            sharedBleNetworkComp={sharedBleNetworkComp}
+            isRunning={isRunning}
+            updateComponentAttr={updateComponentAttr}
+          />
+        </Suspense>
+      ) : (
+        <>
+      {/* Header: TX / RX Totals & Mode Badge */}
+      <div
+        style={{
+          background: 'var(--card)',
+          borderBottom: '1px solid var(--border)',
+          padding: '10px 14px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          fontSize: '12px',
+          fontWeight: 600,
+        }}
+      >
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          <span title="Total Transmitted" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
             {formatBytes(networkStatus.txBytes)}
           </span>
-          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></svg>
+          <span title="Total Received" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--green, #22c55e)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
             {formatBytes(networkStatus.rxBytes)}
           </span>
         </div>
-        <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          {networkStatus.isPrivate ? (
-            <>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-              Private
-            </>
-          ) : (
-            <>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-              Public
-            </>
-          )}
+        <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', color: networkStatus.isPrivate ? 'var(--accent)' : 'var(--text2)' }}>
+          {networkStatus.isPrivate ? 'Private' : 'Public'}
         </span>
       </div>
-      <div style={{
-        background: '#333',
-        padding: '8px 16px',
-        fontSize: '12px',
-        color: '#AAA',
-        borderTop: '1px solid #454545',
-        fontFamily: 'monospace'
-      }}>
-        Gateway: {gatewayIp}
+
+      {/* Live Speed & IP */}
+      <div
+        style={{
+          padding: '8px 14px',
+          fontSize: '11px',
+          color: 'var(--text2)',
+          borderBottom: '1px solid var(--border)',
+          fontFamily: 'JetBrains Mono, monospace',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '4px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <span>Speed: ↑ {formatRate(networkStatus.txRate)}</span>
+          <span>↓ {formatRate(networkStatus.rxRate)}</span>
+        </div>
+        {networkStatus.isPrivate ? (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <span>Port Forward:</span>
+            {networkStatus.portForward ? (
+              <a
+                href={networkStatus.portForward}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={`network-port-forward-${comp.id}`}
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  color: '#60a5fa',
+                  textDecoration: 'underline',
+                  fontWeight: 600,
+                  maxWidth: '155px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+                title={`Open ${networkStatus.portForward} in new tab`}
+              >
+                {networkStatus.portForward}
+              </a>
+            ) : (
+              <span style={{ color: 'var(--text3, #94a3b8)' }}>Waiting for DHCP…</span>
+            )}
+          </div>
+        ) : (
+          <div>Gateway: {gatewayAddress}</div>
+        )}
+        {networkStatus.ip ? <div>Board IP: {networkStatus.ip}</div> : null}
+        {networkStatus.room ? <div data-testid={`network-room-${comp.id}`}>Room: {networkStatus.room}</div> : null}
       </div>
-      {/* Gateway Toggle Button */}
-      <div style={{ padding: '16px' }}>
-        <button 
+
+      {/* Private / Public Gateway Toggle */}
+      <div style={{ padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
+        <button
+          type="button"
+          data-testid={`network-gateway-toggle-${comp.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onToggleGateway(!networkStatus.isPrivate);
           }}
           style={{
             width: '100%',
-            background: '#2196F3',
-            color: '#FFFFFF',
+            background: 'var(--accent)',
+            color: '#fff',
             border: 'none',
-            padding: '10px',
-            borderRadius: '4px',
-            fontWeight: 600,
-            fontSize: '13px',
+            padding: '8px 10px',
+            borderRadius: '6px',
+            fontWeight: 700,
+            fontSize: '11px',
             cursor: 'pointer',
             textTransform: 'uppercase',
-            letterSpacing: '0.5px'
+            letterSpacing: '0.4px',
           }}
         >
-          {networkStatus.isPrivate ? 'DISABLE PRIVATE GATEWAY' : 'ENABLE PRIVATE GATEWAY'}
+          {networkStatus.isPrivate ? 'Switch to Public Gateway' : 'Switch to Private Gateway'}
         </button>
+
+        {networkStatus.isPrivate && (
+          <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text3, #94a3b8)' }}>
+              <span>Private Gateway Port / URL</span>
+              {detectMsg && <span style={{ color: '#60a5fa' }}>{detectMsg}</span>}
+            </div>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <input
+                type="text"
+                data-testid={`network-private-port-${comp.id}`}
+                value={currentPort}
+                placeholder="5099"
+                onChange={(e) => applyPortOrUrl(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  padding: '5px 8px',
+                  borderRadius: '5px',
+                  background: 'var(--bg, #0f172a)',
+                  color: 'var(--text, #f8fafc)',
+                  border: '1px solid var(--border, #334155)',
+                  fontSize: '11px',
+                  fontFamily: 'JetBrains Mono, monospace',
+                }}
+              />
+              <button
+                type="button"
+                data-testid={`network-detect-port-${comp.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDetectGateway();
+                }}
+                style={{
+                  background: 'var(--card, #334155)',
+                  color: 'var(--text, #f8fafc)',
+                  border: '1px solid var(--border, #475569)',
+                  borderRadius: '5px',
+                  padding: '5px 8px',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                }}
+                title="Auto-detect running openhw-gw port"
+              >
+                Detect
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
-      <div style={{ height: '1px', background: '#3A3A3A', margin: '0' }} />
-
-      {/* Action Links */}
-      <div style={{ padding: '8px 0' }}>
-        <div 
+      {/* Actions */}
+      <div style={{ padding: '6px 0' }}>
+        <button
+          type="button"
+          data-testid={`network-download-pcap-${comp.id}`}
           onClick={(e) => {
             e.stopPropagation();
             onDownloadPcap?.(comp.id);
             onClose();
           }}
           style={{
-            padding: '10px 16px',
+            width: '100%',
+            background: 'transparent',
+            color: 'var(--text)',
+            border: 'none',
+            padding: '9px 14px',
             display: 'flex',
             alignItems: 'center',
-            gap: '12px',
+            gap: '10px',
             cursor: 'pointer',
-            fontSize: '15px'
+            fontSize: '13px',
+            textAlign: 'left',
           }}
-          onMouseEnter={(e) => e.currentTarget.style.background = '#3A3A3A'}
-          onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+          className="hover:bg-[var(--card)]"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
           Download PCAP file
-        </div>
-        <div 
-          onClick={(e) => {
-            e.stopPropagation();
-            // window.open("", "_blank");
-            onClose();
-          }}
-          style={{
-            padding: '10px 16px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '12px',
-            cursor: 'pointer',
-            fontSize: '15px'
-          }}
-          onMouseEnter={(e) => e.currentTarget.style.background = '#3A3A3A'}
-          onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-          WiFi Documentation
-        </div>
+        </button>
+      </div>
+        </>
+      )}
       </div>
     </div>
   );
 };
 
-export const NetworkComponentOverlay = ({
+export const NetworkComponentOverlay = React.memo(({
   components,
   isRunning,
-  updateComponentAttr
+  updateComponentAttr,
 }) => {
   const [activeMenuCompId, setActiveMenuCompId] = useState(null);
   const [boardStats, setBoardStats] = useState({});
-  const [gatewayIp, setGatewayIp] = useState('Resolving...');
+  const lastSampleRef = useRef({});
+  const bleNetComp = (components || []).find((c) => String(c?.type || '').toLowerCase() === 'openhw-ble-network') || null;
+  const bleNetDevicesRaw = bleNetComp?.attrs?.bleVirtualDevices;
 
   useEffect(() => {
+    if (!isRunning || !bleNetComp) return;
+    let list = [];
+    try {
+      const parsed = typeof bleNetDevicesRaw === 'string' ? JSON.parse(bleNetDevicesRaw) : (Array.isArray(bleNetDevicesRaw) ? bleNetDevicesRaw : []);
+      if (Array.isArray(parsed)) {
+        list = parsed.map((d) => ({ ...d, x: d?.x ?? Number(bleNetComp.x ?? 120), y: d?.y ?? Number(bleNetComp.y ?? 120) }));
+      }
+    } catch { /* ignore */ }
+    window.dispatchEvent(new CustomEvent('network:update-ble-devices', { detail: { devices: list } }));
+  }, [isRunning, bleNetComp?.id, bleNetComp?.x, bleNetComp?.y, bleNetDevicesRaw]);
+
+  useEffect(() => {
+    if (!isRunning) {
+      lastSampleRef.current = {};
+      setBoardStats((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      return undefined;
+    }
     const handleStats = (e) => {
       const boardId = e.detail?.boardId;
-      if (boardId) {
-        const stats = e.detail.status || e.detail;
-        setBoardStats(prev => ({
+      if (!boardId) return;
+      const stats = e.detail.status || e.detail;
+      const txBytes = Number(stats.txBytes) || 0;
+      const rxBytes = Number(stats.rxBytes) || 0;
+      const now = Date.now();
+      const prevSample = lastSampleRef.current[boardId];
+      let txRate = 0;
+      let rxRate = 0;
+      if (prevSample && now > prevSample.at) {
+        const dt = (now - prevSample.at) / 1000;
+        txRate = Math.max(0, (txBytes - prevSample.txBytes) / dt);
+        rxRate = Math.max(0, (rxBytes - prevSample.rxBytes) / dt);
+      }
+      lastSampleRef.current[boardId] = { txBytes, rxBytes, at: now };
+      setBoardStats((prev) => {
+        const cur = prev[boardId];
+        const nextIp = stats.ip || cur?.ip || '';
+        const nextPf = stats.portForward || cur?.portForward || '';
+        const nextUp = stats.up ?? cur?.up ?? false;
+        if (
+          cur &&
+          cur.txBytes === txBytes &&
+          cur.rxBytes === rxBytes &&
+          cur.txRate === txRate &&
+          cur.rxRate === rxRate &&
+          cur.ip === nextIp &&
+          cur.portForward === nextPf &&
+          cur.up === nextUp
+        ) {
+          return prev;
+        }
+        return {
           ...prev,
           [boardId]: {
-            txBytes: stats.txBytes || prev[boardId]?.txBytes || 0,
-            rxBytes: stats.rxBytes || prev[boardId]?.rxBytes || 0,
-          }
-        }));
-      }
+            txBytes,
+            rxBytes,
+            txRate,
+            rxRate,
+            ip: nextIp,
+            portForward: nextPf,
+            up: nextUp,
+          },
+        };
+      });
     };
     window.addEventListener('OPENHW_WIFI_STATS', handleStats);
     return () => window.removeEventListener('OPENHW_WIFI_STATS', handleStats);
-  }, []);
+  }, [isRunning]);
 
   useEffect(() => {
-    const isPrivate = false; // Simplified for logic consistency
-    const wsUrl = !isPrivate ? 'ws://localhost:5099' : (import.meta.env.VITE_PUBLIC_GATEWAY_URL || 'wss://api.openhw-studio.com:5099');
-    try {
-      const urlObj = new URL(wsUrl);
-      const host = urlObj.hostname;
-      if (host === 'localhost' || host === '127.0.0.1') {
-        setGatewayIp(`127.0.0.1:${urlObj.port || 5099}`);
-      } else {
-        fetch(`https://cloudflare-dns.com/dns-query?name=${host}&type=A`, {
-          headers: { 'accept': 'application/dns-json' }
-        })
-        .then(res => res.json())
-        .then(data => {
-          if (data.Answer && data.Answer.length > 0) {
-            setGatewayIp(`${data.Answer[0].data}:${urlObj.port || 5099}`);
-          } else {
-            setGatewayIp(host);
-          }
-        })
-        .catch(() => setGatewayIp(host));
-      }
-    } catch (e) {
-      setGatewayIp(wsUrl);
-    }
+    const onClosePanels = (e) => {
+      if (e?.detail?.except !== 'network') setActiveMenuCompId(null);
+    };
+    window.addEventListener('openhw:close-floating-panels', onClosePanels);
+    return () => window.removeEventListener('openhw:close-floating-panels', onClosePanels);
   }, []);
 
-  if (!isRunning) return null;
+  const networkCapableComps = (components || []).filter((c) => hasWifiOrEth(c.type) || hasBle(c.type));
+  const programmableComps = (components || []).filter((c) => isProgrammableBoardType(c.type));
 
-  // Filter for network capable components
-  const networkCapableComps = components.filter(c => {
-    const t = c.type.toLowerCase();
-    return t.includes('esp32') || t.includes('pico-w') || t.includes('openhw-ap');
-  });
-
-  if (networkCapableComps.length === 0) return null;
+  if (networkCapableComps.length === 0 && programmableComps.length === 0) return null;
 
   const handleToggleGateway = (compId, isPrivate) => {
     updateComponentAttr?.(compId, 'privateGateway', isPrivate ? 'true' : 'false');
+    updateComponentAttr?.(compId, 'gateway', isPrivate ? '1' : '0');
   };
 
   const handleDownloadPcap = (compId) => {
     window.dispatchEvent(new CustomEvent('network:download-pcap', {
-      detail: { componentId: compId }
+      detail: { componentId: compId },
     }));
     setActiveMenuCompId(null);
   };
 
+  const resolveGatewayAddress = (isPrivate) => {
+    if (isPrivate) {
+      return 'ws://127.0.0.1:5099/api/network-gateway';
+    }
+    const envUrl = import.meta.env?.VITE_PUBLIC_GATEWAY_URL || import.meta.env?.VITE_GATEWAY_URL;
+    if (envUrl) return envUrl;
+    if (typeof window !== 'undefined' && window.location?.hostname && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname)) {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${proto}//${window.location.host}/api/network-gateway`;
+    }
+    return 'ws://127.0.0.1:5099/api/network-gateway';
+  };
+
   return (
     <>
-      {networkCapableComps.map(comp => {
+      {networkCapableComps.map((comp) => {
         const isMenuOpen = activeMenuCompId === comp.id;
+        const isPrivate = comp.attrs?.privateGateway === 'true' || comp.attrs?.gateway === '1';
+        const st = boardStats[comp.id] || {};
         return (
           <div
             key={`wifi-overlay-${comp.id}`}
+            data-comp-overlay={comp.id}
+            data-comp-overlay-ox={(comp.w || 60) - 38}
+            data-comp-overlay-oy={-10}
             style={{
               position: 'absolute',
-              left: comp.x + comp.w - 10,
-              top: comp.y - 10,
-              zIndex: 300, // Above components
+              left: (comp.x || 0) + (comp.w || 60) - 38,
+              top: (comp.y || 0) - 10,
+              zIndex: isMenuOpen ? 1500 : 15,
             }}
           >
-            {/* The Trigger Icon */}
-            <div
+            <button
+              type="button"
+              data-testid={`network-overlay-btn-${comp.id}`}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!isMenuOpen) {
+                  window.dispatchEvent(new CustomEvent('openhw:close-floating-panels', { detail: { except: 'network' } }));
+                }
                 setActiveMenuCompId(isMenuOpen ? null : comp.id);
               }}
               onMouseDown={(e) => e.stopPropagation()}
               style={{
-                background: isMenuOpen ? '#2196F3' : '#333',
-                color: '#FFF',
+                background: isMenuOpen ? 'var(--accent)' : (st.up ? '#16a34a' : '#334155'),
+                color: '#fff',
                 borderRadius: '50%',
                 width: '24px',
                 height: '24px',
@@ -272,37 +586,90 @@ export const NetworkComponentOverlay = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
-                border: '2px solid #222'
+                boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
+                border: '2px solid var(--bg2)',
+                padding: 0,
               }}
-              title="Network Status"
+              title="Network Status & PCAP"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M5 12.55a11 11 0 0 1 14.08 0" />
                 <path d="M1.42 9a16 16 0 0 1 21.16 0" />
                 <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
                 <line x1="12" y1="20" x2="12.01" y2="20" />
               </svg>
-            </div>
+            </button>
 
-            {/* The Floating Panel */}
             {isMenuOpen && (
               <NetworkPanel
                 comp={comp}
-                gatewayIp={gatewayIp}
+                sharedBleNetworkComp={components.find((c) => String(c?.type || '').toLowerCase() === 'openhw-ble-network') || null}
+                isRunning={isRunning}
+                gatewayAddress={resolveGatewayAddress(isPrivate)}
                 networkStatus={{
-                  txBytes: boardStats[comp.id]?.txBytes || 0,
-                  rxBytes: boardStats[comp.id]?.rxBytes || 0,
-                  isPrivate: comp.attrs?.privateGateway === 'true'
+                  txBytes: st.txBytes || 0,
+                  rxBytes: st.rxBytes || 0,
+                  txRate: st.txRate || 0,
+                  rxRate: st.rxRate || 0,
+                  ip: st.ip || '',
+                  portForward: st.portForward || '',
+                  room: st.room || '',
+                  isPrivate,
                 }}
                 onClose={() => setActiveMenuCompId(null)}
-                onToggleGateway={(isPrivate) => handleToggleGateway(comp.id, isPrivate)}
+                onToggleGateway={(nextPrivate) => handleToggleGateway(comp.id, nextPrivate)}
                 onDownloadPcap={handleDownloadPcap}
+                updateComponentAttr={updateComponentAttr}
               />
             )}
           </div>
         );
       })}
+      {programmableComps.map((comp) => (
+        <div
+          key={`board-cfg-overlay-${comp.id}`}
+          data-comp-overlay={comp.id}
+          data-comp-overlay-ox={(comp.w || 60) - 10}
+          data-comp-overlay-oy={-10}
+          style={{
+            position: 'absolute',
+            left: (comp.x || 0) + (comp.w || 60) - 10,
+            top: (comp.y || 0) - 10,
+            zIndex: 15,
+          }}
+        >
+          <button
+            type="button"
+            data-testid={`board-config-btn-${comp.id}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              window.dispatchEvent(new CustomEvent('openhw:open-board-config', { detail: { compId: comp.id } }));
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              background: '#334155',
+              color: '#fff',
+              borderRadius: '50%',
+              width: '24px',
+              height: '24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.35)',
+              border: '2px solid var(--bg2)',
+              padding: 0,
+            }}
+            title="Board Options, Filesystem & Firmware"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+          </button>
+        </div>
+      ))}
     </>
   );
-};
+});
+

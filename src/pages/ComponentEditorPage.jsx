@@ -1,8 +1,20 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo, Suspense } from 'react'
 const MonacoEditor = React.lazy(() => import('@monaco-editor/react'));
 import { useNavigate } from 'react-router-dom'
-import JSZip from 'jszip'
-import * as Babel from '@babel/standalone'
+// Perf (bundle-split): jszip + babel/standalone (~3.1MB) load on demand via
+// getJSZip()/getBabel — ZIP import/export and transpile preview are
+// click-gated, never needed at route paint.
+import { getBabel, getBabelSync, getJSZip } from './simulationpage/utils/exportUtils.js'
+import { applyOpenHwThemes } from '../utils/monacoConfig.js'
+
+// Perf (bundle-split): Babel is lazy — s5() renders synchronously so it can't
+// await. The route mounts long before step 5 is reached, so preload on mount
+// (see useEffect below) and fall back to cached sync access here.
+let _babelCache = null;
+const primeBabel = () => {
+  if (!_babelCache) _babelCache = getBabel();
+  return _babelCache;
+};
 import * as ReactJsxRuntime from 'react/jsx-runtime'
 import * as ReactJsxDevRuntime from 'react/jsx-dev-runtime'
 import * as EmulatorComponents from '@openhw/emulator'
@@ -307,16 +319,42 @@ function readEditCopyPayloadFromStorage() {
   }
 }
 
-const UNSAFE_DYNAMIC_CODE_PATTERN = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB)\b|(?:\bfetch\s*\()|(?:\beval\s*\()|(?:\bnew\s+Function\b)/i
+// Keep in sync with src/pages/simulationpage/utils/dynamicModuleGuard.js
+// (callers scan Babel-transpiled output: bare case-insensitive `Function`,
+// `.constructor`, `getPrototypeOf`, `__proto__` false-positive on the
+// `function` keyword and Babel class helpers — see the shared guard note.)
+const UNSAFE_DYNAMIC_CODE_PATTERN = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval)\b|(?:\bimport\s*\()/i
+const UNSAFE_FUNCTION_CTOR_PATTERN = /\bFunction\b/
+const UNSAFE_NEW_FUNCTION_PATTERN = /\bnew\s+Function\b/
+const UNSAFE_BRACKET_NAME_RE = /\b(?:importScripts|XMLHttpRequest|WebSocket|EventSource|SharedWorker|Worker|navigator\.sendBeacon|document\.cookie|localStorage|sessionStorage|indexedDB|fetch|eval|Function|constructor|__proto__|getPrototypeOf)\b/i
+
+function foldGuardObfuscation(code) {
+  let folded = String(code || '')
+  folded = folded.replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})/g, (m, cp, u4, x2) => {
+    try { return String.fromCodePoint(parseInt(cp || u4 || x2, 16)) } catch { return m }
+  })
+  let prev
+  do {
+    prev = folded
+    folded = folded.replace(/(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\+\s*(['"])((?:(?!\3)[^\\]|\\.)*)\3/g,
+      (m, q1, s1, _q2, s2) => `${q1}${s1}${s2}${q1}`)
+  } while (folded !== prev)
+  return folded
+}
 
 function assertSafeDynamicModule(code, label) {
-  const cleanCode = String(code || '')
+  const folded = foldGuardObfuscation(code)
+  const cleanCode = folded
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(?:^|[^:])\/\/[^\r\n]*/g, '')
     .replace(/'(?:[^'\\]|\\.)*'/g, '')
     .replace(/"(?:[^"\\]|\\.)*"/g, '')
     .replace(/`(?:[^`\\]|\\.)*`/g, '');
-  if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode)) {
+  if (UNSAFE_DYNAMIC_CODE_PATTERN.test(cleanCode) || UNSAFE_FUNCTION_CTOR_PATTERN.test(cleanCode) || UNSAFE_NEW_FUNCTION_PATTERN.test(cleanCode)) {
+    throw new Error(`${label} uses blocked browser APIs in sandbox mode`)
+  }
+  const bracketContents = [...folded.matchAll(/\[\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1\s*\]/g)].map((m) => m[2]).join('\n')
+  if (bracketContents && UNSAFE_BRACKET_NAME_RE.test(bracketContents)) {
     throw new Error(`${label} uses blocked browser APIs in sandbox mode`)
   }
 }
@@ -724,20 +762,25 @@ function ReactPreview({ reactCode, compW, compH, zoom=1, style }) {
 
   useEffect(() => {
     if (!reactCode?.trim()) { setEl(null); setErr(null); return }
-    try {
-      const transformed = Babel.transform(reactCode, { filename:'ui.tsx', presets: ['react', 'typescript', 'env'] }).code
+    let cancelled = false;
+    (async () => {
+      try {
+        const Babel = await getBabel();
+        if (cancelled) return;
+        const transformed = Babel.transform(reactCode, { filename:'ui.tsx', presets: ['react', 'typescript', 'env'] }).code
       // Find something exported that looks like a component
       const exportsUI = evalTranspiledReactModule(transformed)
       const keys = Object.keys(exportsUI)
       const compKey = keys.find(k => /ui|component|view|preview/i.test(k)) || keys[0]
       const Comp = exportsUI[compKey]
       if (typeof Comp !== 'function' && typeof Comp !== 'object') throw new Error('No exported React component found. Export a component from your code.')
-      setEl(React.createElement(Comp, { state:{}, attrs:{}, isRunning:false }))
-      setErr(null)
-    } catch (e) {
-      setErr(e.message)
-      setEl(null)
-    }
+        setEl(React.createElement(Comp, { state:{}, attrs:{}, isRunning:false }))
+        setErr(null)
+      } catch (e) {
+        if (!cancelled) { setErr(e.message); setEl(null); }
+      }
+    })();
+    return () => { cancelled = true; };
   }, [reactCode])
 
   return (
@@ -794,8 +837,12 @@ function CanvasPanel({ open, onToggle, svgCode, reactCode, imageMode, compW, com
   const [userAttrs, setUserAttrs] = useState({})
   useEffect(() => {
     if (imageMode !== 'react' || !reactCode?.trim()) { setEvalComp(null); setEvalCtxMenu(null); setEvalErr(null); return }
-    try {
-      const transformed = Babel.transform(reactCode, { filename:'ui.tsx', presets: ['react', 'typescript', 'env'] }).code
+    let cancelled = false;
+    (async () => {
+      try {
+        const Babel = await getBabel();
+        if (cancelled) return;
+        const transformed = Babel.transform(reactCode, { filename:'ui.tsx', presets: ['react', 'typescript', 'env'] }).code
       const exportsUI = evalTranspiledReactModule(transformed)
       // Match SimulatorPage: pick UI component (key ending with 'ui' or first function)
       const uiKey = Object.keys(exportsUI).find(k => typeof exportsUI[k] === 'function' && k.toLowerCase().endsWith('ui'))
@@ -807,13 +854,13 @@ function CanvasPanel({ open, onToggle, svgCode, reactCode, imageMode, compW, com
       // Match SimulatorPage: pick ContextMenu component
       const ctxKey = Object.keys(exportsUI).find(k => k.toLowerCase().includes('contextmenu'))
       setEvalCtxMenu(ctxKey && typeof exportsUI[ctxKey] === 'function' ? () => exportsUI[ctxKey] : null)
-      setUserAttrs({})
-      setEvalErr(null)
-    } catch (e) {
-      setEvalComp(null)
-      setEvalCtxMenu(null)
-      setEvalErr(e.message)
-    }
+        setUserAttrs({})
+        setEvalErr(null)
+      } catch (e) {
+        if (!cancelled) { setEvalComp(null); setEvalCtxMenu(null); setEvalErr(e.message); }
+      }
+    })();
+    return () => { cancelled = true; };
   }, [reactCode, imageMode])
 
   // ── Fluid SVG for SVG mode (same approach as SimulatorPage) ────────────────
@@ -1444,6 +1491,10 @@ const Sep = ({ v }) => (
 export default function ComponentEditorPage() {
   const navigate = useNavigate()
 
+  // Perf (bundle-split): preload Babel in background on route mount — s5()
+  // renders synchronously and needs it cached by the time step 5 opens.
+  useEffect(() => { primeBabel(); }, [])
+
   // ── Theme ─────────────────────────────────────────────────────────────────
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || document.documentElement.getAttribute('data-theme') || 'light')
   const toggleTheme = () => {
@@ -1528,6 +1579,10 @@ export default function ComponentEditorPage() {
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     return () => observer.disconnect();
   }, []);
+
+  // beforeMount on every Monaco instance: themes must exist BEFORE first
+  // paint or Monaco falls back to the default light theme in dark mode.
+  const monacoBeforeMount = useCallback((monaco) => { applyOpenHwThemes(monaco); }, []);
 
   const commonMonacoOptions = useMemo(() => ({
     fontSize: 13,
@@ -1841,6 +1896,7 @@ export default function ComponentEditorPage() {
   const handleImport = async (e) => {
     const file = e.target.files?.[0]; if (!file) return; e.target.value = ''
     try {
+      const JSZip = await getJSZip();
       const zip = await JSZip.loadAsync(file)
       let mStr,uiStr,logicStr,validStr,indexStr,docsStr
       for (const p of Object.keys(zip.files)) {
@@ -1900,6 +1956,7 @@ export default function ComponentEditorPage() {
 
   // ── Build / download ZIP ──────────────────────────────────────────────────
   const buildZip = async () => {
+    const JSZip = await getJSZip();
     const d = getData(), zip = new JSZip(), f = zip.folder(d.type||'my-component')
     f.file('manifest.json', manifestCode||genManifest(d))
     f.file('ui.tsx',        uiCode||genUICode(d))
@@ -1936,13 +1993,14 @@ export default function ComponentEditorPage() {
     pushHist()
   }
 
-  const runLogicCheck = useCallback(() => {
+  const runLogicCheck = useCallback(async () => {
     const issues = []
     const notes = []
     const startedAt = new Date().toISOString()
 
     const addIssue = (msg) => issues.push(msg)
     const addNote = (msg) => notes.push(msg)
+    const Babel = await getBabel()
 
     // 1) Syntax/transpile checks
     let transpiledLogic = ''
@@ -2219,6 +2277,7 @@ export default function ComponentEditorPage() {
                 <div style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
                   <Suspense fallback={<div className="p-4 text-[var(--text3)]">Loading Editor...</div>}>
                     <MonacoEditor
+                      beforeMount={monacoBeforeMount}
                       height="100%"
                       language={svgMode === 'react' ? 'typescript' : 'xml'}
                       theme={globalTheme === 'light' ? 'openhw-light' : 'openhw-dark'}
@@ -2670,10 +2729,15 @@ export default function ComponentEditorPage() {
   // ─────────────────────────────────────────────────────────────────────────
   const s5 = () => {
     // Live compile & render the ContextMenu component
+    // (Babel preloaded on mount via primeBabel; _babelCache is set by then.
+    // If the user reaches step 5 before preload finishes, show the error
+    // state instead of crashing — the transpile resolves on next render.)
     let liveCtxEl = null
     let liveCtxErr = null
     if (ctxMenuCode.trim()) {
       try {
+        const Babel = getBabelSync();
+        if (!Babel) throw new Error('Compiler still loading…')
         const transformed = Babel.transform(ctxMenuCode, { filename:'context.tsx', presets: ['react','typescript','env'] }).code
         const exps = evalTranspiledReactModule(transformed)
         const key = Object.keys(exps).find(k => k.toLowerCase().includes('contextmenu')) || Object.keys(exps).find(k => typeof exps[k]==='function') || Object.keys(exps)[0]
@@ -2744,6 +2808,7 @@ export const ContextMenu = ({ attrs, onUpdate }) => (
             <div style={{ flex:1, overflow:'auto' }}>
               <Suspense fallback={<div className="p-4 text-[var(--text3)]">Loading Editor...</div>}>
                 <MonacoEditor
+                      beforeMount={monacoBeforeMount}
                   height="100%"
                   language="typescript"
                   theme={globalTheme === 'light' ? 'openhw-light' : 'openhw-dark'}
@@ -2912,6 +2977,7 @@ export const ContextMenu = ({ attrs, onUpdate }) => (
            <div style={{ height: s6EditorHeight, minHeight: 320, maxHeight: '75vh', overflow: 'auto' }}>
               <Suspense fallback={<div className="p-4 text-[var(--text3)]">Loading Editor...</div>}>
                 <MonacoEditor
+                      beforeMount={monacoBeforeMount}
                   height="100%"
                   language={codeLangId === 'tsx' ? 'typescript' : codeLangId}
                   theme={globalTheme === 'light' ? 'openhw-light' : 'openhw-dark'}
@@ -2968,6 +3034,7 @@ export const ContextMenu = ({ attrs, onUpdate }) => (
           <div style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 16, overflow: 'hidden', minHeight: 340 }}>
             <Suspense fallback={<div className="p-4 text-[var(--text3)]">Loading Editor...</div>}>
               <MonacoEditor
+                      beforeMount={monacoBeforeMount}
                 height={s7EditorHeight}
                 language="typescript"
                 theme={globalTheme === 'light' ? 'openhw-light' : 'openhw-dark'}
@@ -3048,6 +3115,7 @@ export const ContextMenu = ({ attrs, onUpdate }) => (
         <div style={{ flex:1, background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 16, overflow: 'hidden' }}>
           <Suspense fallback={<div className="p-4 text-[var(--text3)]">Loading Editor...</div>}>
             <MonacoEditor
+                      beforeMount={monacoBeforeMount}
               height="100%"
               language="html"
               theme={globalTheme === 'light' ? 'openhw-light' : 'openhw-dark'}
