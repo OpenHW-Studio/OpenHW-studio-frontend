@@ -112,8 +112,8 @@ test.describe('Blynk IoT & ESP-NOW Mesh', () => {
     await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 30000 });
     await page.evaluate(() => window.OpenHWE2E.setupCircuit({
       components: [
-        { id: 'esp1', type: 'openhw-esp32', x: 100, y: 100, attrs: { macAddress: '24:6F:28:00:07:01', room: 'espnow-room' } },
-        { id: 'esp2', type: 'openhw-esp32', x: 350, y: 100, attrs: { macAddress: '24:6F:28:00:07:02', room: 'espnow-room' } },
+        { id: 'esp1', type: 'openhw-esp32', x: 100, y: 100, attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', macAddress: '24:6F:28:00:07:01', room: 'espnow-room' } },
+        { id: 'esp2', type: 'openhw-esp32', x: 350, y: 100, attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', macAddress: '24:6F:28:00:07:02', room: 'espnow-room' } },
       ],
       wires: [],
       code: '//dual',

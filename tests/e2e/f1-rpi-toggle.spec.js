@@ -21,10 +21,13 @@ test('F1 menu Raspberry Pi 3/4/5 boards toggle is OFF by default and persists pr
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
 
-  // RPi boards should now be visible in palette
+  // RPi boards should now be visible in palette — exactly ONE RPi 4 B
+  // tile (canonical openhw-rp4a, engine selectable in its context menu).
+  // Legacy openhw-rp4b stays hidden even with the toggle ON: it is the
+  // pre-merge sbc-emu identity, kept only so saved projects resolve.
   await expect(page.locator('[data-tour-type="openhw-pi3"]')).toHaveCount(1);
   await expect(page.locator('[data-tour-type="openhw-rp4a"]')).toHaveCount(1);
-  await expect(page.locator('[data-tour-type="openhw-rp4b"]')).toHaveCount(1);
+  await expect(page.locator('[data-tour-type="openhw-rp4b"]')).toHaveCount(0);
   await expect(page.locator('[data-tour-type="openhw-pi5"]')).toHaveCount(1);
 
   // Persists across reload

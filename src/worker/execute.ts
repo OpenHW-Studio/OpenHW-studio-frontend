@@ -35,6 +35,17 @@ function deriveOpts(
     // (pico-emu board attach); the runner only picks the attach call.
     const ethChip = attrStr(attrs, 'ethChip', 'eth-chip', 'ethernetChip');
     if (ethChip) extra.ethChip = ethChip;
+    // Pico QSPI PSRAM + secure boot (engine `_picoemu_psram_set_size` /
+    // `_picoemu_set_secure_boot`): opt-in board attrs forwarded the same
+    // way as chip, so the runner sees them even when its boardId-gated
+    // attr lookup misses. Absent attrs forward nothing (engine defaults:
+    // no PSRAM, secure boot off).
+    const psram = attrStr(attrs, 'psram', 'psramMb');
+    if (psram) extra.psram = psram;
+    const secureBoot = attrStr(attrs, 'secureBoot', 'secure-boot');
+    if (secureBoot) extra.secureBoot = secureBoot;
+    const sbHash = attrStr(attrs, 'secureBootOtpPubkeyHash', 'otpPubkeyHash', 'otp-pubkey-hash');
+    if (sbHash) extra.secureBootOtpPubkeyHash = sbHash;
     const fixedFirmware = attrStr(attrs, 'firmware', 'fixedFirmware', 'fixed-firmware');
     if (fixedFirmware) extra.fixedFirmware = fixedFirmware;
     // Guest-clock divider (Pico tickMHz + F1/F4 clock attrs share the
@@ -94,10 +105,12 @@ export async function createRunnerForBoard(
         const { RpiPyodideRunner } = await import('./runners/rpi-pyodide-runner.ts');
         return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
     }
-    // Pico (RP2040) + Pico 2 (RP2350) over pico-emu. Matches openhw-pico,
-    // openhw-pico-2/-w/2-w/-eth/-2-eth + wokwi aliases. boardType flows into
-    // options so the runner picks arch (M0 vs M33/RV32) without extra plumbing.
-    if (t.includes('pico') || t.includes('rp2040') || t.includes('rp2350') || t.includes('2350')) {
+    // Pico (RP2040) + Pico 2 (RP2350) + RP2354B (Clintech Pico class)
+    // over pico-emu. Matches openhw-pico, openhw-pico-2/-w/2-w/-eth/-2-eth,
+    // openhw-pico-2354b/openhw-rp2354b + wokwi aliases. boardType flows into
+    // options so the runner picks arch (M0 vs M33/RV32) and chip variant
+    // (_picoemu_set_chip) without extra plumbing.
+    if (t.includes('pico') || t.includes('rp2040') || t.includes('rp2350') || t.includes('2350') || t.includes('2354') || t.includes('clintech')) {
         const { PicoRunner } = await import('./runners/pico-runner.ts');
         return new PicoRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }

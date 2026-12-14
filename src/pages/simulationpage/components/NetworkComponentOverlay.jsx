@@ -428,6 +428,60 @@ const NetworkPanel = ({
   );
 };
 
+// --- Overlay anchor layering -------------------------------------------------
+// Scene components stack by base z (image 0, breadboard 2, others 5; selected
+// 10) with DOM order breaking ties. These overlay buttons render in a top
+// layer (zIndex 15) so they stay clickable, but an anchor corner covered by
+// a component stacked above the board would draw the button on top of that
+// other component (e.g. a board's gear printed on an overlapping display).
+// Pick the first corner (TR, TL, BR, BL) whose button rect is not covered by
+// anything stacked above this component; null means every corner is covered.
+const overlayBaseZ = (c) => {
+  const t = String(c?.type || '');
+  if (t === 'openhw-image') return 0;
+  if (t.startsWith('wokwi-breadboard') || t.startsWith('openhw-breadboard')) return 2;
+  return 5;
+};
+const overlayRect = (c) => {
+  const x = Number(c?.x) || 0;
+  const y = Number(c?.y) || 0;
+  const w = Number(c?.w) || 60;
+  const h = Number(c?.h) || 60;
+  const rot = Number(c?.rotation) || 0;
+  if (rot === 90 || rot === 270) {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    return { x: cx - h / 2, y: cy - w / 2, w: h, h: w };
+  }
+  return { x, y, w, h };
+};
+const rectsOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const findVisibleAnchor = (comp, allComps, rightInset, occupied = []) => {
+  const r = overlayRect(comp);
+  const idx = (allComps || []).findIndex((c) => c.id === comp.id);
+  const baseZ = overlayBaseZ(comp);
+  const coverers = (allComps || [])
+    .filter((c, i) => {
+      if (c.id === comp.id || c.isGhost) return false;
+      const z = overlayBaseZ(c);
+      return z > baseZ || (z === baseZ && i > idx);
+    })
+    .map(overlayRect);
+  const corners = [
+    { left: r.x + r.w - rightInset, top: r.y - 10 },
+    { left: r.x - 14, top: r.y - 10 },
+    { left: r.x + r.w - rightInset, top: r.y + r.h - 10 },
+    { left: r.x - 14, top: r.y + r.h - 10 },
+  ];
+  for (const corner of corners) {
+    const btn = { x: corner.left, y: corner.top, w: 24, h: 24 };
+    if (occupied.some((o) => rectsOverlap(btn, o))) continue;
+    if (coverers.some((cr) => rectsOverlap(btn, cr))) continue;
+    return corner;
+  }
+  return null;
+};
+
 export const NetworkComponentOverlay = React.memo(({
   components,
   isRunning,
@@ -552,16 +606,22 @@ export const NetworkComponentOverlay = React.memo(({
         const isMenuOpen = activeMenuCompId === comp.id;
         const isPrivate = comp.attrs?.privateGateway === 'true' || comp.attrs?.gateway === '1';
         const st = boardStats[comp.id] || {};
+        const gearAnchor = isProgrammableBoardType(comp.type) ? findVisibleAnchor(comp, components, 10) : null;
+        const anchor = isMenuOpen
+          ? { left: (comp.x || 0) + (comp.w || 60) - 38, top: (comp.y || 0) - 10 }
+          : findVisibleAnchor(comp, components, 38, gearAnchor ? [{ x: gearAnchor.left, y: gearAnchor.top, w: 24, h: 24 }] : []);
+        if (!anchor) return null;
+        const compRect = overlayRect(comp);
         return (
           <div
             key={`wifi-overlay-${comp.id}`}
             data-comp-overlay={comp.id}
-            data-comp-overlay-ox={(comp.w || 60) - 38}
-            data-comp-overlay-oy={-10}
+            data-comp-overlay-ox={anchor.left - compRect.x}
+            data-comp-overlay-oy={anchor.top - compRect.y}
             style={{
               position: 'absolute',
-              left: (comp.x || 0) + (comp.w || 60) - 38,
-              top: (comp.y || 0) - 10,
+              left: anchor.left,
+              top: anchor.top,
               zIndex: isMenuOpen ? 1500 : 15,
             }}
           >
@@ -625,16 +685,20 @@ export const NetworkComponentOverlay = React.memo(({
           </div>
         );
       })}
-      {programmableComps.map((comp) => (
+      {programmableComps.map((comp) => {
+        const anchor = findVisibleAnchor(comp, components, 10);
+        if (!anchor) return null;
+        const compRect = overlayRect(comp);
+        return (
         <div
           key={`board-cfg-overlay-${comp.id}`}
           data-comp-overlay={comp.id}
-          data-comp-overlay-ox={(comp.w || 60) - 10}
-          data-comp-overlay-oy={-10}
+          data-comp-overlay-ox={anchor.left - compRect.x}
+          data-comp-overlay-oy={anchor.top - compRect.y}
           style={{
             position: 'absolute',
-            left: (comp.x || 0) + (comp.w || 60) - 10,
-            top: (comp.y || 0) - 10,
+            left: anchor.left,
+            top: anchor.top,
             zIndex: 15,
           }}
         >
@@ -668,7 +732,8 @@ export const NetworkComponentOverlay = React.memo(({
             </svg>
           </button>
         </div>
-      ))}
+        );
+      })}
     </>
   );
 });

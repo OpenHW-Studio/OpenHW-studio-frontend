@@ -6,6 +6,7 @@ function detectBoardFamily(type = '') {
   if (t.includes('esp32c3') || t.includes('esp32-c3')) return 'esp32c3';
   if (t.includes('esp32c6') || t.includes('esp32-c6')) return 'esp32c6';
   if (t.includes('esp32')) return 'esp32';
+  if (t.includes('2354') || t.includes('clintech')) return 'rp2354b';
   if (t.includes('pico-2') || t.includes('pico2') || t.includes('rp2350')) return 'rp2350';
   if (t.includes('pico') || t.includes('rp2040')) return 'rp2040';
   if (t.includes('stm32f4') || t.includes('blackpill')) return 'stm32f4';
@@ -33,11 +34,18 @@ function defaultOptionsForFamily(family, attrs = {}) {
       eraseFlash: false,
     };
   }
-  if (family === 'rp2040' || family === 'rp2350') {
+  if (family === 'rp2040' || family === 'rp2350' || family === 'rp2354b') {
+    const sbRaw = String(attrs?.secureBoot || '').toLowerCase();
     return {
       flashFs: 'none',
-      cpuFreq: family === 'rp2350' ? '150MHz' : '133MHz',
+      cpuFreq: family === 'rp2040' ? '133MHz' : '150MHz',
       usbSerial: isUsbCdc ? 'usb' : 'uart0',
+      // Pico-engine board attrs (direct attrs written on Apply, same
+      // pattern as usbCdc): QSPI PSRAM MB (RP2354B UI only) and the
+      // RP2350-family secure-boot gate. Both default off/none.
+      psram: String(attrs?.psram || '0'),
+      secureBoot: sbRaw === '1' || sbRaw === 'true' || sbRaw === 'on' || sbRaw === 'yes' ? 'true' : 'false',
+      secureBootOtpPubkeyHash: String(attrs?.secureBootOtpPubkeyHash || ''),
       eraseFlash: false,
     };
   }
@@ -83,7 +91,7 @@ export function BoardConfigModal({
   const family = useMemo(() => detectBoardFamily(comp?.type), [comp?.type]);
   const isEsp32 = family.startsWith('esp32');
   const isDualCoreEsp = family === 'esp32' || family === 'esp32s3';
-  const isPico = family === 'rp2040' || family === 'rp2350';
+  const isPico = family === 'rp2040' || family === 'rp2350' || family === 'rp2354b';
   const isStm32 = family.startsWith('stm32');
 
   const [activeTab, setActiveTab] = useState('options');
@@ -115,6 +123,20 @@ export function BoardConfigModal({
     updateComponentAttr?.(comp.id, 'eraseFlashOnRun', options.eraseFlash ? 'true' : 'false');
     if (isPico) {
       updateComponentAttr?.(comp.id, 'usbCdc', options.usbSerial === 'usb' ? 'true' : 'false');
+      // RP2354B QSPI PSRAM (MB) + RP2350-family secure boot: direct board
+      // attrs the pico runner applies at engine init
+      // (_picoemu_psram_set_size / _picoemu_set_secure_boot). The
+      // boardOptions JSON above mirrors them for reopening this modal;
+      // the OTP hash is cleared whenever secure boot is off so a stale
+      // hash can never silently re-enable the gate on the next run.
+      if (family === 'rp2354b') {
+        updateComponentAttr?.(comp.id, 'psram', String(options.psram || '0'));
+      }
+      if (family === 'rp2350' || family === 'rp2354b') {
+        const sbOn = options.secureBoot === 'true';
+        updateComponentAttr?.(comp.id, 'secureBoot', sbOn ? 'true' : 'false');
+        updateComponentAttr?.(comp.id, 'secureBootOtpPubkeyHash', sbOn ? String(options.secureBootOtpPubkeyHash || '').trim() : '');
+      }
     }
     updateComponentAttr?.(comp.id, 'fsFiles', JSON.stringify(fsFiles));
     onClose?.();
@@ -225,6 +247,8 @@ export function BoardConfigModal({
     }
   };
 
+  const sbHashTrimmed = String(options.secureBootOtpPubkeyHash || '').trim();
+  const sbHashInvalid = !!sbHashTrimmed && !/^[0-9a-fA-F]{64}$/.test(sbHashTrimmed);
   const useUploadedFw = !!comp?.attrs?.useUploadedFirmware;
   const uploadedFwName = String(comp?.attrs?.firmwareArtifactName || '');
   const totalFsBytes = fsFiles.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
@@ -523,7 +547,7 @@ export function BoardConfigModal({
                   <div style={rowStyle}>
                     <span style={labelStyle}>CPU Frequency</span>
                     <select style={selectStyle} value={options.cpuFreq} onChange={(e) => setOpt('cpuFreq', e.target.value)}>
-                      {family === 'rp2350' ? (
+                      {(family === 'rp2350' || family === 'rp2354b') ? (
                         <>
                           <option value="150MHz">150MHz (Default)</option>
                           <option value="200MHz">200MHz</option>
@@ -543,6 +567,52 @@ export function BoardConfigModal({
                       <option value="usb">USB CDC (SerialUSB)</option>
                     </select>
                   </div>
+                  {family === 'rp2354b' && (
+                    <div style={rowStyle}>
+                      <span style={labelStyle}>QSPI PSRAM</span>
+                      <select style={selectStyle} value={options.psram} onChange={(e) => setOpt('psram', e.target.value)}>
+                        <option value="0">None</option>
+                        <option value="2">2 MB (APS6404L class)</option>
+                        <option value="4">4 MB</option>
+                        <option value="8">8 MB</option>
+                        <option value="16">16 MB</option>
+                      </select>
+                    </div>
+                  )}
+                  {(family === 'rp2350' || family === 'rp2354b') && (
+                    <>
+                      <div style={rowStyle}>
+                        <span style={labelStyle}>Secure Boot</span>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text3)', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={options.secureBoot === 'true'}
+                            onChange={(e) => setOpt('secureBoot', e.target.checked ? 'true' : 'false')}
+                          />
+                          <span>Verify signed firmware (picobin HASH_DEF / SIGNATURE)</span>
+                        </label>
+                      </div>
+                      {options.secureBoot === 'true' && (
+                        <div style={rowStyle}>
+                          <span style={labelStyle}>OTP Pubkey Hash</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                            <input
+                              style={selectStyle}
+                              type="text"
+                              placeholder="Optional: 64 hex chars"
+                              value={options.secureBootOtpPubkeyHash || ''}
+                              onChange={(e) => setOpt('secureBootOtpPubkeyHash', e.target.value)}
+                            />
+                            <span style={{ fontSize: '10px', color: sbHashInvalid ? '#d97706' : 'var(--text3)' }}>
+                              {sbHashInvalid
+                                ? 'Needs 64 hex chars — will be ignored'
+                                : 'Leave empty to verify signatures without OTP binding (unsigned images then still boot)'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
                 </>
               )}
 

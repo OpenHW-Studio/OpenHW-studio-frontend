@@ -1,0 +1,239 @@
+esp32s31-i2c-flash.bin — ESP32-S31 GPIO + I2C-master firmware (FIXEDBIN, 2 MiB)
+==================================================================================
+
+Purpose: v2 of the S31 host-truth firmware (v1 = esp32s31-gpio-flash.bin, see
+esp32s31-gpio-NOTICE.txt). GPIO5 behaviour is unchanged (LOW -> steady HIGH,
+1 s heartbeat prints). After the GPIO5 ready print it performs ONE real I2C
+master transfer on I2C0 (esp_driver_i2c, 100 kHz, internal pullups):
+SDA=GPIO6, SCL=GPIO7 (the pads the C6/C3/S3 matrix cell wires to its SSD1306
+model), slave 0x3C, two SSD1306-style transactions:
+  cmd  (14 B): 00 AE 20 00 21 00 7F 22 00 07 81 CF A4 AF
+  data (33 B): 40 (FF 81 81 FF) x8
+then prints S31_I2C_DONE rc_cmd=<n> rc_data=<n> and enters the GPIO tick loop.
+It exists so tests/e2e/esp32sim-chips.spec.js can assert a WIRED I2C host
+cell: the runner's bridge_i2c_txn_take drain replays the guest frames into
+the wired SSD1306 model's onI2CStart/onI2CByte/onI2CStop, and the cell
+asserts the model's VRAM telemetry (contrast 0xCF, vramFillPercentage > 0),
+never the guest's serial self-report alone.
+
+PINNED-BRIDGE WORKAROUND (read before booting unwired): on the pinned wasm
+5e0dabd711d50879ceb9a02c3e1da1efefde9d93abfb73b94ce34a6bd88e7da4 the first
+boot NACKs both transactions (rc=264 = ESP_ERR_INVALID_RESPONSE). Root cause
+(engine, wasm/src/machine.rs MachineKind::attach_devices): the match has
+S3/C3/C6/C5/Esp32 arms but NO S31 arm (`_ => {}`), so a host I2C device staged
+via esp32sim_bridge_i2c_set before boot (rc=0 — the rc only means the slot was
+stored) is never attached to the S31 I2C controllers; the guest-reset path in
+esp32s31 soc.rs DOES re-run attach_board_devices. The firmware therefore
+prints S31_I2C_RETRY and esp_restart()s once after a failed send; the
+post-reset boot ACKs (rc=0) and the tick loop runs. The engine fix is one
+arm — `Self::S31(m) => m.bus.attach_board_devices(),` — after which the
+first send succeeds, no restart happens, and this firmware is unchanged.
+Measured caveat on the pinned engine: a guest reset zeroes the RTC-noinit
+retry flag, so booted WITHOUT a wired/staged 0x3C slave this image
+restart-loops (each boot prints the rc=264 DONE line). Boot it only wired
+(as the spec cell does); use the v1 GPIO image for unwired boots.
+
+Build (exact recipe, 2026-12-13; scratch only under the worktree's
+.tmp-vitest, toolchain not vendored; identical to the v1 NOTICE recipe with
+the project-delta below):
+  git init esp-idf-v6.1 && cd esp-idf-v6.1
+  git remote add origin https://github.com/espressif/esp-idf.git
+  git fetch --depth 1 --filter=blob:none origin fff9895c82d744c7237be8847347bdd1b07c6643
+  git fetch --depth 1 origin refs/tags/v6.1:refs/tags/v6.1   # IDF_VER=v6.1
+  git sparse-checkout init --cone
+  git sparse-checkout set components examples/get-started/hello_world tools
+  git checkout fff9895c82d744c7237be8847347bdd1b07c6643   # ESP-IDF v6.1
+  export IDF_TOOLS_PATH=$SCRATCH/.espressif IDF_PATH=$SCRATCH/esp-idf-v6.1
+  ./install.sh riscv32-esp-elf
+    # riscv32-esp-elf esp-15.2.0_20251204 (tools.json: esp32s31 supported)
+  . $IDF_PATH/export.sh
+  # project = hello_world skeleton; delta vs v1: main/CMakeLists.txt
+  # PRIV_REQUIRES spi_flash esp_driver_gpio esp_driver_i2c,
+  # sdkconfig.defaults = engine tools/s31-hello/sdkconfig.defaults with
+  # CONFIG_APP_PROJECT_VER="s31-i2c-2" (v1 was "s31-gpio-1"), and
+  # main/hello_world_main.c as embedded below.
+  idf.py --preview set-target esp32s31
+  idf.py build
+
+Outputs (offsets from build/flash_args: 0x2000 / 0x8000 / 0x10000, 2MB dio 80m):
+  bootloader/bootloader.bin        22160 B @0x2000   sha256 d60f6fac20b132ffe97194e3f160cb575b0fc52cea744e0a14c06658973d0b68
+  partition_table/partition-table.bin 3072 B @0x8000 sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+    (both BYTE-IDENTICAL to the v1 esp32s31-gpio-flash.bin regions — verified
+    byte-for-byte against the committed v1 image, not just by hash)
+  hello_world.bin                 189856 B @0x10000 sha256 afc3c99daf3b99dbb6868adefb84df4b757653179089dce4021a84d20239ad78
+
+Assembly (mirrors v1): 2 MiB of 0xFF, parts placed at 0x2000/0x8000/0x10000.
+Assembled sha256:
+  bbc6c504adefaf27c24c29ae6443d2ea4bd5e852fec2185028e484c705a947c3  esp32s31-i2c-flash.bin
+
+Node probe on the pinned wasm (5e0dabd7..., esp32sim_new_bridge esp32s31,
+bridge_i2c_set(0,0x3c,32xFF) rc=0 before boot — the runner's staging — mask
+ROM + this image kind 5, 1M-cycle slices, serial/gpio/i2c_txn drained per
+slice; serial lines appear twice, console mask=2 mirror):
+  boot 1: S31_I2C_DONE rc_cmd=264 rc_data=264, then S31_I2C_RETRY..., restart
+  boot 2: S31_I2C_DONE rc_cmd=0 rc_data=0, S31_GPIO_TICK GPIO5=1
+  gpio_take edges: [{pin:5,level:0},{pin:5,level:1}] x2 (one pair per boot)
+  i2c_txn_take records (2; header bus/addr/flags, u16 len, data, trailer):
+    {bus:0, addr:0x3c, flags:0, read:false, len:14,
+     data:00ae200021007f22000781cfa4af, trailer:1}
+    {bus:0, addr:0x3c, flags:0, read:false, len:33,
+     data:40ff8181ffff8181ffff8181ffff8181ffff8181ffff8181ffff8181ffff8181ff, trailer:1}
+  Control without the retry (first-build firmware): rc_cmd=rc_data=264
+  (ESP_ERR_INVALID_RESPONSE, NACK at the address phase), 0 txn records;
+  staging 0x3c on buses 0/1/2 (each rc=0) changed nothing — no device is
+  attached on any bus, proving the attach_devices gap above rather than a
+  bus-index mismatch. Expected host-model result: contrast=0xCF,
+  addressingMode=0 (horizontal), VRAM first page = the 32 data bytes,
+  vramFillPercentage = 160/8192 ~= 2.0%.
+
+--- main/hello_world_main.c (based on IDF hello_world, CC0-1.0 upstream; v1 GPIO body) ---
+/*
+ * ESP32-S31 (ESP-IDF v6.1, esp32s31) minimal GPIO + I2C host-truth firmware.
+ * v2 = v1 GPIO behaviour unchanged (GPIO5 LOW then steady HIGH, 1 s
+ * heartbeat prints) plus, after the GPIO5 ready print, one deterministic
+ * I2C master transfer on I2C0 to a slave at 0x3C (SSD1306-style):
+ *   - command txn: control 0x00, then AE 20 00 21 00 7F 22 00 07 81 CF A4 AF
+ *     (display off, horizontal addressing, full column/page window,
+ *     contrast, RAM-content display, display on)
+ *   - data txn: control 0x40, then 32 bytes {FF 81 81 FF} x8 (first VRAM page)
+ * SDA=GPIO6, SCL=GPIO7 (same pads the C6/C3/S3 matrix cell wires to its
+ * SSD1306 model). GPIO5 is a bonded S31 pad with a GPIO function-0 alias
+ * (0..8), not a flash/UART pad; GPIO6/7 are in the same 0..8 alias range.
+ */
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "esp_err.h"
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "esp_attr.h"
+
+/* The retry exists for the pinned bridge wasm 5e0dabd7, whose
+ * MachineKind::attach_devices has no S31 arm: a host I2C device staged via
+ * bridge_i2c_set before boot is never attached to the S31 controllers
+ * (first boot NACKs, rc=264), but the engine's guest-reset path re-runs
+ * attach_board_devices, so the post-restart boot ACKs. On a fixed engine
+ * the first send succeeds and no restart happens. s31_i2c_retried is in
+ * RTC noinit memory intending a single retry; measured on the pinned
+ * engine a guest reset zeroes it, so this image must be booted wired to
+ * a 0x3C slave — unwired it restart-loops (each boot prints the rc=264
+ * DONE line). Use the v1 GPIO image for unwired boots. */
+RTC_NOINIT_ATTR static uint32_t s31_i2c_retried;
+#define S31_GPIO_LED GPIO_NUM_5
+#define S31_I2C_SDA GPIO_NUM_6
+#define S31_I2C_SCL GPIO_NUM_7
+#define S31_I2C_SLAVE_ADDR 0x3C
+
+static const uint8_t s31_i2c_cmd[] = {
+    0x00,                   /* control: command stream, burst */
+    0xAE,                   /* display off during setup */
+    0x20, 0x00,             /* horizontal addressing mode */
+    0x21, 0x00, 0x7F,       /* column window 0..127 */
+    0x22, 0x00, 0x07,       /* page window 0..7 */
+    0x81, 0xCF,             /* contrast */
+    0xA4,                   /* resume RAM content display */
+    0xAF,                   /* display on */
+};
+static const uint8_t s31_i2c_data[] = {
+    0x40,                   /* control: data stream, burst */
+    0xFF, 0x81, 0x81, 0xFF, 0xFF, 0x81, 0x81, 0xFF,
+    0xFF, 0x81, 0x81, 0xFF, 0xFF, 0x81, 0x81, 0xFF,
+    0xFF, 0x81, 0x81, 0xFF, 0xFF, 0x81, 0x81, 0xFF,
+    0xFF, 0x81, 0x81, 0xFF, 0xFF, 0x81, 0x81, 0xFF,
+};
+
+static void s31_i2c_send(void)
+{
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = 0,
+        .sda_io_num = S31_I2C_SDA,
+        .scl_io_num = S31_I2C_SCL,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .intr_priority = 0,
+        .trans_queue_depth = 0,
+        .flags.enable_internal_pullup = true,
+    };
+    i2c_master_bus_handle_t bus = NULL;
+    i2c_master_dev_handle_t dev = NULL;
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    esp_err_t err_cmd = err;
+    esp_err_t err_data = err;
+    if (err == ESP_OK) {
+        i2c_device_config_t dev_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = S31_I2C_SLAVE_ADDR,
+            .scl_speed_hz = 100000,
+            .flags.disable_ack_check = false,
+        };
+        err = i2c_master_bus_add_device(bus, &dev_cfg, &dev);
+        err_cmd = err;
+        err_data = err;
+    }
+    if (dev != NULL) {
+        err_cmd = i2c_master_transmit(dev, s31_i2c_cmd, sizeof(s31_i2c_cmd), 1000);
+        err_data = i2c_master_transmit(dev, s31_i2c_data, sizeof(s31_i2c_data), 1000);
+    }
+    printf("S31_I2C_DONE rc_cmd=%d rc_data=%d\n", (int)err_cmd, (int)err_data);
+    fflush(stdout);
+    if (dev != NULL) {
+        i2c_master_bus_rm_device(dev);
+    }
+    if (bus != NULL) {
+        i2c_del_master_bus(bus);
+    }
+    if ((err_cmd != ESP_OK || err_data != ESP_OK) && !s31_i2c_retried) {
+        s31_i2c_retried = 1;
+        printf("S31_I2C_RETRY after reset (pinned-bridge attach workaround)\n");
+        fflush(stdout);
+        esp_restart();
+    }
+    if (err_cmd == ESP_OK && err_data == ESP_OK) {
+        s31_i2c_retried = 0;
+    }
+}
+
+void app_main(void)
+{
+    printf("Hello world!\n");
+    esp_chip_info_t chip_info; uint32_t flash_size;
+    esp_chip_info(&chip_info);
+    printf("This is %s chip with %d CPU core(s), %s%s%s%s, ",
+           CONFIG_IDF_TARGET, chip_info.cores,
+           (chip_info.features & CHIP_FEATURE_WIFI_BGN) ? "WiFi/" : "",
+           (chip_info.features & CHIP_FEATURE_BT) ? "BT" : "",
+           (chip_info.features & CHIP_FEATURE_BLE) ? "BLE" : "",
+           (chip_info.features & CHIP_FEATURE_IEEE802154) ? ", 802.15.4 (Zigbee/Thread)" : "");
+    unsigned major_rev = chip_info.revision / 100;
+    unsigned minor_rev = chip_info.revision % 100;
+    printf("silicon revision v%d.%d, ", major_rev, minor_rev);
+    if(esp_flash_get_size(NULL, &flash_size) != ESP_OK) { printf("Get flash size failed\n"); return; }
+    printf("%" PRIu32 "MB %s flash\n", flash_size / (uint32_t)(1024 * 1024),
+           (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
+    printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
+    gpio_config_t cfg = {
+        .pin_bit_mask = (1ULL << S31_GPIO_LED),
+        .mode = GPIO_MODE_INPUT_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&cfg));
+    ESP_ERROR_CHECK(gpio_set_level(S31_GPIO_LED, 0));
+    printf("S31_GPIO_LOW GPIO5=0\n"); fflush(stdout);
+    vTaskDelay(200 / portTICK_PERIOD_MS);
+    ESP_ERROR_CHECK(gpio_set_level(S31_GPIO_LED, 1));
+    printf("S31_GPIO_READY GPIO5=HIGH readback=%d\n", (int)gpio_get_level(S31_GPIO_LED));
+    fflush(stdout);
+    s31_i2c_send();
+    for (;;) {
+        printf("S31_GPIO_TICK GPIO5=%d\n", (int)gpio_get_level(S31_GPIO_LED));
+        fflush(stdout);
+        vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
+}

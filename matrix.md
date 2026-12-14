@@ -733,7 +733,7 @@ until the engine lands — do not weaken them to HIGH-only.
 
 | Board | UART | I2C | SPI | ADC | PWM/LEDC | DAC | DMA | GPIO-in | 1-Wire | DHT-RMT | TWAI | I2S | Camera | MicroPython | WiFi/ETH | SD-SPI | Display-ext | Touch |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| openhw-esp32 | FULL | FULL | FULL | FULL | FULL | FULL (loopback) | NONE | FULL (static rails, switch wiper both directions, pushbutton w/ external 10k, keypad, joystick ADC; `INPUT_PULLUP` alone and output readback are engine gaps P4/P5) | FULL (bit-bang + Dallas, centrally green) | FULL (RMT transport) | PARTIAL (RX only; TX needs ACKing peer) | FULL (DAC out) | FULL (QQVGA via camcell) | FULL (I2C) | NONE (deferred) | NONE | FULL (SSD1306 I2C, ILI9341 SPI, ePaper full frame, N5110 fill, LCD1602 I2C, MAX7219 VSPI) | NONE |
+| openhw-esp32 | FULL | FULL | FULL | FULL | FULL | FULL (loopback) | NONE | FULL (static rails, switch wiper both directions, pushbutton w/ external 10k, keypad, joystick ADC; `INPUT_PULLUP` alone and output readback are engine gaps P4/P5) | FULL (bit-bang + Dallas, centrally green) | FULL (RMT transport) | PARTIAL (RX only; TX needs ACKing peer) | FULL (DAC out) | FULL (QQVGA via camboard) | FULL (I2C) | NONE (deferred) | NONE | FULL (SSD1306 I2C, ILI9341 SPI, ePaper full frame, N5110 fill, LCD1602 I2C, MAX7219 VSPI) | NONE |
 | openhw-esp32-cam | FULL | NONE | NONE | NONE | NONE | ABSENT (no 25/26 on shell) | NONE | NONE | NONE | NONE | NONE (no 21/22 on shell) | NONE | FULL (QQVGA) | NONE | FULL (gateway DHCP + 2-board LAN + HTTP/NAT 2026-10-20; LAN cell FLAKY: 2nd ESP32 board sometimes never joins — client serial stops after CCLI-BEGUN while the server side completes) | NONE | NONE | NONE |
 
 ### ESP32 A/B board: `openhw-esp32sc` (esp32sim classic, 2026-11-28)
@@ -809,7 +809,7 @@ the two gap cells are `test.skip` with the engine fact in the test body, never
 weakened.
 
 Specs: esp32-i2c, esp32-spi, esp32-adc, esp32-pwm, esp32-dac, esp32-onewire,
-esp32-dht22, esp32-twai (RX), esp32-i2s-tx, esp32-camcell (DevKit camera),
+esp32-dht22, esp32-twai (RX), esp32-i2s-tx, esp32-camboard (QQVGA camera),
 esp32-camboard (cam shell), esp32-mp-i2c,
 esp32-twai-tx (RX proven; TX oracle NO-GO engine-side), esp32-rmt-ir,
 esp32-touch, esp32-cam-adc, esp32-gpio-in, esp32-nvs, esp32-interrupts

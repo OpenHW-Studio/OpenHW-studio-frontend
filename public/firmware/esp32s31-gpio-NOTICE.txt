@@ -1,0 +1,102 @@
+esp32s31-gpio-flash.bin — ESP32-S31 GPIO-driving firmware (FIXEDBIN, 2 MiB)
+=========================================================================
+
+Purpose: minimal ESP-IDF v6.1 hello_world variant that, after the usual
+"Hello world!" / chip-info banner, configures GPIO5 as an output, drives it
+LOW then steady HIGH, and holds it HIGH (1 s heartbeat prints). It exists so
+tests/e2e/esp32sim-chips.spec.js can assert a WIRED host-truth cell: the
+runner's bridge_gpio_take drain publishes the GPIO5 edges to a wired LED
+model. (bridge_gpio_get is NOT asserted: on the pinned wasm 5e0dabd7 it
+returns -1 for S31 pins — that pin predates the engine gpio_get guard fix
+46a1d663; after a wasm repin the same edges-only assertion stays valid.)
+
+Build (exact commands used, 2026-12-13; scratch only, toolchain not vendored):
+  git init esp-idf-v6.1 && cd esp-idf-v6.1
+  git remote add origin https://github.com/espressif/esp-idf.git
+  git fetch --depth 1 --filter=blob:none origin fff9895c82d744c7237be8847347bdd1b07c6643
+  git fetch --depth 1 origin refs/tags/v6.1:refs/tags/v6.1   # tag dereferences to fff9895c...; makes git-describe IDF_VER=v6.1
+  git sparse-checkout init --cone
+  git sparse-checkout set components examples/get-started/hello_world tools
+  git checkout fff9895c82d744c7237be8847347bdd1b07c6643   # ESP-IDF v6.1
+  export IDF_TOOLS_PATH=$SCRATCH/.espressif IDF_PATH=$SCRATCH/esp-idf-v6.1
+  ./install.sh riscv32-esp-elf
+    # riscv32-esp-elf esp-15.2.0_20251204 (tools.json: supported_targets incl. esp32s31)
+  . $IDF_PATH/export.sh
+  # project = hello_world skeleton, main/CMakeLists.txt PRIV_REQUIRES spi_flash esp_driver_gpio,
+  # sdkconfig.defaults = engine tools/s31-hello/sdkconfig.defaults with
+  # CONFIG_APP_PROJECT_VER="s31-gpio-1" (reproducible build on), main/hello_world_main.c below.
+  idf.py --preview set-target esp32s31
+  idf.py build
+
+Outputs (offsets verified from build/flash_args: 0x2000 / 0x8000 / 0x10000, 2MB dio 80m):
+  bootloader/bootloader.bin        22160 B @0x2000   sha256 d60f6fac20b132ffe97194e3f160cb575b0fc52cea744e0a14c06658973d0b68
+  partition_table/partition-table.bin 3072 B @0x8000 sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+    (both byte-identical to the engine-pinned s31-hello-bootloader.bin /
+    s31-hello-ptable.bin — same IDF v6.1 config, reproducible build)
+  hello_world.bin                 163296 B @0x10000 sha256 fea901beca340d3f3a21e33c527b4ba89903da164fc5aa9cd4089c477c2a89ea
+
+Assembly (mirrors esp32s31-hello-flash.bin): 2 MiB of 0xFF, parts placed at
+0x2000/0x8000/0x10000 above. Assembled sha256:
+  7ef52876017209572ac55cdedbf65c26905065a2fc236c8911afd81d01d73f68  esp32s31-gpio-flash.bin
+
+Node probe on the pinned wasm (5e0dabd7..., esp32sim_new_bridge esp32s31,
+mask ROM + this image kind 5, 1M-cycle slices, gpio_take drained per slice):
+  gpio_get(5) = -1 pre-boot and after READY (expected on this pin, see above)
+  gpio_take edges: [{pin:5,level:0},{pin:5,level:1}]  (control hello: 0 edges)
+  serial: "Hello world!", "S31_GPIO_READY GPIO5=HIGH ...", "S31_GPIO_TICK GPIO5=1"
+
+--- main/hello_world_main.c (based on IDF hello_world, CC0-1.0 upstream) ---
+/*
+ * ESP32-S31 (ESP-IDF v6.1, esp32s31) minimal GPIO host-truth firmware.
+ * GPIO5 is a bonded S31 pad with a GPIO function-0 alias (0..8), not a
+ * flash/UART pad.
+ */
+#include <stdio.h>
+#include <inttypes.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "esp_err.h"
+#include "driver/gpio.h"
+#define S31_GPIO_LED GPIO_NUM_5
+void app_main(void)
+{
+    printf("Hello world!\n");
+    esp_chip_info_t chip_info; uint32_t flash_size;
+    esp_chip_info(&chip_info);
+    printf("This is %s chip with %d CPU core(s), %s%s%s%s, ",
+           CONFIG_IDF_TARGET, chip_info.cores,
+           (chip_info.features & CHIP_FEATURE_WIFI_BGN) ? "WiFi/" : "",
+           (chip_info.features & CHIP_FEATURE_BT) ? "BT" : "",
+           (chip_info.features & CHIP_FEATURE_BLE) ? "BLE" : "",
+           (chip_info.features & CHIP_FEATURE_IEEE802154) ? ", 802.15.4 (Zigbee/Thread)" : "");
+    unsigned major_rev = chip_info.revision / 100;
+    unsigned minor_rev = chip_info.revision % 100;
+    printf("silicon revision v%d.%d, ", major_rev, minor_rev);
+    if(esp_flash_get_size(NULL, &flash_size) != ESP_OK) { printf("Get flash size failed\n"); return; }
+    printf("%" PRIu32 "MB %s flash\n", flash_size / (uint32_t)(1024 * 1024),
+           (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
+    printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
+    gpio_config_t cfg = {
+        .pin_bit_mask = (1ULL << S31_GPIO_LED),
+        .mode = GPIO_MODE_INPUT_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&cfg));
+    ESP_ERROR_CHECK(gpio_set_level(S31_GPIO_LED, 0));
+    printf("S31_GPIO_LOW GPIO5=0\n"); fflush(stdout);
+    vTaskDelay(200 / portTICK_PERIOD_MS);
+    ESP_ERROR_CHECK(gpio_set_level(S31_GPIO_LED, 1));
+    printf("S31_GPIO_READY GPIO5=HIGH readback=%d\n", (int)gpio_get_level(S31_GPIO_LED));
+    fflush(stdout);
+    for (;;) {
+        printf("S31_GPIO_TICK GPIO5=%d\n", (int)gpio_get_level(S31_GPIO_LED));
+        fflush(stdout);
+        vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
+}

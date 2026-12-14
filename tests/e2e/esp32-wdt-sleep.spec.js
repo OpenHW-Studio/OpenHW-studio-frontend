@@ -6,7 +6,7 @@ import { test, expect } from '@playwright/test';
 // + RTC sleep in the wasm); no host tap, no runner change.
 // UNPROBED RISK: engine wall-vs-sim time scaling may stretch the windows;
 // timeouts below are generous. A silent WDT (no reboot) fails loudly.
-const CODE_WDT = '#include "esp_task_wdt.h"\nvoid setup(){Serial.begin(115200);delay(200);Serial.print("WDT_BOOT reason=");Serial.println((int)esp_reset_reason());esp_task_wdt_init(1,true);esp_task_wdt_add(NULL);Serial.println("WDT_ARMED");for(;;){delay(100);}}\nvoid loop(){}\n';
+const CODE_WDT = '#include "esp_task_wdt.h"\nvoid setup(){Serial.begin(115200);delay(200);Serial.print("WDT_BOOT reason=");Serial.println((int)esp_reset_reason());esp_task_wdt_config_t wdt_cfg{1000,0,true};esp_task_wdt_init(&wdt_cfg);esp_task_wdt_add(NULL);Serial.println("WDT_ARMED");for(;;){delay(100);}}\nvoid loop(){}\n';
 const CODE_SLEEP = 'void setup(){Serial.begin(115200);delay(200);Serial.println("SLEEP_READY");esp_sleep_enable_timer_wakeup(2000000);Serial.println("SLEEP_ENTER");esp_light_sleep_start();Serial.println("SLEEP_WOKE");}\nvoid loop(){delay(2000);}\n';
 
 test.describe('ESP32 watchdog + sleep', () => {

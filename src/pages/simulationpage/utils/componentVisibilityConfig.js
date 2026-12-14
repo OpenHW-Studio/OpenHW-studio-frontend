@@ -61,6 +61,20 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: 'Powered by rp2040js engine with PIO support.'
   },
 
+  'openhw-pico-2354b': {
+    status: 'beta',
+    summary: 'Clintech Pico class board on RP2354B (QFN-80, 48 GPIO, 2MB stacked flash, no radio) via pico-emu chip=4',
+    working: [
+      'Dual-Core Cortex-M33 / RP2350-family execution (chip variant _picoemu_set_chip(4))',
+      'Digital GPIO (Pico 2 header layout), Hardware PWM, ADC, UART, I2C, SPI, PIO',
+      'Opt-in QSPI PSRAM (Board options: 2/4/8/16 MB, off by default) and RP2350 secure-boot verification (off by default; unsigned images boot unchanged)',
+      'MicroPython & C/C++ (arduino-pico rpipico2 compile target)'
+    ],
+    inProgress: [],
+    limitations: ['No radio (CYW43/W5500 off unless defined by board attrs)', 'Sketches compile as rpipico2 — no arduino-pico RP2354B board entry'],
+    notes: 'RP2354B silicon via pico-emu; see boards-registry family rp2354b.'
+  },
+
   'openhw-pi3': {
     status: 'beta',
     summary: 'Raspberry Pi 3 B+ on the Pyodide board-level simulator (BCM2837, 1.2 GHz, 540 MHz PWM, 1.8k pulls)',
@@ -91,17 +105,30 @@ export const COMPONENT_STATUS_CONFIG = {
     working: ['Python scripts in the browser', 'GPIO / I2C / SPI / PWM / ADC / UART / 1-Wire / DHT / camera cells', 'SPICE-like analogue solver'],
     inProgress: [],
     limitations: ['No Linux / ARM CPU / boot / device drivers', 'Virtual time only', 'Deterministic circuit and sensor models'],
-    notes: 'Canonical name for the Pyodide Pi 4; openhw-pi4 is a backward-compatible alias.'
+    notes: 'Canonical name for the merged RPi 4 B: the single visible Pi 4 palette tile (pyodide default; unkernel/sbc-emu via the Engine menu). openhw-pi4 and openhw-rp4b are hidden backward-compatible aliases.'
   },
 
+  // DEPRECATED palette entry. `openhw-rp4b` is the legacy sbc-emu identity
+  // of the merged RPi 4B board: kept registered so saved circuits and e2e
+  // fixtures using the old type still boot (resolveBoardEngineRequest maps
+  // it to sbc-emu — the migration shim), but hidden from the Boards
+  // palette / Quick Add / ComponentSheet: `openhw-rp4a` is the single
+  // visible RPi 4 B tile, with pyodide (default) / unkernel / sbc-emu
+  // selectable in its right-click Engine menu. Same hide pattern as the
+  // legacy `openhw-pi4` alias above. Palette tiles are builtins from the
+  // @openhw/emulator catalog (emulatorLoader.buildCatalog), NOT fetched
+  // from the :5000 backend (backend sync injects only non-builtin user
+  // components and refuses builtin types) — this visibility config is
+  // therefore the owning layer for tile unification.
   'openhw-rp4b': {
+    hide: true,
     status: 'experimental',
     summary: 'Raspberry Pi 4 B (rp4b) — real Linux on sbc-emu WASM, booted from a 15 MB snapshot',
-    tooltip: 'Raspberry Pi 4 B — real Linux guest on sbc-emu WASM (rp4b).\nBoots AArch64 Linux from a snapshot; UART shell + GPIO/IIO host hooks.\nDistinct engine from rp4a/Pyodide — this is the Linux Pi 4 tile.',
+    tooltip: 'Raspberry Pi 4 B — real Linux guest on sbc-emu WASM (rp4b).\nBoots AArch64 Linux from a snapshot; UART shell + GPIO/IIO host hooks.\nLegacy identity of the merged RPi 4 B board — hidden from the palette; use the single openhw-rp4a tile and select sbc-emu in its Engine menu.',
     working: ['Linux guest boot + UART console', 'GPIO17 LED', 'GPIO27 button', 'BME280 IIO', 'MCP3008 IIO'],
     inProgress: ['Other board peripherals', 'Persistent guest filesystem'],
     limitations: ['Snapshot-only (no SD image)', 'Four host hooks only', 'No Pi 3 / Pi 5 sbc-emu modes'],
-    notes: 'Legacy alias of the merged RPi 4B board: saved rp4b projects resolve to rp4a with engine=sbc-emu (see boards-registry resolveBoardEngineRequest).'
+    notes: 'Legacy alias of the merged RPi 4B board, hidden from the palette (use the rp4a tile): saved rp4b projects resolve to sbc-emu via the migration shim in boards-registry resolveBoardEngineRequest.'
   },
 
   'openhw-pi5': {
@@ -174,6 +201,42 @@ export const COMPONENT_STATUS_CONFIG = {
     inProgress: ['Radio host cells (WiFi/BLE/802.15.4 are proven in the clone, not in this frontend)'],
     limitations: ['No one-wire/RMT, camera or MicroPython bridge', 'Merged Arduino .bin only'],
     notes: "Board arg 'esp32c6'; C6 GPIO pin map."
+  },
+
+  'openhw-esp32h2': {
+    status: 'beta',
+    summary: 'ESP32-H2 (RISC-V @ 96 MHz, BLE + IEEE 802.15.4, no Wi-Fi) on esp32sim (registration-only until the esp32h2 engine crate merges)',
+    working: ['Family registration only: openhw-esp32h2 routes to the esp32sim runner (boards-registry esp32h2, rail 3.3 V)'],
+    inProgress: ['Engine esp32h2 crate + bridge repin (pinned WASM predates the H2 factory; construct/boot are test.skip)', 'BLE/802.15.4 radio host cells (silicon present, frontend-unproven)'],
+    limitations: ['No Wi-Fi radio in H2 silicon (no wifi-gateway/esp-now claim)', 'App never runs yet: esp32h2 engine crate unmerged, pinned bridge has no H2 factory', 'No one-wire/RMT, camera or MicroPython bridge'],
+    notes: "Board arg 'esp32h2'; own mask ROM esp32h2_rev0_rom.elf (esp-rom-elfs 20241011); 4 MiB flash, 96 MHz, no PSRAM."
+  },
+
+  'openhw-esp32c5': {
+    status: 'beta',
+    summary: 'ESP32-C5 (RISC-V @ 240 MHz, Wi-Fi 6 / 802.15.4 / BLE 5) on the esp32sim host-bridge engine',
+    working: ['Mask-ROM banner boot to UART/USB console (ESP-ROM:esp32c5-20240329)', 'Backend Arduino compile (esp32:esp32:esp32c5 FQBN, core 3.3.10)'],
+    inProgress: ['Flash/app boot + host GPIO/I2C/SPI/PWM/ADC cells (pinned engine stops the C5 ROM at its USB_BOOT wait; boot-mode modelling gap)'],
+    limitations: ['App never runs yet: C5 ROM boot-mode source unmodelled in the pinned engine (boot:0x0 USB_BOOT)', 'No one-wire/RMT, camera or MicroPython bridge'],
+    notes: "Board arg 'esp32c5'; runner skips the ROM .eh_frame PT_LOAD at vaddr 0 before kind-0 load (see esp32sc-runner skipC5EhFrameLoad)."
+  },
+
+  'openhw-esp32s31': {
+    status: 'beta',
+    summary: 'ESP32-S31 (RISC-V RV32IMAFC dual-core @ 320 MHz) on esp32sim (plain machine, no host bridge)',
+    working: ['Mask-ROM boot with the committed hello flash image (FIXEDBIN) to UART/USB console'],
+    inProgress: ['Host GPIO/I2C/SPI/PWM/ADC cells (pinned esp32sim_new_bridge refuses S31 boards; engine gap)'],
+    limitations: ['No Arduino compile (no esp32s31 board in arduino-esp32 core)', 'No host-bridge component cells, one-wire/RMT, camera or MicroPython'],
+    notes: "Board arg 'esp32s31'; hello flash layout bootloader@0x2000 + ptable@0x8000 + app@0x10000 (2 MiB)."
+  },
+
+  'openhw-esp32p4': {
+    status: 'beta',
+    summary: 'ESP32-P4 (RISC-V @ 360 MHz) on esp32sim (plain machine on the pinned bridge)',
+    working: ['Mask-ROM boot with the committed hello flash image (FIXEDBIN) to UART/USB console (ESP-ROM:esp32p4-20230811, Hello world!)', 'Backend Arduino compile + boot (FQBN esp32:esp32:esp32p4:FlashSize=2M,PartitionScheme=minimal, core 3.3.10; exactly-2 MiB merged.bin on the flashMb=2 machine)'],
+    inProgress: ['Host GPIO/I2C/SPI/PWM/ADC cells (pinned a4f5f315 esp32sim_new_bridge refuses P4 names; engine 56ad4bd8 is source-only, not in the pin)'],
+    limitations: ['No host-bridge component cells, one-wire/RMT, camera or MicroPython'],
+    notes: "Board arg 'esp32p4'; runner falls back to esp32sim_new on the pinned bridge; hello flash layout bootloader@0x2000 + ptable@0x8000 + app@0x10000 (2 MiB), rev0 ROM needs no eh_frame skip."
   },
 
   // DEPRECATED palette entry. `openhw-esp32` (esp32-emu DevKit shell) is

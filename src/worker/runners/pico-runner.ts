@@ -5,6 +5,11 @@
  * Engine: Emscripten `picoemu.wasm.js` (`_picoemu_*`). One Module instance per
  * board runner (verified isolated). Arch select: 0 = RP2040 M0+ (Pico),
  * 2 = RP2350 M33 (Pico 2 default), 1 = RP2350 RISC-V Hazard3 (attr arch=rv32).
+ * Chip variant select (`_picoemu_set_chip`, engine): 0=rp2040, 1=rp2350a
+ * (Pico 2 / Pico 2 W / Pico2-eth default), 2=rp2350b, 3=rp2354a,
+ * 4=rp2354b (RP2354B board). Board attr `chip` wins; else the
+ * boards-registry family chip; the engine default is rp2350b, so Pico 2
+ * boards MUST set 1 or guests read the QFN-80 package.
  * Same UF2 family-ID auto-detect rule as the pico-emu CLI.
  *
  * Firmware contract (boardHexMap carries `compiled.hex`):
@@ -24,12 +29,20 @@
  * (board attr ethChip:'w6300') uses the same gateway bus via
  * `_board_eth6300` + `_w6300_gw_enable(1)` (one room, one DHCP pool).
  * Sockets 1-7 offload stay on the proxy path (deferred). BLE HCI deferred.
+ * Opt-in board attrs (post-init, pre-load, mirroring applyPicoChip):
+ * `psram=<MB>` → `_picoemu_psram_set_size` (QSPI PSRAM XIP window);
+ * `secureBoot=1` (+ optional `secureBootOtpPubkeyHash=<hex64>`) →
+ * `_picoemu_set_secure_boot` (picobin HASH_DEF/SIGNATURE gate inside the
+ * engine load; verdict read back via `_picoemu_secure_boot_status` after
+ * every load and published as board telemetry). Both default OFF:
+ * absent attrs skip the calls entirely.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createSPIBridge, levelPassiveNets } from '../bus-bridge.ts';
 import { pollPicoPioNeopixel } from './pico-pio-pump.ts';
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
+import { matchBoardFamily } from '../boards-registry.ts';
 // Folder-first engine bytes (owner `rp2350/Pico-emu`, aliased in
 // vite.config.js): glue + wasm are a matched pair from the same folder,
 // never mixed with npm bytes (see glue×wasm pairing matrix in git log).
@@ -84,6 +97,74 @@ function chunkExecLines(script: string, maxChars: number): string[] {
 const PICO_ARCH_M0 = 0;
 const PICO_ARCH_RV32 = 1;
 const PICO_ARCH_M33 = 2;
+// pico-emu chip-variant ids (`_picoemu_set_chip`, engine emulator.h):
+// 0=rp2040, 1=rp2350a (QFN-60), 2=rp2350b (QFN-80), 3=rp2354a, 4=rp2354b.
+const PICO_CHIP_RP2040 = 0;
+const PICO_CHIP_RP2350A = 1;
+const PICO_CHIP_RP2350B = 2;
+const PICO_CHIP_RP2354A = 3;
+const PICO_CHIP_RP2354B = 4;
+// QSPI PSRAM XIP aperture cap (engine qspidev.h QDEV_PSRAM_XIP_MAX = 16 MiB
+// at 0x11000000; SDK auto-detect EID encodings exist for 2/4/8/16 MiB).
+const PICO_PSRAM_MAX_MB = 16;
+
+/** Parse a PSRAM size attr (MB): '2'/'4MB'/8 → MB; absent/'0'/'disabled'/
+ *  'none'/'off'/invalid → 0 (= no PSRAM, engine default). Clamped to the
+ *  16 MiB XIP aperture the engine itself enforces. */
+export function parsePicoPsramMb(raw: unknown): number {
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return Math.max(0, Math.min(PICO_PSRAM_MAX_MB, Math.floor(raw)));
+    }
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (!s || s === 'disabled' || s === 'none' || s === 'off') return 0;
+    const m = /^(\d+)/.exec(s);
+    if (!m) return 0;
+    return Math.max(0, Math.min(PICO_PSRAM_MAX_MB, Number.parseInt(m[1], 10) || 0));
+}
+
+/** Resolve the secure-boot request from board attrs (engine
+ *  `_picoemu_set_secure_boot(enabled, otp_hex)`; native CLI parity:
+ *  `-secure-boot` enables, `-otp-pubkey-hash <hex64>` also enables).
+ *  `otpHex` is the hash only when it is exactly 64 hex chars (the engine
+ *  setter rejects anything else); invalid hash text is reported and
+ *  dropped (NULL binding), never a boot break. Default (no truthy
+ *  secureBoot, no valid hash) → disabled, unsigned images boot. */
+export function picoSecureBootRequest(secureBootRaw: unknown, otpHashRaw: unknown): { enabled: boolean; otpHex: string | null } {
+    const sb = typeof secureBootRaw === 'boolean'
+        ? (secureBootRaw ? '1' : '0')
+        : String(secureBootRaw ?? '').trim().toLowerCase();
+    const on = sb === '1' || sb === 'true' || sb === 'on' || sb === 'yes';
+    const hash = String(otpHashRaw ?? '').trim();
+    const otpHex = /^[0-9a-fA-F]{64}$/.test(hash) ? hash : null;
+    if (hash && !otpHex) {
+        try { console.warn('[PicoRunner] secureBootOtpPubkeyHash ignored (needs 64 hex chars)'); } catch { /* ignore */ }
+    }
+    return { enabled: on || otpHex !== null, otpHex };
+}
+
+// Engine secure-boot status codes (`_picoemu_secure_boot_status` →
+// secureboot_last_status, include/secureboot.h): SB_OK=0 at least one
+// HASH_DEF block verified, SB_NONE=1 no HASH_DEF metadata (nothing
+// signed), SB_FAIL=-1 verification failed. CAVEAT: sb_last initializes
+// to 0 and the gate (secureboot.c secureboot_gate) leaves it untouched
+// while secure boot is disabled, so the code is only meaningful after a
+// load attempted WITH secure boot enabled — callers must gate on the
+// enabled flag, never read the raw 0 as "verified" when off.
+export const PICO_SB_OK = 0;
+export const PICO_SB_NONE = 1;
+export const PICO_SB_FAIL = -1;
+
+/** Human label + refusal flag for one load attempt. `refused` is the
+ *  loader's -1 (the engine gate refuses exactly on SB_FAIL, or SB_NONE
+ *  with an OTP pubkey hash configured — hence 'refused-unsigned'). */
+export function picoSecureBootStatusLabel(enabled: boolean, code: number | null, loadRet: number): { label: string; refused: boolean } {
+    if (!enabled) return { label: 'off', refused: false };
+    const refused = loadRet === -1;
+    if (code === PICO_SB_OK) return { label: refused ? 'refused' : 'verified', refused };
+    if (code === PICO_SB_NONE) return { label: refused ? 'refused-unsigned' : 'unsigned', refused };
+    if (code === PICO_SB_FAIL) return { label: 'failed', refused };
+    return { label: refused ? 'refused' : 'unknown', refused };
+}
 // UF2 family IDs at offset 28 of block 0 (same table as pico-emu cli.js).
 const UF2_FAMILY_ARCH: Record<number, number> = {
   0xe48bff56: PICO_ARCH_M0,
@@ -142,6 +223,26 @@ export class PicoRunner extends ArmRunnerBase {
     private pyExecBuf = '';
     private pyScript = '';
     private archOpt = '';
+    private chipOpt = '';
+    // Opt-in engine board attrs (see applyPicoPsram/applyPicoSecureBoot):
+    // deriveOpts forwards the board `psram` / `secureBoot` /
+    // `secureBootOtpPubkeyHash` attrs here; the board-attr fallback in
+    // the apply methods covers direct constructions.
+    private psramOpt = '';
+    private secureBootOpt = '';
+    private secureBootOtpOpt = '';
+    // Secure-boot status surfacing (see publishSecureBootStatus): whether
+    // the gate was armed for this boot (the status code is meaningless
+    // otherwise) + change-dedup key, publishBleStatus pattern.
+    private secureBootActive = false;
+    private secureBootLastPublished = '';
+    // Set when the engine gate refuses a load (loadRet -1): the loader
+    // has already populated flash by then, so honoring the refusal means
+    // never resetting/stepping (stepBudget guard). Cleared only by a
+    // fresh runner (START recreates it), never by a later load here.
+    private secureBootRefusedBoot = false;
+    private chipVariant = PICO_CHIP_RP2350B;
+    private boardTypeStr = '';
     private fixedFirmwareUrl = '';
     private isPico2 = false;
     private arch = PICO_ARCH_M0;
@@ -165,10 +266,14 @@ export class PicoRunner extends ArmRunnerBase {
     private wantSPIBridge = false;
     private spiMirrorAttached = false;
     private spiBridge: any = null;
-    /** Browser-compiled firmware bit-reverses MOSI in its SPI driver (pack
-     * ABI: sketch TU vs prebuilt core TU disagree on bit order handling) —
-     * mirror bytes arrive reversed; reverse back at decode + reverse MISO
-     * responses on inject. Backend-compiled firmware is correct as-is. */
+    /** SPI firmware provenance (options.compileSourceBrowser): browser-pack
+     * firmware bit-reverses MOSI in its SPI driver (pack ABI: sketch TU vs
+     * prebuilt core TU disagree on bit order handling). The ENGINE now owns
+     * the compensation at its mirror boundary via
+     * `_picoemu_spimirror_set_byte_reverse(1)` (cleared by the engine on
+     * every reset/load, so each runner reset site re-applies after reset); the runner must NOT
+     * bit-reverse locally or bytes double-reverse. Backend-compiled firmware is
+     * verbatim (flag off). This field is provenance only — no local math. */
     private spiByteReverse = false;
     /** Sync engine→JS SPI exchange hook (owner engine EM_JS callback)
      * registered: drain must not re-exchange ring bytes. */
@@ -274,16 +379,24 @@ export class PicoRunner extends ArmRunnerBase {
         componentsDef: any[],
         wiresDef: any[],
         onStateUpdate: (state: any) => void,
-        options: AVRRunnerOptions & { pyScript?: string; arch?: string | number; boardSpi?: string | number; tickMHz?: string | number; boardTickMHz?: string | number; sessionId?: string; gatewayUrl?: string } = {},
+        options: AVRRunnerOptions & { pyScript?: string; arch?: string | number; boardSpi?: string | number; tickMHz?: string | number; boardTickMHz?: string | number; sessionId?: string; gatewayUrl?: string; psram?: string | number; secureBoot?: string | boolean; secureBootOtpPubkeyHash?: string } = {},
     ) {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
         this.onBleHciTx = typeof (options as any)?.onBleHciTx === 'function' ? (options as any).onBleHciTx : undefined;
         this.pyScript = String((options as any)?.pyScript || '');
         this.archOpt = String((options as any)?.arch || (options as any)?.boardArch || '').toLowerCase();
+        // Chip variant opt (deriveOpts forwards the board `chip` attr here;
+        // battrs.chip is read as a fallback in loadFirmware for direct
+        // constructions that skip deriveOpts). Resolved in applyPicoChip.
+        this.chipOpt = String((options as any)?.chipVariant ?? (options as any)?.chip ?? '').trim().toLowerCase();
         this.tickMHzOpt = String((options as any)?.tickMHz ?? (options as any)?.boardTickMHz ?? '').trim();
+        this.psramOpt = String((options as any)?.psram ?? (options as any)?.psramMb ?? '').trim();
+        this.secureBootOpt = String((options as any)?.secureBoot ?? '').trim().toLowerCase();
+        this.secureBootOtpOpt = String((options as any)?.secureBootOtpPubkeyHash ?? '').trim();
         this.fixedFirmwareUrl = String((options as any)?.fixedFirmware || '').trim();
         const typeStr = String((options as any)?.boardType || '') + ' ' + String(this.boardId || '');
-        this.isPico2 = /pico-?2|rp2350|2350/.test(typeStr);
+        this.boardTypeStr = typeStr;
+        this.isPico2 = /pico-?2|rp2350|2350|2354|clintech/.test(typeStr);
         // Network (unified-gateway path, owner folder rp2350/Pico-emu):
         // Pico W / Pico 2 W → CYW43 WiFi; pico-eth / pico-2-eth → W5500
         // on SPI (boardSpi attr selects SPI0/SPI1). The W6300 carrier
@@ -324,6 +437,20 @@ export class PicoRunner extends ArmRunnerBase {
             try {
                 const battrs: any = this.compAttrById.get(this.boardId) || {};
                 this.spiByteReverse = (options as any)?.compileSourceBrowser === true;
+                // Chip-variant attr fallback (options path is deriveOpts).
+                if (!this.chipOpt && battrs?.chip != null && String(battrs.chip).trim()) {
+                    this.chipOpt = String(battrs.chip).trim().toLowerCase();
+                }
+                // CYW43 opt-in (board attr `cyw43`): Pico W / Pico 2 W set
+                // netWifi from the type above; a board that DEFINES a radio
+                // in its attrs (e.g. an RP2354B variant) turns it on the
+                // same way. Ethernet carriers keep eth priority.
+                try {
+                    const cywRaw = String(battrs?.cyw43 ?? '').toLowerCase();
+                    if (!this.netEth && (cywRaw === '1' || cywRaw === 'true' || cywRaw === 'on' || cywRaw === 'yes')) {
+                        this.netWifi = true;
+                    }
+                } catch { /* attr detection never breaks construction */ }
                 const raw = String(battrs?.usbCdc ?? '').toLowerCase();
                 this.usbCdcMode = raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes';
                 // BLE HCI is opt-in (board attr `ble: 'hci'`): the gateway BLE
@@ -661,8 +788,9 @@ export class PicoRunner extends ArmRunnerBase {
                 // DR write calls back into JS mid-step, so full-duplex
                 // models (MFRC522/SD/NRF24/CC1101/MCP3008) answer in the same
                 // byte they are clocked in — the ring drain alone is one
-                // byte late. Browser-compiled firmware arrives bit-reversed
-                // (pack SPI driver), so reverse MOSI in and MISO out.
+                // byte late. Browser-pack bit reversal is the ENGINE's job
+                // now (see applySpiMirrorProvenance): the byte arrives here
+                // already corrected and the reply goes back verbatim.
                 try {
                     this.hasDcDisplay = false;
                     this.spiCsBoardPins.clear();
@@ -675,11 +803,6 @@ export class PicoRunner extends ArmRunnerBase {
                             if (bp) this.spiCsBoardPins.add(bp);
                         } catch { /* ignore */ }
                     }
-                    const rev8 = (v: number) => {
-                        let r = 0; let b = v & 0xff;
-                        for (let k = 0; k < 8; k++) { r = (r << 1) | (b & 1); b >>= 1; }
-                        return r;
-                    };
                     (globalThis as any).__picoemuSpiXfer = (mosi: number, idx: number) => {
                         // Replay queued GPIO edges first so CS/DC pin states
                         // (bridge frame lifecycle, DC level) are current for
@@ -687,11 +810,10 @@ export class PicoRunner extends ArmRunnerBase {
                         // driven (not SIO writes), so they never enter the
                         // edge ring — pin-bit-bang paths are unaffected.
                         try { this.replayGpioEdges(); } catch { /* ignore */ }
-                        const v = this.spiByteReverse ? rev8(mosi) : (mosi & 0xff);
+                        const v = mosi & 0xff;
                         let r: any;
                         try { r = this.spiBridge?.exchange(v, this.spiFrameIdx++); } catch { return 0xff; }
-                        const out = (r === undefined || r === null) ? 0xff : (Number(r) & 0xff);
-                        return this.spiByteReverse ? rev8(out) : out;
+                        return (r === undefined || r === null) ? 0xff : (Number(r) & 0xff);
                     };
                     this.spiSyncHook = true;
                 } catch { /* hook registration never breaks attach */ }
@@ -957,7 +1079,7 @@ export class PicoRunner extends ArmRunnerBase {
             try {
                 const c = mod._picoemu_mem_read32(base) >>> 0;
                 mod._picoemu_mem_write32(base, (c | 0x80000000) >>> 0);
-            } catch { try { mod._picoemu_reset(); } catch { /* reset never breaks tick */ } }
+            } catch { try { mod._picoemu_reset(); this.applySpiMirrorProvenance(); } catch { /* reset never breaks tick */ } }
         } catch { /* WDT never breaks the tick */ }
     }
 
@@ -995,11 +1117,6 @@ export class PicoRunner extends ArmRunnerBase {
                 });
                 const br = this.spiBridge;
                 let idx = 0;
-                const rev8 = (v: number) => {
-                    let r = 0; let b = v & 0xff;
-                    for (let k = 0; k < 8; k++) { r = (r << 1) | (b & 1); b >>= 1; }
-                    return r;
-                };
                 for (let i = 0; i < n; i++) {
                     const entry = view[i] & 0xffff;
                     if (entry === 0x200 || entry === 0x201) {
@@ -1013,13 +1130,16 @@ export class PicoRunner extends ArmRunnerBase {
                         idx++;
                     } else {
                         try {
-                            const v = this.spiByteReverse ? rev8(entry & 0xff) : (entry & 0xff);
+                            // Ring entries are already engine-corrected
+                            // (provenance reversal happens at the mirror
+                            // boundary) — exchange and inject verbatim.
+                            const v = entry & 0xff;
                             const resp = br.exchange(v, idx++);
                             // Legacy lag-1 inject: queue the model response
                             // for the next clocked byte (register-read
                             // protocols clock dummies after the address).
                             if (typeof mod._picoemu_spimirror_inject === 'function' && resp !== undefined && resp !== null) {
-                                const out = this.spiByteReverse ? rev8(Number(resp) & 0xff) : (Number(resp) & 0xff);
+                                const out = Number(resp) & 0xff;
                                 const iptr = mod._malloc(1);
                                 try { mod.HEAPU8[iptr] = out; mod._picoemu_spimirror_inject(iptr, 1); } finally { mod._free(iptr); }
                             }
@@ -1339,6 +1459,42 @@ export class PicoRunner extends ArmRunnerBase {
         } catch { /* telemetry never breaks the sim */ }
     }
 
+    /** Secure-boot verdict after a load attempt: read the engine's
+     *  `_picoemu_secure_boot_status()` (SB_OK/SB_NONE/SB_FAIL — see
+     *  picoSecureBootStatusLabel for the disabled-mode caveat) and publish
+     *  it on the board instance (publishBleStatus pattern, change-deduped).
+     *  A refused load (loader returned -1 with the gate armed) also logs a
+     *  console warning on EVERY attempt — a silently dead board is the
+     *  failure mode this exists to prevent. Never breaks the boot. */
+    private publishSecureBootStatus(loadRet: number): boolean {
+        try {
+            let code: number | null = null;
+            if (this.secureBootActive) {
+                const fn = (this.mod as any)?._picoemu_secure_boot_status;
+                if (typeof fn === 'function') {
+                    try { code = Number(fn.call(this.mod)); } catch { code = null; }
+                    if (code !== null && !Number.isFinite(code)) code = null;
+                }
+            }
+            const { label, refused } = picoSecureBootStatusLabel(this.secureBootActive, code, loadRet);
+            if (refused) {
+                try {
+                    console.warn(`[PicoRunner] secure boot REFUSED firmware load (status=${label}, code=${code}, loadRet=${loadRet})`);
+                } catch { /* ignore */ }
+            }
+            const key = `${label}|${code}|${refused ? 1 : 0}`;
+            if (key === this.secureBootLastPublished) return refused;
+            this.secureBootLastPublished = key;
+            const inst = this.instances.get(this.boardId);
+            try {
+                (inst as any)?.setState?.({
+                    secureBootStatus: label, secureBootStatusCode: code, secureBootRefused: refused,
+                });
+            } catch { /* telemetry never breaks the sim */ }
+            return refused;
+        } catch { /* telemetry never breaks the sim */ return false; }
+    }
+
     private stopBleHci(): void {
         try { this.bleClosed = true; this.bleWs?.close(); } catch { /* ignore */ }
         this.bleWs = null;
@@ -1494,6 +1650,9 @@ export class PicoRunner extends ArmRunnerBase {
                 if (!self.fixedFirmwareUrl) {
                     self.arch = self.resolveArch(payloadToU8(firmware));
                     self.mod._picoemu_init(self.arch);
+                    self.applyPicoChip();
+                    self.applyPicoPsram();
+                    self.applyPicoSecureBoot();
                 }
                 // JIT block cache (cpu.c jit_*, default on in jit_init but
                 // the wasm boot path never calls it; picoemu_set_jit is the
@@ -1548,6 +1707,9 @@ export class PicoRunner extends ArmRunnerBase {
                             const buf = new Uint8Array(await res.arrayBuffer());
                             self.arch = self.resolveArch(buf);
                             self.mod._picoemu_init(self.arch);
+                            self.applyPicoChip();
+                            self.applyPicoPsram();
+                            self.applyPicoSecureBoot();
                             try { if (typeof self.mod._picoemu_set_jit === 'function') self.mod._picoemu_set_jit(1); } catch { /* JIT optional */ }
                             if ((self.netBle || self.bleVirtual) && typeof self.mod._picoemu_bt_hci_enable === 'function') {
                                 try { self.mod._picoemu_bt_hci_enable(1); } catch { /* ignore */ }
@@ -1592,6 +1754,9 @@ export class PicoRunner extends ArmRunnerBase {
             },
             stepBudget(budget: number): number {
                 if (!self.mod) return 0;
+                // Secure-boot refusal: never step a refused image (its
+                // flash is populated; only this guard keeps it dead).
+                if (self.secureBootRefusedBoot) return 0;
                 // Refresh sensor register images BEFORE stepping so a
                 // master read inside this budget sees last tick's writes.
                 try { self.pushI2CReadMaps(); } catch { /* map push never breaks tick */ }
@@ -1770,6 +1935,16 @@ export class PicoRunner extends ArmRunnerBase {
                     const getOe = m._picoemu_get_gpio_oe?.bind(m) || m.get_gpio_oe?.bind(m);
                     const n = self.gpioIndex(pinId);
                     if (n < 0) return null;
+                    // HI pads (GP32–47, QFN-80 silicon): the whole-port
+                    // latch export is low-32 only (JS >> would wrap), so
+                    // read the per-pin raw OUT latch instead. No OE-hi
+                    // export exists — report driving (header GP32+ pins
+                    // are firmware-driven in practice).
+                    if (n >= 32) {
+                        const rawFn = m._picoemu_get_gpio_raw;
+                        if (typeof rawFn !== 'function') return null;
+                        return { level: Number(rawFn.call(m, n)) & 1, driving: true };
+                    }
                     const out = Number(getOut()) || 0;
                     // OE mask when available: only driven pins publish.
                     if (getOe) {
@@ -1847,9 +2022,134 @@ export class PicoRunner extends ArmRunnerBase {
                 self.mod = null;
             },
             resetEngine(): void {
-                try { self.mod?._picoemu_reset?.(); } catch { /* ignore */ }
+                try { self.mod?._picoemu_reset?.(); self.applySpiMirrorProvenance(); } catch { /* ignore */ }
             },
         };
+    }
+
+    /** Chip variant for `_picoemu_set_chip`: explicit `chip` attr
+     *  (name or id) wins, else the boards-registry family chip
+     *  (rp2350/pico_2_w/pico_2_eth=1 rp2350a, rp2354b=4, rp2040/pico_w=0),
+     *  else the same type tokens the arch/net detection uses. */
+    private resolveChipVariant(): number {
+        const opt = String(this.chipOpt || '').trim().toLowerCase();
+        const named: Record<string, number> = {
+            rp2040: PICO_CHIP_RP2040, rp2350a: PICO_CHIP_RP2350A,
+            rp2350b: PICO_CHIP_RP2350B, rp2354a: PICO_CHIP_RP2354A,
+            rp2354b: PICO_CHIP_RP2354B, '2350a': PICO_CHIP_RP2350A,
+            '2350b': PICO_CHIP_RP2350B, '2354a': PICO_CHIP_RP2354A,
+            '2354b': PICO_CHIP_RP2354B,
+        };
+        if (opt in named) return named[opt];
+        if (/^\d$/.test(opt)) {
+            const n = Number(opt);
+            if (n >= PICO_CHIP_RP2040 && n <= PICO_CHIP_RP2354B) return n;
+        }
+        try {
+            const fam = matchBoardFamily(this.boardTypeStr);
+            if (typeof fam.chip === 'number') return fam.chip;
+        } catch { /* fall through to type tokens */ }
+        const t = String(this.boardTypeStr || '').toLowerCase();
+        if (/2354b|clintech/.test(t)) return PICO_CHIP_RP2354B;
+        if (/2354a/.test(t)) return PICO_CHIP_RP2354A;
+        if (/rp2350b/.test(t)) return PICO_CHIP_RP2350B;
+        if (/pico-?2|rp2350|2350/.test(t)) return PICO_CHIP_RP2350A;
+        return PICO_CHIP_RP2040;
+    }
+
+    /** Record + apply the chip variant. The engine default is rp2350b
+     *  even on RP2040/Pico 2 boots (membus.c), so this must run on every
+     *  boot path right after `_picoemu_init` (init does not reset the
+     *  variant; guests read SYSINFO_PACKAGE_SEL at runtime). */
+    private applyPicoChip(): void {
+        try {
+            try {
+                const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
+                if (!this.chipOpt && battrs?.chip != null && String(battrs.chip).trim()) {
+                    this.chipOpt = String(battrs.chip).trim().toLowerCase();
+                }
+            } catch { /* attrs never break boot */ }
+            this.chipVariant = this.resolveChipVariant();
+            if (this.mod && typeof this.mod._picoemu_set_chip === 'function') {
+                this.mod._picoemu_set_chip(this.chipVariant);
+            }
+        } catch { /* chip select never breaks boot */ }
+    }
+
+    /** QSPI PSRAM size (`_picoemu_psram_set_size`, engine FEATURES 'QSPI
+     *  devices': backing RAM at XIP 0x11000000 on CS1, sized in MB,
+     *  0 = none). Opt-in board attr `psram` (MB; the RP2354B board
+     *  definition exposes 2/4/8/16 in BoardConfigModal); options path is
+     *  deriveOpts, board attrs are the fallback (applyPicoChip pattern).
+     *  Runs right after `_picoemu_init` on every boot path, before the
+     *  firmware load. The engine call happens ONLY when the attr
+     *  resolves > 0 — absent/0 keeps the engine default (no PSRAM), so
+     *  existing boards boot byte-for-byte as before. */
+    private applyPicoPsram(): void {
+        try {
+            let raw = this.psramOpt;
+            if (!raw) {
+                const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
+                if (battrs?.psram != null) raw = String(battrs.psram).trim();
+                else if (battrs?.psramMb != null) raw = String(battrs.psramMb).trim();
+            }
+            const mb = parsePicoPsramMb(raw);
+            if (mb <= 0) return;
+            if (this.mod && typeof this.mod._picoemu_psram_set_size === 'function') {
+                this.mod._picoemu_psram_set_size(mb);
+            }
+        } catch { /* PSRAM select never breaks boot */ }
+    }
+
+    /** Secure boot (`_picoemu_set_secure_boot(enabled, otp_hex)`, engine
+     *  FEATURES 'Security blocks'; native CLI `-secure-boot` /
+     *  `-otp-pubkey-hash <hex64>`): board attrs `secureBoot=1` + optional
+     *  `secureBootOtpPubkeyHash=<64 hex>`. The verification gate runs
+     *  INSIDE the engine UF2/ELF load (picobin HASH_DEF/SIGNATURE check;
+     *  failure makes the load return -1), so this runs after
+     *  `_picoemu_init` and before any load — same sites as applyPicoChip.
+     *  Default OFF: with no attr the call is skipped entirely and the
+     *  engine leaves unsigned images booting exactly as before. A valid
+     *  OTP hash alone also enables (CLI parity); the hash pointer is
+     *  passed only when valid hex64, else NULL (0) with no OTP binding. */
+    private applyPicoSecureBoot(): void {
+        try {
+            let sbRaw = this.secureBootOpt;
+            let hashRaw = this.secureBootOtpOpt;
+            if (!sbRaw || !hashRaw) {
+                const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
+                if (!sbRaw && battrs?.secureBoot != null) sbRaw = String(battrs.secureBoot).trim().toLowerCase();
+                if (!hashRaw && battrs?.secureBootOtpPubkeyHash != null) hashRaw = String(battrs.secureBootOtpPubkeyHash).trim();
+            }
+            const req = picoSecureBootRequest(sbRaw, hashRaw);
+            this.secureBootActive = req.enabled;
+            this.secureBootLastPublished = '';
+            if (!req.enabled) return;
+            const m = this.mod as any;
+            if (!m || typeof m._picoemu_set_secure_boot !== 'function') return;
+            if (!req.otpHex) {
+                m._picoemu_set_secure_boot(1, 0);
+                return;
+            }
+            const p = m._malloc(req.otpHex.length + 1);
+            try {
+                m.HEAPU8.set(new TextEncoder().encode(req.otpHex + '\0'), p);
+                m._picoemu_set_secure_boot(1, p);
+            } finally { try { m._free(p); } catch { /* ignore */ } }
+        } catch { /* secure boot select never breaks boot */ }
+    }
+
+    /** SPI mirror provenance: browser-pack firmware gets the engine-side
+     *  byte reversal (`_picoemu_spimirror_set_byte_reverse(1)`), backend
+     *  firmware stays verbatim (0). The engine clears the flag in
+     *  `spimirror_reset()` (via `_picoemu_reset()` / sdd reset), so every
+     *  runner reset site calls this AFTER `_picoemu_reset()`. */
+    private applySpiMirrorProvenance(): void {
+        try {
+            const fn = this.mod?._picoemu_spimirror_set_byte_reverse;
+            if (typeof fn !== 'function') return;
+            fn.call(this.mod, this.spiByteReverse ? 1 : 0);
+        } catch { /* provenance never breaks boot */ }
     }
 
     private resolveArch(u8: Uint8Array | null): number {
@@ -1909,13 +2209,31 @@ export class PicoRunner extends ArmRunnerBase {
         const looksUf2 = u8.length >= 512 && u8[0] === 0x55 && u8[1] === 0x46 && u8[2] === 0x32 && u8[3] === 0x0a;
         const ptr = this.mod._malloc(u8.length);
         this.mod.HEAPU8.set(u8, ptr);
+        let loadRet = 0;
         try {
-            if (looksUf2) this.mod._picoemu_load_uf2(ptr, u8.length);
-            else this.mod._picoemu_load_elf(ptr, u8.length);
+            loadRet = Number(looksUf2 ? this.mod._picoemu_load_uf2(ptr, u8.length) : this.mod._picoemu_load_elf(ptr, u8.length)) || 0;
         } finally {
             this.mod._free(ptr);
         }
+        // Secure-boot verdict, read AFTER the load attempt (the gate runs
+        // inside the engine load; refusal returns -1): publish it so a
+        // refused boot is visible in telemetry/console, never silent.
+        // Covers every path — loadImage is the single funnel (direct,
+        // fixed-firmware, and bootMicroPython all load through here).
+        let refused = false;
+        try { refused = this.publishSecureBootStatus(loadRet) === true; } catch { /* status never breaks boot */ }
+        if (refused) {
+            // Engine gate refused this image (loadRet -1): the loader has
+            // already populated flash, so resetting here would boot the
+            // refused guest. Stay dead (stepBudget guard) — the warning +
+            // board state above are the visible refusal, never silent.
+            this.secureBootRefusedBoot = true;
+            return;
+        }
         this.mod._picoemu_reset();
+        // Engine cleared SPI provenance on this load/reset — re-apply
+        // from the compile-source flag (browser=1, backend=verbatim).
+        this.applySpiMirrorProvenance();
     }
 
     private async bootMicroPython(): Promise<void> {
@@ -1957,6 +2275,7 @@ export class PicoRunner extends ArmRunnerBase {
 
 
     private lastGpioOut = 0;
+    private lastCyw43Led: boolean | null = null;
 
     /** Board-to-board GPIO fan-out (mirrors the ESP32/F1 override).
      *
@@ -2135,11 +2454,21 @@ export class PicoRunner extends ArmRunnerBase {
         } catch { /* ignore */ }
     }
 
-    /** Board pin label → RP2040 GPIO index (GPn, Dn/An aliases, bare n). */
+    /** Board pin label → GPIO index (GPn, Dn/An aliases, bare n).
+     *  Header pins cap at GP28; QFN-80 silicon (rp2350b/rp2354b, chip
+     *  2/4) additionally exposes GP29–GP47 to firmware pins. */
     public gpioIndex(pinId: string): number {
         const raw = String(pinId || '').toUpperCase();
         let m = raw.match(/^GP(?:IO)?(\d{1,2})$/);
-        if (m) return Number(m[1]) <= 28 ? Number(m[1]) : -1;
+        if (m) {
+            const n = Number(m[1]);
+            if (n <= 28) return n;
+            const isB = this.chipVariant === PICO_CHIP_RP2350B
+                || this.chipVariant === PICO_CHIP_RP2354B
+                || this.resolveChipVariant() === PICO_CHIP_RP2350B
+                || this.resolveChipVariant() === PICO_CHIP_RP2354B;
+            return isB && n <= 47 ? n : -1;
+        }
         m = raw.match(/^D(\d{1,2})$/);
         if (m) {
             const d = Number(m[1]);
@@ -2154,13 +2483,29 @@ export class PicoRunner extends ArmRunnerBase {
     private pollGpio(): void {
         // Legacy whole-port publisher — superseded by pollGpioBidirectional
         // → sampleGpioOut (direction-gated via OE, per-pin). Kept only for
-        // the onboard GP25 LED state mirror (the shell's builtInLed dot is
+        // the onboard LED state mirror (the shell's builtInLed dot is
         // not a wire net, so the base poll never touches it).
         try {
+            // W boards (Pico W / Pico 2 W, netWifi): the onboard LED is
+            // CYW43 chip GPIO0 (WL_GPIO0), NOT RP2040/RP2350 GP25 — poll
+            // the engine's CYW43 GPIO-out state (bit0) into the same
+            // builtInLed state the board view renders.
+            if (this.netWifi) {
+                const fn = this.mod?._picoemu_cyw43_gpio_out;
+                if (typeof fn === 'function') {
+                    const led = !!((Number(fn.call(this.mod)) || 0) & 1);
+                    if (led !== this.lastCyw43Led) {
+                        this.lastCyw43Led = led;
+                        const ledInst = this.instances.get(this.boardId);
+                        try { (ledInst as any)?.setState?.({ builtInLed: led }); } catch { /* ignore */ }
+                    }
+                }
+                return;
+            }
             const out = Number(this.mod?._picoemu_get_gpio_out?.()) || 0;
             const changed = (out ^ this.lastGpioOut) >>> 0;
             this.lastGpioOut = out;
-            // Onboard LED is GP25.
+            // Onboard LED is GP25 (bare Pico / Pico 2 / RP2354B boards).
             if ((changed >> 25) & 1) {
                 const ledInst = this.instances.get(this.boardId);
                 try { (ledInst as any)?.setState?.({ builtInLed: !!((out >> 25) & 1) }); } catch { /* ignore */ }

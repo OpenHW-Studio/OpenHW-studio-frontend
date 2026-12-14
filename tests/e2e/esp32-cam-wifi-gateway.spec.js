@@ -58,7 +58,7 @@ test.describe('ESP32-CAM WiFi gateway', () => {
     await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 30000 });
     const setup = await page.evaluate((code) => window.OpenHWE2E.setupCircuit({
       components: [
-        { id: 'cam1', type: 'openhw-esp32-cam', attrs: {}, x: 100, y: 100 },
+        { id: 'cam1', type: 'openhw-esp32-cam', attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', macAddress: '24:6F:28:00:00:42' }, x: 100, y: 100 },
       ],
       wires: [],
       code,

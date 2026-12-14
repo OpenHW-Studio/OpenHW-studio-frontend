@@ -1,0 +1,40 @@
+esp32p4-hello-flash.bin — ESP32-P4 hello_world firmware (FIXEDBIN, 2 MiB)
+========================================================================
+
+Assembled merged flash image from the engine-tracked ESP-IDF hello_world
+parts for the ESP32-P4 rev < 3 (single-core build), exactly as the
+engine golden test cli/tests/goldens.rs `hello_world_p4` loads them
+(p4_run_on("esp32p4_rev0", "p4-hello", ...) with --flash-mb 2):
+
+  offset     part                                   bytes   sha256
+  0x2000     p4-hello-bootloader.bin                22976   0e26660af390c44f5713e6b1cee662706a6db6abeb48e9579cafc743b0976818
+  0x8000     p4-hello-ptable.bin                     3072   7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  0x10000    p4-hello_world.bin                     158832   685543d64440eb109dc0a56108a06273e85b18700bd585b39d067ad45e770293
+
+Bootloader offset 0x2000 is esp32p4 Soc::BOOTLOADER_OFFSET
+(esp32p4/src/soc.rs:107, IDF v5.5.3 BOOTLOADER_OFFSET_IN_FLASH);
+ptable@0x8000 and app@0x10000 are the placements in cli/src/lib.rs:1263-1265.
+The image is padded with 0xFF to the full 2 MiB flash size
+(engine web/wasm/fw/p4-hello.json: flash_mb 2, psram_mb 0).
+
+  esp32p4-hello-flash.bin  2097152 bytes  sha256 bf0c7d207301e86a3c5c8edacdeba20538910839f4ac2ed728fba5dbf94da7d1
+
+Mask ROM: esp32p4_rev0_rom.elf (engine web/wasm/fw/, committed here as
+public/firmware/esp32p4_rev0_rom.elf, 243316 bytes,
+sha256 948f2c7d108d04a9c3a982f9c1c498fb17f2c4a68abc51f87782592034d7ce44).
+rev0 (ECO0) is the ROM the rev < 3 hello parts expect
+(goldens.rs hello_world_p4: ESP-ROM:esp32p4-20230811, chip revision v1.0);
+the rev300/eCO5 ROM pairs with the separate p4-hello-rev3 parts.
+The rev0 ROM needs no .eh_frame load skip (unlike esp32c5): its
+.eh_frame sits in a LOAD segment at vaddr 0x40000000 and the vaddr-0
+LOADs carry filesz 0 (readelf -l).
+
+Expected console (engine tests/golden/hello-p4.console.txt):
+  ESP-ROM:esp32p4-20230811
+  ...
+  Hello world!
+  This is esp32p4 chip with 2 CPU core(s), , silicon revision v1.0, 2MB external flash
+
+The hello firmware only prints to the console (then a 10 s restart
+countdown); it drives no GPIO, so no wired-LED host cell is claimed
+for this image.

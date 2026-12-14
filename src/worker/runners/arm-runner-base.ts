@@ -1179,8 +1179,6 @@ export abstract class ArmRunnerBase implements BoardRunner {
     private oneWireState = new Map<string, { lowStartUs: number | null; highStartUs: number | null }>();
 
     private dispatchOptionalOneWire(pinId: string, isHigh: boolean, cycles?: number): void {
-        // TEMP diagnostic (remove after OneWire diagnosis).
-        if (((this as any).__owEntry = (((this as any).__owEntry || 0) + 1)) <= 20) console.warn('[owentry] pin=' + pinId + ' high=' + isHigh + ' cycles=' + cycles);
         const key = String(pinId || '').toUpperCase();
         let state = this.oneWireState.get(key);
         if (!state) {
@@ -1264,8 +1262,6 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 invokeOptional(endpoint.inst as any, ['onPulseLow', 'onDigitalPulseLow', 'onOneWirePulseLow'], [endpoint.pinId, meta]);
             }
         }
-        // TEMP diagnostic (remove after OneWire diagnosis).
-        if (((this as any).__owDbg = (((this as any).__owDbg || 0) + 1)) <= 20) console.warn('[owdisp] pin=' + key + ' lowUs=' + lowUs.toFixed(0) + ' hasOW=' + hasOneWire);
         if (lowUs >= 360) {
             const meta = { protocol: 'onewire', boardPin: key, pulseUs: lowUs, kind: 'reset', cycles };
             for (const endpoint of endpoints) {

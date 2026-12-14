@@ -166,7 +166,10 @@ const ENGINES = [
             name: 'picoemu.wasm.wasm',
             role: 'wasm',
             pinned: 'src/engines/pico-emu/picoemu.wasm.wasm',
-            copies: ['public/wasm/picoemu.wasm.wasm'],
+            copies: [
+              'public/wasm/picoemu.wasm.wasm',
+              'public/vendor/board-engines/pico-emu/picoemu.wasm.wasm',
+            ],
             owner: 'picoemu.wasm.wasm',
           },
         ],
@@ -187,7 +190,7 @@ const ENGINES = [
       {
         id: 'bridge-wasm',
         pair: false,
-        note: 'pinned rebuilt bridge wasm sha256 97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12 (152 exports incl. can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
+        note: 'pinned rebuilt bridge wasm sha256 b802bde6073936712bb86d5da54bffcd2beea76725bf65be120ea0273251a1ef (163 exports incl. esp32sim_bridge_touch_set over 5e0dabd7; can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
         files: [
           {
             name: 'esp32sim-bridge.wasm',

@@ -53,7 +53,8 @@ test.describe('ESP32-CAM touch T0 (switch-driven counts)', () => {
     console.log('CAM-TOUCH HIGH values:', JSON.stringify(hiVals.slice(0, 8)));
     expect(hi.pass).toBe(true);
     expect(hiVals.length).toBeGreaterThan(0);
-    for (const v of hiVals.slice(2)) expect(v).toBeLessThan(100);
+    // Engine touched count is 300 (untouched 1000); <500 proves the touched end.
+    for (const v of hiVals.slice(2)) expect(v).toBeLessThan(500);
 
     const lo = await runTouch(page, '0');
     console.log('CAM-TOUCH LOW reasons:', JSON.stringify(lo.reasons || []), 'lines:', lo.serialLines);

@@ -35,6 +35,12 @@ export interface BoardFamily {
   capabilities: string[];
   /** Firmware kinds accepted without backend compile. */
   firmware: string[];
+  /** pico-emu chip variant (`_picoemu_set_chip` id) for Pico families:
+    * 0=rp2040, 1=rp2350a (QFN-60, Pico 2 / Pico 2 W / Pico2 eth),
+    * 2=rp2350b (QFN-80), 3=rp2354a, 4=rp2354b (QFN-80, 48 GPIO, 2MB
+    * stacked flash — Clintech Pico class). Omitted = runner default.
+    * A board `chip` attr overrides this per-instance (see pico-runner). */
+  chip?: number;
   /** Source language edited by this family. Optional: omitted rows default
     to 'arduino' (see src/utils/boardLanguageUtils.js). */
   language?: 'python' | 'assembly' | 'arduino';
@@ -159,11 +165,33 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     ],
   },
   {
+    // RP2354B (QFN-80, 48 GPIO, 2MB stacked flash) — the Clintech Pico
+    // class board. No radio: CYW43/W5500 stay off unless a board instance
+    // defines them (attrs cyw43=1 / ethChip). Must precede the generic
+    // rp2350 row ('2354b' has no '2350', but keep chip rows specific-first).
+    // Firmware compiles as rpipico2 (no arduino-pico RP2354B entry exists);
+    // the runner selects the silicon via _picoemu_set_chip(4).
+    family: 'rp2354b',
+    match: ['rp2354b', '2354b', 'pico-2354', 'clintech'],
+    railVoltage: 3.3,
+    engine: 'pico-emu',
+    runner: 'runners/pico-runner.ts',
+    chip: 4,
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch', 'micropython-script'],
+    limits: [
+      { code: 'rp2354b-compile-target', detail: 'RP2354B chip=4 (48 GPIO, 2MB stacked flash) via _picoemu_set_chip(4); sketches compile as rp2040:rp2040:rpipico2 (no arduino-pico RP2354B board entry). Header pin table follows the Pico 2 layout; chip-only GPIOs beyond the header are not wired pins.' },
+      { code: 'psram-opt-in', detail: 'QSPI PSRAM off by default (engine default 0). Board attr psram=<MB 2|4|8|16> (BoardConfigModal QSPI PSRAM) calls _picoemu_psram_set_size(mb) after init, before load; XIP window 0x11000000, 16 MiB aperture max.' },
+      { code: 'secure-boot-opt-in', detail: 'Secure boot off by default (unsigned images boot as before). Board attrs secureBoot=1 (+ optional secureBootOtpPubkeyHash=<64 hex>) call _picoemu_set_secure_boot at init; the engine load then verifies picobin HASH_DEF/SIGNATURE and refuses unsigned/unverified images.' },
+    ],
+  },
+  {
     family: 'pico_2_eth',
     match: ['pico-2-eth', 'pico2-eth', '5500_evb_pico2'],
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 1,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'ethernet'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'ethernet-gateway', detail: 'W5500 MACRAW via unified gateway (:5030); sockets 1-7 offload deferred. W6300 carrier: board attr ethChip=w6300 (same room/pool/pump).' }],
@@ -174,16 +202,21 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 0,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'ethernet'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'ethernet-gateway', detail: 'W5500 MACRAW via unified gateway (:5030); sockets 1-7 offload deferred. W6300 carrier: board attr ethChip=w6300 (same room/pool/pump).' }],
   },
   {
+    // Distinct board from pico-2 (rp2350 row): RP2350A (chip=1) + CYW43.
+    // Onboard LED is CYW43 chip GPIO0 (WL_GPIO0), NOT GP25 — the runner
+    // polls _picoemu_cyw43_gpio_out() bit0 for these W boards.
     family: 'pico_2_w',
     match: ['pico-2-w', 'pico2w', 'rpipico2w'],
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 1,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'wifi'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'wifi-gateway', detail: 'CYW43 via unified gateway (:5030); BLE HCI deferred.' }],
@@ -194,19 +227,23 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 0,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'wifi'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: [{ code: 'wifi-gateway', detail: 'CYW43 via unified gateway (:5030); BLE HCI deferred.' }],
   },
   {
+    // Pico 2 = RP2350A (QFN-60, chip=1): an explicit board/RP2350B silicon
+    // is selected per-instance via the `chip` attr (see pico-runner).
     family: 'rp2350',
     match: ['pico-2', 'pico2', 'rp2350', '2350'],
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 1,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch', 'micropython-script'],
-    limits: NO_LIMITS,
+    limits: [{ code: 'secure-boot-opt-in', detail: 'Secure boot off by default (unsigned images boot as before). Board attrs secureBoot=1 (+ optional secureBootOtpPubkeyHash=<64 hex>) call _picoemu_set_secure_boot at init; the engine load then verifies picobin HASH_DEF/SIGNATURE and refuses unsigned/unverified images. QSPI PSRAM via board attr psram=<MB> (_picoemu_psram_set_size; UI-exposed on RP2354B).' }],
   },
   {
     family: 'rp2040',
@@ -214,9 +251,78 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'pico-emu',
     runner: 'runners/pico-runner.ts',
+    chip: 0,
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'softserial', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch', 'micropython-script'],
     limits: NO_LIMITS,
+  },
+  {
+    family: 'esp32s31',
+    // FIRST of the esp32* rows: 'esp32s31' contains 'esp32s3', so this row
+    // must win over the S3 row below (first full-match wins). Bare-module
+    // board arg 'esp32s31' on the esp32sim runner with its own mask ROM
+    // (esp32s31_rev0_rom.elf) and 320 MHz chip clock. Engine gap: the
+    // pinned bridge's esp32sim_new_bridge refuses S31 boards (allowlist is
+    // S3/C3/C6/C5/classic), so the runner creates this chip with plain
+    // esp32sim_new — guest serial boots, but no GPIO/I2C/SPI/PWM/ADC host
+    // bridge cells. No arduino-esp32 board exists for S31 (core 3.3.10
+    // boards.txt has no esp32s31), so firmware is FIXEDBIN merged flash
+    // only (hello layout: bootloader@0x2000 + ptable@0x8000 + app@0x10000).
+    match: ['esp32s31'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['uart'],
+    firmware: ['fixed-bin'],
+    limits: [
+      { code: 'no-host-bridge', detail: 'esp32sim_new_bridge refuses esp32s31/s31 boards in the pinned bridge WASM (857960dc); the runner falls back to esp32sim_new. Guest UART/USB console boots, but GPIO/I2C/SPI/PWM/ADC host component cells are not bridged. Do not claim component-truth cells for this chip.' },
+      { code: 'no-arduino-compile', detail: 'No esp32s31 board in arduino-esp32 core 3.3.10 (backend compile unavailable); boot via board firmware attr FIXEDBIN merged flash image only (bootloader@0x2000 + ptable@0x8000 + app@0x10000, 2 MiB).' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
+      { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
+    ],
+  },
+  {
+    family: 'esp32p4',
+    // Bare-module board arg 'esp32p4' (rev < 3) on the esp32sim runner with
+    // its ECO0 mask ROM (esp32p4_rev0_rom.elf, sha256 948f2c7d...) and
+    // 360 MHz chip clock (esp32p4 periph::CPU_HZ = 360_000_000,
+    // esp32p4/src/periph.rs:19). 'esp32p4' contains none of the
+    // esp32s31/esp32s3/esp32c3/esp32c6/esp32c5 tokens, so the only ordering
+    // hazard is the generic 'esp32' row below (this row sits above it and
+    // 'esp32p4' is in that row's exclude list). PINNED-BRIDGE GAP (probed
+    // 2026-12-14, Node, pinned wasm a4f5f315): esp32sim_new_bridge refuses
+    // every P4 name — the pin predates engine 56ad4bd8 ("make ESP32-P4 a
+    // bridge-factory chip", source-only, no binary rebuilt) — while the
+    // plain esp32sim_new('esp32p4') constructs at 360 MHz and boots the
+    // committed hello image to 'Hello world!'. The runner therefore falls
+    // back to esp32sim_new for this chip only (see esp32sc-runner
+    // loadFirmware); guest serial boots, but no GPIO/I2C/SPI/PWM/ADC host
+    // bridge cells. No emulator-package UI shell exists yet (same
+    // registration-only shape as esp32s31/esp32c5); family routing alone
+    // boots it. Two firmware load modes share the one registered
+    // flashMb=2 machine sizing: the committed FIXEDBIN merged flash
+    // (bootloader@0x2000 + ptable@0x8000 + app@0x10000, 2 MiB — the engine
+    // goldens p4-hello pairing, cli/tests/goldens.rs p4_run_on flash-mb 2)
+    // and backend-compiled Arduino sketches via BOARD_FQBN.esp32p4
+    // (esp32:esp32:esp32p4:FlashSize=2M,PartitionScheme=minimal — core
+    // 3.3.10 boards.txt:538-545 FlashSize.2M + :480-481
+    // PartitionScheme.minimal; FlashSize=2M alone keeps the default 4 MiB
+    // partitions and fails "partition 3 invalid ... exceeds flash chip
+    // size 0x200000", probed 2026-12-14; both options together give the
+    // exactly-2 MiB minimal-partition merged.bin, Node + backend probed).
+    match: ['esp32p4'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['uart'],
+    firmware: ['arduino-sketch', 'fixed-bin'],
+    limits: [
+      { code: 'no-host-bridge', detail: 'Pinned bridge a4f5f315 esp32sim_new_bridge refuses esp32p4/p4 (allowlist predates engine 56ad4bd8); the runner falls back to esp32sim_new for esp32p4 only. Guest UART/USB console boots both the FIXEDBIN hello and backend-compiled Arduino sketches, but GPIO/I2C/SPI/PWM/ADC host component cells are not bridged (probed on the plain machine: bridge_gpio_get=-1, bridge_i2c_set rc=1). Do not claim component-truth cells for this chip. Revisit when the bridge is repinned past 56ad4bd8.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
+      { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
+    ],
   },
   {
     family: 'esp32s3',
@@ -234,6 +340,33 @@ export const BOARD_FAMILIES: BoardFamily[] = [
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset; the OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still).' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
       { code: 'no-wifi-gateway', detail: 'Runner carries the opt-in unified-gateway WiFi relay (board attrs gateway:1/gatewayUrl, off by default); no frontend gateway cell is proven for this chip yet.' },
+    ],
+  },
+  {
+    family: 'esp32c5',
+    // Before the C3/C6 rows: bare-module board arg 'esp32c5' on the esp32sim
+    // runner with its own mask ROM (esp32c5_rev0_rom.elf, espressif
+    // esp-rom-elfs 20241011, sha256 34141e69...) and 240 MHz chip clock.
+    // 'esp32c5' contains neither 'esp32c3' nor 'esp32c6', so no substring
+    // hazard exists either way; ordering here keeps the C-family together.
+    // The pinned bridge (a4f5f315) accepts esp32c5/c5 (probed: new_bridge
+    // non-null at 240 MHz, bridge_i2c_set rc=0). Backend Arduino compile
+    // works (esp32:esp32:esp32c5 in arduino-esp32 core 3.3.10), but the C5
+    // mask ROM stops at its USB_BOOT wait in the pinned engine — see the
+    // no-flash-boot limit. No emulator-package UI shell exists yet (same
+    // registration-only shape as esp32s31); family routing alone boots it.
+    match: ['esp32c5'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['uart'],
+    firmware: ['arduino-sketch'],
+    limits: [
+      { code: 'no-flash-boot', detail: 'Pinned bridge a4f5f315 constructs esp32c5 and the mask ROM banner boots (ESP-ROM:esp32c5-20240329), but the ROM then stops at boot:0x0 (USB_BOOT) "wait usb download" — the C5 boot-mode source is not modelled in the engine (native CLI --strap sweep, pre-boot GPIO0/1 drives and the S31-style strap 0x10 all leave boot:0x0 unchanged; engine esp32c5/C5-DELTA.md claims the ROM banner only, no ROM-to-app boot). Backend-compiled sketches (esp32:esp32:esp32c5) never execute in this frontend yet, so no app/GPIO host-truth cell may be claimed for this chip. Revisit when the engine models C5 boot mode + the bridge is repinned.' },
+      { code: 'rom-ehframe-load-skip', detail: 'esp32c5_rev0_rom.elf carries a PT_LOAD for .eh_frame at vaddr 0 (unlike C6); the shared esp_soc loader rejects it as unmapped, so the runner rewrites that one program header to the C5 flash window (0x42000000) before esp32sim_load(kind=0) — the same skip as the engine external test esp32c5/tests/boot_proof.rs. The committed ELF bytes are unchanged upstream (sha256 34141e699c5f0f420ab18b714a7d0f198378c5f3025f449058431d7e9cc630ad); nothing is read from that segment.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
+      { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
     ],
   },
   {
@@ -264,6 +397,38 @@ export const BOARD_FAMILIES: BoardFamily[] = [
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset; the OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still).' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
       { code: 'no-wifi-gateway', detail: 'Runner carries the opt-in unified-gateway WiFi relay (board attrs gateway:1/gatewayUrl, off by default); no frontend gateway cell is proven for this chip yet.' },
+    ],
+  },
+  {
+    family: 'esp32h2',
+    // ESP32-H2 (RISC-V RV32IMA single-core @ 96 MHz): C6's sibling — BLE +
+    // IEEE 802.15.4 silicon, NO Wi-Fi (IDF v5.5.4 soc_caps.h: SOC_BLE_SUPPORTED
+    // :623, SOC_IEEE802154_SUPPORTED :51, no SOC_WIFI caps at all; CPU 96 MHz
+    // per esp_system Kconfig.cpu default + arduino-esp32 3.3.10 boards.txt
+    // esp32h2.build.f_cpu=96000000L). Bare-module board arg 'esp32h2' on the
+    // esp32sim runner with its own mask ROM (esp32h2_rev0_rom.elf, espressif
+    // esp-rom-elfs 20241011, sha256 f3aa0a03...). Substring hygiene:
+    // 'esp32h2' contains neither 'esp32c3'/'esp32c6'/'esp32c5'/'esp32s3' nor
+    // is contained in them, but it DOES contain the generic 'esp32' token —
+    // so this explicit row (and its 'esp32h2' entry in the generic row's
+    // exclude list below) keeps it out of the esp32c6/generic-esp32 buckets.
+    // ENGINE GAP: the esp32h2 engine crate (agent/esp32h2-crate) is not
+    // merged yet and the pinned bridge WASM predates the H2 factory, so
+    // construct/boot are test.skip until the crate lands and the bridge is
+    // repinned. Registration-only shape (no emulator-package UI shell, like
+    // C5/S31); family routing alone resolves it.
+    match: ['esp32h2'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['uart'],
+    firmware: ['fixed-bin', 'arduino-sketch'],
+    limits: [
+      { code: 'no-engine-crate', detail: 'Engine esp32h2 crate (agent/esp32h2-crate) unmerged at registration time (2026-12-14) and the pinned bridge WASM predates the H2 factory (no esp32h2/h2 board arg), so esp32sim_new_bridge cannot construct this chip yet. Construct/boot cells stay test.skip until the crate merges and the bridge is repinned; no flash image exists for H2 yet (no hello parts) — do not fabricate one from a C6 binary.' },
+      { code: 'no-wifi-silicon', detail: 'ESP32-H2 silicon has BLE + IEEE 802.15.4 and NO Wi-Fi radio (IDF v5.5.4 esp32h2 soc_caps.h: SOC_BLE_SUPPORTED, SOC_IEEE802154_SUPPORTED; no SOC_WIFI caps). No wifi-gateway/esp-now capability is claimed for this family; the runner Wi-Fi relay stays off (and is C6-gated in the runner thread/wifi paths).' },
+      { code: 'no-radio-bridge', detail: 'BLE/802.15.4 radio host cells are not proven in this frontend for this chip yet (engine crate unmerged); radio-transport claims wait for the engine crate + repinned bridge.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
     ],
   },
   {
@@ -325,7 +490,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     // circuits and e2e fixtures still resolve, but boots on esp32sim
     // exactly like openhw-esp32sc. The old esp32-emu engine is retired.
     match: ['esp32'],
-    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6'],
+    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6', 'esp32c5', 'esp32s31', 'esp32p4', 'esp32h2'],
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',

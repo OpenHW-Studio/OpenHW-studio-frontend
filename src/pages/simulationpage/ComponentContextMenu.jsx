@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react';
 import { Bug } from 'lucide-react';
 import { normalizeBoardKind, isProgrammableBoardType } from './utils/hardwareUtils';
+import { resolveBoardEngineRequest, SBCEMU_WIRED_REASON, UNKERNEL_WIRED_REASON } from '../../worker/boards-registry.ts';
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 function resolveComponentAttrString(attrs, key, fallback = '') {
@@ -60,12 +61,13 @@ export const ComponentContextMenu = ({
     let menus = [];
 
     // Pi 3 B+ / Pi 4 B (rp4a + openhw-pi4 alias, merged RPi 4B) / Pi 5
-    // engine selector. The merged RPi 4B (kind pi4, plus legacy rp4b
-    // types) also offers sbc-emu: a real Linux guest from snapshot.
-    // Legacy rp4b boards with no engine attr default to sbc-emu.
+    // engine selector. Engine identity/defaults come ONLY from
+    // boards-registry resolveBoardEngineRequest (the migration shim):
+    // canonical rp4a defaults to pyodide, legacy rp4b resolves to its
+    // fixed sbc-emu engine. Do not duplicate that logic here.
     if (kind === 'pi3' || kind === 'pi4' || kind === 'pi5' || kind === 'rp4b') {
-      const rawEngine = resolveComponentAttrString(comp?.attrs, 'engine', '');
-      const currentEngine = rawEngine || (kind === 'rp4b' ? 'sbc-emu' : 'pyodide');
+      const resolvedEngine = resolveBoardEngineRequest(comp);
+      const currentEngine = resolvedEngine.engine;
       const isPi4Selector = kind === 'pi4' || kind === 'rp4b' || kind === 'pi3';
       const engineOptions = [
         {
@@ -76,8 +78,7 @@ export const ComponentContextMenu = ({
         },
         {
           label: 'unkernel',
-          note: 'experimental · not wired — no browser SDK bundle / host bridge here; Pyodide still runs',
-          badge: 'NOT WIRED',
+          note: UNKERNEL_WIRED_REASON,
           active: currentEngine === 'unkernel',
           onClick: () => updateComponentAttr?.(comp.id, 'engine', 'unkernel'),
         },
@@ -85,7 +86,7 @@ export const ComponentContextMenu = ({
       if (isPi4Selector) {
         engineOptions.push({
           label: 'sbc-emu (Linux)',
-          note: 'real Linux guest · snapshot · GPIO/I2C/SPI hooks',
+          note: SBCEMU_WIRED_REASON,
           active: currentEngine === 'sbc-emu',
           onClick: () => updateComponentAttr?.(comp.id, 'engine', 'sbc-emu'),
         });

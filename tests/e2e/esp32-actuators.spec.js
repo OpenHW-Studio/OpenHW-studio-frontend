@@ -100,6 +100,19 @@ test.describe('ESP32 actuators (motor, buzzer, servo)', () => {
     await page.waitForTimeout(1500);
   });
 
+  // Servo dwell arithmetic (why the sketch below dwells 180 ms per target):
+  // ServoLogic (openhw-studio-emulator openhw-servo/logic.ts:131) slews at
+  // 500 deg/s (SG90 datasheet 0.12s/60deg; ServoLogic SERVO_SLEW_DEG_PER_SEC). The two pulse targets are 1500us -> 92.72 deg and
+  // 2000us -> 141.21 deg (delta 48.49 deg), so a full transit takes
+  // 48.49 / 500 = 97 ms. The old 60 ms
+  // dwell allowed only 24 deg of travel per leg, so the servo never reached
+  // either target and instead triangle-waved around the 116.96 deg mean
+  // (peaks ~129 deg, troughs ~105 deg) -- characterization: 3 runs, 0/3 pass,
+  // with the >135 deg / <100 deg assertions outside the reachable band.
+  // A 180 ms dwell gives 90 deg of travel capacity at 500 deg/s, completing
+  // the 48.49 deg transit with ~83 ms to spare settled at each target.
+  // Assertions below are unchanged: they are correct for a servo that
+  // actually reaches its targets; only the stimulus dwell was too short.
   test('servo angle follows the 50 Hz pulse width', async ({ page }) => {
     const setup = await page.evaluate(() => window.OpenHWE2E.setupCircuit({
       components: [
@@ -113,7 +126,7 @@ test.describe('ESP32 actuators (motor, buzzer, servo)', () => {
       ],
       code: [
         'void setup(){ Serial.begin(115200); ledcAttach(13, 50, 16); Serial.println("SRV_RDY"); }',
-        'void loop(){ ledcWrite(13, 4915); delay(60); ledcWrite(13, 6554); delay(60); }',
+        'void loop(){ ledcWrite(13, 4915); delay(180); ledcWrite(13, 6554); delay(180); }',
       ].join('\n'),
     }));
     expect(setup.ok).toBe(true);

@@ -1,0 +1,354 @@
+esp32s31-crypto-etm-flash.bin — ESP32-S31 GPIO + crypto KAT + ETM firmware (FIXEDBIN, 2 MiB)
+============================================================================================
+
+Purpose: v3 of the S31 host-truth firmware (v1 = esp32s31-gpio-flash.bin,
+v2 = esp32s31-i2c-flash.bin; see their NOTICEs). GPIO5 behaviour is
+unchanged (LOW -> steady HIGH, 1 s S31_GPIO_TICK heartbeat prints). After
+the GPIO5 ready print it performs, in order:
+  1. Crypto known-answer prints (same vectors as the Arduino cells in
+     tests/e2e/esp32-crypto-chips.spec.js):
+       ESP_SHA256:<SHA-256("abc")>
+       ESP_AES128:<AES-128 ECB encrypt, key 000102...0F,
+                   pt 00112233...FF> (FIPS-197)
+       ESP_CRC32:<CRC32("123456789")> (software, poly 0xEDB88320)
+  2. An ETM (event task matrix) sequence: TG0 timer0 alarm -> ETM
+     channel 0 -> GPIO set task on GPIO0. GPIO0 is configured OUTPUT-only
+     and driven LOW up front (prints ETM_PIN_PRE:0 from the GPIO OUT
+     register), ETM is wired and enabled (prints ETM_READY), and the tick
+     loop prints ETM_PIN:<OUT bit0> every second. Firmware never writes
+     the GPIO0 output after setup — only the ETM task sets it — so a wired
+     LED on GPIO0 is host truth for the timer->ETM->GPIO path (the
+     set-task steady-state rationale of tests/e2e/esp32c6-etm.spec.js;
+     the C6 engine test's toggle task 17 is run-startup parity only).
+It exists so tests/e2e/esp32s31-crypto-etm.spec.js can assert the three
+digests on serial plus host LED truth for both GPIO5 (v2 wiring) and the
+ETM-driven GPIO0.
+
+CRYPTO API NOTE: IDF v6.1 ships mbedTLS 4.x, where the public legacy
+mbedtls/sha256.h and mbedtls/aes.h headers no longer exist (only
+mbedtls/private/* declarations remain). The firmware therefore uses the
+supported TF-PSA-Crypto public API (psa/crypto.h: psa_hash_compute with
+PSA_ALG_SHA_256; psa_import_key + psa_cipher_encrypt with
+PSA_ALG_ECB_NO_PADDING and a 16-byte AES key). The vectors and printed
+digests are byte-identical to the Arduino legacy-API cells; only the
+calling API differs. Whether PSA dispatches to hardware AES/SHA blocks
+or software fallbacks on S31 is whatever the emulated firmware path
+does — the assertions are only the known-answer digests.
+
+ETM REGISTER SOURCING (ESP-IDF v6.1 fff9895c, esp32s31 headers in the
+sparse checkout; file:line as cited in the source):
+  reg_base.h:40        DR_REG_SOC_ETM_BASE      0x20393000
+  reg_base.h:71        DR_REG_TIMERG0_BASE      0x20580000
+  reg_base.h:74        DR_REG_GPIO_BASE         0x20583000
+  reg_base.h:79        DR_REG_HP_SYS_CLKRST_BASE 0x20587000
+  hp_sys_clkrst_reg.h:1881  ETM_CTRL0 at BASE+0xa8 (APB_CLK_EN bit1,
+                             SOC_ETM_CLK_EN bit6 — fields just below)
+  hp_sys_clkrst_reg.h:2800  TIMERGRP0_CTRL0 at BASE+0x114 (APB_CLK_EN
+                             bit0, T0_SRC_SEL [4:3]=0, T0_CLK_EN bit5,
+                             T1_CLK_EN bit8)
+  timer_group_reg.h:21   TIMG_T0CONFIG +0x0 (EN 31, INCREASE 30,
+                             AUTORELOAD 29, DIVIDER [28:13], ALARM_EN 10)
+  timer_group_reg.h:122  T0ALARMLO +0x10; :136 T0ALARMHI +0x14;
+                             :150 T0LOADLO +0x18; :164 T0LOADHI +0x1c;
+                             :178 T0LOAD +0x20
+  soc_etm_reg.h:309      CH_ENA_AD0_SET +0x4
+  soc_etm_reg.h:1396     CH0_EVT_ID +0x18 (9-bit field)
+  soc_etm_reg.h:1408     CH0_TASK_ID +0x1c (9-bit field)
+  soc_etm_source.h:81    TG0_EVT_CNT_CMP_TIMER0 = 73
+  soc_etm_source.h:407   GPIO_TASK_CH0_SET = 1 (:423 CH0_TOGGLE = 17)
+  gpio_reg.h:37          GPIO_OUT +0x4
+  gpio_reg.h:201         GPIO_ENABLE_W1TS +0x38 (enable bank +0x34 :186)
+Clock words written: ETM_CTRL0 = (1<<1)|(1<<6); TIMERGRP0_CTRL0 =
+(1<<0)|(1<<5)|(1<<8) = 0x121 (SRC_SEL=0). Timer: LOADLO/HI=0, LOAD=1,
+ALARMLO=2, ALARMHI=0, CONFIG=EN|INCREASE|AUTORELOAD|DIVIDER(1)<<13|
+ALARM_EN (engine-test parity values).
+
+S31-vs-C6 DELTAS (why this is not a literal copy of the C6 sequence):
+  * Event id differs: S31 TG0 T0 alarm is 73 (soc_etm_source.h:81), not
+    C6's 48 (48 is LEDC0 TIMER3_CMP on S31).
+  * No GPIO ETM bind registers exist on S31: gpio_reg.h contains no ETM
+    task-configuration registers (searched), unlike C6 GPIO+0xfa0. ETM
+    GPIO channels drive the same-numbered pin (engine esp32s31 pads.rs
+    etm_gpio_task, "channel drives the same-numbered pin directly"), so
+    channel 0 -> GPIO0 via task GPIO_TASK_CH0_SET=1, and the pin output
+    enable comes from the GPIO driver (S31 ENABLE_W1TS is at +0x38,
+    gpio_reg.h:201, not the C6 +0x24 offset).
+  * TG0 register offsets/fields are S31 timer_group_reg.h values above;
+    the +0x20 write is the T0LOAD reload trigger (timer_group_reg.h:178),
+    not a prescaler (prescale is the T0CONFIG DIVIDER field).
+
+PINNED-ENGINE WORKAROUND (read before removing): on the pinned wasm
+a4f5f315963a365025d69712f7a74a63ec119b3b428884274991d118ca931a23 the S31
+bus delivers pad levels to the board only after a guest store to pads
+MMIO (esp32s31 soc.rs deliver_board_events -> deliver_pin_levels), while
+the tick-end etm_dispatch (soc.rs, ETM placement comment) sets the pad
+OUT bit with no delivery — the ETM HIGH therefore never reaches
+bridge_gpio_take (measured first build: ETM_PIN:1 on serial, edges only
+{0:0}). The tick loop stores ENABLE_W1TS bit0 (idempotent; pin already
+enabled) once per second, which is a pads-MMIO store and so delivers the
+ETM-set level to the host. Measured after the fix: edges {0:0},{0:1}.
+After an engine fix (deliver after etm_dispatch) this store is a
+harmless no-op and the firmware is unchanged. A second measured quirk:
+with GPIO0 configured INPUT_OUTPUT the pinned pad model's bank-0 input
+word reads back 0 (bridge_gpio_get(5)=6, tick prints GPIO5=0; control
+v1 image: =7 / tick=1), so GPIO0 is OUTPUT-only here (the C6 sketch's
+pinMode(OUTPUT) shape); ETM_PIN_PRE/ETM_PIN read the OUT register.
+
+Build (exact recipe, 2026-12-14; scratch only under the worktree's
+.tmp-vitest, toolchain not vendored; identical to the v1/v2 NOTICE
+recipe with the project-delta below):
+  git init esp-idf-v6.1 && cd esp-idf-v6.1
+  git remote add origin https://github.com/espressif/esp-idf.git
+  git fetch --depth 1 --filter=blob:none origin fff9895c82d744c7237be8847347bdd1b07c6643
+  git fetch --depth 1 origin refs/tags/v6.1:refs/tags/v6.1   # IDF_VER=v6.1
+  git sparse-checkout init --cone
+  git sparse-checkout set components examples/get-started/hello_world tools
+  git checkout fff9895c82d744c7237be8847347bdd1b07c6643   # ESP-IDF v6.1
+  export IDF_TOOLS_PATH=$SCRATCH/.espressif IDF_PATH=$SCRATCH/esp-idf-v6.1
+  ./install.sh riscv32-esp-elf
+    # riscv32-esp-elf esp-15.2.0_20251204 (tools.json: esp32s31 supported)
+  . $IDF_PATH/export.sh
+  # project = hello_world skeleton; delta vs v1: main/CMakeLists.txt
+  # PRIV_REQUIRES spi_flash esp_driver_gpio mbedtls,
+  # sdkconfig.defaults = engine tools/s31-hello/sdkconfig.defaults with
+  # CONFIG_APP_PROJECT_VER="s31-crypto-etm-3", and main/hello_world_main.c
+  # as embedded below.
+  idf.py --preview set-target esp32s31
+  ninja -C build -j2   # jobs=2 RAM gate (avail >= 4096 MiB at build)
+
+Outputs (offsets from build/flash_args: 0x2000 / 0x8000 / 0x10000, 2MB dio 80m):
+  bootloader/bootloader.bin        22160 B @0x2000   sha256 d60f6fac20b132ffe97194e3f160cb575b0fc52cea744e0a14c06658973d0b68
+  partition_table/partition-table.bin 3072 B @0x8000 sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+    (both BYTE-IDENTICAL to the v2 esp32s31-i2c-flash.bin regions —
+    verified byte-for-byte against the committed v2 image)
+  hello_world.bin                 248592 B @0x10000 sha256 b5cdd348e7c4242acd8f63c2e526da9997e0f4a73b972ef082310954f21743ee
+
+Assembly (mirrors v1/v2): 2 MiB of 0xFF, parts placed at 0x2000/0x8000/0x10000.
+Assembled sha256:
+  09d0b22df28ee6871e524e487a3149715583d7564743b8f2d9db987a87fcb260  esp32s31-crypto-etm-flash.bin
+
+Node probe on the pinned wasm (a4f5f315..., esp32sim_new_bridge esp32s31,
+mask ROM + this image kind 5, 1M-cycle slices, serial/gpio_take drained
+per slice; serial lines appear twice, console mask=2 mirror):
+  ESP_SHA256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD
+  ESP_AES128:69C4E0D86A7B0430D8CDB78070B4C55A
+  ESP_CRC32:CBF43926
+  ETM_PIN_PRE:0, ETM_READY, ETM_PIN:1 from the first tick on, never 0
+  S31_GPIO_TICK GPIO5=1 from the first tick on
+  gpio_take edges: [{pin:5,level:0},{pin:5,level:1},
+                    {pin:0,level:0},{pin:0,level:1}] (each exactly once)
+  bridge_gpio_get(5)=7 (level|output|enable); control v1 image on the
+  same probe: edges [{5:0},{5:1}], 0 edges on pin 0, tick=1.
+
+--- main/hello_world_main.c (based on IDF hello_world, CC0-1.0 upstream; v1 GPIO body) ---
+/*
+ * ESP32-S31 (ESP-IDF v6.1, esp32s31) minimal GPIO + crypto KAT + ETM firmware.
+ * v3 = v1 GPIO behaviour unchanged (GPIO5 LOW then steady HIGH, 1 s
+ * heartbeat prints), plus mbedTLS/TF-PSA-Crypto known-answer prints
+ * (pin 0 is OUTPUT-only, mirroring the C6 sketch pinMode(OUTPUT): the
+ * ETM_PIN readback uses the OUT register, and an input-enabled pin 0
+ * sample faults the engine pad model's bank-0 input word, which would
+ * also zero GPIO5's gpio_get_level tick readback)
+ * (SHA-256 / AES-128 ECB FIPS-197 / CRC32; IDF v6.1 dropped the public
+ * legacy mbedtls_sha256/mbedtls_aes headers, so the PSA API is used with
+ * the same vectors as the Arduino crypto cells) and an ETM sequence:
+ * TG0 timer0 alarm (event 73)
+ * -> ETM channel 0 -> GPIO set task 1 on GPIO0. GPIO0 is configured as an
+ * output driven LOW up front (ETM_PIN_PRE) and never written by firmware
+ * again; only the ETM task sets it, so the wired LED on GPIO0 is lit
+ * purely by the timer->ETM->GPIO path (the C6 browser cell's set-task
+ * rationale). Register values are sourced from the IDF v6.1 esp32s31
+ * headers cited at each block; S31 has no C6-style GPIO ETM bind
+ * registers and no ENABLE_W1TS at the C6 offset (gpio_reg.h searched:
+ * enable bank is at +0x34), so the pin is enabled via the GPIO driver
+ * and ETM channel 0 drives pin 0 (channel == pin).
+ */
+#include <stdio.h>
+#include <inttypes.h>
+#include <string.h>
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_system.h"
+#include "esp_err.h"
+#include "driver/gpio.h"
+#include "psa/crypto.h"
+#define S31_GPIO_LED GPIO_NUM_5
+#define S31_ETM_GPIO GPIO_NUM_0
+
+/* Header-sourced register addresses (ESP-IDF v6.1 fff9895c, esp32s31). */
+#define S31_DR_ETM_BASE      0x20393000u  /* reg_base.h:40 DR_REG_SOC_ETM_BASE */
+#define S31_DR_TIMERG0_BASE  0x20580000u  /* reg_base.h:71 DR_REG_TIMERG0_BASE */
+#define S31_DR_GPIO_BASE     0x20583000u  /* reg_base.h:74 DR_REG_GPIO_BASE */
+#define S31_DR_CLKRST_BASE   0x20587000u  /* reg_base.h:79 DR_REG_HP_SYS_CLKRST_BASE */
+#define S31_ETM_CTRL0        (S31_DR_CLKRST_BASE + 0xa8u)  /* hp_sys_clkrst_reg.h:1881 */
+#define S31_TIMERGRP0_CTRL0  (S31_DR_CLKRST_BASE + 0x114u) /* hp_sys_clkrst_reg.h:2800 */
+#define S31_GPIO_OUT         (S31_DR_GPIO_BASE + 0x4u)    /* gpio_reg.h:37 GPIO_OUT_REG */
+#define S31_GPIO_ENA_W1TS    (S31_DR_GPIO_BASE + 0x38u)   /* gpio_reg.h:201 GPIO_ENABLE_W1TS_REG */
+#define S31_TG0_T0CONFIG     (S31_DR_TIMERG0_BASE + 0x0u)  /* timer_group_reg.h:21 (+0x0) */
+#define S31_TG0_T0ALARMLO    (S31_DR_TIMERG0_BASE + 0x10u) /* timer_group_reg.h:122 (+0x10) */
+#define S31_TG0_T0ALARMHI    (S31_DR_TIMERG0_BASE + 0x14u) /* timer_group_reg.h:136 (+0x14) */
+#define S31_TG0_T0LOADLO     (S31_DR_TIMERG0_BASE + 0x18u) /* timer_group_reg.h:150 (+0x18) */
+#define S31_TG0_T0LOADHI     (S31_DR_TIMERG0_BASE + 0x1cu) /* timer_group_reg.h:164 (+0x1c) */
+#define S31_TG0_T0LOAD       (S31_DR_TIMERG0_BASE + 0x20u) /* timer_group_reg.h:178 (+0x20) */
+#define S31_ETM_CH_ENA_SET   (S31_DR_ETM_BASE + 0x4u)   /* soc_etm_reg.h:309 (+0x4) */
+#define S31_ETM_CH0_EVT_ID   (S31_DR_ETM_BASE + 0x18u)  /* soc_etm_reg.h:1396 (+0x18) */
+#define S31_ETM_CH0_TASK_ID  (S31_DR_ETM_BASE + 0x1cu)  /* soc_etm_reg.h:1408 (+0x1c) */
+/* soc_etm_source.h:81 TG0_EVT_CNT_CMP_TIMER0=73; :407 GPIO_TASK_CH0_SET=1. */
+
+static void s31_wr(uint32_t addr, uint32_t v)
+{
+    *(volatile uint32_t *)(uintptr_t)addr = v;
+}
+
+static uint32_t s31_rd(uint32_t addr)
+{
+    return *(volatile uint32_t *)(uintptr_t)addr;
+}
+
+static uint32_t s31_crc32(const uint8_t *d, int n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    for (int i = 0; i < n; i++) {
+        c ^= d[i];
+        for (int k = 0; k < 8; k++) {
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        }
+    }
+    return ~c;
+}
+
+static void s31_hex_upper(const uint8_t *p, int n)
+{
+    static const char HEX[] = "0123456789ABCDEF";
+    for (int i = 0; i < n; i++) {
+        putchar(HEX[p[i] >> 4]);
+        putchar(HEX[p[i] & 0xF]);
+    }
+}
+
+static void s31_crypto_kats(void)
+{
+    psa_status_t st = psa_crypto_init();
+    uint8_t out[32];
+    size_t olen = 0;
+    if (st == PSA_SUCCESS) {
+        st = psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t *)"abc", 3, out, sizeof(out), &olen);
+    }
+    printf("ESP_SHA256:");
+    if (st == PSA_SUCCESS && olen == 32) {
+        s31_hex_upper(out, 32);
+    }
+    printf("\n");
+    uint8_t key[16];
+    for (int i = 0; i < 16; i++) {
+        key[i] = (uint8_t)i;
+    }
+    uint8_t pt[16] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                      0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+    uint8_t ct[16];
+    size_t ctlen = 0;
+    psa_key_id_t kid = PSA_KEY_ID_NULL;
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECB_NO_PADDING);
+    psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+    st = psa_import_key(&attr, key, sizeof(key), &kid);
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_encrypt(kid, PSA_ALG_ECB_NO_PADDING, pt, sizeof(pt), ct, sizeof(ct), &ctlen);
+        psa_destroy_key(kid);
+    }
+    printf("ESP_AES128:");
+    if (st == PSA_SUCCESS && ctlen == 16) {
+        s31_hex_upper(ct, 16);
+    }
+    printf("\n");
+    uint32_t crc = s31_crc32((const uint8_t *)"123456789", 9);
+    printf("ESP_CRC32:%08" PRIX32 "\n", crc);
+    fflush(stdout);
+}
+
+static void s31_etm_setup(void)
+{
+    gpio_config_t cfg = {
+        .pin_bit_mask = (1ULL << S31_ETM_GPIO),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&cfg));
+    ESP_ERROR_CHECK(gpio_set_level(S31_ETM_GPIO, 0));
+    printf("ETM_PIN_PRE:%" PRIu32 "\n", s31_rd(S31_GPIO_OUT) & 1u);
+    fflush(stdout);
+    /* PCR clock enables (hp_sys_clkrst_reg.h): ETM_APB_CLK_EN bit1 +
+     * SOC_ETM_CLK_EN bit6 (ETM_CTRL0 fields after :1881); TIMERGRP0
+     * APB_CLK_EN bit0 + T0_CLK_EN bit5 + T1_CLK_EN bit8, SRC_SEL=0 (:2800). */
+    s31_wr(S31_ETM_CTRL0, (1u << 1) | (1u << 6));
+    s31_wr(S31_TIMERGRP0_CTRL0, (1u << 0) | (1u << 5) | (1u << 8));
+    /* TG0 timer0: load 0, alarm at 2 ticks (engine-test parity), then
+     * EN|INCREASE|AUTORELOAD|DIVIDER=1|ALARM_EN (timer_group_reg.h
+     * TIMG_T0CONFIG fields: EN bit31, INCREASE bit30, AUTORELOAD bit29,
+     * DIVIDER [28:13], ALARM_EN bit10). */
+    s31_wr(S31_TG0_T0LOADLO, 0);
+    s31_wr(S31_TG0_T0LOADHI, 0);
+    s31_wr(S31_TG0_T0LOAD, 1);
+    s31_wr(S31_TG0_T0ALARMLO, 2);
+    s31_wr(S31_TG0_T0ALARMHI, 0);
+    s31_wr(S31_TG0_T0CONFIG, (1u << 31) | (1u << 30) | (1u << 29) | (1u << 13) | (1u << 10));
+    /* ETM ch0: TG0 T0 alarm (73) -> GPIO set ch0 (task 1), enabled via
+     * CH_ENA_AD0_SET bit0 (soc_etm_reg.h:309). */
+    s31_wr(S31_ETM_CH0_EVT_ID, 73);
+    s31_wr(S31_ETM_CH0_TASK_ID, 1);
+    s31_wr(S31_ETM_CH_ENA_SET, 1u << 0);
+    printf("ETM_READY\n");
+    fflush(stdout);
+}
+
+void app_main(void)
+{
+    printf("Hello world!\n");
+    esp_chip_info_t chip_info; uint32_t flash_size;
+    esp_chip_info(&chip_info);
+    printf("This is %s chip with %d CPU core(s), %s%s%s%s, ",
+           CONFIG_IDF_TARGET, chip_info.cores,
+           (chip_info.features & CHIP_FEATURE_WIFI_BGN) ? "WiFi/" : "",
+           (chip_info.features & CHIP_FEATURE_BT) ? "BT" : "",
+           (chip_info.features & CHIP_FEATURE_BLE) ? "BLE" : "",
+           (chip_info.features & CHIP_FEATURE_IEEE802154) ? ", 802.15.4 (Zigbee/Thread)" : "");
+    unsigned major_rev = chip_info.revision / 100;
+    unsigned minor_rev = chip_info.revision % 100;
+    printf("silicon revision v%d.%d, ", major_rev, minor_rev);
+    if(esp_flash_get_size(NULL, &flash_size) != ESP_OK) { printf("Get flash size failed\n"); return; }
+    printf("%" PRIu32 "MB %s flash\n", flash_size / (uint32_t)(1024 * 1024),
+           (chip_info.features & CHIP_FEATURE_EMB_FLASH) ? "embedded" : "external");
+    printf("Minimum free heap size: %" PRIu32 " bytes\n", esp_get_minimum_free_heap_size());
+    gpio_config_t cfg = {
+        .pin_bit_mask = (1ULL << S31_GPIO_LED),
+        .mode = GPIO_MODE_INPUT_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&cfg));
+    ESP_ERROR_CHECK(gpio_set_level(S31_GPIO_LED, 0));
+    printf("S31_GPIO_LOW GPIO5=0\n"); fflush(stdout);
+    vTaskDelay(200 / portTICK_PERIOD_MS);
+    ESP_ERROR_CHECK(gpio_set_level(S31_GPIO_LED, 1));
+    printf("S31_GPIO_READY GPIO5=HIGH readback=%d\n", (int)gpio_get_level(S31_GPIO_LED));
+    fflush(stdout);
+    s31_crypto_kats();
+    s31_etm_setup();
+    for (;;) {
+        /* Idempotent ENABLE_W1TS store for pin 0 (already enabled): on the
+         * pinned engine this store is what delivers pad levels to the
+         * board, so the ETM-set OUT bit reaches the host LED model. */
+        s31_wr(S31_GPIO_ENA_W1TS, 1u << 0);
+        printf("S31_GPIO_TICK GPIO5=%d\n", (int)gpio_get_level(S31_GPIO_LED));
+        printf("ETM_PIN:%" PRIu32 "\n", s31_rd(S31_GPIO_OUT) & 1u);
+        fflush(stdout);
+        vTaskDelay(1000 / portTICK_PERIOD_MS);
+    }
+}

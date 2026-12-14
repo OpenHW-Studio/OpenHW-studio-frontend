@@ -6207,7 +6207,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                   boxShadow: "0 8px 28px rgba(0,0,0,0.45)", textAlign: "center",
                 }}
               >
-                <strong>unkernel engine selected — experimental / not wired.</strong>{" "}
+                <strong>unkernel engine selected.</strong>{" "}
                 {experimental.map((c) => c.id).join(", ")}: {reason}
               </div>
             );

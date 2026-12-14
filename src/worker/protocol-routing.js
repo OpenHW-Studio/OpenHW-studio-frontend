@@ -25,7 +25,7 @@ export function isProgrammableBoardType(type) {
   // firmware on AVRRunner (documented attiny-path). It IS a programmable
   // board for run routing — without this the run falls back to a ghost
   // Uno id whose nets never touch the attiny pins.
-  return /(arduino|uno-r4|unor4|ra4m1|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|mega|nano|attiny|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
+  return /(arduino|uno-r4|unor4|ra4m1|rp2040|rp2354|2354|clintech|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|mega|nano|attiny|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function endpointAliases(endpoint) {
@@ -67,7 +67,7 @@ export function getUartPinCandidates(boardType, source = 'uart0') {
     if (t.includes('f4') || t.includes('407') || t.includes('discovery')) return STM32F4_UART_PINS;
     return STM32F1_UART_PINS;
   }
-  if (t.includes('rp2040') || t.includes('pico')) return PICO_UART_PINS;
+  if (t.includes('rp2040') || t.includes('pico') || t.includes('2354') || t.includes('clintech')) return PICO_UART_PINS;
   if (t.includes('8086') || t.includes('8088') || t.includes('8085') || t.includes('8051') || t.includes('6502') || t.includes('z80') || t.includes('rv32') || t.includes('retro')) return RETRO_UART_PINS;
   return UNO_UART_PINS;
 }
@@ -75,7 +75,7 @@ export function getUartPinCandidates(boardType, source = 'uart0') {
 export function getSoftwareSerialPinCandidates(boardType) {
   const t = String(boardType || '').toLowerCase();
   if (t.includes('esp32')) return ESP32_SOFTSERIAL_PINS;
-  if (t.includes('rp2040') || t.includes('pico')) return PICO_SOFTSERIAL_PINS;
+  if (t.includes('rp2040') || t.includes('pico') || t.includes('2354') || t.includes('clintech')) return PICO_SOFTSERIAL_PINS;
   // Arduino UNO / default: SoftwareSerial(11,10) => RX=11, TX=10
   return UNO_SOFTSERIAL_PINS;
 }

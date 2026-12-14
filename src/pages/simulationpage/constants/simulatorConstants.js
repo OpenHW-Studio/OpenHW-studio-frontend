@@ -5,10 +5,15 @@ export const BOARD_BAUD_PRESETS = {
   arduino_nano: ['300', '1200', '2400', '4800', '9600', '19200', '38400', '57600', '115200', '921600'],
   rp2040: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   rp2350: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  rp2354b: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32s3: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c3: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c6: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  esp32c5: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  esp32s31: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  esp32p4: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  esp32h2: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   stm32f1: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   stm32f4: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   uno_r4_minima: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
@@ -26,10 +31,15 @@ export const BOARD_DEFAULT_BAUD = {
   arduino_nano: '9600',
   rp2040: '115200',
   rp2350: '115200',
+  rp2354b: '115200',
   esp32: '115200',
   esp32s3: '115200',
   esp32c3: '115200',
   esp32c6: '115200',
+  esp32c5: '115200',
+  esp32s31: '115200',
+  esp32p4: '115200',
+  esp32h2: '115200',
   stm32f1: '115200',
   stm32f4: '115200',
   uno_r4_minima: '115200',
@@ -55,6 +65,9 @@ export const BOARD_FQBN = {
   arduino_mega: 'arduino:avr:mega:cpu=atmega2560',
   rp2040: 'rp2040:rp2040:rpipico',
   rp2350: 'rp2040:rp2040:rpipico2',
+  // RP2354B (Clintech Pico class, chip=4): no arduino-pico board entry —
+  // compiles as rpipico2; the runner selects RP2354B silicon engine-side.
+  rp2354b: 'rp2040:rp2040:rpipico2',
   // RP2350 RISC-V (Hazard3): arduino-pico riscv menu (toolchain present).
   // Selected per-board via attrs arch=rv32 (see resolveBoardFqbnForComponent).
   pico_2_rv32: 'rp2040:rp2040:rpipico2:arch=riscv',
@@ -78,6 +91,34 @@ export const BOARD_FQBN = {
   uno_r4_wifi: 'arduino:renesas_uno:unor4wifi',
   esp32c3: 'esp32:esp32:esp32c3',
   esp32c6: 'esp32:esp32:esp32c6',
+  // esp32c5: board exists in arduino-esp32 core 3.3.10 (backend compile
+  // probed clean 2026-12-14, merged.bin 4 MiB). NOTE: the pinned engine
+  // currently stops the C5 mask ROM at its USB_BOOT wait, so compiled
+  // sketches do not execute yet — see boards-registry 'no-flash-boot'.
+  esp32c5: 'esp32:esp32:esp32c5',
+  // esp32s31: intentionally NO BOARD_FQBN entry — arduino-esp32 core
+  // 3.3.10 has no esp32s31 board (backend compile unavailable). Boot is
+  // FIXEDBIN merged flash only (board `firmware` attr); see boards-registry.
+  // esp32p4: arduino-esp32 core 3.3.10 ships esp32p4 (boards.txt:380
+  // `esp32p4.name=ESP32P4 Dev Module`, :413 default flash_size=4MB,
+  // :538-545 FlashSize menu incl. 2M) — but FlashSize=2M ALONE is not
+  // enough: PartitionScheme.default (first menu, boards.txt:473-474)
+  // still wins build.partitions=default, yielding a 2 MiB merged.bin
+  // whose default.csv app1@0x150000+0x140000 fails in-engine with
+  // "partition 3 invalid - offset 0x150000 size 0x140000 exceeds flash
+  // chip size 0x200000" (Node-probed 2026-12-14 against the pinned
+  // wasm, flashMb=2). Pairing BOTH menu options below selects
+  // minimal.csv (app0@0x10000+0x140000, spiffs to 0x1F0000, coredump
+  // ending exactly 0x200000) + flash_size=2MB: merged.bin is exactly
+  // 2097152 bytes and boots on the registered flashMb=2 (local
+  // arduino-cli + backend :5000 compile + Node boot probed
+  // 2026-12-14; browser cells in esp32sim-chips.spec.js P4 describe).
+  // Same 2 MiB machine sizing as the FIXEDBIN hello — one flashMb for
+  // both load modes, no per-mode split.
+  esp32p4: 'esp32:esp32:esp32p4:FlashSize=2M,PartitionScheme=minimal',
+  // esp32h2: board EXISTS in arduino-esp32 core 3.3.10 (boards.txt:586
+  // FQBN is registered. NOTE: the esp32h2 engine crate is unmerged and the
+  esp32h2: 'esp32:esp32:esp32h2',
   stm32f1: 'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8',
   // STM32F1 variants (GenF1 pnum menu — probed via arduino-cli board details).
   stm32f103cb: 'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103CB',
@@ -115,6 +156,7 @@ export const BOARD_DISPLAY_NAME = {
   pi4: 'Raspberry Pi 4 B (Pyodide)',
   pi5: 'Raspberry Pi 5 (Pyodide)',
   rp2350: 'Raspberry Pi Pico 2',
+  rp2354b: 'Clintech Pico (RP2354B)',
   pico_w: 'Raspberry Pi Pico W',
   pico_2_w: 'Raspberry Pi Pico 2 W',
   pico_eth: 'WIZnet W5500-EVB-Pico',
@@ -125,6 +167,10 @@ export const BOARD_DISPLAY_NAME = {
   uno_r4_wifi: 'Arduino UNO R4 WiFi',
   esp32c3: 'ESP32-C3 (esp32sim)',
   esp32c6: 'ESP32-C6 (esp32sim)',
+  esp32c5: 'ESP32-C5 (esp32sim)',
+  esp32s31: 'ESP32-S31 (esp32sim)',
+  esp32p4: 'ESP32-P4 (esp32sim)',
+  esp32h2: 'ESP32-H2 (esp32sim)',
   stm32f1: 'STM32F1 Blue Pill',
   stm32f103cb: 'STM32F103CB Blue Pill (128K)',
   stm32_maple_mini: 'Maple Mini (F103CB)',

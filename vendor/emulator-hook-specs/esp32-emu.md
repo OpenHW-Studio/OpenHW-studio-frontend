@@ -528,7 +528,7 @@ md5s recorded in `src/engines/esp32-emu/README.md`.
   tap" note is retired): the engine ships `Ov2640` + `armCamera` /
   `pollCameraFrame`, and our runner-side pump
   (`src/worker/runners/esp32-camera-pump.ts`) drives it. Cell:
-  `tests/e2e/esp32-camcell.spec.js` ("ESP32 captures QQVGA frame via OV2640
+  `tests/e2e/esp32-camboard.spec.js` ("ESP32 captures QQVGA frame via OV2640
   model"). `RmtTap` is likewise delivered (RMT-DHT contract below).
 - Ticks are ~1/sec in the browser worker and Arduino boot is slow —
   LEDC config lands near the tail; PWM cells need ≥120 s windows.

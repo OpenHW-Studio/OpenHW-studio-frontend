@@ -36,6 +36,8 @@ export const COMPONENT_DESCRIPTIONS = {
         "Dual-core ARM Cortex-M33 / RISC-V RP2350 microcontroller. Faster clocks, more memory, flexible digital interfaces.",
       "openhw-pico-2-w":
         "RP2350 Pico 2 W board. GPIO, UART, I2C, SPI, PWM and ADC in simulation (wireless removed pending engine reimplementation).",
+      "openhw-pico-2354b":
+        "Clintech Pico class board on RP2354B (48 GPIO, 2MB stacked flash, no radio). Dual-core ARM Cortex-M33 / RISC-V RP2350-family microcontroller.",
       "openhw-pico-eth":
         "RP2040 W5500-EVB-Pico carrier board. Flexible digital interfaces (Ethernet removed pending engine reimplementation).",
       "openhw-pico-2-eth":
@@ -265,6 +267,7 @@ export function useWokwiToCompId() {
           "wokwi-raspberry-pi-pico-w": "pico-w",
           "openhw-pico-w": "pico-w",
           "openhw-pico-2-w": "pico-2-w",
+          "openhw-pico-2354b": "pico-2354b",
           "openhw-pico-eth": "pico-eth",
           "openhw-pico-2-eth": "pico-2-eth",
           "wokwi-power-supply": "power-supply",
