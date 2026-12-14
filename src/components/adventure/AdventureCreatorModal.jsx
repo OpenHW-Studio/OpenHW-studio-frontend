@@ -11,7 +11,7 @@ import { createAdventureMap, updateAdventureMap } from '../../services/adventure
 import { COMPONENTS } from '../../services/gamification/ComponentsConfig';
 import { extractProjectMetaFromPng } from '../../utils/projectCompilerUtils';
 import { buildEvaluationCriteriaFromMeta, buildDefaultScoring, generate3EvaluationTasks } from '../../utils/circuitCriteriaUtils';
-import { renderCustomCertificateSvg, buildVerificationUrl, scopeSvgIds, validateCustomCertificateSvg } from '../../utils/certificateSvgUtils';
+import { renderCustomCertificateSvg, buildVerificationUrl, scopeSvgIds, validateCustomCertificateSvg, DEFAULT_QR_HEADER_SVG } from '../../utils/certificateSvgUtils';
 import { CERTIFICATE_TEMPLATES, findCertificateTemplateBySvg } from '../../utils/certificateTemplates';
 import SvgCertificate from '../certification/SvgCertificate';
 
@@ -279,6 +279,8 @@ export default function AdventureCreatorModal({
   const [certification, setCertification] = useState(DEFAULT_CERTIFICATION);
   const [selectedClassroomId, setSelectedClassroomId] = useState('');
   const [certPreviewMode, setCertPreviewMode] = useState('auto'); // 'auto' | 'svg' | 'standard'
+  const [certEditorTab, setCertEditorTab] = useState(null); // null | 'logos' | 'certificate'
+  const [showQrHeaderEditor, setShowQrHeaderEditor] = useState(false);
   const [previewStudentName, setPreviewStudentName] = useState('Shivam Jadhav');
   const [previewSchoolName, setPreviewSchoolName] = useState('IIT Bombay • OpenHW Academy');
 
@@ -913,6 +915,8 @@ export default function AdventureCreatorModal({
       date: formattedDate,
       serialNo: previewSerialNo,
       verificationUrl: previewVerifyUrl,
+      logos: certification.customLogos,
+      customQrHeaderSvg: certification.customQrHeaderSvg,
     });
   };
 
@@ -3382,30 +3386,74 @@ export default function AdventureCreatorModal({
                             </p>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCertification(prev => ({ ...prev, customSvg: '' }));
-                              setCertPreviewMode('standard');
-                            }}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              padding: '6px 11px',
-                              borderRadius: '8px',
-                              fontSize: '11px',
-                              fontWeight: '700',
-                              backgroundColor: !certification.customSvg?.trim() ? '#4f46e5' : 'var(--card, #ffffff)',
-                              color: !certification.customSvg?.trim() ? '#ffffff' : 'var(--text, #334155)',
-                              border: !certification.customSvg?.trim() ? '1px solid #4f46e5' : '1px solid var(--border, #cbd5e1)',
-                              cursor: 'pointer'
-                            }}
-                            title="Use the built-in Official OpenHW Studio diploma"
-                          >
-                            {!certification.customSvg?.trim() && <Check size={12} />}
-                            Official Default
-                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => setCertEditorTab(prev => prev === 'logos' ? null : 'logos')}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                fontSize: '11px',
+                                fontWeight: '700',
+                                backgroundColor: certEditorTab === 'logos' ? '#4f46e5' : 'var(--card, #ffffff)',
+                                color: certEditorTab === 'logos' ? '#ffffff' : 'var(--text, #334155)',
+                                border: certEditorTab === 'logos' ? '1px solid #4f46e5' : '1px solid var(--border, #cbd5e1)',
+                                cursor: 'pointer'
+                              }}
+                              title="Show, hide, or replace the logos on this certificate"
+                            >
+                              Edit Logos
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setCertEditorTab(prev => prev === 'certificate' ? null : 'certificate')}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                fontSize: '11px',
+                                fontWeight: '700',
+                                backgroundColor: certEditorTab === 'certificate' ? '#4f46e5' : 'var(--card, #ffffff)',
+                                color: certEditorTab === 'certificate' ? '#ffffff' : 'var(--text, #334155)',
+                                border: certEditorTab === 'certificate' ? '1px solid #4f46e5' : '1px solid var(--border, #cbd5e1)',
+                                cursor: 'pointer'
+                              }}
+                              title="Edit certificate title, issuer, and description"
+                            >
+                              Edit this Certificate
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCertification(prev => ({ ...prev, customSvg: '' }));
+                                setCertPreviewMode('standard');
+                              }}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '6px 11px',
+                                borderRadius: '8px',
+                                fontSize: '11px',
+                                fontWeight: '700',
+                                backgroundColor: !certification.customSvg?.trim() ? '#4f46e5' : 'var(--card, #ffffff)',
+                                color: !certification.customSvg?.trim() ? '#ffffff' : 'var(--text, #334155)',
+                                border: !certification.customSvg?.trim() ? '1px solid #4f46e5' : '1px solid var(--border, #cbd5e1)',
+                                cursor: 'pointer'
+                              }}
+                              title="Use the built-in Official OpenHW Studio diploma"
+                            >
+                              {!certification.customSvg?.trim() && <Check size={12} />}
+                              Official Default
+                            </button>
+                          </div>
                         </div>
 
                         <div style={{
@@ -3506,6 +3554,227 @@ export default function AdventureCreatorModal({
                             );
                           })}
                         </div>
+                        {certEditorTab === 'logos' && (
+                          <div style={{
+                            padding: '12px',
+                            borderRadius: '10px',
+                            backgroundColor: 'var(--card, #ffffff)',
+                            border: '1px solid var(--border, #cbd5e1)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '10px'
+                          }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                              <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text, #0f172a)' }}>
+                                Edit Certificate Logos
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setCertification(prev => ({ ...prev, customLogos: {} }))}
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: '700',
+                                  color: '#4f46e5',
+                                  background: 'transparent',
+                                  border: 'none',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                Reset All Logos
+                              </button>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: '8px' }}>
+                              {[
+                                { key: 'iitb', label: 'IITB Seal' },
+                                { key: 'fossee', label: 'FOSSEE' },
+                                { key: 'openHardware', label: 'Open Hardware' },
+                                { key: 'nmeict', label: 'NMEICT' },
+                              ].map(({ key, label }) => {
+                                const customLogos = certification.customLogos || {};
+                                const hasOverride = Object.prototype.hasOwnProperty.call(customLogos, key);
+                                const isHidden = hasOverride && !customLogos[key];
+                                return (
+                                  <div
+                                    key={key}
+                                    style={{
+                                      padding: '8px 10px',
+                                      borderRadius: '8px',
+                                      border: '1px solid var(--border, #e2e8f0)',
+                                      backgroundColor: 'var(--bg, #f8fafc)',
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '6px'
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                      <span style={{ fontSize: '11.5px', fontWeight: '700', color: 'var(--text, #0f172a)' }}>
+                                        {label}
+                                      </span>
+                                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', cursor: 'pointer', color: 'var(--text2, #475569)' }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={!isHidden}
+                                          onChange={(e) => {
+                                            const show = e.target.checked;
+                                            setCertification(prev => {
+                                              const nextLogos = { ...(prev.customLogos || {}) };
+                                              if (show) {
+                                                if (!nextLogos[key]) delete nextLogos[key];
+                                              } else {
+                                                nextLogos[key] = '';
+                                              }
+                                              return { ...prev, customLogos: nextLogos };
+                                            });
+                                          }}
+                                        />
+                                        Show
+                                      </label>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                      <label style={{
+                                        flex: 1,
+                                        textAlign: 'center',
+                                        padding: '4px 8px',
+                                        borderRadius: '6px',
+                                        fontSize: '10.5px',
+                                        fontWeight: '700',
+                                        backgroundColor: '#eef2ff',
+                                        color: '#4f46e5',
+                                        border: '1px solid #c7d2fe',
+                                        cursor: 'pointer'
+                                      }}>
+                                        Replace
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          style={{ display: 'none' }}
+                                          onChange={(e) => {
+                                            const file = e.target.files?.[0];
+                                            if (!file) return;
+                                            const reader = new FileReader();
+                                            reader.onload = () => {
+                                              const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+                                              if (!dataUrl) return;
+                                              setCertification(prev => ({
+                                                ...prev,
+                                                customLogos: {
+                                                  ...(prev.customLogos || {}),
+                                                  [key]: dataUrl
+                                                }
+                                              }));
+                                            };
+                                            reader.readAsDataURL(file);
+                                            e.target.value = '';
+                                          }}
+                                        />
+                                      </label>
+                                      {hasOverride && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setCertification(prev => {
+                                              const nextLogos = { ...(prev.customLogos || {}) };
+                                              delete nextLogos[key];
+                                              return { ...prev, customLogos: nextLogos };
+                                            });
+                                          }}
+                                          style={{
+                                            padding: '4px 8px',
+                                            borderRadius: '6px',
+                                            fontSize: '10.5px',
+                                            fontWeight: '700',
+                                            backgroundColor: 'var(--card, #ffffff)',
+                                            color: 'var(--text2, #64748b)',
+                                            border: '1px solid var(--border, #cbd5e1)',
+                                            cursor: 'pointer'
+                                          }}
+                                        >
+                                          Reset
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {certEditorTab === 'certificate' && (
+                          <div style={{
+                            padding: '12px',
+                            borderRadius: '10px',
+                            backgroundColor: 'var(--card, #ffffff)',
+                            border: '1px solid var(--border, #cbd5e1)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '10px'
+                          }}>
+                            <span style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text, #0f172a)' }}>
+                              Edit Certificate Details
+                            </span>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text2, #475569)' }}>
+                                  Certificate Title
+                                </label>
+                                <input
+                                  type="text"
+                                  value={certification.title || ''}
+                                  onChange={(e) => setCertification(prev => ({ ...prev, title: e.target.value }))}
+                                  placeholder="Certified Embedded Systems Specialist"
+                                  style={{
+                                    padding: '7px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--border, #cbd5e1)',
+                                    fontSize: '12px',
+                                    backgroundColor: 'var(--bg, #f8fafc)',
+                                    color: 'var(--text, #0f172a)'
+                                  }}
+                                />
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text2, #475569)' }}>
+                                  Issuer Name
+                                </label>
+                                <input
+                                  type="text"
+                                  value={certification.issuerName || ''}
+                                  onChange={(e) => setCertification(prev => ({ ...prev, issuerName: e.target.value }))}
+                                  placeholder="OpenHW Community Studio"
+                                  style={{
+                                    padding: '7px 10px',
+                                    borderRadius: '8px',
+                                    border: '1px solid var(--border, #cbd5e1)',
+                                    fontSize: '12px',
+                                    backgroundColor: 'var(--bg, #f8fafc)',
+                                    color: 'var(--text, #0f172a)'
+                                  }}
+                                />
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <label style={{ fontSize: '11px', fontWeight: '700', color: 'var(--text2, #475569)' }}>
+                                Citation / Description
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={certification.description || ''}
+                                onChange={(e) => setCertification(prev => ({ ...prev, description: e.target.value }))}
+                                placeholder="Awarded for exceptional mastery and successful completion of all world missions."
+                                style={{
+                                  padding: '7px 10px',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border, #cbd5e1)',
+                                  fontSize: '12px',
+                                  backgroundColor: 'var(--bg, #f8fafc)',
+                                  color: 'var(--text, #0f172a)',
+                                  resize: 'vertical'
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* ── Custom Certificate SVG Code ── */}
@@ -3748,6 +4017,101 @@ export default function AdventureCreatorModal({
                           <span style={{ color: 'var(--text2, #94a3b8)', fontFamily: 'monospace' }}>
                             {certification.customSvg?.length || 0} characters
                           </span>
+                        </div>
+
+                        {/* ── QR Verification Header SVG Editor ── */}
+                        <div style={{
+                          marginTop: '6px',
+                          padding: '12px',
+                          borderRadius: '10px',
+                          backgroundColor: 'var(--bg, #f8fafc)',
+                          border: '1px solid var(--border, #cbd5e1)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px'
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                            <div>
+                              <div style={{ fontSize: '12px', fontWeight: '800', color: 'var(--text, #0f172a)' }}>
+                                QR Verification Header SVG (Optional)
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--text2, #64748b)' }}>
+                                Customize the top QR verification bar. Must include <code style={{ fontWeight: '700', color: '#4f46e5' }}>{'{{QR_CODE}}'}</code>.
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {certification.customQrHeaderSvg?.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCertification(prev => ({ ...prev, customQrHeaderSvg: '' }))}
+                                  style={{
+                                    padding: '5px 10px',
+                                    borderRadius: '7px',
+                                    fontSize: '11px',
+                                    fontWeight: '700',
+                                    backgroundColor: 'var(--card, #ffffff)',
+                                    color: 'var(--text2, #64748b)',
+                                    border: '1px solid var(--border, #cbd5e1)',
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Reset Default
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setShowQrHeaderEditor(prev => !prev)}
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: '7px',
+                                  fontSize: '11px',
+                                  fontWeight: '700',
+                                  backgroundColor: showQrHeaderEditor ? '#4f46e5' : 'var(--card, #ffffff)',
+                                  color: showQrHeaderEditor ? '#ffffff' : '#4f46e5',
+                                  border: '1px solid #4f46e5',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {showQrHeaderEditor ? 'Hide QR SVG Editor' : 'Edit QR SVG'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {showQrHeaderEditor && (
+                            <>
+                              {certification.customQrHeaderSvg?.trim() && !/\{\{QR_CODE\}\}/.test(certification.customQrHeaderSvg) && (
+                                <div style={{
+                                  padding: '8px 10px',
+                                  borderRadius: '8px',
+                                  backgroundColor: '#fef2f2',
+                                  border: '1px solid #fca5a5',
+                                  color: '#991b1b',
+                                  fontSize: '11px',
+                                  fontWeight: '700'
+                                }}>
+                                  Missing {'{{QR_CODE}}'} placeholder — the default QR header will be used until {'{{QR_CODE}}'} is included.
+                                </div>
+                              )}
+                              <textarea
+                                rows={8}
+                                value={certification.customQrHeaderSvg ?? DEFAULT_QR_HEADER_SVG}
+                                onChange={(e) => setCertification(prev => ({ ...prev, customQrHeaderSvg: e.target.value }))}
+                                spellCheck={false}
+                                style={{
+                                  width: '100%',
+                                  padding: '10px',
+                                  borderRadius: '8px',
+                                  backgroundColor: '#0f172a',
+                                  color: '#e2e8f0',
+                                  border: '1px solid #334155',
+                                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                                  fontSize: '11.5px',
+                                  lineHeight: '1.5',
+                                  resize: 'vertical'
+                                }}
+                              />
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>

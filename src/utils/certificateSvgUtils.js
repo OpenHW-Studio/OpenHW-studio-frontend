@@ -96,7 +96,22 @@ export function buildCertificateQrDataUrl(verificationUrl, size = 160) {
  * does not already embed {{QR_CODE}}, placing the OpenHW-Studio logo on the left
  * and the scannable QR code + verification link on the right.
  */
-function prependGuaranteedQrHeader(svgMarkup, qrDataUrl, verificationUrl) {
+export const DEFAULT_QR_HEADER_SVG = `<g>
+  <rect x="0" y="0" width="900" height="104" fill="#f8fafc" />
+  <rect x="0" y="0" width="900" height="5" fill="#2563eb" />
+  <line x1="0" y1="104" x2="900" y2="104" stroke="#cbd5e1" stroke-width="1.5" />
+  <image href="{{LOGO_OPENHW}}" x="28" y="20" width="128" height="64" preserveAspectRatio="xMidYMid meet" />
+  <line x1="174" y1="22" x2="174" y2="82" stroke="#cbd5e1" stroke-width="1.5" />
+  <text x="192" y="45" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="800" fill="#0f172a" letter-spacing="0.8">VERIFIED HARDWARE CREDENTIAL</text>
+  <text x="192" y="66" font-family="Inter, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#64748b">Authenticated by OpenHW-Studio Public Ledger</text>
+  <text x="774" y="38" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="700" fill="#334155">Scan QR or open link to verify authenticity</text>
+  <text x="774" y="56" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="10" font-weight="700" fill="#2563eb">{{VERIFY_URL}}</text>
+  <text x="774" y="74" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="9" font-weight="500" fill="#64748b">Cryptographically signed • Requires no physical signature</text>
+  <rect x="788" y="13" width="78" height="78" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+  <image href="{{QR_CODE}}" x="793" y="18" width="68" height="68" preserveAspectRatio="xMidYMid meet" />
+</g>`;
+
+function prependGuaranteedQrHeader(svgMarkup, qrDataUrl, verificationUrl, customQrHeaderSvg = '') {
   if (!qrDataUrl || !/<svg\b/i.test(svgMarkup) || !/<\/svg>/i.test(svgMarkup)) {
     return svgMarkup;
   }
@@ -166,7 +181,19 @@ function prependGuaranteedQrHeader(svgMarkup, qrDataUrl, verificationUrl) {
 
   const innerBody = svgMarkup.slice(openTagMatch.index + openTagMatch[0].length, lastCloseIdx);
 
-  const headerGroup = `
+  const hasValidCustomQrHeader =
+    typeof customQrHeaderSvg === 'string' &&
+    customQrHeaderSvg.trim().length > 0 &&
+    /\{\{QR_CODE\}\}/.test(customQrHeaderSvg);
+
+  const customHeaderBlock = hasValidCustomQrHeader
+    ? customQrHeaderSvg
+        .replace(/\{\{QR_CODE\}\}/g, safeQr)
+        .replace(/\{\{VERIFY_URL\}\}/g, safeUrl)
+        .replace(/\{\{LOGO_OPENHW\}\}/g, safeLogo)
+    : '';
+
+  const headerGroup = customHeaderBlock || `
   <defs>
     <linearGradient id="openhw_hdr_bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#eff6ff" />
@@ -301,6 +328,73 @@ export function renderCustomCertificateSvg(svgTemplate, options = {}) {
     }
   );
 
+  const customLogos = options?.logos || {};
+  const resolveLogo = (key, fallback) => {
+    if (Object.prototype.hasOwnProperty.call(customLogos, key)) {
+      return customLogos[key] || '';
+    }
+    return fallback || '';
+  };
+
+  const logoTokenMap = {
+    '{{LOGO_IITB}}': resolveLogo('iitb', CERTIFICATE_LOGOS.iitb),
+    '{{LOGO_FOSSEE}}': resolveLogo('fossee', CERTIFICATE_LOGOS.fossee),
+    '{{LOGO_OPENHW}}': resolveLogo('openHardware', CERTIFICATE_LOGOS.openHardware),
+    '{{LOGO_NMEICT}}': resolveLogo('nmeict', CERTIFICATE_LOGOS.nmeict),
+  };
+
+  // If any standard logo is hidden, redistribute & center the remaining visible logos
+  const hasHiddenLogo = Object.values(logoTokenMap).some((val) => !val);
+  if (hasHiddenLogo) {
+    const logoImgRegex = /<image\b[^>]*href=["'](\{\{LOGO_(?:IITB|FOSSEE|OPENHW|NMEICT)\}\})["'][^>]*\/?>/gi;
+    const matches = [];
+    let m;
+    while ((m = logoImgRegex.exec(rendered)) !== null) {
+      const tag = m[0];
+      const token = m[1];
+      const xMatch = tag.match(/\bx=["']([\d.]+)["']/i);
+      const wMatch = tag.match(/\bwidth=["']([\d.]+)["']/i);
+      if (xMatch && wMatch) {
+        matches.push({
+          tag,
+          token,
+          x: parseFloat(xMatch[1]),
+          w: parseFloat(wMatch[1]),
+        });
+      }
+    }
+
+    if (matches.length > 1) {
+      const minX = Math.min(...matches.map((item) => item.x));
+      const maxX = Math.max(...matches.map((item) => item.x + item.w));
+      const centerX = (minX + maxX) / 2;
+      const visible = matches.filter((item) => Boolean(logoTokenMap[item.token]));
+
+      if (visible.length > 0) {
+        const totalW = visible.reduce((sum, item) => sum + item.w, 0);
+        const gap = visible.length > 1
+          ? Math.min(44, Math.max(16, (maxX - minX - totalW) / (visible.length + 1)))
+          : 0;
+        const groupW = totalW + gap * (visible.length - 1);
+        let cursorX = centerX - groupW / 2;
+
+        for (const item of matches) {
+          if (!logoTokenMap[item.token]) {
+            rendered = rendered.replace(item.tag, '');
+          } else {
+            const updatedTag = item.tag.replace(/\bx=["'][\d.]+["']/i, `x="${Math.round(cursorX)}"`);
+            rendered = rendered.replace(item.tag, updatedTag);
+            cursorX += item.w + gap;
+          }
+        }
+      } else {
+        for (const item of matches) {
+          rendered = rendered.replace(item.tag, '');
+        }
+      }
+    }
+  }
+
   rendered = rendered
     .replace(/\{\{STUDENT_NAME\}\}/g, escapeXml(studentName))
     .replace(/\{\{SCHOOL_NAME\}\}/g, escapeXml(schoolName))
@@ -312,14 +406,14 @@ export function renderCustomCertificateSvg(svgTemplate, options = {}) {
     .replace(/\{\{SERIAL_NO\}\}/g, escapeXml(serialNo))
     .replace(/\{\{VERIFY_URL\}\}/g, escapeXml(verificationUrl))
     .replace(/\{\{QR_CODE\}\}/g, qrDataUrl)
-    .replace(/\{\{LOGO_IITB\}\}/g, CERTIFICATE_LOGOS.iitb || '')
-    .replace(/\{\{LOGO_FOSSEE\}\}/g, CERTIFICATE_LOGOS.fossee || '')
-    .replace(/\{\{LOGO_OPENHW\}\}/g, CERTIFICATE_LOGOS.openHardware || '')
-    .replace(/\{\{LOGO_NMEICT\}\}/g, CERTIFICATE_LOGOS.nmeict || '')
+    .replace(/\{\{LOGO_IITB\}\}/g, resolveLogo('iitb', CERTIFICATE_LOGOS.iitb))
+    .replace(/\{\{LOGO_FOSSEE\}\}/g, resolveLogo('fossee', CERTIFICATE_LOGOS.fossee))
+    .replace(/\{\{LOGO_OPENHW\}\}/g, resolveLogo('openHardware', CERTIFICATE_LOGOS.openHardware))
+    .replace(/\{\{LOGO_NMEICT\}\}/g, resolveLogo('nmeict', CERTIFICATE_LOGOS.nmeict))
     .replace(/\{\{LEAF_BG\}\}/g, CERTIFICATE_LOGOS.leaf || '');
 
   if (!hasQrPlaceholder) {
-    rendered = prependGuaranteedQrHeader(rendered, qrDataUrl, verificationUrl);
+    rendered = prependGuaranteedQrHeader(rendered, qrDataUrl, verificationUrl, options?.customQrHeaderSvg);
   }
 
   return rendered;
