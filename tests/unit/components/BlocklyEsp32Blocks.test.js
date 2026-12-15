@@ -490,5 +490,8 @@ describe('ESP32 and ESP32-CAM Blockly Blocks & Generators', () => {
     expect(sketch).toContain('ledcAttachPin(18, 0);');
     expect(sketch).toContain('ledcWrite(0, 200);');
     expect(sketch).toContain('ledcWriteTone(0, 880);');
+    expect(sketch).toContain('ESP_ARDUINO_VERSION_MAJOR >= 3');
+    expect(sketch).toContain('ledcAttachChannel');
+    expect(sketch).toContain('ledcWriteChannel');
   });
 });

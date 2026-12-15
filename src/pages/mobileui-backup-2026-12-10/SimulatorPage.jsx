@@ -10041,6 +10041,7 @@ export function MobileSimulatorPage({ gamificationMode = false }) {
             setCodeTab={setCodeTab}
             serialBoardFilter={serialBoardFilter}
             serialBoardKinds={serialBoardKinds}
+            boardComponentMap={boardComponentMap}
             editingDisabled={liveEditingDisabled}
             editingDisabledMessage={liveMeetingMode ? 'Teacher approval is required.' : 'Editing is disabled.'}
           />

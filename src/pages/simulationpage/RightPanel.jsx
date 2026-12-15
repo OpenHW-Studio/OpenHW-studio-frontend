@@ -8,6 +8,7 @@ import { Btn } from './Btn';
 import { getBoardColors } from './projectUtils';
 import { fetchLibrariesInfo } from '../../services/simulatorService';
 import { fetchLibraryIndex, computeLibraryAutofill } from '../../compile/libraryAutofill.js';
+import { useEditorStore } from './store/useEditorStore';
 // Lazy-load the heavy Blockly editor to improve initial LCP metrics
 const BlocklyEditor = React.lazy(() => import('../../components/BlocklyEditor.jsx'));
 // Component Creator designer (Babel/preview) — lazy like Monaco/Blockly.
@@ -118,6 +119,7 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     isManualChangeDetected,
     demoEditorMode = null,
     isCompactPanel = false,
+    blocklyPythonRef,
   } = props;
   return (
 
@@ -500,6 +502,13 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                                   type="button"
                                   onClick={() => {
                                     if (updateComponentAttr) updateComponentAttr(boardId, 'env', 'native');
+                                    const inoFile = (projectFiles || []).find(
+                                      (f) => f && f.kind === 'code' && String(f.path || '').startsWith(`project/${boardId}/`) && String(f.name || '').toLowerCase().endsWith('.ino')
+                                    );
+                                    if (inoFile && onOpenCodeFile) {
+                                      onOpenCodeFile(inoFile.id);
+                                      if (setCode && typeof inoFile.content === 'string') setCode(inoFile.content);
+                                    }
                                   }}
                                   style={{
                                     padding: '2px 8px',
@@ -520,6 +529,33 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                                   type="button"
                                   onClick={() => {
                                     if (updateComponentAttr) updateComponentAttr(boardId, 'env', 'micropython');
+                                    const pyPath = `project/${boardId}/main.py`;
+                                    const store = useEditorStore.getState();
+                                    const existingPy = (store.projectFiles || []).find(f => f.id === pyPath || f.path === pyPath);
+                                    const generatedPy = blocklyPythonRef?.current || '';
+                                    if (!existingPy) {
+                                      if (generatedPy.trim()) {
+                                        store.setProjectFiles((prev) => [
+                                          ...(prev || []),
+                                          {
+                                            id: pyPath,
+                                            path: pyPath,
+                                            name: 'main.py',
+                                            kind: 'code',
+                                            boardId,
+                                            boardKind: kind,
+                                            content: generatedPy,
+                                            dirty: true,
+                                          },
+                                        ]);
+                                      } else if (onCreateCodeFile) {
+                                        onCreateCodeFile('main.py', true, `project/${boardId}`);
+                                      }
+                                    } else if (generatedPy.trim()) {
+                                      store.setFileContent(existingPy.id, generatedPy);
+                                    }
+                                    if (onOpenCodeFile) onOpenCodeFile(pyPath);
+                                    if (generatedPy.trim() && setCode) setCode(generatedPy);
                                   }}
                                   style={{
                                     padding: '2px 8px',
@@ -1201,9 +1237,15 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     debugControls = null,
     isCompactPanel = false
   } = props;
+  const blocklyPythonRef = React.useRef('');
 
   const [fileMenu, setFileMenu] = React.useState(null); // { x, y, fileId }
   const [folderMenu, setFolderMenu] = React.useState(null); // { x, y, boardId }
+
+  const boardTypes = React.useMemo(
+    () => Array.from((boardComponentMap || new Map()).values()).map((c) => String(c?.type || '').toLowerCase()),
+    [boardComponentMap]
+  );
   const [collapsedBoards, setCollapsedBoards] = React.useState({});
   const [serialSendTarget, setSerialSendTarget] = React.useState(
     serialBoardFilter && serialBoardFilter !== 'all' ? serialBoardFilter : 'all'
@@ -2166,6 +2208,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 serialBoardSourceModes={serialBoardSourceModes}
                 isManualChangeDetected={isManualChangeDetected}
                 demoEditorMode={demoEditorMode}
+                blocklyPythonRef={blocklyPythonRef}
               />
             )}
             {/* AI Agent lives in the standalone right drawer (SimulatorPage),
@@ -2325,11 +2368,51 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     onChange={(generated) => {
                       if (!editingDisabled && demoEditorMode !== 'code') {
                         setBlocklyGeneratedCode(generated);
+                        const store = useEditorStore.getState();
+                        const inoFiles = (store.projectFiles || []).filter(
+                          (f) => f && f.kind === 'code' && String(f.name || '').toLowerCase().endsWith('.ino')
+                        );
+                        inoFiles.forEach((f) => store.setFileContent(f.id, generated));
                         const isNonInoActive = activeFile && !String(activeFile.name || '').toLowerCase().endsWith('.ino');
                         if (!isNonInoActive && setCode) {
                           setCode(generated);
                         }
                         setInoManualEditEnabled(false);
+                      }
+                    }}
+                    onPythonChange={(pyCode) => {
+                      if (!editingDisabled && demoEditorMode !== 'code' && typeof pyCode === 'string') {
+                        blocklyPythonRef.current = pyCode;
+                        const store = useEditorStore.getState();
+                        const boards = Array.from((boardComponentMap || new Map()).values());
+                        boards.forEach((comp) => {
+                          const kind = serialBoardKinds?.[comp.id] || '';
+                          const isPythonCapable = /(esp32|rp2040|pico)/i.test(kind) || /(esp32|rp2040|pico)/i.test(comp?.type || '');
+                          if (!isPythonCapable) return;
+                          const pyPath = `project/${comp.id}/main.py`;
+                          const existing = (store.projectFiles || []).find((f) => f.id === pyPath || f.path === pyPath);
+                          if (existing) {
+                            store.setFileContent(existing.id, pyCode);
+                          } else if (pyCode.trim()) {
+                            store.setProjectFiles((prev) => [
+                              ...(prev || []),
+                              {
+                                id: pyPath,
+                                path: pyPath,
+                                name: 'main.py',
+                                kind: 'code',
+                                boardId: comp.id,
+                                boardKind: kind,
+                                content: pyCode,
+                                dirty: true,
+                              },
+                            ]);
+                          }
+                        });
+                        const isPyActive = activeFile && String(activeFile.name || '').toLowerCase().endsWith('.py');
+                        if (isPyActive && setCode) {
+                          setCode(pyCode);
+                        }
                       }
                     }}
                     xml={blocklyXml}
@@ -2338,6 +2421,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                     onToggleUseBlocklyCode={() => { if (!editingDisabled && demoEditorMode !== 'code') setUseBlocklyCode(!useBlocklyCode); }}
                     visible={codeTab === 'block'}
                     boardKind={(serialBoardFilter && serialBoardFilter !== 'all') ? (serialBoardKinds?.[serialBoardFilter] || 'arduino_uno') : (Object.values(serialBoardKinds || {})[0] || 'arduino_uno')}
+                    boardTypes={boardTypes}
                     isMobile={false}
                     isManualChangeDetected={isManualChangeDetected}
                     readOnly={demoEditorMode === 'code'}
