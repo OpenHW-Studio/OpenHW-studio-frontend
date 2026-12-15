@@ -68,6 +68,12 @@ export function useCodeFiles({
         const boardId = boardMatch[1];
         const boardComp = boardComponentMap.get(boardId);
         const boardKind = normalizeBoardKind(boardComp?.type || "");
+        const isPythonCapable =
+          /(esp32|rp2040|pico)/i.test(boardKind) ||
+          /(esp32|rp2040|pico)/i.test(boardComp?.type || "");
+        const allowedExtensions = isPythonCapable
+          ? ROOT_UPLOADABLE_EXTENSIONS
+          : new Set([".ino", ".cpp", ".h", ".hpp", ".c", ".txt", ".json", ".xml"]);
         return {
           parent: normalizedParent,
           boardId,

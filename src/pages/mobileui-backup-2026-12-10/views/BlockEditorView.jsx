@@ -16,9 +16,15 @@ export default function BlockEditorView(props) {
     setCodeTab,
     serialBoardFilter,
     serialBoardKinds,
+    boardComponentMap,
     editingDisabled = false,
     editingDisabledMessage = 'Editing is disabled.'
   } = props;
+
+  const boardTypes = React.useMemo(
+    () => Array.from((boardComponentMap || new Map()).values()).map((c) => String(c?.type || '').toLowerCase()),
+    [boardComponentMap]
+  );
 
   const toggleBlocklyDisabled = React.useCallback(() => {
     if (!setBlocklyDisabled) return;
@@ -81,6 +87,7 @@ export default function BlockEditorView(props) {
             onToggleUseBlocklyCode={() => { if (!editingDisabled) setUseBlocklyCode(!useBlocklyCode); }}
             visible={true}
             boardKind={(serialBoardFilter && serialBoardFilter !== 'all') ? (serialBoardKinds?.[serialBoardFilter] || 'arduino_uno') : (Object.values(serialBoardKinds || {})[0] || 'arduino_uno')}
+            boardTypes={boardTypes}
             isMobile={true}
           />
         </React.Suspense>
