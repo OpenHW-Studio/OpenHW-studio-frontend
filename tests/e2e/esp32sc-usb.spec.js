@@ -194,4 +194,89 @@ test.describe('ESP32-S3 USB-OTG CDC device (TinyUSB, runner-hosted)', () => {
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(2000);
   });
+
+  // P4 USB-OTG device variant (sweep-a2): same TinyUSB CDC sketch on the
+  // esp32p4 FQBN (FlashSize=2M,PartitionScheme=minimal per BOARD_FQBN;
+  // backend compile probed DONE 2026-12-14). The runner USB host path is
+  // chip-generic (startUsb has no chip gate; attach rc=1 = unsupported),
+  // and the engine mounts a DWC2 HS device core on P4. Same exact assert
+  // shape as S3 (VID/PID/endpoints + CDC echo) — P4 PID is 0x0002, not
+  // S3's 0x1001 (see below); no loosening.
+  test('P4 TinyUSB CDC enumerates (VID/PID/endpoints) and echoes the host byte', async ({ page }) => {
+    const CODE_P4 = CODE.replace('S3_USB_CDC_READY', 'P4_USB_CDC_READY');
+    const setup = await page.evaluate((code) => window.OpenHWE2E.setupCircuit({
+      components: [
+        { id: 'board1', type: 'openhw-esp32p4', attrs: { usb: '1', usbEcho: 'P' }, x: 100, y: 100 },
+        { id: 'usb1', type: 'openhw-usb-device', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [],
+      code,
+    }), CODE_P4);
+    expect(setup.ok).toBe(true);
+
+    let verdict = await page.evaluate(() => window.OpenHWE2E.run({
+      forMs: 120000, serialNeedle: 'USBCDC_ECHO:P',
+      selectTelemetry: ['board1', 'usb1'], telemetryMode: 'detail',
+    }));
+    if (!verdict.serialLines) {
+      await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
+      await page.waitForTimeout(3000);
+      await page.evaluate((code) => window.OpenHWE2E.setupCircuit({
+        components: [
+          { id: 'board1', type: 'openhw-esp32p4', attrs: { usb: '1', usbEcho: 'P' }, x: 100, y: 100 },
+          { id: 'usb1', type: 'openhw-usb-device', attrs: {}, x: 450, y: 120 },
+        ],
+        wires: [], code,
+      }), CODE_P4);
+      verdict = await page.evaluate(() => window.OpenHWE2E.run({
+        forMs: 120000, serialNeedle: 'USBCDC_ECHO:P',
+        selectTelemetry: ['board1', 'usb1'], telemetryMode: 'detail',
+      }));
+    }
+    const rssKb = chromiumVmRssKb();
+    console.log('SC_USB_P4_RSS_KB:', rssKb, rssKb > 1048576 ? '(warn >1048576)' : '');
+    console.log('SC_USB_P4_VERDICT:', JSON.stringify({
+      ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons,
+      serialLines: verdict.serialLines, serial: String(verdict.serial || '').slice(-800),
+    }));
+    console.log('SC_USB_P4_LIVEOOP_BOARD:', JSON.stringify((verdict.liveOop || {}).board1 || {}).slice(0, 1200));
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass).toBe(true);
+    expect(String(verdict.serial)).toContain('P4_USB_CDC_READY');
+    expect(String(verdict.serial)).toContain('USBCDC_ECHO:P');
+
+    const truth = hostTruth();
+    console.log('SC_USB_P4_HOST:', JSON.stringify(truth));
+    expect(truth).not.toBeNull();
+    expect(truth.enumerated).toBe(true);
+    expect(truth.vid).toBe('0x303a');
+    // P4 TinyUSB device PID is 0x0002 (recorded actual 2026-12-15 on pin
+    // 2c2f2aa2: enumerated config 1, CDC IN 0x84/512, OUT 0x03/512) —
+    // differs from the S3 descriptor PID 0x1001 above.
+    expect(truth.pid).toBe('0x0002');
+    expect(truth.cdcInEp).not.toBeNull();
+    expect(truth.cdcOutEp).not.toBeNull();
+    expect(Number(truth.cdcInEp.addr) & 0x80).toBeTruthy();
+
+    const usb = usbStateOf(verdict);
+    console.log('SC_USB_P4_STATE:', JSON.stringify(usb));
+    if (usb) {
+      expect(usb.enumerated).toBe(true);
+      expect(usb.vidHex || (usb.vid != null ? `0x${Number(usb.vid).toString(16).padStart(4, '0')}` : null)).toBe('0x303a');
+      expect(usb.pidHex || (usb.pid != null ? `0x${Number(usb.pid).toString(16).padStart(4, '0')}` : null)).toBe('0x0002');
+      expect(usb.cdcInEp).not.toBeNull();
+      expect(usb.cdcOutEp).not.toBeNull();
+    }
+
+    expect(rssKb).toBeLessThanOrEqual(2097152);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    await page.waitForTimeout(2000);
+  });
+
+  // S31 USB-OTG device: no guest path — no esp32s31 Arduino FQBN in
+  // arduino-esp32 3.3.10 and no TinyUSB/CDC fixture in esp32s31/firmware
+  // (hello/lcd/mosaico/sdmmc/sdspi/wifi only, engine repo; checked
+  // 2026-12-14). The engine mounts a DWC2 HS core on S31, but with no
+  // IDF 6.1 fixture build available there is nothing to boot.
+  test.skip('S31 TinyUSB CDC device (BLOCKED: no guest firmware path — no FQBN, no CDC FIXEDBIN fixture in esp32s31/firmware)', async () => {});
 });

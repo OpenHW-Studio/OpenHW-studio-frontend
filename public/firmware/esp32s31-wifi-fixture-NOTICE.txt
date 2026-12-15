@@ -1,0 +1,15 @@
+ESP32-S31 Wi-Fi station FIXEDBIN fixture (sweep-d1, 2026-12-15)
+Source: engine sperte/esp32sim esp32s31/firmware/ (tools/fetch-s31-firmware.sh,
+ESP-IDF v6.1 fff9895c82d744c7237be8847347bdd1b07c6643, examples/c6-wifi-station
+with tools/s31-wifi/ sdkconfig: virtual AP esp32sim/esp32sim-pass, USB Serial/JTAG
+console, no display). Merged flash image assembled FE-side exactly like the
+engine s31-*-merged.bin convention (0xFF prefix, bootloader@0x2000,
+partition-table@0x8000, app@0x10000, no tail padding):
+  s31-wifi-bootloader.bin 3d4dbd111b594348ac8e284a646d4a6930aaa239fbdecf65157ae14d99211b66 (22240 bytes)
+  s31-wifi-ptable.bin     5295e8c42d6fb5f95e4e8a185932c6191d27cfc5078322475347e40e71af815a
+  s31-wifi_station.bin    e0e0fcfa27528765915a337f1da904c99cf7fe2b63a88042d48e3d839c8fb0c3
+Native proof: cli/tests/goldens.rs wifi_station_s31_mosaico asserts
+"CONNECTED channel=6 bssid=02:53:49:4d:00:01", "GOT_IP ip=10.0.2.15
+mask=255.255.255.0 gw=10.0.2.2", "PING done sent=5 received=5".
+Engine HEAD at copy time: sperte/esp32sim md 75adb3bf (firmware dir unchanged
+there; hashes above are the fetch-script pins).

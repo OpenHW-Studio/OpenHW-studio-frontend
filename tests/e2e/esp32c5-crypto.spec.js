@@ -7,7 +7,8 @@ import { test, expect } from '@playwright/test';
 // type (openhw-esp32c5), FQBN (esp32:esp32:esp32c5) and log prefixes
 // change. Board registration: boards-registry.ts family esp32c5
 // (esp32sc-runner.ts CHIP_CONFIG esp32c5, 240 MHz, ROM asset
-// public/firmware/esp32c5_rev0_rom.elf, sha256 34141e69...).
+// public/firmware/esp32c5_rev0_rom.elf, rev100/eco2 content
+// sha256 49693d74...).
 // RSA is not exercised here (same rationale as esp32-crypto-chips).
 const CODE = [
   '#include "mbedtls/sha256.h"',
@@ -56,23 +57,13 @@ test.describe('esp32c5 crypto KAT (SHA-256 / AES-128 / CRC32)', () => {
   test.setTimeout(300000);
   test.beforeEach(async ({ page }) => { await setupPage(page); });
 
-  // BLOCKED-engine-boot, kept as a named skip (esp32sim-chips.spec.js
-  // C5 pattern: the wired GPIO cell there is test.skip on the same gap,
-  // and the boot cell at :774 asserts the absence honestly — never
-  // weakened into a pass). Boot probe on pinned bridge a4f5f315
-  // (2026-12-14, backend compile fqbn esp32:esp32:esp32c5, boot cell
-  // pass=true) printed only the mask-ROM stage, verbatim:
-  //   ESP-ROM:esp32c5-20240329
-  //   Build:Mar 29 2024
-  //   rst:0x1 (POWERON),boot:0x0 (USB_BOOT)
-  //   wait usb download
-  // (repeated once) — BOOT_C5/CRYPTO_READY never appear because the C5
-  // boot-mode source is not modelled in the pinned engine (see
-  // boards-registry esp32c5 limit 'no-flash-boot'). Un-skip when the
-  // engine models C5 boot mode, the bridge is repinned, and the chips
-  // boot cell asserts BOOT_C5 — then the exact KAT asserts below stand
-  // as-is; do not loosen them.
-  test.skip('openhw-esp32c5 mbedTLS SHA-256 + AES-128 + CRC32 known answers (BLOCKED: engine C5 boot-mode gap, ROM stops at USB_BOOT)', async ({ page }) => {
+  // Un-skipped on pin f09555bf (core-peripherals sweep, 2026-12-14):
+  // the committed C5 ROM holds rev100/eco2 content and ROM-to-app
+  // boots (esp32sim-chips.spec.js C5 describe asserts banner
+  // ESP-ROM:esp32c5-eco2-20250121 + BOOT_C5; formerly rev0 content
+  // stopped at boot:0x0 USB_BOOT on a4f5f315). KAT asserts below are
+  // unchanged from the blocked version.
+  test('openhw-esp32c5 mbedTLS SHA-256 + AES-128 + CRC32 known answers', async ({ page }) => {
     const setup = await page.evaluate((cfg) => window.OpenHWE2E.setupCircuit(cfg), {
       components: [{ id: 'board1', type: 'openhw-esp32c5', attrs: {}, x: 100, y: 100 }],
       wires: [],

@@ -112,19 +112,40 @@ test.describe('virt RMT RX IR decode (ESP32/S3/C3/C6/CAM)', () => {
       test.skip(ONLY && ONLY !== 'rx', 'VIRT_ONLY filter');
       // The callback sketch below is the operative one: on_recv_done prints
       // the symbol count and first durations from inside the RX callback.
+      // IDF5 driver is two-phase: rmt_enable() only arms the FSM + IRQ;
+      // reception (RX_EN, idle threshold) starts at rmt_receive(). Without
+      // it the channel never samples (verified against esp-idf v5.5.4
+      // rmt_rx.c: rmt_rx_enable vs rmt_receive). Re-arming nuances that
+      // matter in-browser (all verified live 2026-12-14):
+      //  - loop() must re-arm promptly after each idle-threshold finish
+      //    (FSM returns to ENABLE in the done ISR; rxDone flag set there):
+      //    a delay(50) re-arm loop is armed only ~17% of the time and a
+      //    67 ms NEC burst falls in the gaps.
+      //  - calling rmt_receive() while RUNNING floods UART with
+      //    "channel not in enable state" errors and starves emulated time.
+      //  - idle finishes with no signal complete with num_symbols==0;
+      //    printing those makes the first RMT_SYMS match 0 (the needle
+      //    regex takes the first) — print only real receptions.
+      // NOTE: no `static` inside loop() — arduino-cli's prototype
+      // generator misparses it ('loop declared static') and the build fails.
       const code = [
         '#include "driver/rmt_rx.h"',
         'static rmt_channel_handle_t chan=NULL;',
+        'static rmt_symbol_word_t rxSyms[128];',
+        'static const rmt_receive_config_t rxCfg={.signal_range_min_ns=1250,.signal_range_max_ns=10000000,.flags={.en_partial_rx=false}};',
+        'static volatile int rxDone=0;',
         'static bool onRx(rmt_channel_handle_t ch, const rmt_rx_done_event_data_t *ed, void *u){',
-        ' Serial.print("RMT_SYMS:"); Serial.print((int)ed->num_symbols);',
-        ' if(ed->num_symbols>0){ Serial.print(" firstLo:"); Serial.print((int)ed->received_symbols[0].duration0); Serial.print(" firstHi:"); Serial.print((int)ed->received_symbols[0].duration1); }',
-        ' Serial.println(""); return false; }',
+        ' rxDone=1;',
+        ' if(ed->num_symbols>0){ Serial.print("RMT_SYMS:"); Serial.print((int)ed->num_symbols);',
+        ' Serial.print(" firstLo:"); Serial.print((int)ed->received_symbols[0].duration0); Serial.print(" firstHi:"); Serial.print((int)ed->received_symbols[0].duration1); Serial.println(""); }',
+        ' return false; }',
         `void setup(){Serial.begin(115200);Serial.println("RMT_RX_READY");`,
         `rmt_rx_channel_config_t rc={.gpio_num=(gpio_num_t)${c.pin},.clk_src=RMT_CLK_SRC_DEFAULT,.resolution_hz=1000000,.mem_block_symbols=64,.intr_priority=0,.flags={.invert_in=false,.with_dma=false}};`,
         'esp_err_t e=rmt_new_rx_channel(&rc,&chan);Serial.print("RMT_NEW:");Serial.println(e==ESP_OK?1:0);',
         'rmt_rx_event_callbacks_t cbs={.on_recv_done=onRx};e=rmt_rx_register_event_callbacks(chan,&cbs,NULL);Serial.print("RMT_CB:");Serial.println(e==ESP_OK?1:0);',
         'e=rmt_enable(chan);Serial.print("RMT_EN:");Serial.println(e==ESP_OK?1:0);}',
-        'void loop(){delay(1000);}',
+        'static int rxArmed=0;',
+        'void loop(){if(!rxArmed){rxDone=0;esp_err_t e=rmt_receive(chan,rxSyms,sizeof(rxSyms),&rxCfg);if(e==ESP_OK)rxArmed=1;else delay(5);}else if(rxDone)rxArmed=0;else delay(1);}',
       ].join('\n');
       const cfg = {
         components: [

@@ -11,12 +11,23 @@ import http from 'node:http';
 // breakout in this shell; S31 EMAC is a different sourced subset, no
 // guest firmware exists — see report).
 //
-// Env: VIRT_CHIP=esp32|sc
+// Env: VIRT_CHIP=esp32|sc|cam
+//
+// SWEEP-A2 guest-path audit (2026-12-14): S31 mounts a sourced GMAC ch0
+// subset engine-side but there is no guest firmware (no esp32s31 Arduino
+// FQBN; esp32s31/firmware has no eth/GMAC fixture), so no S31 cell can
+// exist yet. P4: an Arduino ETH.h sketch compiles on the backend
+// (esp32p4 FQBN, ETH.begin() DONE probed 2026-12-14) but the engine has
+// NO Ethernet/GMAC mount in esp32p4/src at all (no eth module, no GMAC
+// registers), so a P4 GMAC cell is blocked engine-side, not guest-side.
 
 const CHIP_ONLY = process.env.VIRT_CHIP || '';
 const CHIPS = [
   { key: 'esp32', type: 'openhw-esp32' },
   { key: 'sc', type: 'openhw-esp32sc' },
+  // CAM (sweep-a2): same classic EMAC silicon as ESP32/SC under the
+  // esp32cam preset; added to re-prove the matrix CAM Ethernet cell.
+  { key: 'cam', type: 'openhw-esp32cam' },
 ].filter((c) => !CHIP_ONLY || c.key === CHIP_ONLY);
 
 // Guest sketch (inlined in the test below): Arduino-ESP32 ETH.begin(
@@ -25,6 +36,10 @@ const CHIPS = [
 
 async function setupPage(page) {
   page.on('pageerror', (e) => console.log('VIRT_PAGEERROR:', String(e.message || e).slice(0, 300)));
+  page.on('console', (m) => {
+    const t = m.text();
+    if (/Esp32ScRunner\] ethernet/.test(t)) console.log('VIRT_ETH_WORKER:', t.slice(0, 300));
+  });
   await page.route('**/api/**', async (route) => {
     const url = route.request().url();
     if (url.includes('/compile')) return route.continue();
@@ -53,7 +68,7 @@ test.describe('virt Ethernet EMAC relay HTTP (ESP32/SC)', () => {
         const setup = await page.evaluate((type) => window.OpenHWE2E.setupCircuit({
           components: [{
             id: 'esp1', type, x: 100, y: 100,
-            attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', room: 'virt-eth-' + type, macAddress: '24:6F:28:13:00:01' },
+            attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', room: 'virt-eth-' + type, macAddress: '24:6F:28:13:00:01', eth: '1' },
           }],
           wires: [],
           code: [
@@ -88,6 +103,7 @@ test.describe('virt Ethernet EMAC relay HTTP (ESP32/SC)', () => {
         expect(verdict.pass).toBe(true);
         expect(sawPath).toContain('/eth-ping');
         expect(verdict.serial || '').toContain('ETH-LINK:1');
+        expect(verdict.serial || '').toMatch(/ETH-IP=(?!0\.0\.0\.0)\d+\.\d+\.\d+\.\d+/);
         expect(verdict.serial || '').toContain('ETH-HTTP:200');
         expect(verdict.serial || '').toContain('ETH-BODY:eth-pong');
       } finally {

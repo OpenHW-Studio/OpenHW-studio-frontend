@@ -203,6 +203,15 @@ export const COMPONENT_STATUS_CONFIG = {
     notes: "Board arg 'esp32c6'; C6 GPIO pin map."
   },
 
+  'openhw-esp32c61': {
+    status: 'beta',
+    summary: 'ESP32-C61 (RISC-V @ 160 MHz) on esp32sim (registration + ROM-banner boot on repin-20 pin b2bf0d9f: factory arms + SPI strap fix)',
+    working: ['Mask-ROM banner boot to `boot:0xf (SPI_FAST_FLASH_BOOT)` (ESP-ROM:esp32c61-eco3-20250228, rev100 ROM) on repin-20+ pins (engine f7561a04 strap fix; factory arms since repin-15)'],
+    inProgress: ['App boot past SPI_init (blocked upstream: no valid C61 bootloader flash — esp32c61-libs unpublished thru 4.0.0)', 'Arduino compile (esp32c61 board is hidden in core 3.3.10 and esp32c61-libs is unpublished in every published core thru 4.0.0 — no BOARD_FQBN entry)'],
+    limitations: ['ROM takes SPI_FAST_FLASH_BOOT then loops in SPI_init without a valid bootloader flash; no guest app runs yet', 'No one-wire/RMT, camera or MicroPython bridge', 'Construct requires repin-15+ (3887ce52, C61 factory arms); pre-factory pins (58194aba and earlier) return null at both factories'],
+    notes: "Board arg 'esp32c61'; own mask ROM esp32c61_rev100_rom.elf (sha256 c4ee94d3...); 4 MiB flash, 160 MHz, no PSRAM (mirrors C6 sizing in the runner CHIP_CONFIG)."
+  },
+
   'openhw-esp32h2': {
     status: 'beta',
     summary: 'ESP32-H2 (RISC-V @ 96 MHz, BLE + IEEE 802.15.4, no Wi-Fi) on esp32sim (registration-only until the esp32h2 engine crate merges)',
@@ -215,9 +224,9 @@ export const COMPONENT_STATUS_CONFIG = {
   'openhw-esp32c5': {
     status: 'beta',
     summary: 'ESP32-C5 (RISC-V @ 240 MHz, Wi-Fi 6 / 802.15.4 / BLE 5) on the esp32sim host-bridge engine',
-    working: ['Mask-ROM banner boot to UART/USB console (ESP-ROM:esp32c5-20240329)', 'Backend Arduino compile (esp32:esp32:esp32c5 FQBN, core 3.3.10)'],
-    inProgress: ['Flash/app boot + host GPIO/I2C/SPI/PWM/ADC cells (pinned engine stops the C5 ROM at its USB_BOOT wait; boot-mode modelling gap)'],
-    limitations: ['App never runs yet: C5 ROM boot-mode source unmodelled in the pinned engine (boot:0x0 USB_BOOT)', 'No one-wire/RMT, camera or MicroPython bridge'],
+    working: ['Mask-ROM banner boot to UART/USB console (ESP-ROM:esp32c5-eco2-20250121, rev100 ROM)', 'Backend Arduino compile (esp32:esp32:esp32c5 FQBN, core 3.3.10)', 'ROM-to-app boot to guest sketch + wired GPIO5 LED host cell (pin f09555bf)'],
+    inProgress: ['Host I2C/SPI/UART master cells beyond GPIO (construct-time bridge_i2c_set rc=0 only so far)'],
+    limitations: ['C5 LEDC guest->bridge pwm_output not yet observed on f09555bf pin (buzzer host cell BLOCKED in esp32sim-chips.spec.js)', 'No one-wire/RMT, camera or MicroPython bridge'],
     notes: "Board arg 'esp32c5'; runner skips the ROM .eh_frame PT_LOAD at vaddr 0 before kind-0 load (see esp32sc-runner skipC5EhFrameLoad)."
   },
 

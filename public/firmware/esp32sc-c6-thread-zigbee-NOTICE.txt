@@ -1,0 +1,17 @@
+ESP32-C6 IDF Thread/Zigbee boot images (browser cells, FIXEDBIN)
+
+Built from the local ESP-IDF v5.5.4 tree (examples/openthread/ot_cli and
+examples/zigbee/light_sample/HA_on_off_switch, target esp32c6), merged at
+bootloader@0x0 / partition-table@0x8000 / app@0x10000. Native-CLI boot
+evidence: esp32sim repo docs/evidence/c6-thread-zigbee-boot/README.md
+(wt-esp32-thrd lane, engine md 56536022; images were scratch there).
+
+  esp32sc-c6-thread-otcli.bin   sha256 7e706bca7ac7971144909259e21e6db30767bc0285a001da92bdda1c50358c93
+  esp32sc-c6-zigbee-switch.bin  sha256 da14c0d9a9f09cc6a6832e09cebea6318bb41a6a4256691814f07b94bd710d08
+
+Rebuild per that README (idf.py set-target esp32c6; ninja -C build -j2;
+merge the three parts at the flasher_args.json offsets into 0xFF).
+App parts: esp_ot_cli.bin 8d4b77b5... (1199584 B), light_switch.bin
+b3875cdd... (609328 B). These prove guest boot on the C6 radio stack in
+the browser; Thread/Zigbee multi-node transit stays with the 802.15.4
+radio-relay cells (agent/runner-gaps radio154 arms in engine md).

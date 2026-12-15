@@ -22,19 +22,21 @@
  * and family registration stay put.
  *
  * CHIPS: classic esp32 (unchanged, board arg 'esp32'), ESP32-S3 ('none'),
- * ESP32-C3 ('esp32c3'), ESP32-C6 ('esp32c6'), ESP32-C5 ('esp32c5',
+ * ESP32-C3 ('esp32c3'), ESP32-C6 ('esp32c6'), ESP32-C61 ('esp32c61',
+ * rev100 ROM, SPI_FAST_FLASH_BOOT on repin-20+ — see CHIP_CONFIG),
+ * ESP32-C5 ('esp32c5',
  * esp32sim_new_bridge — the pinned bridge accepts C5; ROM banner boots,
  * flash/app boot is blocked engine-side, see CHIP_CONFIG esp32c5) and
  * ESP32-S31 ('esp32s31', esp32sim_new_bridge — the pinned bridge accepts
- * S31 since 5e0dabd7) and ESP32-P4 ('esp32p4', plain esp32sim_new fallback
- * on the pinned bridge — its new_bridge allowlist predates engine
- * 56ad4bd8 and refuses P4 names; see CHIP_CONFIG esp32p4). Selection
- * comes from the board type / chip attr via `execute.ts`; classic
- * remains the default.
- * S31 since 5e0dabd7) and ESP32-H2 ('esp32h2', registration-only — the
- * pinned bridge predates the H2 factory until the esp32h2 engine crate
- * merges; see CHIP_CONFIG esp32h2). Selection comes from the board type / chip attr via
- * `execute.ts`; classic remains the default.
+ * S31 since 5e0dabd7) and ESP32-P4 ('esp32p4') / ESP32-H2 ('esp32h2'):
+ * loadFirmware tries esp32sim_new_bridge first for every chip and falls
+ * back to plain esp32sim_new (bridgeLive=false) only when the bridge
+ * factory returns null — probe-driven, so a repin past engine 56ad4bd8
+ * (P4 bridge names) / the H2 factory flips P4/H2 wired automatically
+ * with no runner edit; when both factories return null (H2 on the
+ * a4f5f315 pin) it emits a blocked diagnostic instead of booting blank
+ * (see CHIP_CONFIG esp32p4/esp32h2). Selection comes from the board
+ * type / chip attr via `execute.ts`; classic remains the default.
  *
  * FIRMWARE CONTRACT: boardHexMap carries base64 of the backend's
  * `<sketch>.ino.merged.bin` — a full 4 MB flash image (bootloader@0x1000,
@@ -78,6 +80,10 @@
  *           unified gateway accepts that exact string (hub.go) and yields
  *           DHCP/VN feed for the claimed guest AP before the guest's first
  *           ARP. Its ARP-snoop claim from 192.168.4.1 remains the fallback.
+ *           Classic EMAC PHY: with attr eth:1/ethernet:1 (or classic chip)
+ *           startGateway also drives esp32sim_ethernet_phy_link up (ethLink:0
+ *           = down) so the guest MDIO BMSR negotiates link; stopGateway
+ *           drives it back down only when this runner drove it up.
  *   THREAD   optional 802.15.4 relay (C6 only), OFF unless board attr
  *           `thread:1` (or `threadGatewayUrl`). Frames pump through the
  *           gateway's thread room as [channel][rssi i8][PSDU, no FCS] binary
@@ -120,6 +126,18 @@
  *           a USB-OTG port report diag().usb.state='unsupported'. The UART
  *           serial input path (esp32sim_in_text) still feeds UART0 only; it
  *           does not reach a CDC guest unless the firmware bridges the two.
+ *           The reverse direction — guest-as-host (firmware runs the DWC2
+ *           host scheduler against a virtual downstream device) — is
+ *           board attr `usbHostDevice:1` (or a placed
+ *           `openhw-usb-cdc-gadget`): startUsbHostDevice resolves the
+ *           gadget VID/PID and calls `esp32sim_usb_host_peer_attach`.
+ *           Since pin f09555bf that export is live (it installs the
+ *           engine's Rust CdcGadgetPeer via `SocBus::set_usb_host_peer`,
+ *           S3/S31/P4 only) and the cell publishes `usbHost.state=
+ *           'attached'`; on older pins without it the runner still
+ *           publishes the honest `'blocked-missing-export'` diag naming
+ *           the export instead of silently doing nothing. Device-mode
+ *           path is untouched.
  *   RADIUS  optional Wi-Fi Enterprise EAP relay, OFF unless board attr
  *           `wifiRadius:1` (needs the gateway AP path with an enterprise
  *           mode — `wifiMode=wpa2-ent|wpa3-ent` appended as mode=... to the
@@ -132,6 +150,17 @@
  *           (gateway canonical; total length 33/65 disambiguates it from a
  *           plain EAP packet). PMK frames go to
  *           esp32sim_wifi_radius_pmk, plain frames to _radius_receive.
+ *   SDIO    optional classic-SLC slave cell, OFF unless an `openhw-sdio-host`
+ *           component is on the canvas (startSdioHost): the runner attaches
+ *           the SLC queue transport (esp32sim_bridge_slc_host_push /
+ *           _take, `[len u32le][payload]` frames) to that component, whose
+ *           update() drives the CMD5/CMD52 host model and pushes one CMD53
+ *           FIFO packet; guest echoes drain back through slc_take into the
+ *           component. The pinned bridge exports only the packet queues —
+ *           the engine Rust peer CMD5/52/53 model has no wasm export — so
+ *           CMD5/CCCR state is the component's host bookkeeping, never a
+ *           claim about engine card_state (see the component header). No
+ *           component = no ABI call at all.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
@@ -152,7 +181,7 @@ const RUN_SLICE = 1_000_000;
  * Each chip has its OWN mask ROM; mixing them fails before setup().
  * The runner ABI (GPIO/I2C/SPI/PWM/ADC/I2S bridge) is identical across chips.
  */
-type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp32c5' | 'esp32s31' | 'esp32p4' | 'esp32h2' | 'esp32cam';
+type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp32c61' | 'esp32c5' | 'esp32s31' | 'esp32p4' | 'esp32h2' | 'esp32cam';
 interface Esp32ChipConfig {
   board: string;
   romUrl: string;
@@ -184,18 +213,37 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
     flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c6',
     adcPins: Array.from({ length: 8 }, (_, i) => i),
   },
+  // ESP32-C61 (RISC-V, 160 MHz = esp32c61/src/periph.rs:18 CPU_HZ):
+  // bare-module board arg 'esp32c61', own rev100 mask ROM
+  // (esp32c61_rev100_rom.elf, esp-rom-elfs 20260528, sha256 c4ee94d3...,
+  // committed bdabd579). flashMb=4/psramMb=0 mirror C6 (no registry
+  // evidence of a different size; the esp32c61 Arduino board is hidden and its esp32c61-libs tool package is unpublished in core
+  // 3.3.10 to size a merged.bin against). adcPins [1,3,4,5] is ENGINE
+  // evidence, not the C6 mirror: esp32c61/src/soc.rs:300 adc_set_raw
+  // accepts matches!(pin, 1 | 3 | 4 | 5) only. Construct requires a
+  // bridge repin with a wasm-factory C61 arm: met on repin-15 pin
+  // 3887ce52 (engine 3746b05c; Node-probed construct @160MHz). Was null
+  // on repin-14 58194aba (288992b5 touched no wasm/ files).
+  // The rev100 ROM takes SPI_FAST_FLASH_BOOT on repin-20+ (engine
+  // f7561a04 strap seed 0xf; was USB_BOOT `wait usb download` stop) and
+  // then loops in SPI_init without a valid C61 bootloader flash; no
+  // eh_frame skip is applied (none probed for this ROM).
+  esp32c61: {
+    board: 'esp32c61', romUrl: '/firmware/esp32c61_rev100_rom.elf',
+    flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c61',
+    adcPins: [1, 3, 4, 5],
+  },
   // ESP32-C5 (RISC-V RV32IMAC, 240 MHz = esp32c5 periph::CPU_HZ): bare-module
   // board arg 'esp32c5', own mask ROM (espressif esp-rom-elfs, sha256
   // 34141e69...), 4 MiB flash (the backend merged.bin for esp32c5 is exactly
   // 4 MiB, bootloader@0x2000 + ptable@0x8000 + app@0x10000), no PSRAM on a
   // bare module. adcPins 0..5: engine SocBus::adc_set_raw accepts pads 0..=5
-  // only (6 SARADC channels, esp32c5 soc.rs:310-312). ENGINE GAP (probed on
-  // pinned bridge a4f5f315, Node + native CLI): the mask ROM banner boots
-  // but then stops at boot:0x0 (USB_BOOT) "wait usb download" — the C5
-  // boot-mode source is not modelled (strap sweeps and pre-boot pin drives
-  // leave boot:0x0 unchanged), so compiled sketches never execute here yet;
-  // see boards-registry family esp32c5 limit 'no-flash-boot'. The ROM ELF
-  // also needs the .eh_frame PT_LOAD skip in loadFirmware (below).
+  // only (6 SARADC channels, esp32c5 soc.rs:310-312). RESOLVED on pin
+  // f09555bf: the committed ROM ELF holds rev100/eco2 content
+  // (ESP-ROM:esp32c5-eco2-20250121) and ROM-to-app boots to the guest
+  // sketch (engine esp32c5/C5-DELTA.md 2026-12-14; formerly stopped at
+  // boot:0x0 USB_BOOT on rev0 content). The ROM ELF still needs the
+  // .eh_frame PT_LOAD skip in loadFirmware (below).
   esp32c5: {
     board: 'esp32c5', romUrl: '/firmware/esp32c5_rev0_rom.elf',
     flashMb: 4, psramMb: 0, cpuHz: 240_000_000, family: 'esp32c5',
@@ -204,16 +252,31 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
   // ESP32-S31 (RISC-V RV32IMAFC dual-core, 320 MHz = esp32s31 S31::CPU_HZ):
   // bare-module board arg 'esp32s31', own mask ROM, 2 MiB flash (the
   // committed hello image's size; engine devkit_sized accepts 1/2/4/8/16),
-  // no PSRAM on a bare module. The pinned bridge (5e0dabd7) accepts S31:
+  // no PSRAM on a bare module. The ESP-Mosaico preset is opt-in per board
+  // (attr s31Board:'mosaico' in loadFirmware below: board arg 'mosaico',
+  // 16 MiB flash + 16 MiB PSRAM = engine BoardInputs::mosaico_gd25q128()),
+  // because mosaico-built guests (e.g. the s31-wifi fixture,
+  // FLASHSIZE_16MB) assert in esp_flash_spi_init on this bare preset
+  // while devkit-sized guests (hello/sdmmc/sdspi/lcd fixtures) need it.
+  // The pinned bridge (5e0dabd7) accepts S31:
   // probed 2026-12-13, new_bridge('esp32s31') -> non-null machine at
   // 320 MHz with bridge_i2c_set rc=0, so loadFirmware creates this chip
   // with esp32sim_new_bridge like C6 (wireBusBridges attaches host
-  // devices unconditionally after creation). adcPins stays empty: no
-  // host-bridge ADC cell exists for this chip yet.
+  // devices unconditionally after creation). adcPins 42..57: engine
+  // SocBus::adc_set_raw accepts pads 42..=57 (esp32s31/src/soc.rs:1300;
+  // ADC1 ch0..7 = GPIO42..49, ADC2 ch0..7 = GPIO50..57 per
+  // esp32s31/src/analog_sensors.rs:30-31, adc_channel.h), and the pinned
+  // bridge's esp32sim_bridge_adc_set accepts them (host_bridge.rs
+  // bridge_adc_set_feeds_p4_and_s31_guest_reads). Was [] — the host analog
+  // pump (driveEsp32Adc) gated every S31 pad out via adcGpio, so no pot
+  // could ever reach an S31 guest; widening the list only enables pads
+  // the engine accepts. No S31 ADC guest cell runs yet: no Arduino FQBN
+  // (simulatorConstants.js esp32s31 note) and no ADC FIXEDBIN fixture —
+  // see tests/e2e/esp32sim-adc-cont.spec.js (bridge probe + skip).
   esp32s31: {
     board: 'esp32s31', romUrl: '/firmware/esp32s31_rev0_rom.elf',
     flashMb: 2, psramMb: 0, cpuHz: 320_000_000, family: 'esp32s31',
-    adcPins: [],
+    adcPins: Array.from({ length: 16 }, (_, i) => i + 42),
   },
   // ESP32-P4 (RISC-V, 360 MHz = esp32p4 periph::CPU_HZ,
   // esp32p4/src/periph.rs:19): bare-module board arg 'esp32p4' (rev < 3,
@@ -222,8 +285,9 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
   // 2 MiB flash (engine goldens p4_run_on --flash-mb 2 + web/wasm/fw/
   // p4-hello.json flash_mb 2/psram_mb 0; the assembled FIXEDBIN image is
   // exactly 2 MiB, bootloader@0x2000 + ptable@0x8000 + app@0x10000), no
-  // PSRAM on a bare module. adcPins stays empty: no host-bridge ADC cell
-  // exists for this chip (see the factory fallback in loadFirmware).
+  // PSRAM on a bare module. adcPins = engine adc_set_raw pads
+  // (esp32p4/src/soc.rs:276-277: ADC1 GPIO16..23, ADC2 GPIO49..54;
+  // host-stimulus commit 75da00b7, in pin b06d3b65).
   // The same flashMb=2 serves backend-compiled Arduino sketches:
   // BOARD_FQBN.esp32p4 = esp32p4:FlashSize=2M,PartitionScheme=minimal
   // (core 3.3.10 boards.txt:543-545 + :480-481) yields an exactly-2 MiB
@@ -232,20 +296,27 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
   // flash chip size 0x200000", Node-probed 2026-12-14). loadFirmware
   // pads/truncates every image to flashMb before kind-5 load, so the
   // FIXEDBIN hello and the Arduino merged.bin share this one config.
+  // Per-board opt-in (default-off): attr p4Board:'rev3' selects board arg
+  // 'esp32p4-rev3' (rev >= 3 model) + the ECO5 rev300 mask ROM
+  // (esp32p4_rev300_rom.elf, sha256 90e723f7...) for fixtures built
+  // min_chip_rev_full=301 (e.g. the IDF Ethernet P4 fixture); rev0 hello
+  // fixtures keep this rev<3 + rev0-ROM pairing (see loadFirmware below).
   // PINNED-BRIDGE GAP (probed 2026-12-14, Node, pinned wasm a4f5f315):
   // esp32sim_new_bridge('esp32p4'/'p4') returns null — the pin predates
   // engine 56ad4bd8, which added the P4 names to the bridge allowlist
   // in source only ("No wasm binary rebuilt") — while the plain
   // esp32sim_new('esp32p4') constructs at 360 MHz and boots the hello
   // image to 'Hello world!' (ESP-ROM:esp32p4-20230811). loadFirmware
-  // therefore falls back to esp32sim_new for this chip only and sets
-  // bridgeLive=false (no host wiring/drain). The rev0 ROM needs no
+  // tries the bridge factory first for every chip and falls back to
+  // esp32sim_new on null (bridgeLive=false: no host wiring/drain), so
+  // this chip flips to wired automatically on a repin past 56ad4bd8.
+  // The rev0 ROM needs no
   // .eh_frame skip: .eh_frame is inside a LOAD at vaddr 0x40000000 and
   // the vaddr-0 LOADs carry filesz 0 (readelf -l), unlike esp32c5.
   esp32p4: {
     board: 'esp32p4', romUrl: '/firmware/esp32p4_rev0_rom.elf',
     flashMb: 2, psramMb: 0, cpuHz: 360_000_000, family: 'esp32p4',
-    adcPins: [],
+    adcPins: [16, 17, 18, 19, 20, 21, 22, 23, 49, 50, 51, 52, 53, 54],
   },
   // ESP32-H2 (RISC-V RV32IMA single-core, 96 MHz): C6's sibling — BLE +
   // IEEE 802.15.4, NO Wi-Fi. Bare-module board arg 'esp32h2' (assumed factory
@@ -256,15 +327,22 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
   // default), no PSRAM (IDF v5.5.4 esp32h2 soc_caps.h carries no PSRAM caps;
   // bare module like C6). cpuHz 96 MHz: IDF esp_system Kconfig.cpu default
   // ESP_DEFAULT_CPU_FREQ_MHZ_96 + boards.txt:614 esp32h2.build.f_cpu=96000000L.
-  // adcPins stays empty: the engine pin definitions do not exist yet (crate
-  // unmerged), so no host-bridge ADC cell is claimed (S31 precedent).
-  // ENGINE GAP: pinned bridge WASM predates the H2 factory, so construct
-  // returns null until the esp32h2 crate merges + bridge repin; see
-  // boards-registry family esp32h2 limit 'no-engine-crate'.
+  // PINNED-BRIDGE GAP (Node-probed 2026-12-14 + re-probed this audit on
+  // a4f5f315): esp32sim_new_bridge('esp32h2'/'h2') AND plain
+  // esp32sim_new both return null ("unknown board 'esp32h2'") — the pin
+  // predates the esp32h2 factory (engine wasm/src/lib.rs md:180-181
+  // allowlists esp32h2/h2/waveshare-h2-lcd147/h2-lcd147/xiao-esp32h2/
+  // xiao-h2). loadFirmware's probe-driven fallback therefore emits a
+  // blocked diagnostic (diag().emuBlocked + board setState) instead of
+  // booting blank; on a repin the bridge try succeeds first and this
+  // chip wires with no runner edit. See boards-registry family
+  // esp32h2 limit 'no-engine-crate'.
+  // adcPins 1..5: engine esp32h2 SocBus::adc_set_raw accepts pads
+  // 1..=5 only (esp32h2/src/soc.rs:219, ADC1 GPIO1..5).
   esp32h2: {
     board: 'esp32h2', romUrl: '/firmware/esp32h2_rev0_rom.elf',
     flashMb: 4, psramMb: 0, cpuHz: 96_000_000, family: 'esp32h2',
-    adcPins: [],
+    adcPins: [1, 2, 3, 4, 5],
   },
   // AI-Thinker ESP32-CAM: same classic LX6 silicon + mask ROM as esp32,
   // 4 MB flash + 4 MB PSRAM, but board arg 'ai-thinker-cam' so the engine
@@ -284,22 +362,40 @@ const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
  *  default so no existing esp32sc circuit or test changes behavior. */
 function resolveChip(options: any): Esp32ChipKey {
   const raw = String(options?.chip || options?.boardType || '').toLowerCase();
-  // S31 first: 'esp32s31' contains 'esp32s3'.
-  if (raw.includes('esp32s31') || raw === 's31') return 'esp32s31';
+  // Engine board-name allowlists (esp32sim wasm/src/lib.rs md:180-190):
+  // routing only — the board ARG stays the canonical CHIP_CONFIG name, so
+  // variant chip attrs/board types get the proven bare-module ROM/flash
+  // pairing instead of falling through to classic 'esp32' (wrong LX6 ROM).
+  // S31 first: 'esp32s31' contains 'esp32s3'; 'mosaico' is its board alias.
+  if (raw.includes('esp32s31') || raw === 's31' || raw.includes('mosaico')) return 'esp32s31';
   if (raw.includes('esp32s3') || raw === 's3') return 'esp32s3';
   // C5 before C3/C6: 'esp32c5' contains neither token, so this is ordering
   // hygiene only (a future 'c'-prefix check must not swallow C5 first).
-  if (raw.includes('esp32c5') || raw === 'c5') return 'esp32c5';
+  // 'c5-lcd147' covers waveshare-c5-lcd147; 'xiao-esp32c5' hits via esp32c5.
+  if (raw.includes('esp32c5') || raw === 'c5' || raw.includes('c5-lcd147') || raw.includes('xiao-c5')) return 'esp32c5';
   if (raw.includes('esp32c3') || raw === 'c3') return 'esp32c3';
-  if (raw.includes('esp32c6') || raw === 'c6') return 'esp32c6';
+  // Bare 'lcd147' is the C6 alias in the engine list (lib.rs:178) and
+  // 'c6-lcd147' its Waveshare form; both contain no 'esp32c6' token.
+  // Exact-only for bare lcd147: C5/H2 lcd147 variants are claimed above
+  // (C5) / below (H2) by their chip-specific tokens first.
+  // C61 before C6: 'esp32c61' contains 'esp32c6', so the C6 row below
+  // would swallow it (wrong ROM/clock pairing) without this order.
+  if (raw.includes('esp32c61') || raw === 'c61') return 'esp32c61';
+  if (raw.includes('esp32c6') || raw === 'c6' || raw.includes('c6-lcd147') || raw === 'lcd147') return 'esp32c6';
   // P4: 'esp32p4' contains none of the esp32s3/esp32c3/esp32c6/esp32c5/
   // esp32s31 tokens above, so there is no substring hazard vs those rows;
   // the explicit check only has to beat the generic classic fallback.
-  if (raw.includes('esp32p4') || raw === 'p4') return 'esp32p4';
+  // Engine-only P4 names with no 'esp32p4' token (lib.rs:187-190):
+  // p4-rev3[/+c6], p4+c6, and every lcd35 form (waveshare-p4-lcd35,
+  // p4-lcd35, lcd35[+c6]). 'lcd35' collides with nothing in the FE or the
+  // engine allowlists (P4-only), and the C6 row above cannot swallow
+  // 'lcd35+c6' (no esp32c6/c6-lcd147 token, not bare c6/lcd147).
+  if (raw.includes('esp32p4') || raw === 'p4' || raw.includes('p4-rev3') || raw.includes('p4+c6') || raw.includes('lcd35')) return 'esp32p4';
   // H2 explicit before the generic 'esp32' default: 'esp32h2' contains no
   // esp32s*/esp32c* token, but without this check it would fall through to
-  // classic 'esp32' below. Bare alias 'h2' mirrors the c3/c6/s3 shorthands.
-  if (raw.includes('esp32h2') || raw === 'h2') return 'esp32h2';
+  // classic 'esp32' below. Bare alias 'h2' mirrors the c3/c6/s3 shorthands;
+  // 'h2-lcd147' covers waveshare-h2-lcd147, 'xiao-esp32h2' hits via esp32h2.
+  if (raw.includes('esp32h2') || raw === 'h2' || raw.includes('h2-lcd147') || raw.includes('xiao-h2')) return 'esp32h2';
   if (raw.includes('esp32-cam') || raw.includes('esp32_cam') || raw.includes('esp32cam')) return 'esp32cam';
   return 'esp32';
 }
@@ -572,10 +668,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private pyWaitingPrompt = false;
     private pyInjectAttempts = 0;
     private pyLastPumpMs = 0;
-    /** False only on the esp32p4 plain-factory fallback (pinned bridge
-     *  refuses P4 names): host wiring/drain are then skipped entirely.
+    /** False only on the plain-factory fallback (bridge factory returned
+     *  null for this chip/board on the pinned wasm — esp32p4 on
+     *  a4f5f315): host wiring/drain are then skipped entirely.
      *  Reset to true on every loadFirmware factory attempt. */
     private bridgeLive = true;
+    /** Blocked-construct diagnostic when BOTH factories returned null
+     *  (esp32h2 on a4f5f315): the board cannot boot on this pin; surfaced
+     *  via diag().emuBlocked + a board setState publish, never a crash.
+     *  Reset to null on every loadFirmware factory attempt. */
+    private emuBlocked: string | null = null;
 
     protected engine = this.makeEngine();
 
@@ -658,11 +760,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Register-map I2C slaves served synchronously from an engine
      *  register-file shadow (refreshed per tick via regfile_update). */
     private regfileSlaves: Array<{ addr: number; inst: any }> = [];
-    private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, i2cTxns: 0, spiBytes: 0, spiTxns: 0, gpioEdges: 0, adcSets: 0, touchSets: 0, pcmFrames: 0, i2sFrames: 0 };
+    private bridgeStats = { i2cWrites: 0, i2cReadBytes: 0, i2cTxns: 0, spiBytes: 0, spiTxns: 0, gpioEdges: 0, adcSets: 0, touchSets: 0, tempSets: 0, pcmFrames: 0, i2sFrames: 0 };
     /** Samples already published from the cumulative I2S TX snapshot. */
     private i2sFed = 0;
     /** Opt-in unified-gateway frame relay (never allocated when disabled). */
     private netLink: GatewayLink | null = null;
+    /** True when startGateway drove the EMAC PHY link up via
+     *  esp32sim_ethernet_phy_link (classic eth boards only). */
+    private ethPhyLinkDriven = false;
     private netRx: Uint8Array[] = [];
     private netUp = false;
     private netIp = '';
@@ -670,6 +775,18 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private netGatewayUrl = '';
     private netFramesOut = 0;
     private netFramesIn = 0;
+    /** Opt-in ESP-NOW loopback injection (board attr `espnowLoopback:1`):
+     *  drain the guest's first ESP-NOW TX action frame via
+     *  esp32sim_espnow_take and inject that exact wire frame back through
+     *  esp32sim_espnow_receive (once), so a single-board FIXEDBIN guest
+     *  with an esp_now recv callback (s31-espnow fixture) proves its RX
+     *  path without a gateway or a second board. Default-off: no ABI
+     *  call when the attr is absent, and never while a gateway link owns
+     *  the TX queue (pumpGateway's marked-frame relay stays untouched). */
+    private espnowLoopbackEnabled = false;
+    private espnowLoopbackDone = false;
+    private espnowLoopbackRc = -1;
+    private espnowLoopbackFrames = 0;
 
     /** Opt-in virtual BLE: install only when board attrs or compiled ELF ask for it. */
     private firmwareElfBase64 = '';
@@ -795,6 +912,52 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private usbScriptLines = 0;
     private usbCdcLogCount = 0;
     private usbPublishAt = 0;
+
+    /** Guest-as-host: virtual downstream CDC gadget behind the DWC2 host
+     *  port. Opt-in via board attr `usbHostDevice:1` (or a placed
+     *  `openhw-usb-cdc-gadget` component). startUsbHostDevice installs the
+     *  engine-side CDC peer via esp32sim_usb_host_peer_attach (present on
+     *  the f09555bf pin; honest blocked state when absent). */
+    private usbHostEnabled = false;
+    private usbHostState = 'off';
+    private usbHostAttachRc = -1;
+    private usbHostVid: number | null = null;
+    private usbHostPid: number | null = null;
+    private usbHostGadgetId: string | null = null;
+    private usbHostMissingExport: string | null = null;
+    private usbHostLast: string | null = null;
+    private usbHostPublishAt = 0;
+    /** Opt-in classic SLC slave cell: attached only when an
+     *  `openhw-sdio-host` component instance is present. The component
+     *  drives CMD5/CMD52 + CMD53 packets; the runner only pumps the engine
+     *  packet queues (slc_host_push/slc_take) and publishes board state. */
+    private sdioEnabled = false;
+    private sdioHostInsts: any[] = [];
+    private sdioPublishAt = 0;
+    private sdioTruthLoggedRx = 0;
+
+    /** Opt-in GP-SPI slave HD lane host (ESP32-S3 only). Board attr
+     *  `spiHd:1` arms pumpSpiHd, which forwards pin-level HD lane frames
+     *  (command/address/data segments with per-segment lane counts) to a
+     *  guest sketch that configured SPI2/3 as an HD slave, through the
+     *  engine export `esp32sim_bridge_spi_slave_transfer_hd_lanes`
+     *  (present on the 9a705e38 pin; feature-detected — a bridge without
+     *  it reports state 'unsupported' and pays no ABI call). The probe
+     *  sequence mirrors the engine's native bridge proof
+     *  (hd_lanes_qio_round_trip_through_the_s3_bridge_machine): a QIO
+     *  WRBUF frame lands DE AD at buffer addr 2, a QIO RDBUF frame reads
+     *  the same nibbles back as lane-packed MISO. */
+    private spiHdEnabled = false;
+    private spiHdState = 'off';
+    private spiHdHost = 2;
+    private spiHdStage = 0;
+    private spiHdAttempts = 0;
+    private spiHdNextAtMs = 0;
+    private spiHdWrRc = -99;
+    private spiHdRdRc = -99;
+    private spiHdMiso: number[] = [];
+    private spiHdLast: string | null = null;
+    private spiHdPublishAt = 0;
 
     /** Opt-in virtual BLE controller. Needs a symbol-only ELF whose hook
      *  addresses match the firmware image; a different build would install
@@ -1094,6 +1257,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
         this.publishThreadState();
         return rc;
+    }
+
+    /** Blocked-construct state, published like thread/BLE state: both
+     *  esp32sim factories returned null for this chip/board on the
+     *  pinned wasm, so the guest cannot boot until a repin. */
+    private publishEmuBlockedState(reason: string): void {
+        const state = { emu: {
+            blocked: true, chip: this.chip, boardArg: this.cfg.board, reason,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
     /** Thread state + frame-pending counters, published like BLE state. */
@@ -1573,6 +1746,232 @@ export class Esp32ScRunner extends ArmRunnerBase {
         this.publishUsbState(true);
     }
 
+    // ------------------------------------------------- GP-SPI slave HD lanes
+    /** Pack per-clock lane groups MSB-first, clock-major — the exact bit
+     *  order of the engine's HdLaneSegment (and of its native bridge test
+     *  helper hd_lane_pack): bit p of the segment is lane p%lanes of
+     *  clock p/lanes. `groups` are [value, bits] per clock. */
+    private hdLanePack(groups: Array<[number, number]>): Uint8Array {
+        const bits: number[] = [];
+        for (const [v, n] of groups) for (let i = n - 1; i >= 0; i--) bits.push((v >> i) & 1);
+        while (bits.length % 8) bits.push(0);
+        const out = new Uint8Array(bits.length / 8);
+        bits.forEach((b, i) => { out[i >> 3] |= b << (7 - (i & 7)); });
+        return out;
+    }
+
+    /** One HD lane-segment transfer through the S3-only bridge export.
+     *  Feature-detected: without the export (older bridge pin, non-S3
+     *  machine) returns rc -99 and delivers nothing — callers must treat
+     *  that as unsupported, never as a delivered frame. Segment buffers
+     *  and the MISO out-buffer are allocated for exactly the call. */
+    private spiSlaveHdTransfer(
+        host: number,
+        cmd: { lanes: number; clocks: number; bytes: Uint8Array },
+        addr: { lanes: number; clocks: number; bytes: Uint8Array },
+        data: { lanes: number; clocks: number; bytes: Uint8Array },
+    ): { rc: number; miso: Uint8Array } {
+        const w = this.w;
+        const none = new Uint8Array(0);
+        if (!w || !this.emu || typeof w.esp32sim_bridge_spi_slave_transfer_hd_lanes !== 'function') {
+            return { rc: -99, miso: none };
+        }
+        const cap = Math.max(1, data.bytes.length);
+        const miso = new Uint8Array(cap);
+        let rc = -1;
+        const alloc = (buf: Uint8Array) => Number(w.esp32sim_alloc(Math.max(1, buf.length))) || 0;
+        const pCmd = alloc(cmd.bytes); const pAddr = alloc(addr.bytes);
+        const pData = alloc(data.bytes); const pMiso = alloc(miso);
+        try {
+            if (!pCmd || !pAddr || !pData || !pMiso) return { rc: -98, miso: none };
+            const mem = () => new Uint8Array(w.memory.buffer);
+            mem().set(cmd.bytes, pCmd); mem().set(addr.bytes, pAddr);
+            mem().set(data.bytes, pData); mem().set(miso, pMiso);
+            rc = Number(w.esp32sim_bridge_spi_slave_transfer_hd_lanes(
+                this.emu, host,
+                cmd.lanes, cmd.clocks, pCmd, cmd.bytes.length,
+                addr.lanes, addr.clocks, pAddr, addr.bytes.length,
+                data.lanes, data.clocks, pData, data.bytes.length,
+                pMiso, cap)) || 0;
+            if (rc > 0) miso.set(mem().subarray(pMiso, pMiso + Math.min(rc, cap)));
+            return { rc, miso: rc > 0 ? miso.slice(0, Math.min(rc, cap)) : none };
+        } catch {
+            return { rc: -97, miso: none };
+        } finally {
+            for (const [p, n] of [[pCmd, cmd.bytes.length], [pAddr, addr.bytes.length], [pData, data.bytes.length], [pMiso, cap]] as Array<[number, number]>) {
+                if (p) { try { w.esp32sim_free(p, Math.max(1, n)); } catch { /* ignore */ } }
+            }
+        }
+    }
+
+    /** Arm the HD lane host pump. No-op without board attr `spiHd:1` (or
+     *  `spiHdProbe:1`) or without the engine export. */
+    private startSpiHd(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.spiHdEnabled) return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        if (!truthyBoardAttr(attrs.spiHd) && !truthyBoardAttr(attrs.spiHdProbe)) return;
+        this.spiHdEnabled = true;
+        const host = Number(attrs.spiHdHost);
+        this.spiHdHost = host === 3 ? 3 : 2;
+        if (typeof w.esp32sim_bridge_spi_slave_transfer_hd_lanes !== 'function') {
+            this.spiHdState = 'unsupported';
+            this.spiHdLast = 'esp32sim_bridge_spi_slave_transfer_hd_lanes absent from bridge pin';
+            console.log('[Esp32ScRunner] SPI HD host truth', JSON.stringify({ state: 'unsupported', host: this.spiHdHost, chip: this.chip }));
+            this.publishSpiHdState(true);
+            return;
+        }
+        this.spiHdState = 'waiting-guest';
+        this.publishSpiHdState(true);
+    }
+
+    private publishSpiHdState(force = false): void {
+        const now = Date.now();
+        if (!force && now - this.spiHdPublishAt < 500) return;
+        this.spiHdPublishAt = now;
+        const state = { spiHd: {
+            enabled: this.spiHdEnabled, state: this.spiHdState, host: this.spiHdHost,
+            stage: this.spiHdStage, attempts: this.spiHdAttempts,
+            wrRc: this.spiHdWrRc, rdRc: this.spiHdRdRc,
+            miso: this.spiHdMiso, last: this.spiHdLast,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
+    /** Forward the probe HD frames once the guest has configured its
+     *  GP-SPI slave in HD mode. The engine refuses (-1) until the guest
+     *  is an HD slave, so stage 0 retries the WRBUF frame on a guest-time
+     *  cadence; a delivered frame (rc>=0) advances to the RDBUF read,
+     *  whose lane-packed MISO is the exact readback. Bounded attempts:
+     *  a guest that never enters HD mode ends in state 'no-guest-hd'. */
+    private pumpSpiHd(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.spiHdEnabled || this.spiHdState === 'unsupported' || this.spiHdState === 'done' || this.spiHdState === 'no-guest-hd') return;
+        const nowMs = this.usbGuestMs();
+        if (nowMs < this.spiHdNextAtMs) return;
+        this.spiHdNextAtMs = nowMs + 100;
+        if (this.spiHdAttempts >= 300) {
+            this.spiHdState = 'no-guest-hd';
+            this.spiHdLast = `guest never accepted an HD frame after ${this.spiHdAttempts} attempts (wrRc=${this.spiHdWrRc})`;
+            console.log('[Esp32ScRunner] SPI HD host truth', JSON.stringify({ state: 'no-guest-hd', host: this.spiHdHost, attempts: this.spiHdAttempts, wrRc: this.spiHdWrRc }));
+            this.publishSpiHdState(true);
+            return;
+        }
+        this.spiHdAttempts++;
+        if (this.spiHdStage === 0) {
+            // WRBUF|QIO (0x21): cmd 1-lane/8 clocks, addr 1-lane/8,
+            // data nibbles D,E,A,D on 4 lanes over 4 clocks.
+            const r = this.spiSlaveHdTransfer(this.spiHdHost,
+                { lanes: 1, clocks: 8, bytes: this.hdLanePack([[0x21, 8]]) },
+                { lanes: 1, clocks: 8, bytes: this.hdLanePack([[2, 8]]) },
+                { lanes: 4, clocks: 4, bytes: this.hdLanePack([[0xd, 4], [0xe, 4], [0xa, 4], [0xd, 4]]) });
+            this.spiHdWrRc = r.rc;
+            this.spiHdLast = `wrbuf rc=${r.rc} miso=[${[...r.miso].join(',')}]`;
+            if (r.rc >= 0) { this.spiHdStage = 1; this.spiHdState = 'wrbuf-delivered'; }
+        } else if (this.spiHdStage === 1) {
+            // RDBUF|QIO (0xA2): cmd 1-lane/8, addr on 4 lanes (2 clocks),
+            // data clocks return the WRBUF nibbles lane-packed.
+            const r = this.spiSlaveHdTransfer(this.spiHdHost,
+                { lanes: 1, clocks: 8, bytes: this.hdLanePack([[0xa2, 8]]) },
+                { lanes: 4, clocks: 2, bytes: this.hdLanePack([[0, 4], [2, 4]]) },
+                { lanes: 4, clocks: 4, bytes: this.hdLanePack([[0, 4], [0, 4], [0, 4], [0, 4]]) });
+            this.spiHdRdRc = r.rc;
+            this.spiHdMiso = [...r.miso];
+            this.spiHdLast = `rdbuf rc=${r.rc} miso=[${this.spiHdMiso.join(',')}]`;
+            if (r.rc >= 0) {
+                this.spiHdState = 'done';
+                this.spiHdStage = 2;
+                console.log('[Esp32ScRunner] SPI HD host truth', JSON.stringify({
+                    state: 'done', host: this.spiHdHost, wrRc: this.spiHdWrRc, rdRc: this.spiHdRdRc,
+                    miso: this.spiHdMiso, attempts: this.spiHdAttempts,
+                }));
+            }
+        }
+        this.publishSpiHdState();
+    }
+
+    /** Guest-as-host opt-in. The guest firmware runs the DWC2 host
+     *  scheduler (IDF usb_host) and issues tokens to a downstream device
+     *  function on the engine's `UsbHostPeer` slot. The f09555bf bridge
+     *  exports `esp32sim_usb_host_peer_attach(emu, vid, pid, mps0, speed)`
+     *  (engine esp32sim wasm/src/host_bridge.rs; accepts S3/S31/P4,
+     *  refuses classic/C3): resolve the gadget identity (placed
+     *  openhw-usb-cdc-gadget instance `describe()`, else board attrs
+     *  usbHostVid/usbHostPid, else the component defaults 0x303a/0x4001),
+     *  install the Rust-side CDC peer, and publish the truth line +
+     *  board `usbHost` state. The device-mode path above is untouched. */
+    private startUsbHostDevice(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.usbHostEnabled) return;
+        const attrs: any = this.compAttrById.get(this.boardId) || {};
+        let gadget: any = null;
+        try {
+            for (const inst of this.instances.values()) {
+                if (String((inst as any)?.type || '').toLowerCase() === 'openhw-usb-cdc-gadget') { gadget = inst; break; }
+            }
+        } catch { /* instance scan is best-effort */ }
+        if (!truthyBoardAttr(attrs.usbHostDevice) && !gadget) return;
+        this.usbHostEnabled = true;
+        this.usbHostGadgetId = gadget ? String((gadget as any).id || '') || null : null;
+        const parseHex16 = (raw: any, dflt: number): number => {
+            const s = String(raw ?? '').trim();
+            const n = /^0x[0-9a-f]+$/i.test(s) ? parseInt(s, 16) : Number(s);
+            return Number.isFinite(n) && n >= 0 ? (Math.floor(n) & 0xffff) : dflt;
+        };
+        let vid = parseHex16(attrs.usbHostVid, 0x303a);
+        let pid = parseHex16(attrs.usbHostPid, 0x4001);
+        try {
+            const d = gadget?.describe?.();
+            if (d && Number.isFinite(Number(d.vid))) vid = Number(d.vid) & 0xffff;
+            if (d && Number.isFinite(Number(d.pid))) pid = Number(d.pid) & 0xffff;
+        } catch { /* describe never breaks boot */ }
+        this.usbHostVid = vid;
+        this.usbHostPid = pid;
+        const attach = (w as any).esp32sim_usb_host_peer_attach;
+        if (typeof attach === 'function') {
+            // P4's DWC2 is the HS port: attach the peer at high speed
+            // (2). Both speeds attach rc=0 in-browser; guest IDF
+            // enumeration then stalls in-engine (probed 2026-12-14:
+            // INSTALL:0/CLIENT:0, no NEW_DEV in 180 s) — see the
+            // skipped P4 USB-host cell in esp32sim-chips.spec.js.
+            const speed = this.chip === 'esp32p4' ? 2 : 1;
+            let rc = -1;
+            try { rc = Number(attach(this.emu, vid, pid, 64, speed)) || 0; } catch { rc = -1; }
+            this.usbHostAttachRc = rc;
+            this.usbHostState = rc === 0 ? 'attached' : 'attach-failed';
+            this.usbHostLast = `esp32sim_usb_host_peer_attach rc=${rc}`;
+        } else {
+            this.usbHostMissingExport = 'esp32sim_usb_host_peer_attach';
+            this.usbHostState = 'blocked-missing-export';
+            this.usbHostLast = 'missing wasm export esp32sim_usb_host_peer_attach on this pin';
+        }
+        console.log('[Esp32ScRunner] USB host-device truth', JSON.stringify({
+            state: this.usbHostState, attachRc: this.usbHostAttachRc,
+            vid: `0x${vid.toString(16).padStart(4, '0')}`,
+            pid: `0x${pid.toString(16).padStart(4, '0')}`,
+            gadgetId: this.usbHostGadgetId, missingExport: this.usbHostMissingExport,
+            chip: this.chip, last: this.usbHostLast,
+        }));
+        this.publishUsbHostState(true);
+    }
+
+    private publishUsbHostState(force = false): void {
+        const now = Date.now();
+        if (!force && now - this.usbHostPublishAt < 500) return;
+        this.usbHostPublishAt = now;
+        const hex4 = (v: number | null) => v == null ? null : `0x${v.toString(16).padStart(4, '0')}`;
+        const state = { usbHost: {
+            enabled: this.usbHostEnabled, state: this.usbHostState,
+            attachRc: this.usbHostAttachRc,
+            vid: this.usbHostVid, pid: this.usbHostPid,
+            vidHex: hex4(this.usbHostVid), pidHex: hex4(this.usbHostPid),
+            gadgetId: this.usbHostGadgetId,
+            missingExport: this.usbHostMissingExport,
+            last: this.usbHostLast,
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
     private usbGuestMs(): number {
         try {
             const cycles = Number(this.w?.esp32sim_cycles?.(this.emu)) || 0;
@@ -1597,6 +1996,100 @@ export class Esp32ScRunner extends ArmRunnerBase {
             lines: this.usbLines.slice(-12), last: this.usbLast,
         } };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+    }
+
+    // ----------------------------------------------------------------- SDIO
+    /** Attach the SLC packet-queue transport to every `openhw-sdio-host`
+     *  component instance. CMD53 FIFO write == one slc_host_push packet;
+     *  CMD53 FIFO read == whole `[len u32le][payload]` frames drained by
+     *  slc_take (a too-small buffer defers a frame whole, engine-side).
+     *  Called pre-boot like startUsb: packets pushed before the guest loads
+     *  its descriptors simply wait in the engine host_in queue. */
+    private startSdioHost(): void {
+        const w = this.w;
+        if (!w || !this.emu || this.sdioEnabled) return;
+        if (typeof (w as any).esp32sim_bridge_slc_host_push !== 'function'
+            || typeof (w as any).esp32sim_bridge_slc_take !== 'function') return;
+        const hosts: any[] = [];
+        try {
+            for (const inst of this.instances.values()) {
+                try {
+                    if (String((inst as any)?.type || '').toLowerCase().includes('sdio-host')
+                        && typeof (inst as any)?.attachSdioTransport === 'function') hosts.push(inst);
+                } catch { /* one bad instance never breaks wiring */ }
+            }
+        } catch { /* instance scan never breaks boot */ }
+        if (!hosts.length) return;
+        this.sdioEnabled = true;
+        this.sdioHostInsts = hosts;
+        const transport = {
+            pushPacket: (bytes: Uint8Array): number => {
+                try {
+                    return Number(this.withBytes(bytes, (p: number, n: number) =>
+                        (w as any).esp32sim_bridge_slc_host_push(this.emu, p, n))) || 0;
+                } catch { return 1; }
+            },
+            takePackets: (): Uint8Array[] => this.sdioTakePackets(),
+        };
+        for (const inst of hosts) {
+            try { inst.attachSdioTransport(transport); } catch { /* attach never breaks boot */ }
+        }
+        console.log('[Esp32ScRunner] SDIO host truth', JSON.stringify({ state: 'attached', hosts: hosts.length, chip: this.chip }));
+        this.publishSdioState(true);
+    }
+
+    private sdioTakePackets(): Uint8Array[] {
+        const w = this.w;
+        if (!w || !this.emu) return [];
+        const take = (w as any).esp32sim_bridge_slc_take;
+        if (typeof take !== 'function') return [];
+        const frames: Uint8Array[] = [];
+        const cap = 20000;
+        const p = Number(w.esp32sim_alloc(cap)) || 0;
+        if (!p) return frames;
+        try {
+            const n = Number(take(this.emu, p, cap)) || 0;
+            if (n > 0) {
+                const buf = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, n).slice();
+                const dv = new DataView(buf.buffer, buf.byteOffset);
+                let off = 0;
+                while (off + 4 <= n) {
+                    const len = dv.getUint32(off, true);
+                    off += 4;
+                    if (off + len > n) break;
+                    frames.push(buf.slice(off, off + len));
+                    off += len;
+                }
+            }
+        } finally { try { w.esp32sim_free(p, cap); } catch { /* ignore */ } }
+        return frames;
+    }
+
+    private publishSdioState(force = false): void {
+        if (!this.sdioEnabled) return;
+        const now = Date.now();
+        if (!force && now - this.sdioPublishAt < 500) return;
+        this.sdioPublishAt = now;
+        const st: any = (this.sdioHostInsts[0] as any)?.state || {};
+        const state = { sdio: {
+            enabled: this.sdioEnabled, hosts: this.sdioHostInsts.length,
+            sdioState: st.sdioState || null, r4Hex: st.r4Hex || null,
+            negotiated: !!st.negotiated,
+            packetsSent: Number(st.packetsSent || 0), packetsReceived: Number(st.packetsReceived || 0),
+            lastRxText: st.lastRxText || '', lastRxHex: st.lastRxHex || '',
+            lastRxLen: Number(st.lastRxLen || 0), echoMatch: !!st.echoMatch,
+            lines: Array.isArray(st.lines) ? st.lines.slice(-12) : [],
+        } };
+        try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
+        const rx = Number(st.packetsReceived || 0);
+        if (rx > this.sdioTruthLoggedRx && st.lastRxText) {
+            this.sdioTruthLoggedRx = rx;
+            console.log('[Esp32ScRunner] SDIO host truth', JSON.stringify({
+                state: 'echo', packetsReceived: rx, packetsSent: Number(st.packetsSent || 0),
+                lastRxText: st.lastRxText, lastRxLen: Number(st.lastRxLen || 0),
+                echoMatch: !!st.echoMatch, r4Hex: st.r4Hex || null,
+            }));
+        }
     }
 
     private usbFail(last: string): void {
@@ -1931,6 +2424,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
         } catch { /* ignore */ }
         this.usbAttached = false;
         this.usbEnabled = false;
+        this.usbHostEnabled = false;
+        this.usbHostState = 'off';
         this.usbEnumerated = false;
         this.usbPending = null;
         this.usbState = 'off';
@@ -1946,14 +2441,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const isPrivate = String(attrs.privateGateway ?? '') === 'true';
         const optIn = String(attrs.gateway ?? attrs.gatewayEnabled ?? '') === '1' || isPrivate;
         const url = resolveGatewayUrl(attrs.gatewayUrl, isPrivate, this.netGatewayUrl);
-        if (!optIn && !String(attrs.gatewayUrl ?? '').trim() && !this.netGatewayUrl) return;
+        if (!optIn && !String(attrs.gatewayUrl ?? '').trim() && !this.netGatewayUrl && !String(attrs.wifiAp || '').trim()) return;
         const staSpec = String(attrs.wifiSta || '').trim();
+        // EMAC presence marker: with eth/ethernet:1 the wired relay + PHY
+        // must not be gated on Wi-Fi AP-config success — radio-less EMAC
+        // chips (P4) refuse esp32sim_wifi (rc=1) by design, and the EMAC
+        // relay is the only network path they have.
+        const ethMarked = String(attrs.eth ?? attrs.ethernet ?? '').trim() === '1';
+        // Opt-in internal virtual AP (board attr wifiAp=<spec>, passed
+        // verbatim to esp32sim_wifi: ssid=...,psk=...,chan=... keys):
+        // the engine attaches its built-in AP + subnet 10.0.2.0/24 and
+        // answers DHCP/DNS/SNTP/ICMP in-engine with NO relay and NO
+        // gateway socket (wasm/src/s3.rs esp32sim_wifi doc at pin source
+        // 75adb3bf; engine wasm/openhw-probe/idf-wifi-proof.mjs uses
+        // 'ssid=esp32sim,psk=esp32sim-pass' for the mosaico S31 guest).
+        // For guests built against that AP (lease 10.0.2.15, ping the
+        // .2 gateway) — the gateway-relay branch below would instead
+        // lease a hub address. Default-off: absent attr, no call.
+        const apSpec = String(attrs.wifiAp || '').trim();
         if (typeof w.esp32sim_ethernet_relay !== 'function'
             || typeof w.esp32sim_ethernet_take !== 'function'
             || typeof w.esp32sim_ethernet_ptr !== 'function'
             || typeof w.esp32sim_ethernet_len !== 'function'
             || typeof w.esp32sim_ethernet_receive !== 'function'
-            || (staSpec ? typeof w.esp32sim_wifi_sta !== 'function' : typeof w.esp32sim_wifi !== 'function')) return;
+            || (!ethMarked && (staSpec ? typeof w.esp32sim_wifi_sta !== 'function' : typeof w.esp32sim_wifi !== 'function'))) return;
         // Association still happens in the emulator: a virtual AP with the
         // gateway's SSID; DHCP/TCP come from the host behind the relay.
         if (typeof w.esp32sim_set_mac === 'function') {
@@ -1972,12 +2483,24 @@ export class Esp32ScRunner extends ArmRunnerBase {
             }
             this.withBytes(mac, (p, n) => w.esp32sim_set_mac(this.emu, p, n));
         }
+        if (apSpec) {
+            // Internal AP only: attach and stop — no ethernet relay, no
+            // gateway socket (see the wifiAp note above).
+            if (typeof w.esp32sim_wifi !== 'function' || this.withText(apSpec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
+                console.warn('[Esp32ScRunner] internal AP config refused', apSpec);
+                return;
+            }
+            return;
+        }
         if (staSpec) {
             // Guest's own AP: virtual station joins it over the air; the gateway
             // behind the relay stays DHCP client (firmware AP serves DHCP).
-            if (this.withText(staSpec, (p, n) => w.esp32sim_wifi_sta(this.emu, p, n)) !== 0) {
+            const staRc = typeof w.esp32sim_wifi_sta === 'function'
+                ? this.withText(staSpec, (p, n) => w.esp32sim_wifi_sta(this.emu, p, n)) : 1;
+            if (staRc !== 0) {
                 console.warn('[Esp32ScRunner] guest-AP station config refused', staSpec);
-                return;
+                if (!ethMarked) return;
+                console.log('[Esp32ScRunner] ethernet relay continues despite wifi refusal', JSON.stringify({ chip: this.chip, wifiRc: staRc }));
             }
         } else {
             const ssid = String(attrs.ssid || 'ESP-GUEST').trim() || 'ESP-GUEST';
@@ -1989,14 +2512,31 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 console.warn('[Esp32ScRunner] ignoring unknown wifiMode attr', String(attrs.wifiMode));
             }
             const spec = `ssid=${ssid}` + (wifiMode ? `,mode=${wifiMode}` : '');
-            if (this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) !== 0) {
+            const apRc = typeof w.esp32sim_wifi === 'function'
+                ? this.withText(spec, (p, n) => w.esp32sim_wifi(this.emu, p, n)) : 1;
+            if (apRc !== 0) {
                 console.warn('[Esp32ScRunner] gateway AP config refused', spec);
-                return;
+                if (!ethMarked) return;
+                console.log('[Esp32ScRunner] ethernet relay continues despite wifi refusal', JSON.stringify({ chip: this.chip, wifiRc: apRc }));
             }
         }
         if (w.esp32sim_ethernet_relay(this.emu, 1) !== 0) {
             console.warn('[Esp32ScRunner] ethernet relay unsupported by this chip; staying internal');
             return;
+        }
+        // Ethernet PHY link (classic EMAC only): when this board carries an
+        // eth presence marker (attr eth:1 / ethernet:1) or is classic silicon
+        // (chip 'esp32', which also covers openhw-esp32sc), drive the host
+        // side of the cable up explicitly via esp32sim_ethernet_phy_link so
+        // the guest's MDIO BMSR reports link + autoneg-complete before it
+        // negotiates (engine seeds link-up, but a host modelling a wired
+        // gateway drives it; rc=1 on chips with no PHY is expected+quiet).
+        // Attr ethLink:0 drives it down instead. (ethMarked resolved above.)
+        if ((ethMarked || this.chip === 'esp32') && typeof w.esp32sim_ethernet_phy_link === 'function') {
+            const up = String(attrs.ethLink ?? '').trim() === '0' ? 0 : 1;
+            const rc = Number(w.esp32sim_ethernet_phy_link(this.emu, up)) || 0;
+            this.ethPhyLinkDriven = up === 1;
+            console.log('[Esp32ScRunner] ethernet phy link', JSON.stringify({ chip: this.chip, up, rc }));
         }
         this.netRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
         const link = new GatewayLink(url || GATEWAY_DEFAULT_URL, this.netRoom, {
@@ -2077,6 +2617,58 @@ export class Esp32ScRunner extends ArmRunnerBase {
         return this.netLink ? this.netLink.exportPcap() : null;
     }
 
+    /** One-shot ESP-NOW loopback (see the espnowLoopbackEnabled field):
+     *  wait for the guest's first TX action frame, copy it out of wasm
+     *  memory, then inject the identical bytes back as a peer frame.
+     *  Publishes one `[Esp32ScRunner] ESP-NOW loopback truth` console
+     *  line (state/rc/frame count/len) for harness specs. */
+    private pumpEspnowLoopback(): void {
+        if (!this.espnowLoopbackEnabled || this.espnowLoopbackDone || this.netLink) return;
+        const w = this.w;
+        if (!w || !this.emu) return;
+        if (typeof w.esp32sim_espnow_take !== 'function'
+            || typeof w.esp32sim_espnow_ptr !== 'function'
+            || typeof w.esp32sim_espnow_len !== 'function'
+            || typeof w.esp32sim_espnow_receive !== 'function') {
+            this.espnowLoopbackDone = true;
+            this.espnowLoopbackRc = -2;
+            console.log('[Esp32ScRunner] ESP-NOW loopback truth', JSON.stringify({
+                state: 'blocked-missing-export', rc: this.espnowLoopbackRc,
+                frames: 0, len: 0, chip: this.chip,
+                missingExport: 'esp32sim_espnow_take/ptr/len/receive',
+            }));
+            return;
+        }
+        const en = Number(w.esp32sim_espnow_take(this.emu)) || 0;
+        if (!en) return;
+        this.espnowLoopbackFrames = en;
+        let frame: Uint8Array | null = null;
+        for (let i = 0; i < Math.min(en, 64); i++) {
+            const p = Number(w.esp32sim_espnow_ptr(this.emu, i)) || 0;
+            const len = Number(w.esp32sim_espnow_len(this.emu, i)) || 0;
+            if (!p || len < 28 || len > 1518) continue;
+            frame = new Uint8Array((w.memory as WebAssembly.Memory).buffer, p, len).slice();
+            break;
+        }
+        if (!frame) {
+            this.espnowLoopbackDone = true;
+            this.espnowLoopbackRc = -3;
+            console.log('[Esp32ScRunner] ESP-NOW loopback truth', JSON.stringify({
+                state: 'no-valid-frame', rc: this.espnowLoopbackRc,
+                frames: en, len: 0, chip: this.chip, missingExport: null,
+            }));
+            return;
+        }
+        const rc = this.withBytes(frame, (p, len) => Number(w.esp32sim_espnow_receive(this.emu, p, len)) || 0);
+        this.espnowLoopbackRc = rc === null ? -1 : Number(rc);
+        this.espnowLoopbackDone = true;
+        console.log('[Esp32ScRunner] ESP-NOW loopback truth', JSON.stringify({
+            state: this.espnowLoopbackRc === 0 ? 'injected' : 'inject-failed',
+            rc: this.espnowLoopbackRc,
+            frames: en, len: frame.length, chip: this.chip, missingExport: null,
+        }));
+    }
+
     /** TX: drain the engine's relay queue into the gateway (≤64 frames, the
      *  engine's own cap). RX: feed queued gateway frames back, ≤8 per tick.
      *  WASM memory is re-viewed after EVERY ABI call that may grow it. */
@@ -2145,6 +2737,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
         this.netIp = '';
         if (this.w && this.emu && typeof this.w.esp32sim_ethernet_relay === 'function') {
             try { this.w.esp32sim_ethernet_relay(this.emu, 0); } catch { /* ignore */ }
+        }
+        if (this.ethPhyLinkDriven && this.w && this.emu && typeof this.w.esp32sim_ethernet_phy_link === 'function') {
+            try { this.w.esp32sim_ethernet_phy_link(this.emu, 0); } catch { /* ignore */ }
+            this.ethPhyLinkDriven = false;
         }
     }
 
@@ -2255,6 +2851,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 try { msg = JSON.parse(raw); } catch { continue; }
                 if (msg && msg.t === 'serial' && typeof msg.data === 'string') {
                     for (let k = 0; k < msg.data.length; k++) this.txQueue.push(msg.data.charCodeAt(k) & 0xff);
+                    this.mirrorGuestUartToModem(msg.data);
                     if (this.isMicroPython) {
                         this.pyUartTail = (this.pyUartTail + msg.data).slice(-64);
                         if (this.pyUartTail.includes('>>> ')) this.pyPromptSeen = true;
@@ -2396,10 +2993,37 @@ export class Esp32ScRunner extends ArmRunnerBase {
         } catch { return null; }
     }
 
+    /** Engine I2C bus index for host-bridge slaves (board-bus numbering).
+     *  ESP32-P4 inverts the convention: engine attach_board_devices puts
+     *  board-bus 0 on I2C1 and bus 1 on I2C0 (esp32p4/src/bus.rs, the
+     *  Waveshare touch/codec convention). Probed 2026-12-14 on the
+     *  f09555bf pin: guest Wire (I2C0) transactions TIME OUT in-engine
+     *  (endTransmission=5, reads 0xFF) on either registration bus, while
+     *  Wire1 (I2C1) completes (NACK=2 with no slave). So P4 host slaves
+     *  register on bus 0 (= engine I2C1) and P4 I2C guest cells drive
+     *  Wire1; the engine I2C0 master stall is the pinpointed gap. */
+    private i2cBus(): number {
+        return 0;
+    }
+
+    /** Buses host slaves register on: every chip bus 0, plus P4 bus 1
+     *  (= engine I2C0 — both HP controllers mounted since the engine
+     *  I2C0-mount fix, esp32p4/src/bus.rs attach_board_devices). Guest
+     *  Wire0 traffic then reaches the same models as Wire1 traffic. */
+    private i2cBuses(): number[] {
+        return this.chip === 'esp32p4' ? [0, 1] : [0];
+    }
+
     /** Install the shared host bus bridges for the wired component models and
      *  pre-stage neutral reply bytes before the guest's first instruction. */
     private wireBusBridges(): void {
         if (!this.w || !this.emu || !this.bridgeLive) return;
+        // Switch-input DC solve cache (keypad/button nets): the ARM base
+        // builds it in boot(), but this runner's loadFirmware path never
+        // did, and tickBridge never called solveInputNets — keypad
+        // columns therefore never collapsed guest-side on esp32sc
+        // (measured: pressed col reads solved-0/floating, scan fails).
+        try { this.buildInputSolveCache(); } catch { /* solve cache never blocks boot */ }
         const self = this;
         const ctx: any = {
             boardId: this.boardId,
@@ -2423,7 +3047,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
             // silently starve the 9th/10th slaves (never ACKed in-engine).
             for (const a of addrs) {
                 // 0xff idle reads until the model supplies real bytes in tickEnd.
-                this.withBytes(new Uint8Array(32).fill(0xff), (p, n) => this.w.esp32sim_bridge_i2c_set(this.emu, 0, a & 0x7f, p, n));
+                for (const bus of this.i2cBuses()) {
+                    this.withBytes(new Uint8Array(32).fill(0xff), (p, n) => this.w.esp32sim_bridge_i2c_set(this.emu, bus, a & 0x7f, p, n));
+                }
             }
             // Register-map slaves (onI2CReadRequest) get a synchronous engine
             // register file instead of the staged-reply queue: guest reads
@@ -2469,7 +3095,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         if (!addrs.includes(addr)) continue;
                         const data = this.regfileSnapshot(inst);
                         if (!data) continue;
-                        const rc = Number(this.withBytes(data, (p, n) => setRf(this.emu, 0, addr, 1, p, n)));
+                        let rc = 1;
+                        for (const bus of this.i2cBuses()) {
+                            if (Number(this.withBytes(data, (p, n) => setRf(this.emu, bus, addr, 1, p, n))) === 0) rc = 0;
+                        }
                         if (rc === 0) this.regfileSlaves.push({ addr, inst });
                     }
                 }
@@ -2525,6 +3154,15 @@ export class Esp32ScRunner extends ArmRunnerBase {
             // Synchronous SPI slaves (MFRC522/NRF24/CC1101/MCP3008/SD): the
             // engine answers guest transfers itself, so register-read
             // protocols see correctly aligned replies with no tick lag.
+            // NOTE: the engine SD slave (kind 5, esp32sim host_bridge
+            // sd_exec) answers guest transfers itself — staged JS replies
+            // would misalign under FatFs's 9-poll token budget (padding
+            // reads do not advance the SpiSlot cursor, so staged replies
+            // are re-read from the wrong position). The JS SD model still
+            // seeds the card: its formatted FAT storage (first 8MiB) is
+            // passed as cfg below, so the engine mounts the same volume
+            // the JS model formatted. The seed is one-way at registration:
+            // guest writes land in the engine image for the session.
             try {
                 const slaveSet = (this.w as any).esp32sim_bridge_spi_slave_set;
                 if (typeof slaveSet === 'function') {
@@ -2558,6 +3196,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         } else if (kind === 1) {
                             const parts = String(attrs.cardUID || 'DE AD BE EF').trim().split(/\s+/).map((s) => parseInt(s, 16)).filter((n) => Number.isFinite(n));
                             if (parts.length === 4) cfg = Uint8Array.from(parts);
+                        } else if (kind === 5) {
+                            // Seed the engine card from the JS SD model's
+                            // formatted storage (first 8MiB). Guarded: any
+                            // shape mismatch falls back to the empty cfg
+                            // (zero image) — registration must never regress.
+                            try {
+                                const st: any = (inst as any)?.storage;
+                                if (st && typeof st.subarray === 'function' && Number(st.length) >= 512) {
+                                    cfg = st.subarray(0, Math.min(Number(st.length), 8 << 20));
+                                }
+                            } catch { cfg = new Uint8Array(0); }
                         }
                         const rc = Number(this.withBytes(cfg, (rp2, rn2) => { const r1 = slaveSet(this.emu, host, csGpio, kind, rp2, rn2); slaveSet(this.emu, host === 2 ? 3 : 2, csGpio, kind, rp2, rn2); return r1; }));
                         console.warn('[slavereg] ' + type + ' id=' + id + ' cs=' + csGpio + ' host=' + host + ' kind=' + kind + ' rc=' + rc);
@@ -2755,9 +3404,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (!w || !this.emu || typeof (w as any).esp32sim_bridge_touch_set !== 'function') return;
         const pads = this.cfg.family === 'esp32s3'
             ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
-            : (this.cfg.family === 'esp32sc' || this.cfg.family === 'esp32_cam')
-                ? [4, 0, 2, 15, 13, 12, 14, 27, 33, 32]
-                : [];
+            : this.cfg.family === 'esp32s31'
+                // S31 touch pads are GPIO6..19 (channel n = GPIO 6+n, pads
+                // 0..13 in-engine); list entries are GPIO numbers, matching
+                // the s3/sc usage against pinNumber() + bridge_touch_set.
+                ? [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+                : (this.cfg.family === 'esp32sc' || this.cfg.family === 'esp32_cam')
+                    ? [4, 0, 2, 15, 13, 12, 14, 27, 33, 32]
+                    : [];
         if (!pads.length) return;
         try {
             const last = ((this as any).__touchLast ??= new Map<number, boolean>()) as Map<number, boolean>;
@@ -2797,6 +3451,29 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 }
             }
         } catch { /* touch translator never breaks a tick */ }
+    }
+
+    /** Host die temperature (board attr `tempC`, degrees C) -> engine TSENS
+     *  seam (`esp32sim_bridge_temp_set`, millidegrees). No-op when the attr is
+     *  absent/non-finite (the engine keeps its stub values) or the pinned wasm
+     *  lacks the export (pre-repin pins: feature-detected, works on both pins).
+     *  Called at construct and per tickBridge so the guest's first TSENS read
+     *  already sees it and a mid-run attr edit lands; value-change deduped, and
+     *  the attempted value is remembered even on refusal (chips without a
+     *  TSENS model return -1 in-engine) so the pump never re-calls per tick. */
+    private driveEsp32Temp(): void {
+        const w = this.w;
+        if (!w || !this.emu || !this.bridgeLive || typeof (w as any).esp32sim_bridge_temp_set !== 'function') return;
+        try {
+            const raw = (this.compAttrById.get(this.boardId) || {}).tempC;
+            if (raw === undefined || raw === null || String(raw).trim() === '') return;
+            const c = Number(raw);
+            if (!Number.isFinite(c)) return;
+            const millidegrees = Math.round(c * 1000);
+            if ((this as any).__tempLast === millidegrees) return;
+            (this as any).__tempLast = millidegrees;
+            if ((w as any).esp32sim_bridge_temp_set(this.emu, millidegrees) === 0) this.bridgeStats.tempSets++;
+        } catch { /* temp translator never breaks a tick */ }
     }
 
     /** Board-output publish hook: the base fan-out reaches wired components
@@ -2846,6 +3523,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private tickBridge(): void {
         const w = this.w;
         if (!w || !this.emu || !this.bridgeLive) return;
+        // Switch-input DC solve (keypad/button nets): solved levels are
+        // pushed onto component pins + engine GPIO inputs here, mirroring
+        // the ARM base poll cadence. No-op cost when no solve groups
+        // were claimed at boot (buildInputSolveCache in wireBusBridges).
+        try {
+            const eng: any = this.engine as any;
+            const peeker = typeof eng?.peekGpioOut === 'function'
+                ? (pinId: string) => { try { return eng.peekGpioOut(pinId); } catch { return null; } }
+                : (pinId: string) => { try { return eng?.sampleGpioOut?.(pinId) ?? null; } catch { return null; } };
+            this.solveInputNets(peeker);
+        } catch { /* solve never breaks the tick */ }
         // GPIO output edges → host LEDs / protocol models.
         this.spiEdgeStash = [];
         const deferredGpioEdges: Array<{ pin: number; high: boolean; cycles: number }> = [];
@@ -2965,7 +3653,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 for (const a of this.i2cAddrs) {
                     if (prev.has(a)) continue;
                     try {
-                        this.withBytes(new Uint8Array(32).fill(0xff), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, a & 0x7f, rp, rn));
+                        for (const bus of this.i2cBuses()) {
+                            this.withBytes(new Uint8Array(32).fill(0xff), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, bus, a & 0x7f, rp, rn));
+                        }
                     } catch { /* seed never breaks a tick */ }
                 }
             } catch { /* address refresh never breaks a tick */ }
@@ -3023,7 +3713,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             if (this.regfileSlaves.some((s) => s.addr === addr)) continue;
                             this.bridgeStats.i2cReadBytes += reply.length;
                             try {
-                                this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, 0, addr, rp, rn));
+                                for (const bus of this.i2cBuses()) {
+                                    this.withBytes(Uint8Array.from(reply), (rp, rn) => w.esp32sim_bridge_i2c_set(this.emu, bus, addr, rp, rn));
+                                }
                             } catch { /* reply stage never breaks a tick */ }
                         }
                         // Refresh register-file shadows from host models so the
@@ -3034,7 +3726,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             if (typeof upd === 'function') {
                                 for (const s of this.regfileSlaves) {
                                     const snap = this.regfileSnapshot(s.inst);
-                                    if (snap) this.withBytes(snap, (p, n) => upd(this.emu, 0, s.addr, 0, p, n));
+                                    if (!snap) continue;
+                                    for (const bus of this.i2cBuses()) {
+                                        this.withBytes(snap, (p, n) => upd(this.emu, bus, s.addr, 0, p, n));
+                                    }
                                 }
                             }
                         } catch { /* regfile refresh never breaks a tick */ }
@@ -3173,8 +3868,105 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
         this.driveEsp32Adc();
         this.driveEsp32Touch();
+        this.driveEsp32Temp();
         this.driveEsp32Pwm();
         this.driveEsp32I2s();
+        this.driveEsp32I2sRx();
+        this.driveEsp32UartTx();
+    }
+
+    /** Host UART-output models → guest UART RX: poll wired instances
+     *  implementing the emulator UARTProtocol `getNextTXByte()` contract
+     *  (openhw-gps NMEA 0183 emitter) and inject their queued bytes via
+     *  the engine UART0 input path (`injectUartByte`). The engine seam
+     *  has no per-UART1 injection (source label is ignored, bytes land
+     *  on uart0), so guest sketches read these bytes from Serial — the
+     *  GPS TX pin wiring still identifies the intended port. No wired
+     *  TX model → no poll, no cost. */
+    private driveEsp32UartTx(): void {
+        if (!this.w || !this.emu || !this.bridgeLive) return;
+        try {
+            for (const [id, inst] of this.instances.entries()) {
+                if (typeof (inst as any)?.getNextTXByte !== 'function') continue;
+                const wired = (this.currentWires || []).some((wire: any) => {
+                    const f = String(wire?.from || ''), t = String(wire?.to || '');
+                    return (f.startsWith(`${id}:`) && t.startsWith(`${this.boardId}:`))
+                        || (t.startsWith(`${id}:`) && f.startsWith(`${this.boardId}:`));
+                });
+                if (!wired) continue;
+                for (let n = 0; n < 512; n++) {
+                    const b = (inst as any).getNextTXByte();
+                    if (b === null || b === undefined) break;
+                    try { (this.engine as any)?.injectUartByte?.(b & 0xff, 'uart1'); } catch { /* ignore */ }
+                }
+            }
+        } catch { /* UART TX feed never breaks a tick */ }
+    }
+
+    /** Guest UART0 TX → modem RX: mirror the drained serial tap bytes
+     *  into wired AT-modem models (openhw-sim800l) via their
+     *  UARTProtocol serialRx() entry, completing the bidirectional
+     *  circuit the component→guest pump (driveEsp32UartTx) only half
+     *  serves. The engine has no UART1 output tap (console captures
+     *  uart0+usb only) and injectUartByte ignores its source label, so
+     *  AT traffic rides Serial (uart0) in both directions — guest
+     *  sketches must treat Serial as the modem line. Gated to sim800
+     *  types only; no modem wired → no cost, other cells unaffected. */
+    private mirrorGuestUartToModem(data: string): void {
+        try {
+            for (const [id, inst] of this.instances.entries()) {
+                const type = String((inst as any)?.manifest?.type || (inst as any)?.type || '');
+                if (!/sim800/i.test(type)) continue;
+                if (typeof (inst as any)?.serialRx !== 'function') continue;
+                const wired = (this.currentWires || []).some((wire: any) => {
+                    const f = String(wire?.from || ''), t = String(wire?.to || '');
+                    return (f.startsWith(`${id}:`) && t.startsWith(`${this.boardId}:`))
+                        || (t.startsWith(`${id}:`) && f.startsWith(`${this.boardId}:`));
+                });
+                if (!wired) continue;
+                for (let k = 0; k < data.length; k++) {
+                    try { (inst as any).serialRx(data.charCodeAt(k) & 0xff); } catch { /* one byte never breaks the tap */ }
+                }
+            }
+        } catch { /* UART tap mirror never breaks the drain */ }
+    }
+
+    /** Host microphone models → guest I2S RX (GDMA-IN): poll the first
+     *  wired instance implementing the component-registry
+     *  `onMicrophoneRequest(sampleCount, sampleRate)` contract (INMP441 /
+     *  SPH0645 in @openhw/emulator) and push its interleaved stereo i16
+     *  frames into engine RX port 0 via the `i2sPcm` service
+     *  (`esp32sim_bridge_i2s_feed`). Chunk is a whole multiple of the
+     *  mic models' 4-frame pattern period, so a tail dropped at the
+     *  engine queue cap cannot shift the pattern phase a guest sees.
+     *  No mic wired to this board → no poll, no cost. */
+    private driveEsp32I2sRx(): void {
+        if (!this.w || !this.emu || !this.bridgeLive) return;
+        try {
+            let mic: any = null;
+            for (const [id, inst] of this.instances.entries()) {
+                if (typeof (inst as any)?.onMicrophoneRequest !== 'function') continue;
+                const wired = (this.currentWires || []).some((wire: any) => {
+                    const f = String(wire?.from || ''), t = String(wire?.to || '');
+                    return (f.startsWith(`${id}:`) && t.startsWith(`${this.boardId}:`))
+                        || (t.startsWith(`${id}:`) && f.startsWith(`${this.boardId}:`));
+                });
+                if (wired) { mic = inst; break; }
+            }
+            if (!mic) return;
+            const frames = mic.onMicrophoneRequest(64, 16000);
+            if (!frames || !frames.length) return;
+            let bytes: Uint8Array;
+            if (frames instanceof Uint8Array) {
+                bytes = frames;
+            } else {
+                const i16 = frames instanceof Int16Array ? frames : Int16Array.from(frames);
+                if (i16.length % 2 !== 0) return;
+                bytes = new Uint8Array(i16.buffer, i16.byteOffset, i16.byteLength);
+            }
+            if (bytes.length % 4 !== 0) return;
+            (this.engine as any)?.i2sPcm?.(0, bytes);
+        } catch { /* I2S RX mic feed never breaks a tick */ }
     }
 
     /** Guest I2S TX → host DAC/amplifier models (MAX98357/PCM5102 frames).
@@ -3263,9 +4055,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // Both fetches are plain public assets, not JS imports: the
                 // engine's only runtime module is the WASM itself.
                 const cfg = self.cfg;
+                // ROM follows the P4 rev3 board opt-in (attr p4Board:'rev3',
+                // resolved again at board-arg selection below): rev>=3.1
+                // fixtures (min_chip_rev_full=301) refuse the rev<3 model, and
+                // the ECO0 rev0 ROM faults on them — pair the rev300 ECO5 ROM
+                // with the rev3 model, rev0 ROM with the default rev<3 model.
+                const p4Rev3Rom = self.chip === 'esp32p4'
+                    && String((self.compAttrById.get(self.boardId) || {}).p4Board || '').trim() === 'rev3';
+                const romUrl = p4Rev3Rom ? '/firmware/esp32p4_rev300_rom.elf' : cfg.romUrl;
                 const [wasmRes, romRes] = await Promise.all([
                     fetch(WASM_URL),
-                    fetch(cfg.romUrl),
+                    fetch(romUrl),
                 ]);
                 if (!wasmRes.ok) throw new Error(`[Esp32ScRunner] WASM ${WASM_URL}: HTTP ${wasmRes.status}`);
                 const wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
@@ -3283,48 +4083,104 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.jit.attach(self.w);
                 // Board arg comes from the chip proof: classic 'esp32',
                 // S3 'none' (bare module), C3 'esp32c3', C6 'esp32c6',
-                // C5 'esp32c5', S31 'esp32s31', P4 'esp32p4'. All chips
-                // incl. S31/C5 use esp32sim_new_bridge on the pinned
-                // bridge (5e0dabd7 accepts 'esp32s31', probed non-null
-                // 2026-12-13; console mask=2 is engine-set) — except P4
-                // on pin a4f5f315, which needs the plain-factory
-                // fallback below. wireBusBridges() then attaches host
+                // C61 'esp32c61', C5 'esp32c5', S31 'esp32s31', P4 'esp32p4', H2 'esp32h2'.
+                // Every chip tries esp32sim_new_bridge first (5e0dabd7
+                // accepts 'esp32s31', probed non-null 2026-12-13; console
+                // mask=2 is engine-set) and falls back to plain only on
+                // null (below). wireBusBridges() then attaches host
                 // devices for every bridged chip, S31 too.
                 // Opt-in board attrs (default-off, no call when absent):
                 // psramMb overrides the chip's PSRAM backing size in MiB
                 // (classic engine accepts 0|4, others any 0..16); camBoard
                 // selects the S3 waveshare-cam engine board (OV5640 SCCB +
-                // DVP) instead of the bare 'none' board.
+                // DVP) instead of the bare 'none' board; s31Board:'mosaico'
+                // selects the ESP-Mosaico preset for esp32s31: board arg
+                // 'mosaico' is in the pinned factory's S31 allowlist
+                // (engine wasm/src/lib.rs at pin source 75adb3bf, wasm
+                // sha256 2c2f2aa2...: ["esp32s31","s31","mosaico"]) and makes
+                // it use BoardInputs::mosaico_gd25q128() instead of
+                // devkit_sized(flash_bytes) — GD25Q128E JEDEC 0xc84018,
+                // flash_status 0x0200, in-package PSRAM 16<<20
+                // (engine esp32s31/src/soc.rs mosaico_gd25q128). The factory
+                // still sizes the flash array from the caller's flashMb, so
+                // this preset passes 16 (native proof
+                // external_wifi_station_s31_mosaico runs a 16<<20 machine;
+                // the s31-wifi guest sdkconfig sets FLASHSIZE_16MB) and
+                // psramMb 16 (engine-side the S31 arm takes PSRAM from
+                // BoardInputs, so the arg is documentation-exact only).
+                // flashMb below is the per-boot effective size: factory
+                // args and every flash-image padding use it, never the
+                // bare cfg.flashMb, so a mosaico boot pads to 16 MiB.
                 const boardAttrs: any = self.compAttrById.get(self.boardId) || {};
                 let boardArg = cfg.board;
+                let flashMb = cfg.flashMb;
                 let psramMb = cfg.psramMb;
                 const psramAttr = parseInt(String(boardAttrs.psramMb ?? ''), 10);
                 if (Number.isFinite(psramAttr) && psramAttr >= 0 && psramAttr <= 16) psramMb = psramAttr;
                 if (self.chip === 'esp32s3' && String(boardAttrs.camBoard || '').trim() === 'waveshare-cam') {
                     boardArg = 'waveshare-cam';
                 }
+                // S31 board preset (default-off): s31Board:'mosaico' selects
+                // the ESP-Mosaico engine board instead of the bare esp32s31
+                // module — the only bridge board carrying a PSRAM die
+                // (BoardInputs::mosaico_gd25q128, 16 MiB in-package PSRAM).
+                // There is no 'coreboard1' branch in the pinned wasm
+                // bridge (allowlist esp32s31/s31/mosaico only; the
+                // function_coreboard_1 preset is CLI-only), so that name
+                // is deliberately NOT mapped here.
+                if (self.chip === 'esp32s31' && String(boardAttrs.s31Board || '').trim() === 'mosaico') {
+                    boardArg = 'mosaico';
+                    flashMb = 16;
+                    psramMb = 16;
+                }
+                // P4 rev3 board preset (default-off): p4Board:'rev3' selects
+                // the rev >= 3 engine model — board arg 'esp32p4-rev3' is in
+                // the pinned factory's P4 allowlist (engine wasm/src/lib.rs
+                // p4b list; its rev3 arm constructs the RevGe3 model, plain
+                // 'esp32p4' the RevLt3 one). The pairing ROM is chosen by
+                // p4Rev3Rom above (rev300 ECO5); absent attr keeps 'esp32p4'
+                // + rev0 ROM, so rev0 hello fixtures are unchanged.
+                if (self.chip === 'esp32p4' && String(boardAttrs.p4Board || '').trim() === 'rev3') {
+                    boardArg = 'esp32p4-rev3';
+                }
                 self.emu = Number(self.withText(boardArg, (p, n) => (
-                    self.w.esp32sim_new_bridge(p, n, cfg.flashMb, psramMb)
+                    self.w.esp32sim_new_bridge(p, n, flashMb, psramMb)
                 ))) || 0;
-                // ESP32-P4 on the pinned bridge only: a4f5f315's
+                // Probe-driven plain fallback for EVERY chip: a4f5f315's
                 // new_bridge allowlist predates engine 56ad4bd8 and
                 // refuses every P4 name (probed 2026-12-14: null for
                 // esp32p4/p4/rev3/lcd35, while plain esp32sim_new
-                // constructs at 360 MHz and boots). Fall back to the
-                // plain factory for this chip alone; bridgeLive=false
-                // keeps wireBusBridges/tickBridge off a machine with no
-                // host bridge attached (probed plain: bridge_gpio_get
-                // -1, bridge_i2c_set rc=1). Retires itself on a repin
-                // past 56ad4bd8, where new_bridge succeeds first try.
+                // constructs at 360 MHz and boots), and predates the H2
+                // factory entirely (both factories null). On bridge null,
+                // retry plain: bridgeLive=false then keeps
+                // wireBusBridges/tickBridge off a machine with no host
+                // bridge attached (probed plain P4: bridge_gpio_get -1,
+                // bridge_i2c_set rc=1). Retires itself per-chip on a
+                // repin, where new_bridge succeeds first try and
+                // bridgeLive stays true — no runner edit needed.
                 self.bridgeLive = true;
-                if (!self.emu && self.chip === 'esp32p4' && typeof self.w.esp32sim_new === 'function') {
+                self.emuBlocked = null;
+                if (!self.emu && typeof self.w.esp32sim_new === 'function') {
                     self.emu = Number(self.withText(boardArg, (p, n) => (
-                        self.w.esp32sim_new(p, n, cfg.flashMb, psramMb)
+                        self.w.esp32sim_new(p, n, flashMb, psramMb)
                     ))) || 0;
                     if (self.emu) self.bridgeLive = false;
                 }
                 if (!self.emu) {
-                    console.error('[Esp32ScRunner] esp32sim_new failed:', self.logs.slice(-6));
+                    // Clean blocked diagnostic (esp32h2 on a4f5f315):
+                    // both factories refused this board on the pinned
+                    // wasm. Record it where specs/UI read diag(), publish
+                    // it on the board instance, then return — boot()
+                    // proceeds idle (stepBudget guards !emu) instead of
+                    // crashing or silently blanking with no trace.
+                    const reason = `esp32sim_new_bridge and esp32sim_new both returned null for board '${boardArg}' (chip=${self.chip}, flashMb=${flashMb}, psramMb=${psramMb}) on the pinned wasm; guest cannot boot until the bridge is repinned with this chip's factory`;
+                    self.emuBlocked = reason;
+                    if (self.logs.length < 64) self.logs.push(`[emu] BLOCKED ${reason}`);
+                    console.error('[Esp32ScRunner] BLOCKED emu construct:', JSON.stringify({
+                        chip: self.chip, boardArg, flashMb, psramMb,
+                        reason, logs: self.logs.slice(-6),
+                    }));
+                    try { self.publishEmuBlockedState(reason); } catch { /* telemetry never breaks boot */ }
                     return;
                 }
                 self.i2sFed = 0;
@@ -3336,11 +4192,20 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     const cMode = ({ both: 0, uart0: 1, usb: 2 } as Record<string, number>)[cAttr];
                     if (cMode !== undefined && typeof self.w.esp32sim_set_console === 'function') self.w.esp32sim_set_console(self.emu, cMode);
                 } catch { /* console choice never breaks boot */ }
+                // Host die-temperature seam (board attr tempC): applied now so
+                // the guest's first TSENS read already sees it; tickBridge
+                // keeps it current. No-op when absent or the pin lacks the export.
+                try { self.driveEsp32Temp(); } catch { /* temp seam never breaks boot */ }
                 // Attach host I2C/SPI devices before the first instruction.
                 self.wireBusBridges();
                 // Opt-in unified gateway: no socket, no poll and no extra
                 // WASM call at all when the board attrs do not request it.
                 try { self.startGateway(); } catch { /* net never breaks boot */ }
+                // ESP-NOW loopback opt-in (default-off): armed from the
+                // board attr here so pumpEspnowLoopback reads one field
+                // per tick; pumpGateway keeps TX ownership when a
+                // gateway link exists (loopback then stays inert).
+                self.espnowLoopbackEnabled = truthyBoardAttr(boardAttrs.espnowLoopback);
                 try { self.startThread(); } catch { /* thread never breaks boot */ }
                 // Opt-in CAN / RADIUS / USB-host relays. Each is a no-op (no
                 // socket, no ABI call) unless its board attrs ask for it.
@@ -3348,6 +4213,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 try { self.startCan(); } catch { /* can never breaks boot */ }
                 try { self.startRadius(); } catch { /* radius never breaks boot */ }
                 try { self.startUsb(); } catch { /* usb never breaks boot */ }
+                try { self.startUsbHostDevice(); } catch { /* usb-host-device never breaks boot */ }
+                try { self.startSpiHd(); } catch { /* spi-hd never breaks boot */ }
+                // SDIO host component (classic SLC slave cell): attaches the
+                // packet-queue transport only when the component is present.
+                try { self.startSdioHost(); } catch { /* sdio never breaks boot */ }
                 // Mask ROM ELF (kind 0). C5 only: skip the .eh_frame PT_LOAD
                 // at vaddr 0 the shared engine loader rejects (see
                 // skipC5EhFrameLoad); every other chip loads its ROM as-is.
@@ -3356,7 +4226,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     const rom = self.chip === 'esp32c5' ? skipC5EhFrameLoad(rom0) : rom0;
                     self.withBytes(rom, (p, n) => self.w.esp32sim_load(self.emu, 0, p, n));
                 } else {
-                    console.error(`[Esp32ScRunner] ROM ${cfg.romUrl}: HTTP ${romRes.status}`);
+                    console.error(`[Esp32ScRunner] ROM ${romUrl}: HTTP ${romRes.status}`);
                 }
                 // Whole flash image (kind 5) from the backend's merged bin, or a
                 // FIXEDBIN: URL (curated image, same sentinel as the other runners).
@@ -3378,17 +4248,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (s || fixedBytes) {
                     let img: Uint8Array | null = null;
                     if (fixedBytes) {
-                        const flashSize = cfg.flashMb * 1024 * 1024;
+                        const flashSize = flashMb * 1024 * 1024;
                         img = new Uint8Array(flashSize).fill(0xff);
                         img.set(fixedBytes.subarray(0, flashSize), 0);
                     } else if (s.startsWith(':')) {
-                        img = intelHexToU8(s, cfg.flashMb * 1024 * 1024);
+                        img = intelHexToU8(s, flashMb * 1024 * 1024);
                     } else {
                         const raw = s.startsWith('UF2BASE64:') || s.startsWith('ELFBASE64:')
                             ? s.slice(s.indexOf(':') + 1) : s;
                         try {
                             const bin = b64ToU8(raw);
-                            const flashSize = cfg.flashMb * 1024 * 1024;
+                            const flashSize = flashMb * 1024 * 1024;
                             img = new Uint8Array(flashSize).fill(0xff);
                             img.set(bin.subarray(0, flashSize), 0);
                         } catch { /* boot ROM only */ }
@@ -3402,7 +4272,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         const mpRes = await fetch(MICROPYTHON_BASE_URL);
                         if (!mpRes.ok) throw new Error(`HTTP ${mpRes.status}`);
                         const mpBytes = new Uint8Array(await mpRes.arrayBuffer());
-                        const flashSize = cfg.flashMb * 1024 * 1024;
+                        const flashSize = flashMb * 1024 * 1024;
                         const img = new Uint8Array(flashSize).fill(0xff);
                         img.set(mpBytes.subarray(0, Math.max(0, flashSize - 0x1000)), 0x1000);
                         self.withBytes(img, (p, n) => self.w.esp32sim_load(self.emu, 5, p, n));
@@ -3431,12 +4301,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         console.log('[Esp32ScRunner] camera still', JSON.stringify({ rc, bytes: still.length }));
                     } catch { /* camera still never breaks boot */ }
                 }
-                // Opt-in SDMMC card image (board attr sdcard:1, S3 only):
-                // engine load kind 8 attaches an SdCard (MemStore) to the
-                // S3 SDMMC host; the card answers on the slot whose clock
-                // the firmware routes through the GPIO matrix. Default-off:
+                // Opt-in SDMMC card image (board attr sdcard:1): engine
+                // load kind 8 attaches an SdCard (MemStore); the card
+                // answers on the slot whose clock the firmware routes
+                // through the GPIO matrix. Gated to the chips whose
+                // engine SocBus overrides attach_sd_card (S3, classic
+                // esp32+esp32cam silicon, P4, S31 — esp32p4/src/soc.rs:321,
+                // esp32s31/src/soc.rs:1034; C3/C5/C6/H2 fall to the
+                // esp-soc default Err "no SD card host"). Default-off:
                 // no allocation and no ABI call when the attr is absent.
-                if (self.chip === 'esp32s3' && truthyBoardAttr(boardAttrs.sdcard)) {
+                if ((self.chip === 'esp32s3' || self.chip === 'esp32' || self.chip === 'esp32cam'
+                    || self.chip === 'esp32p4' || self.chip === 'esp32s31') && truthyBoardAttr(boardAttrs.sdcard)) {
                     try {
                         const img = new Uint8Array(8 * 1024 * 1024);
                         const rc = self.withBytes(img, (p, n) => Number(self.w.esp32sim_load(self.emu, 8, p, n)));
@@ -3529,6 +4404,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (self.isMicroPython) self.pumpPythonInject();
                 // Frame relay pump runs only when a gateway was configured.
                 if (self.netLink) { try { self.pumpGateway(); } catch { /* net never breaks a tick */ } }
+                // ESP-NOW loopback injection runs only when opted in via
+                // board attr espnowLoopback:1 (default-off, no ABI call).
+                if (self.espnowLoopbackEnabled) { try { self.pumpEspnowLoopback(); } catch { /* espnow loopback never breaks a tick */ } }
                 // H4 packets only exist when forwarding is opt-in; the built-in
                 // controller path pays nothing here.
                 self.pumpBleHci();
@@ -3536,6 +4414,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 if (self.canEnabled || self.canPeerEnabled) { try { self.pumpCan(); } catch { /* can never breaks a tick */ } }
                 if (self.radiusEnabled) { try { self.pumpRadius(); } catch { /* radius never breaks a tick */ } }
                 if (self.usbEnabled) { try { self.pumpUsb(); } catch { /* usb never breaks a tick */ } }
+                if (self.spiHdEnabled) { try { self.pumpSpiHd(); } catch { /* spi-hd never breaks a tick */ } }
+                // SDIO packet traffic itself is pumped by the host component's
+                // update() through the attached transport; here we only mirror
+                // its state onto the board instance (throttled).
+                if (self.sdioEnabled) { try { self.publishSdioState(); } catch { /* sdio publish never breaks a tick */ } }
                 return ran;
             },
 
@@ -3549,9 +4432,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
             injectUartByte(value: number, _source?: string): void {
                 // Documented esp32sim input path (web-ui.md): UART0 line.
+                // Per-BYTE injection must use t:'key' ("bytes exactly as
+                // typed"): t:'serial' means "a line with its newline" in
+                // the engine dispatcher (esp-soc machine/web.rs), so one
+                // serial message per byte delivered "<char>\n" per byte
+                // and line consoles (IDF/esp_console, REPLs) executed
+                // per-char fragments ('Unrecognized command' per char,
+                // measured 2026-12-14 on the C6 ot_cli cell). Raw-byte
+                // readers (Arduino Serial.read) were unaffected.
                 if (!self.w || !self.emu) return;
                 try {
-                    const line = JSON.stringify({ t: 'serial', line: String.fromCharCode(value & 0xff), src: 'uart0' });
+                    const line = JSON.stringify({ t: 'key', data: String.fromCharCode(value & 0xff), src: 'uart0' });
                     self.withText(line, (p, n) => self.w.esp32sim_in_text(self.emu, p, n));
                 } catch { /* input never breaks the tick */ }
             },
@@ -3602,12 +4493,17 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 } catch { return null; }
             },
 
-            /** Stereo i16le PCM frames into an I2S input port. */
+            /** Stereo i16le PCM frames into an I2S input port. Prefers the
+             *  canonical RX-feed export `esp32sim_bridge_i2s_feed` (live in
+             *  the f09555bf pin; identical ABI) and falls back to
+             *  `esp32sim_bridge_i2s_pcm` on older pins. */
             i2sPcm(port: number, frames: Uint8Array): number {
                 if (!self.w || !self.emu) return 0;
                 let accepted = 0;
                 self.withBytes(frames, (p, n) => {
-                    const r = Number(self.w.esp32sim_bridge_i2s_pcm(self.emu, port, p, n));
+                    const feed = typeof self.w.esp32sim_bridge_i2s_feed === 'function'
+                        ? self.w.esp32sim_bridge_i2s_feed : self.w.esp32sim_bridge_i2s_pcm;
+                    const r = Number(feed(self.emu, port, p, n));
                     if (Number.isFinite(r) && r !== 0xffff_ffff) { accepted = r; self.bridgeStats.pcmFrames += r; }
                 });
                 return accepted;
@@ -3624,6 +4520,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.stopCan();
                 self.stopRadius();
                 self.stopUsb();
+                self.sdioEnabled = false;
+                self.sdioHostInsts = [];
                 try { self.bleHciRelay(''); } catch { /* ignore */ }
                 if (self.w && self.emu) {
                     try { self.w.esp32sim_delete(self.emu); } catch { /* ignore */ }
@@ -3638,6 +4536,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 self.stopCan();
                 self.stopRadius();
                 self.stopUsb();
+                self.sdioEnabled = false;
+                self.sdioHostInsts = [];
                 // Full reset: delete + recreate the machine with the same ROM
                 // and firmware payload is handled by the worker restart path;
                 // here report honestly instead of faking a reset vector.
@@ -3655,6 +4555,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
             chip: this.boards[0]?.chip || this.chip,
             bootRc: this.bootRc,
             runRc: this.runRc,
+            bridgeLive: this.bridgeLive,
+            emuBlocked: this.emuBlocked,
             bootWallMs: this.bootAt ? Date.now() - this.bootAt : null,
             engineChip: this.chip,
             boardArg: this.cfg.board,
@@ -3691,10 +4593,22 @@ export class Esp32ScRunner extends ArmRunnerBase {
                    bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
                    echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
                    lines: this.usbLines.slice(-12), last: this.usbLast },
+            usbHost: { enabled: this.usbHostEnabled, state: this.usbHostState,
+                   attachRc: this.usbHostAttachRc, vid: this.usbHostVid, pid: this.usbHostPid,
+                   gadgetId: this.usbHostGadgetId, missingExport: this.usbHostMissingExport,
+                   last: this.usbHostLast },
             radius: { enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
                       enableRc: this.radiusEnableRc,
                       eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
                       rejects: this.radiusRejects, last: this.radiusLast },
+            sdio: { enabled: this.sdioEnabled, hosts: this.sdioHostInsts.length,
+                    sdioState: (this.sdioHostInsts[0] as any)?.state?.sdioState || null,
+                    r4Hex: (this.sdioHostInsts[0] as any)?.state?.r4Hex || null,
+                    negotiated: !!(this.sdioHostInsts[0] as any)?.state?.negotiated,
+                    packetsSent: Number((this.sdioHostInsts[0] as any)?.state?.packetsSent || 0),
+                    packetsReceived: Number((this.sdioHostInsts[0] as any)?.state?.packetsReceived || 0),
+                    lastRxText: (this.sdioHostInsts[0] as any)?.state?.lastRxText || '',
+                    echoMatch: !!(this.sdioHostInsts[0] as any)?.state?.echoMatch },
             ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
                    forward: this.bleForwardState, forwardRc: this.bleForwardRc,
                    connect: this.bleConnectCmd, connectRc: this.bleConnectRc,

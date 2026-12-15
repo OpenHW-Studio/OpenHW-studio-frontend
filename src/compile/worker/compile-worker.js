@@ -6,7 +6,7 @@
 import { WASIHost, createWasiImports, WasiExitError } from '../runtime/wasi.js';
 import {
   TOOLCHAIN, BIG_AVR, BIG_RP2040, STM32_F1, ESP32,
-  getModule, getFs, getPack, getStm32Sysroot, getAuxPack, sha256Hex, releaseToolchainCaches,
+  getModule, getGnuLdModule, getFs, getPack, getStm32Sysroot, getAuxPack, sha256Hex, releaseToolchainCaches,
   workerHeapMB, COMPILE_KEEP_MODULE,
   storeReuseBytes, loadReuseBytes, slimReuseResult, retainedReuseBytes, toolchainCacheStats,
 } from '../runtime/toolchain.js';
@@ -916,7 +916,7 @@ async function buildEsp32(id, source, boardName) {
 // Full-UI board builds share the exact same verifier, VFS and WASI runner.
 const fullBuild = makeFullBuilder({
   enc, PREOPENS,
-  getModule, getFs, getPack, getAuxPack, getStm32Sysroot, sha256Hex,
+  getModule, getGnuLdModule, getFs, getPack, getAuxPack, getStm32Sysroot, sha256Hex,
   makeEspImage, mergeEspImage,
   runTool, progress,
   storeReuseBytes, loadReuseBytes, slimReuseResult, retainedReuseBytes,

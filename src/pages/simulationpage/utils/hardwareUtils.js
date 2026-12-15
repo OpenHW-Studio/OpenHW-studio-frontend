@@ -49,6 +49,7 @@ export function normalizeBoardKind(source) {
   if (s.includes('esp32s3')) return 'esp32s3';
   if (s.includes('esp32c5')) return 'esp32c5'; // before esp32c3/c6: C-family order hygiene
   if (s.includes('esp32c3')) return 'esp32c3';
+  if (s.includes('esp32c61')) return 'esp32c61'; // before esp32c6: 'esp32c61' contains it
   if (s.includes('esp32c6')) return 'esp32c6';
   // 'esp32p4' contains none of esp32s31/esp32s3/esp32c5/esp32c3/esp32c6, so
   // no sibling hazard exists; it must still precede the generic esp32.
@@ -112,6 +113,14 @@ export function resolveBoardFqbnForComponent(boardComp, boardKind) {
       if (typeKey === 'pico_eth') return BOARD_FQBN.pico_w6300;
     }
   } catch { /* fall through to the kind table */ }
+  // ESP32-C61: deliberately no BOARD_FQBN entry (see simulatorConstants —
+  // boards.txt has the hidden esp32c61 board, but no esp32c61-libs tool
+  // package in any published core yet). Return an explicit unsupported
+  // sentinel (the backend rejects it 400 at request stage) instead of
+  // silently falling back to Arduino Uno firmware for the wrong silicon.
+  if (typeKey === 'esp32c61' || normalizeBoardKind(boardKind || '') === 'esp32c61') {
+    return 'unsupported:esp32c61:no-arduino-compile';
+  }
   const baseFqbn = BOARD_FQBN[typeKey] || BOARD_FQBN[boardKind] || BOARD_FQBN.arduino_uno;
   // Opt-in FQBN menu suffix (board attr fqbnOpts, e.g. 'PSRAM=opi' on
   // esp32s3 or 'PSRAM=enabled' on classic esp32): appended verbatim
@@ -121,7 +130,15 @@ export function resolveBoardFqbnForComponent(boardComp, boardKind) {
   try {
     const fqbnOpts = resolveComponentAttrString(boardComp?.attrs, 'fqbnOpts', '');
     const clean = String(fqbnOpts || '').trim();
-    if (clean && /^[A-Za-z0-9_.,=;-]+$/.test(clean)) return `${baseFqbn}:${clean}`;
+    //Arduino FQBN options are ONE comma-separated segment: when the
+    // table FQBN already carries options (esp32p4 base ends
+    // ':FlashSize=2M,PartitionScheme=minimal'), a colon-appended
+    // second segment is rejected by arduino-cli ("not an FQBN") —
+    // comma-join instead. Plain 3-segment bases keep the ':' form.
+    if (clean && /^[A-Za-z0-9_.,=;-]+$/.test(clean)) {
+      const sep = String(baseFqbn).split(':').length >= 4 ? ',' : ':';
+      return `${baseFqbn}${sep}${clean}`;
+    }
   } catch { /* fall through to the table */ }
   return baseFqbn;
 }

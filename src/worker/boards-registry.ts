@@ -345,16 +345,20 @@ export const BOARD_FAMILIES: BoardFamily[] = [
   {
     family: 'esp32c5',
     // Before the C3/C6 rows: bare-module board arg 'esp32c5' on the esp32sim
-    // runner with its own mask ROM (esp32c5_rev0_rom.elf, espressif
-    // esp-rom-elfs 20241011, sha256 34141e69...) and 240 MHz chip clock.
+    // runner with its own mask ROM (esp32c5_rev0_rom.elf holding rev100/eco2
+    // content, sha256 49693d74..., 240 MHz chip clock.
     // 'esp32c5' contains neither 'esp32c3' nor 'esp32c6', so no substring
     // hazard exists either way; ordering here keeps the C-family together.
-    // The pinned bridge (a4f5f315) accepts esp32c5/c5 (probed: new_bridge
+    // The pinned bridge (f09555bf) accepts esp32c5/c5 (probed: new_bridge
     // non-null at 240 MHz, bridge_i2c_set rc=0). Backend Arduino compile
-    // works (esp32:esp32:esp32c5 in arduino-esp32 core 3.3.10), but the C5
-    // mask ROM stops at its USB_BOOT wait in the pinned engine — see the
-    // no-flash-boot limit. No emulator-package UI shell exists yet (same
-    // registration-only shape as esp32s31); family routing alone boots it.
+    // works (esp32:esp32:esp32c5 in arduino-esp32 core 3.3.10) and, with
+    // the rev100 ROM, ROM-to-app boots to the guest sketch (banner
+    // ESP-ROM:esp32c5-eco2-20250121; engine esp32c5/C5-DELTA.md
+    // 'ROM revision (resolved 2026-12-14)'; browser-proven in
+    // esp32sim-chips.spec.js C5 describe, incl. wired-GPIO5 LED host
+    // cell). The former 'no-flash-boot' limit (rev0 ROM stopping at
+    // boot:0x0 USB_BOOT) is retired on this pin. No emulator-package UI
+    // shell exists yet (same registration-only shape as esp32s31).
     match: ['esp32c5'],
     railVoltage: 3.3,
     engine: 'esp32sim',
@@ -362,8 +366,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     capabilities: ['uart'],
     firmware: ['arduino-sketch'],
     limits: [
-      { code: 'no-flash-boot', detail: 'Pinned bridge a4f5f315 constructs esp32c5 and the mask ROM banner boots (ESP-ROM:esp32c5-20240329), but the ROM then stops at boot:0x0 (USB_BOOT) "wait usb download" — the C5 boot-mode source is not modelled in the engine (native CLI --strap sweep, pre-boot GPIO0/1 drives and the S31-style strap 0x10 all leave boot:0x0 unchanged; engine esp32c5/C5-DELTA.md claims the ROM banner only, no ROM-to-app boot). Backend-compiled sketches (esp32:esp32:esp32c5) never execute in this frontend yet, so no app/GPIO host-truth cell may be claimed for this chip. Revisit when the engine models C5 boot mode + the bridge is repinned.' },
-      { code: 'rom-ehframe-load-skip', detail: 'esp32c5_rev0_rom.elf carries a PT_LOAD for .eh_frame at vaddr 0 (unlike C6); the shared esp_soc loader rejects it as unmapped, so the runner rewrites that one program header to the C5 flash window (0x42000000) before esp32sim_load(kind=0) — the same skip as the engine external test esp32c5/tests/boot_proof.rs. The committed ELF bytes are unchanged upstream (sha256 34141e699c5f0f420ab18b714a7d0f198378c5f3025f449058431d7e9cc630ad); nothing is read from that segment.' },
+      { code: 'rom-ehframe-load-skip', detail: 'esp32c5_rev0_rom.elf carries a PT_LOAD for .eh_frame at vaddr 0 (unlike C6); the shared esp_soc loader rejects it as unmapped, so the runner rewrites that one program header to the C5 flash window (0x42000000) before esp32sim_load(kind=0) — the same skip as the engine external test esp32c5/tests/boot_proof.rs. The committed ELF holds rev100/eco2 content (sha256 49693d745eb4b4e6e6c77be4f5213765d545d8c7a1d9742a8a619bf596c4e27a); nothing is read from that segment.' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
       { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
@@ -382,6 +385,37 @@ export const BOARD_FAMILIES: BoardFamily[] = [
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset; the OV2640 SCCB/DVP model is attached only by the esp32-cam preset (ai-thinker-cam board arg + kind-7 host still).' },
       { code: 'merged-flash-image-only', detail: 'Firmware must be the backend compiled merged .bin or Intel HEX; MicroPython is not bridged.' },
       { code: 'no-wifi-gateway', detail: 'Runner carries the opt-in unified-gateway WiFi relay (board attrs gateway:1/gatewayUrl, off by default); no frontend gateway cell is proven for this chip yet.' },
+    ],
+  },
+  {
+    family: 'esp32c61',
+    // C61 BEFORE C6: 'esp32c61' contains 'esp32c6', so first-match-wins
+    // routing would swallow openhw-esp32c61 into the C6 row without this
+    // order (same hazard class as esp32s31-before-esp32s3). Bare-module
+    // board arg 'esp32c61' on the esp32sim runner with its own mask ROM
+    // (esp32c61_rev100_rom.elf, esp-rom-elfs 20260528, sha256 c4ee94d3...,
+    // committed bdabd579) and 160 MHz chip clock (esp32c61/src/periph.rs:18
+    // CPU_HZ = 160_000_000, engine source 288992b5). Registration-only shape
+    // (no emulator-package UI shell, like C5/S31 at their registration):
+    // family routing + the runner CHIP_CONFIG row are the whole surface.
+    // PIN GATE: construct needs a bridge repin whose wasm factory has a
+    // C61 arm. Repin-15 (3887ce52, engine 3746b05c factory arms) has one:
+    // Node-probed 2026-12-15, esp32sim_new_bridge/new construct esp32c61
+    // @160MHz. (Repin-14 58194aba did not — 288992b5 touched no wasm/
+    // files, both factories null there.)
+    match: ['esp32c61'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['uart'],
+    firmware: [],
+    limits: [
+      { code: 'usb-boot-strap-stop', detail: 'Strap fixed on repin-20 (engine f7561a04: GPIO_STRAP seeded 0xf from pad levels): rev100 ROM now prints `rst:0x1 (POWERON),boot:0xf (SPI_FAST_FLASH_BOOT)` (was boot:0x0 USB_BOOT + `wait usb download` pre-fix). App boot is still blocked upstream: no valid C61 bootloader flash exists (esp32c61-libs unpublished thru 4.0.0), so the ROM loops in SPI_init without one; no flash/app boot is claimed for C61 yet. (Limit code kept stable for consumers.)' },
+      { code: 'no-arduino-compile', detail: 'boards.txt in arduino-esp32 core 3.3.10 DOES carry esp32c61 (:991-992, hide=true; re-probed 2026-12-15, backend job 1e32f705-... failed 400), but no esp32c61-libs tool package ships in 3.3.10 — nor in the 3.3.11/3.3.12/3.3.13/4.0.0 stable+dev indexes (no esp32c61-libs tool/deps; upstream README: C2/C61 need Arduino-as-IDF-component or rebuilt static libs) — so {runtime.tools.esp32c61-libs.path}/bin/bootloader_qio_80m.elf does not exist and merged-bin compile is unavailable. simulatorConstants intentionally carries NO BOARD_FQBN.esp32c61 entry (S31 precedent); resolveBoardFqbnForComponent returns an explicit unsupported sentinel instead of Uno. Boot is ROM-only via the runner until a core ships esp32c61-libs or a FIXEDBIN flash image exists.' },
+      { code: 'pinned-bridge-gate', detail: 'Requires a bridge repin whose wasm factory constructs esp32c61. Met on repin-15 pin 3887ce52 (engine 3746b05c factory arms): esp32sim_new_bridge/new construct esp32c61/c61 @160MHz (Node-probed 2026-12-15). Was null on repin-14 58194aba (engine 288992b5 touched no wasm/ files; both factories null, runner emuBlocked chip=esp32c61) — boot cells must not run on pre-factory pins.' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
+      { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
     ],
   },
   {
@@ -490,7 +524,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     // circuits and e2e fixtures still resolve, but boots on esp32sim
     // exactly like openhw-esp32sc. The old esp32-emu engine is retired.
     match: ['esp32'],
-    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6', 'esp32c5', 'esp32s31', 'esp32p4', 'esp32h2'],
+    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6', 'esp32c61', 'esp32c5', 'esp32s31', 'esp32p4', 'esp32h2'],
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',

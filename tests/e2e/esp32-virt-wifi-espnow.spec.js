@@ -7,7 +7,11 @@ import { test, expect } from '@playwright/test';
 // (SCAN n, STATUS, DHCP IP / ESPNOW-RX payload) through the unified gateway
 // :5030 — no assertion weakened vs the classic cells.
 //
-// Env: VIRT_ONLY=wifi|espnow  VIRT_CHIP=s3|c3|c6|cam
+// Sweep-D1 (2026-12-15, pin 2c2f2aa2): adds the C5 row to both tables.
+// C5 backend compiles probed clean first (esp32:esp32:esp32c5, core
+// 3.3.10): WiFi sketch and ESP-NOW TX sketch both status 200 with
+// bin+elf artifacts. C5 has Wi-Fi (5 GHz) + BLE 5, no BT-Classic.
+// Env: VIRT_ONLY=wifi|espnow  VIRT_CHIP=s3|c3|c6|c5|cam
 
 const GW = 'ws://127.0.0.1:5030/api/network-gateway';
 const ONLY = process.env.VIRT_ONLY || '';
@@ -20,6 +24,7 @@ const WIFI_CHIPS = [
   { key: 's3', type: 'openhw-esp32s3' },
   { key: 'c3', type: 'openhw-esp32c3' },
   { key: 'c6', type: 'openhw-esp32c6' },
+  { key: 'c5', type: 'openhw-esp32c5' },
 ];
 
 const ESPNOW_TX = [
@@ -60,6 +65,7 @@ const ESPNOW_CHIPS = [
   { key: 's3', type: 'openhw-esp32s3' },
   { key: 'c3', type: 'openhw-esp32c3' },
   { key: 'c6', type: 'openhw-esp32c6' },
+  { key: 'c5', type: 'openhw-esp32c5' },
   { key: 'cam', type: 'openhw-esp32-cam' },
 ];
 
@@ -79,7 +85,7 @@ async function setupPage(page) {
   await page.waitForTimeout(7000);
 }
 
-test.describe('virt Wi-Fi gateway scan+join (S3/C3/C6)', () => {
+test.describe('virt Wi-Fi gateway scan+join (S3/C3/C6/C5)', () => {
   test.setTimeout(300000);
   test.beforeEach(async ({ page }) => { await setupPage(page); });
 
@@ -113,7 +119,7 @@ test.describe('virt Wi-Fi gateway scan+join (S3/C3/C6)', () => {
   }
 });
 
-test.describe('virt ESP-NOW two-board broadcast (S3/C3/C6/CAM)', () => {
+test.describe('virt ESP-NOW two-board broadcast (S3/C3/C6/C5/CAM)', () => {
   test.setTimeout(360000);
   test.beforeEach(async ({ page }) => { await setupPage(page); });
 

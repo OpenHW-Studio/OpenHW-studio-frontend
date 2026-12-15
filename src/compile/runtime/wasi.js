@@ -399,6 +399,11 @@ export class WASIHost {
     return ERRNO.SUCCESS;
   }
 
+  // GNU ld.bfd (wasi-sdk build) imports fd_tell; clang.wasm multicall does not.
+  fd_tell(fd, retPtr) {
+    return this.fd_seek(fd, 0, 1, retPtr);
+  }
+
   fd_close(fd) {
     const f = this._fd(fd);
     if (!f) return this.setErrno(ERRNO.BADF);
@@ -568,6 +573,7 @@ export function createWasiImports(host) {
       fd_read: f(host.fd_read),
       fd_readdir: f(host.fd_readdir),
       fd_seek: f(host.fd_seek),
+      fd_tell: f(host.fd_tell),
       fd_write: f(host.fd_write),
       path_create_directory: f(host.path_create_directory),
       path_filestat_get: f(host.path_filestat_get),

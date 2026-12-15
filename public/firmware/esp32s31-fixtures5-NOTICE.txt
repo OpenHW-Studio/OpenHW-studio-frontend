@@ -1,0 +1,4 @@
+esp32s31-rmt-fixture.bin 9b835a108bfca71532a5843fb6bd1e5730cb9eafad62798548c5f03405a87802 (merged; app 436140ee…455d67)
+esp32s31-pcnt-fixture.bin ac17de108e6d923e11249dc0e0fdf03b23d679287363b695a77ffdb8bf290947 (merged; app 46b838a5…cfd192)
+esp32s31-mcpwm-fixture.bin 478db8b2737d2ee278ee55f50efd7ed9078570a1dce9f17c6def26230d218883 (merged; app e56c0a86…aba0)
+Sources: engine tools/s31-{rmt,pcnt,mcpwm}; build tools/build-s31-fixtures5.sh; evidence docs/evidence/s31-fixtures5/README.md (engine repo).

@@ -201,6 +201,10 @@ export class SDCardLogic extends SPIProtocol {
     private powered = false;
     private mounted = true;
     private appCmdPending = false;
+    // Card idle state for R1 idle-bit truthfulness: CMD0 (re)enters idle;
+    // a successful ACMD41 leaves it. arduino-esp32's FatFs glue requires
+    // CMD58/CMD59 R1==0x01 while idle and 0x00 after ACMD41.
+    private cardIdle = true;
     private responseQueue: number[] = [];
     private commandFrame: number[] = [];
     private writeState: { blockIndex: number; stage: 'token' | 'payload' | 'crc1' | 'crc2'; data: number[] } | null = null;
@@ -585,6 +589,7 @@ export class SDCardLogic extends SPIProtocol {
 
         if (command === 0) {
             this.appCmdPending = false;
+            this.cardIdle = true;
             this.queueResponse([0x01]);
             return;
         }
@@ -596,12 +601,13 @@ export class SDCardLogic extends SPIProtocol {
 
         if (command === 55) {
             this.appCmdPending = true;
-            this.queueResponse([0x01]);
+            this.queueResponse([this.cardIdle ? 0x01 : 0x00]);
             return;
         }
 
         if (command === 41 && this.appCmdPending) {
             this.appCmdPending = false;
+            this.cardIdle = false;
             this.queueResponse([0x00]);
             return;
         }
@@ -610,7 +616,15 @@ export class SDCardLogic extends SPIProtocol {
             // OCR: power-up complete (bit31) + CCS/SDHC (bit30) + 2.7–3.6V
             // window. A ready card MUST report power-up complete — stacks
             // reject OCRs with bit31 clear even after ACMD41 went ready.
-            this.queueResponse([0x00, 0xc0, 0xff, 0x80, 0x00]);
+            // R1 carries the idle bit: FatFs glue reads OCR before ACMD41
+            // and requires token==0x01 there, 0x00 after.
+            this.queueResponse([this.cardIdle ? 0x01 : 0x00, 0xc0, 0xff, 0x80, 0x00]);
+            return;
+        }
+
+        if (command === 59) {
+            // CRC_ON_OFF: R1 idle-aware like CMD58 (glue checks token==1).
+            this.queueResponse([this.cardIdle ? 0x01 : 0x00]);
             return;
         }
 

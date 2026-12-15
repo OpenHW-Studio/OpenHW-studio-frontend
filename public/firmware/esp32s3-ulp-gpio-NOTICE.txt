@@ -1,0 +1,43 @@
+esp32s3-ulp-gpio-flash.bin — ESP32-S3 ULP-RISC-V guest firmware (FIXEDBIN, merged flash)
+============================================================================================
+
+Purpose: browser cell for the S3 RISC-V LP/ULP remainder row
+(tests/e2e/esp32-sweepc2.spec.js, sweep-c2 lane). Stock ESP-IDF v5.5.4
+example examples/system/ulp/ulp_riscv/gpio built for esp32s3: the HP core
+loads the ULP-RISC-V program (ulp/main.c) into RTC slow memory via
+ulp_riscv_load_binary, starts it with ulp_riscv_run, enables ULP wakeup
+and enters deep sleep; on a GPIO0 change the ULP wakes the HP core.
+First-boot serial (what the cell asserts; the wake cycle needs a GPIO0
+pin change driven on the host and is not claimed here):
+  Not a ULP-RISC-V wakeup, initializing it!
+  Entering in deep sleep
+
+Build (exact recipe, 2026-12-14; scratch only under the worktree's
+.tmp-vitest, toolchain not vendored):
+  cp -R ~/esp-idf-v5.5.4/examples/system/ulp/ulp_riscv/gpio <scratch>/ulp_gpio_s3
+  export PATH=$HOME/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin:$HOME/.espressif/tools/riscv32-esp-elf/esp-14.2.0_20260121/riscv32-esp-elf/bin:$PATH
+  export IDF_PATH=$HOME/esp-idf-v5.5.4
+  idf.py set-target esp32s3 && ninja -C build -j2   (660/660, rc=0)
+(Note: bare `export.sh` sourcing did not put the compilers on PATH in
+this shell harness; the explicit toolchain PATH above is the recipe
+that configured. IDF v5.5.4 local checkout ~/esp-idf-v5.5.4.)
+
+Parts (offsets per build/flash_args: bootloader@0x0, partition@0x8000,
+app@0x10000, --flash_size 2MB dio 80m):
+  bootloader/bootloader.bin        18672 B  sha256 f3ac206e7f75f7e8695b249fbb66d0ec6cc8402f2440efdbda70c0794a7e3938
+  partition_table/partition-table.bin 3072 B sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  ulp_riscv_example.bin            171712 B sha256 c1e1e7d9ab07a7fc468ae6472d9c0d406e4420668b3484e87366673ba71ad649
+Merged image (this file): 2 MiB of 0xFF with the three parts at the
+offsets above, sha256
+ba8f7cd03cc35027d480cbeb8070a6cb424b96db2b039a2a799db3b2d09f13ff.
+
+Native boot probe BEFORE the browser cell (Node, pinned FE wasm
+public/wasm/esp32sim-bridge.wasm sha256
+b06d3b65857d87edad1cbbc3e8319a1fc7b23c5b6f43eca358ee2803c5c35532,
+esp32sim_new_bridge('none', flash 4, psram 2), kind0 ROM
+esp32s3_rev0_rom.elf + kind5 merged image, 1M-cycle slices):
+  ESP-ROM:esp32s3-20210327 ... rst:0x1 (POWERON),boot:0xf
+  Not a ULP-RISC-V wakeup, initializing it!
+  Entering in deep sleep
+(probe log: worktree .tmp-vitest/logs/ulp-s3-native-serial.txt at
+authoring time; scratch/logs are not committed).

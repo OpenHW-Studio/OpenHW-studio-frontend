@@ -1472,6 +1472,7 @@ define('lib-prefs-spiffs-sd', {
     expect(ctx.serial).toContain('PREF_N:42');
     expect(ctx.serial).toContain('SPIFFS_OK:1');
     expect(ctx.serial).toContain('SPIFFS_FILE:hi');
+    expect(ctx.serial).toContain('SD_LIB_OK:1');
     console.log('SWEEP lib-prefs-spiffs-sd SD lines:', ctx.serial.match(/SD_[A-Z_]+:?\d*/g));
   },
 });

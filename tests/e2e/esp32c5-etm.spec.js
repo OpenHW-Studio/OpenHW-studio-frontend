@@ -79,19 +79,12 @@ test.describe('esp32c5 ETM timer->GPIO task', () => {
   test.setTimeout(300000);
   test.beforeEach(async ({ page }) => { await setupPage(page); });
 
-  // BLOCKED-on-pin, kept as a named skip (esp32sim-chips.spec.js C5
-  // pattern, same gap as esp32c5-crypto.spec.js): boot probe on pinned
-  // bridge a4f5f315 (2026-12-14) reached only
-  //   ESP-ROM:esp32c5-20240329 / rst:0x1 (POWERON),boot:0x0 (USB_BOOT)
-  //   / wait usb download
-  // Engine-side that gap is now FIXED (boot-mode strapping + rev100
-  // ROM + CLIC matrix-ID; external ROM->app test prints BOOT_C5) and
-  // the TG event numbering is corrected to IDF 47 (see header) — but
-  // the pinned wasm predates both fixes, so ETM_READY/ETM_PIN can
-  // never print here. Un-skip at the final rebuild/repin together
-  // with the chips boot cell asserting BOOT_C5. The ETM_PIN +
-  // wired-LED asserts below stand as-is — do not loosen.
-  test.skip('TG0 alarm event drives GPIO set task onto wired LED pin (BLOCKED: pinned wasm predates C5 boot + ETM 47 fixes; un-skip at repin)', async ({ page }) => {
+  // Un-skipped on pin f09555bf (core-peripherals sweep, 2026-12-14):
+  // the pin now includes the C5 boot fixes (rev100 ROM-to-app,
+  // esp32sim-chips.spec.js C5 describe) and the IDF event-47 ETM
+  // numbering correction. ETM_PIN + wired-LED asserts below are
+  // unchanged from the blocked version.
+  test('TG0 alarm event drives GPIO set task onto wired LED pin', async ({ page }) => {
     const setup = await page.evaluate((cfg) => window.OpenHWE2E.setupCircuit(cfg), {
       components: [
         { id: 'board1', type: 'openhw-esp32c5', attrs: {}, x: 100, y: 100 },

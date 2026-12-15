@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-// SD card over SPI on ESP32-S3 / C3 / C6 (esp32sim runner chips).
+// SD card over SPI on ESP32-S3 / C3 / C6 / C5 (esp32sim runner chips).
 // Same proven raw CMD24/CMD17 recipe as esp32-sdspi.spec.js (classic,
 // matrix ✅) and esp32-cam-sdspi.spec.js (CAM, matrix ✅), re-pinned to
 // the remappable SPI.begin(12,13,14,15) used by esp32sim-chips.spec.js
@@ -27,6 +27,14 @@ const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3' },
   { key: 'c3', type: 'openhw-esp32c3' },
   { key: 'c6', type: 'openhw-esp32c6' },
+  // C5 (added 2026-12-14 sweep): backend compiles esp32:esp32:esp32c5
+  // (arduino-esp32 core 3.3.10 board exists; FE FQBN map routes it) and
+  // pin f09555bf's engine models the C5 strap/boot-mode decode
+  // (esp32c5/src/periph.rs decode_boot_mode, floating pads high =
+  // SPI-boot row), unlike the a4f5f315 pin whose ROM stopped at
+  // USB_BOOT. Same TOK:FE / SD_BAD:0 asserts as S3/C3/C6 — if the app
+  // still never runs, this cell fails loudly on the serial truth.
+  { key: 'c5', type: 'openhw-esp32c5' },
 ];
 const ONLY = process.env.ESP32SIM_SD_SPI_ONLY || '';
 const CASES = ONLY ? CHIPS.filter((c) => c.key === ONLY) : CHIPS;

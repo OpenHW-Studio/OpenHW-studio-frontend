@@ -476,7 +476,7 @@ export async function compileTabsInPool(ctx, state, cfg, items) {
   const initPayload = {
     type: 'tu-init',
     module: ctx.module,
-    packs: state.packSpecs ?? [],
+    packs: [...(state.packSpecs ?? []), ...(state.libPackSpecs ?? [])],
     auxPacks: (cfg.auxPacks ?? []).filter((a) => a?.url).map((a) => ({ ...a, name: a.key })),
     sysroot: cfg.family === 'stm32',
     builtins: initBuiltins,
@@ -1357,7 +1357,8 @@ export function makeFullBuilder(ctx) {
         // mount from cfg.zips, not libPacks).
         {
           const keptLibs = [];
-          for (const pack of libPacks) {
+          const keptLibIdx = [];
+          libPacks.forEach((pack, libIdx) => {
             let impostor = false;
             for (const [path, bytes] of pack.files) {
               if (!path.endsWith('WiFi.h')) continue;
@@ -1373,9 +1374,18 @@ export function makeFullBuilder(ctx) {
                 stderr: 'WiFi.h carries the WiFiNINA driver signature (getSocket, no WIFI_STA/mode) — not the ESP32/RP2040 core WiFi library',
                 bytes: null, ms: 0, fatal: false,
               });
-            } else keptLibs.push(pack);
-          }
+            } else { keptLibs.push(pack); keptLibIdx.push(libIdx); }
+          });
           libPacks = keptLibs;
+          // TU-pool workers re-derive the VFS from pack SPECS owned by this
+          // attempt (compileTabsInPool initPayload.packs = state.packSpecs,
+          // which holds CORE specs only). Library packs must ride along:
+          // a ZIP TU whose headers live in a packed sibling (ESP32
+          // WebServer ZIP -> "Network.h" from the packed WiFi extension)
+          // compiled fine in the main worker but died 'file not found' in
+          // pool workers, which never mounted cfg.libs. Record the KEPT
+          // lib specs (post impostor-guard) for the pool init payload.
+          state.libPackSpecs = keptLibIdx.map((i) => (cfg.libs ?? [])[i]).filter(Boolean);
         }
         state.files = new LayeredVfs([vfs]);
         // A pruned attempt loads only the pruned pack; a full attempt loads only
@@ -2301,6 +2311,12 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
       // heap and overwrite .vector_literals. Anchor _iram_start at the start
       // of .vector_literals (0x40080000) and keep vector offsets relative to
       // _vector_table (0x40080400).
+      // NOTE (measured on the classic BLE link, ld.lld overflow 2,243 B):
+      // the 992 B ALIGN(0x400) pad after the 32 B of vector literals cannot
+      // be reclaimed by reordering .iram0.vectors first — the pinned lld
+      // then fails R_XTENSA_SLOT0_OP (forward literal refs from vectors),
+      // and dropping the pad alone leaves _vector_table unaligned to the
+      // VECBASE 1 KiB grain. The pad stays; see the ICF retry below.
       const patched = secText.replace(
         /(\.vector_literals\s*:\s*\{)([\s\S]*?)(\.iram0\.vectors\s*:\s*\{[\s\S]*?\}\s*>\s*iram0_0_seg)/,
         (_, litOpen, litBody, vecBlock) => {
@@ -2326,6 +2342,66 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
     normalizeXtensaInputs(state.files, linkArgv);
   }
   await step(ctx, state, 'ld.lld (ESP32 plan) → app.elf', 'ld.lld', linkArgv, ELF, true);
+  // IRAM-fit retry (classic/S3 Xtensa only): the pinned ld.lld lacks GNU
+  // ld's Xtensa literal relaxation, so IRAM-heavy sketches (Bluedroid on
+  // classic: +17,284 B vs GNU ld, overflowing IRAM0) fail the segment
+  // ASSERT even though GNU ld fits them. Identical-section folding
+  // (--icf=all) reclaims identical .literal/.text sections (~800 B on the
+  // BLE link). Retry ONLY on this named failure — sketches that link
+  // normally never pay ICF's semantics. If the retry also overflows, its
+  // failure (with the smaller overflow) is the reported one.
+  if (state.failure && cfg.arch === 'xtensa-esp-elf'
+    && /IRAM0 segment data does not fit/.test(String(state.failure.stderr || state.failure.message || ''))) {
+    const firstFailure = state.failure;
+    state.failure = null;
+    state.steps.push({ name: 'ld.lld IRAM0 fit retry (+ --icf=all)', tool: 'js', exit: 0, trapped: false,
+      stderr: `first link overflowed IRAM0 (${String(firstFailure.message || '').slice(0, 120)}); retrying with --icf=all`,
+      bytes: null, ms: 0, fatal: false });
+    await step(ctx, state, 'ld.lld (ESP32 plan, +ICF retry) → app.elf', 'ld.lld', [...linkArgv, '--icf=all'], ELF, true);
+  }
+  // GNU ld.bfd retry (Xtensa IRAM0 overflow only): the pinned ld.lld lacks
+  // GNU ld's Xtensa literal relaxation (~17.3 KB on the classic BLE link),
+  // so Bluedroid-class sketches still overflow after --icf=all. When the
+  // optional ld.bfd module is present, retry once with it against the
+  // pack's REAL IDF sections.ld (the classic-overlay script's absolute
+  // `_iram_start + off` vector assignments are lld-only syntax GNU ld
+  // misplaces; the init_array SORT line is kept for clang ctors), with
+  // libs rescanned as one --start-group (GNU single-pass archive
+  // semantics; lld rescans implicitly) plus -L /lnk for the script
+  // INCLUDEs and the bare `memory.ld` plan token. Sketches that link
+  // under lld never reach here.
+  if (state.failure && cfg.arch === 'xtensa-esp-elf' && ctx.getGnuLdModule
+    && /IRAM0 segment data does not fit/.test(String(state.failure.stderr || state.failure.message || ''))) {
+    const firstFailure = state.failure;
+    const gnuLd = ctx.gnuLdModule ??= await ctx.getGnuLdModule((p) => ctx.progress(state.id, p.phase, p.detail, p.percent)).catch(() => null);
+    const realSec = gnuLd ? core.files?.get?.('lnk/sections.ld') : null;
+    if (gnuLd && realSec) {
+      state.failure = null;
+      state.steps.push({ name: 'ld.bfd IRAM0 fit retry (GNU ld relaxation)', tool: 'js', exit: 0, trapped: false,
+        stderr: `lld+ICF overflowed IRAM0 (${String(firstFailure.message || '').slice(0, 120)}); retrying with GNU ld.bfd + real IDF sections.ld`,
+        bytes: null, ms: 0, fatal: false });
+      const secText = new TextDecoder().decode(realSec).replace(
+        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array))',
+        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array SORT(.init_array.*)))');
+      state.files.set('/lnk/sections.ld', new TextEncoder().encode(secText));
+      const bfdArgv = [];
+      let inGroup = false;
+      for (let i = 0; i < linkArgv.length; i++) {
+        const tok = linkArgv[i];
+        if (!inGroup && /^\/lnk\/lib[^/]+\.a$/.test(tok)) { bfdArgv.push('--start-group'); inGroup = true; }
+        bfdArgv.push(tok);
+        if (inGroup && !/^\/lnk\/lib[^/]+\.a$/.test(linkArgv[i + 1] || '')) { bfdArgv.push('--end-group'); inGroup = false; }
+      }
+      const tool = cfg.board === 's3' ? 'xtensa-esp32s3-elf-ld.bfd'
+        : cfg.board === 's2' ? 'xtensa-esp32s2-elf-ld.bfd' : 'xtensa-esp32-elf-ld.bfd';
+      const prevModule = ctx.module;
+      ctx.module = gnuLd;
+      try {
+        await step(ctx, state, 'ld.bfd (ESP32 plan, real IDF sections.ld) → app.elf', tool,
+          ['-m', 'elf32xtensa', '-L', '/lnk', ...bfdArgv], ELF, true);
+      } finally { ctx.module = prevModule; }
+    }
+  }
   if (state.failure) return;
   // Arduino-IDE flash options feed the EXISTING esptool-compatible image writer.
   // Only chips with a harvested merge path are packaged. For the others the

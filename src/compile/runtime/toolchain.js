@@ -47,6 +47,17 @@ const URLS = {
   fallbackIncludes: TOOLCHAIN.fallbackBase + TOOLCHAIN.includes,
 };
 
+// Optional GNU ld.bfd (xtensa-esp32-elf) wasm32-wasi build (Espressif binutils
+// 2.43.1 fork, wasi-sdk cross; see docs/evidence). The pinned ld.lld lacks GNU
+// ld's Xtensa literal relaxation, so IRAM-tight sketches (Bluedroid classic)
+// overflow IRAM0 under lld but fit under ld.bfd. Loaded best-effort: absence
+// or hash mismatch simply disables the ld.bfd fallback in espBuild.
+export const GNU_LD = Object.freeze({
+  wasm: 'ld-bfd.wasm',
+  bytes: 1954385,
+  sha256: '0a11c540ef31d17f72e013b521f31bbc6822e45c39b3dbaece362546eedf8827',
+});
+
 // Hash-pinned real CI packs from main dist/. Eight AVR Uno library packs give
 // a genuinely big firmware (core.a + 8 GCC-built library objects at link time).
 export const BIG_AVR = Object.freeze({
@@ -280,6 +291,27 @@ export function getModule(onProgress = () => {}) {
     return module;
   })().catch(e => { modulePromise = null; throw e; });
   return modulePromise.then(module => ({ module, meta: moduleMeta, fromMemory: false }));
+}
+
+let gnuLdPromise = null;
+/** Best-effort compiled GNU ld.bfd module, or null when unavailable/mismatched. */
+export function getGnuLdModule(onProgress = () => {}) {
+  if (gnuLdPromise) return gnuLdPromise;
+  gnuLdPromise = (async () => {
+    for (const url of [TOOLCHAIN.base + GNU_LD.wasm, TOOLCHAIN.fallbackBase + GNU_LD.wasm]) {
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) continue;
+        const bytes = new Uint8Array(await resp.arrayBuffer());
+        if (bytes.byteLength !== GNU_LD.bytes) continue;
+        if (await sha256Hex(bytes) !== GNU_LD.sha256) continue;
+        onProgress({ phase: 'module', detail: 'GNU ld.bfd module compiled', percent: 24 });
+        return await WebAssembly.compile(bytes);
+      } catch { /* try next URL; absence only disables the fallback */ }
+    }
+    return null;
+  })().catch(() => null);
+  return gnuLdPromise;
 }
 
 // ---- in-memory VFS: include.tgz (clang resource headers) -------------------

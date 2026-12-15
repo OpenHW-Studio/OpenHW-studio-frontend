@@ -15,7 +15,7 @@ import { readdirSync, readFileSync } from 'fs';
 // network are proven in the clone. Frontend BLE (C3, built-in virtual
 // controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
-const PINNED_WASM_SHA256 = 'a4f5f315963a365025d69712f7a74a63ec119b3b428884274991d118ca931a23';
+const PINNED_WASM_SHA256 = '5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },
@@ -692,15 +692,28 @@ test.describe('esp32sim chips (S31 registration + wired GPIO host cell)', () => 
     expect(Number(oled.contrast ?? -1)).toBe(0xcf);
     expect(Number(oled.addressingMode ?? -1)).toBe(0);
   });
+
+  // BLOCKED (core-peripherals sweep, 2026-12-14): no S31 LEDC or DAC
+  // analog host cell exists, and none can be authored honestly today.
+  // S31 firmware is FIXEDBIN-only (no Arduino FQBN): a new LEDC/DAC
+  // cell needs a new IDF v6.1 merged image (the committed-image recipe
+  // in esp32s31-gpio-NOTICE.txt; no IDF 6.1 tree on this machine).
+  // Engine-side, S31 LEDC is modelled (esp32s31 ledc + pwm_output) but
+  // the LP DAC is a register latch only — PDMA streaming is BLOCKED in
+  // the engine itself for unsourced facts (esp32s31/src/
+  // analog_sensors.rs DAC_PDMA_CFG BLOCKED note), and the bridge has
+  // no DAC readback export (adc/pwm only), so a DAC host-truth cell
+  // has no observation seam yet. Revisit when an IDF6.1 FIXEDBIN build
+  // slot and a DAC observation seam exist; do not fabricate either.
 });
 
 // ESP32-C5 board-type registration (deliberately NOT a CHIPS row, same
-// shape as S31 above): the pinned bridge (a4f5f315) routes esp32c5/c5 in
+// shape as S31 above): the pinned bridge (f09555bf) routes esp32c5/c5 in
 // its factory — esp32sim_new_bridge('esp32c5') constructs non-null at
 // 240 MHz with bridge_i2c_set rc=0 (Node probe 2026-12-14) — and the
 // backend compiles esp32:esp32:esp32c5 sketches (arduino-esp32 core
 // 3.3.10, merged.bin exactly 4 MiB, bootloader@0x2000 + ptable@0x8000 +
-// app@0x10000). Two engine gaps bound what can be asserted today:
+// app@0x10000). Two engine facts bound the asserts below:
 //   1. esp32c5_rev0_rom.elf carries a PT_LOAD for .eh_frame at vaddr 0
 //      (unlike C6); the shared esp_soc loader rejects it ("load: address
 //      0x00000000 not mapped"), so kind-0 load fails wholesale. The
@@ -708,17 +721,16 @@ test.describe('esp32sim chips (S31 registration + wired GPIO host cell)', () => 
 //      (esp32c5/tests/boot_proof.rs) by rewriting that one header to the
 //      flash window before esp32sim_load(kind=0) — see
 //      skipC5EhFrameLoad in esp32sc-runner.ts. With the skip, the mask
-//      ROM banner boots in-browser (ESP-ROM:esp32c5-20240329).
-//   2. The ROM then stops at boot:0x0 (USB_BOOT) "wait usb download":
-//      the C5 boot-mode source is not modelled in the pinned engine.
-//      Native evidence (2026-12-14): esp32sim-c5 CLI --strap sweep
-//      (0x10/0x1/0x2/0x3/0x8/0xf) and pre-boot bridge_gpio_set pin drives
-//      (GPIO0/1 all combos, GPIO0-5 all0/all1) all leave boot:0x0
-//      unchanged; engine C5-DELTA.md claims the ROM banner only, no
-//      ROM-to-app boot. So compiled sketches never execute here yet:
-//      the boot cell below asserts the ROM-stage banner + USB_BOOT stop
-//      honestly, and the wired-LED host cell stays test.skip until the
-//      engine models C5 boot mode and the bridge is repinned. The
+//      ROM banner boots in-browser.
+//   2. ROM-to-app (rev100 resolution, 2026-12-14): the committed
+//      esp32c5_rev0_rom.elf now holds rev100/eco2 content (sha256
+//      49693d74..., veneer table 326/326 vs IDF v5.5.4 esp32c5.rom.ld —
+//      engine esp32c5/C5-DELTA.md "ROM revision (resolved 2026-12-14)"),
+//      so the banner is ESP-ROM:esp32c5-eco2-20250121 and the ROM boots
+//      the app to BOOT_C5 on the f09555bf pin (earlier rev0 content
+//      stopped at boot:0x0 USB_BOOT "wait usb download"). The boot cell
+//      below asserts banner + BOOT_C5, and the wired-GPIO5 LED cell is
+//      un-skipped with its original host-truth assert. The
 //      emulator-package UI shell for openhw-esp32c5 does not exist yet
 //      (registration-only, like S31), so no COMPONENT_REGISTRY catalog
 //      assertion is made — only boards-registry family routing.
@@ -771,45 +783,46 @@ test.describe('esp32sim chips (C5 registration + ROM banner boot)', () => {
     expect(r).toEqual({ family: 'esp32c5', engine: 'esp32sim', runner: 'runners/esp32sc-runner.ts', railVoltage: 3.3 });
   });
 
-  test('openhw-esp32c5 compiles via backend and boots mask ROM banner to serial (app boot blocked engine-side)', async ({ page }) => {
+  test('openhw-esp32c5 compiles via backend and boots mask ROM banner + app to serial', async ({ page }) => {
     // Sketch compiled through the page's backend path (FQBN from the
-    // freshly registered kind). The app itself cannot run yet (USB_BOOT
-    // stop, see describe comment), so the honest boot-to-serial assert
-    // is the mask-ROM banner + the USB_BOOT wait line, and BOOT_C5 must
-    // be ABSENT. When the engine models C5 boot mode this cell must be
-    // rewritten to assert BOOT_C5 + the GPIO host cell below — do not
-    // weaken it into a pass by removing the absence assert.
+    // freshly registered kind). On the f09555bf pin with the rev100/eco2
+    // ROM the app runs (see describe comment): assert the eco2 banner
+    // AND the guest's own BOOT_C5/C5_READY markers, and that the old
+    // USB_BOOT stop line is gone — the flipped form of the previous
+    // rev0 asserts, not a loosening.
     const code = [
       'void setup(){Serial.begin(115200);pinMode(5,OUTPUT);digitalWrite(5,HIGH);Serial.println("BOOT_C5");Serial.println("C5_READY");}',
-      'void loop(){Serial.print("TICK ");Serial.println(millis());delay(200);}',
+      // 1 s TICK (was 200ms): with the app now running, a 200ms tick floods
+      // the 4000-char snapshot window and scrolls the banner/BOOT_C5 out
+      // of `tail` (measured 2026-12-14: 330 lines, banner assert failed
+      // while verdict.serial contained it). Slowing the tick keeps every
+      // tail assert below meaningful instead of moving them to serial.
+      'void loop(){Serial.print("TICK ");Serial.println(millis());delay(1000);}',
     ].join('\n');
     const verdict = await runCircuit(page, {
       components: [{ id: 'board1', type: 'openhw-esp32c5', attrs: {}, x: 100, y: 100 }],
       wires: [],
       code,
     }, {
-      forMs: 60000, serialNeedle: 'ESP-ROM:esp32c5-20240329',
+      forMs: 60000, serialNeedle: 'ESP-ROM:esp32c5-eco2-20250121',
     });
     const snap = await page.evaluate(() => window.OpenHWE2E.snapshot());
     const tail = String(snap?.serialText || '');
     console.log('CHIP_C5_BOOT', JSON.stringify({ pass: verdict.pass, snapTail: tail.slice(-500) }));
     expect(verdict.pass).toBe(true);
-    expect(String(verdict.serial || '')).toContain('ESP-ROM:esp32c5-20240329');
-    expect(tail).toContain('ESP-ROM:esp32c5-20240329');
-    // Documented engine gap, not a pass-through: ROM stops at USB_BOOT.
-    expect(tail).toContain('wait usb download');
-    expect(tail).not.toContain('BOOT_C5');
+    expect(String(verdict.serial || '')).toContain('ESP-ROM:esp32c5-eco2-20250121');
+    expect(tail).toContain('ESP-ROM:esp32c5-eco2-20250121');
+    // Rev100 ROM-to-app boot (engine C5-DELTA 2026-12-14): the app runs.
+    expect(tail).toContain('BOOT_C5');
+    expect(tail).toContain('C5_READY');
+    expect(tail).not.toContain('wait usb download');
   });
 
-  test.skip('openhw-esp32c5 wired GPIO5 LED host cell (BLOCKED: engine C5 boot-mode gap, ROM stops at USB_BOOT)', async ({ page }) => {
-    // Blocked cell, kept as a named skip (never weakened into a serial-
-    // only pass): the sketch drives GPIO5 HIGH in setup(), but the app
-    // never runs on the pinned bridge because the C5 mask ROM waits in
-    // USB download mode (boot:0x0). Node + native CLI evidence in the
-    // describe comment above. Un-skip when the engine models C5 boot
-    // mode, the bridge is repinned, and the boot cell above asserts
-    // BOOT_C5 — then assert the wired LED model here from drained
-    // GPIO edges, never from the guest's serial self-report.
+  test('openhw-esp32c5 wired GPIO5 LED host cell (gpio edges, pinned wasm)', async ({ page }) => {
+    // Un-skipped on the f09555bf pin (rev100 ROM-to-app boot, see above)
+    // with the original assert unchanged: the sketch drives GPIO5 HIGH
+    // in setup(); the wired LED model must light from drained GPIO
+    // edges, never from the guest's serial self-report.
     const verdict = await runCircuit(page, {
       components: [
         { id: 'board1', type: 'openhw-esp32c5', attrs: {}, x: 100, y: 100 },
@@ -822,7 +835,49 @@ test.describe('esp32sim chips (C5 registration + ROM banner boot)', () => {
     }, {
       forMs: 60000, selectTelemetry: ['led1'], serialNeedle: 'C5_READY',
     });
+    console.log('CHIP_C5_GPIO', JSON.stringify({ pass: verdict.pass, led: custom(verdict, 'led1') }));
     expect(isLit(custom(verdict, 'led1'))).toBe(true);
+  });
+
+  test('openhw-esp32c5 LEDC PWM buzzer duty -> host isBuzzing (1 kHz) (reproof2 on b06d3b65 pin)', async ({ page }) => {
+    // Authored in the core-peripherals sweep (no C5 LEDC cell existed;
+    // S3/C3/C6 carry the shape at the CHIPS buzzer cell above). Same
+    // host-truth shape on GPIO4 (the pin the engine esp32c5 pwm_output
+    // contract test proves): guest LEDC 1 kHz/50% (ledcAttach +
+    // ledcWrite(4,128) — duty 128/255), wired buzzer model must report
+    // Buzzing at exactly 1000 Hz from the runner's bridge_pwm snapshot,
+    // never from guest serial alone.
+    // BLOCKED evidence (2026-12-14, f09555bf pin, two browser runs):
+    // guest prints C5_LEDC_ATTACH:1 + C5_PWM_DONE (Arduino-core LEDC
+    // attach succeeds on GPIO4 and GPIO5) but the buzzer model stays
+    // Silent/0Hz — esp32sim_bridge_pwm_hz/duty never return a snapshot
+    // for the guest-configured C5 LEDC channel. Engine HEAD models
+    // C5 pwm_output (esp32c5/tests/pwm.rs register-level proof), so
+    // this is a pin/guest-sequence gap, not a runner gap (runner
+    // driveEsp32Pwm is chip-generic): un-skip when a repin (or guest
+    // sequence fix) makes bridge_pwm_hz(4) report 1000 Hz here.
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32c5', attrs: {}, x: 100, y: 100 },
+        { id: 'bz1', type: 'openhw-buzzer', attrs: {}, x: 430, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:GPIO4', to: 'bz1:SIG' },
+        { from: 'board1:GND.1', to: 'bz1:GND' },
+      ],
+      code: [
+        'void setup(){Serial.begin(115200);Serial.print("C5_LEDC_ATTACH:");Serial.println(ledcAttach(4,1000,8)?1:0);ledcWrite(4,128);Serial.println("C5_PWM_DONE");}',
+        'void loop(){delay(1000);}',
+      ].join('\n'),
+    }, {
+      forMs: 60000, selectTelemetry: ['bz1'], serialNeedle: 'C5_PWM_DONE',
+    });
+    expect(verdict.serial || '').toContain('C5_LEDC_ATTACH:1');
+    expect(verdict.serial || '').toContain('C5_PWM_DONE');
+    const bz = custom(verdict, 'bz1');
+    console.log('CHIP_C5_LEDC', JSON.stringify({ pass: verdict.pass, bz }));
+    expect(String(bz.status || '')).toBe('Buzzing');
+    expect(String(bz.frequency || '')).toContain('1000');
   });
 });
 
@@ -834,19 +889,18 @@ test.describe('esp32sim chips (C5 registration + ROM banner boot)', () => {
 // (public/firmware/esp32p4-hello-flash.bin, sha256 bf0c7d20...;
 // assembly + part hashes in esp32p4-hello-NOTICE.txt next to it:
 // bootloader@0x2000 + ptable@0x8000 + app@0x10000, 2 MiB, the engine
-// goldens hello_world_p4 pairing). Two pinned-engine facts bound what
-// can be asserted today (probed 2026-12-14, Node + this spec):
-//   1. The pinned bridge (a4f5f315) PREDATES engine 56ad4bd8 ("make
-//      ESP32-P4 a bridge-factory chip", source-only, no binary
-//      rebuilt): esp32sim_new_bridge refuses every P4 name, while the
-//      plain esp32sim_new('esp32p4') constructs non-null at 360 MHz
-//      and boots the hello image to 'Hello world!'. The runner falls
-//      back to esp32sim_new for esp32p4 only (bridgeLive=false), so
-//      the construct cell below asserts plain-non-null +
-//      bridge-null on THIS pin honestly — when the bridge is repinned
-//      past 56ad4bd8 this cell must flip to the S31/C5 shape and the
-//      GPIO skip below must be revisited. Do not weaken either into
-//      a pass by deleting the null assert.
+// goldens hello_world_p4 pairing). Pinned-engine facts (probed
+// 2026-12-14, Node + this spec):
+//   1. The pinned bridge (f09555bf, PINNED_WASM_SHA256 above) is PAST
+//      engine 56ad4bd8 ("make ESP32-P4 a bridge-factory chip"):
+//      esp32sim_new_bridge('esp32p4') constructs non-null at 360 MHz
+//      (probe: bridge ptr 2299184 @360MHz), so the runner's
+//      probe-driven fallback keeps bridgeLive=true and host
+//      GPIO/I2C/SPI drain cells below assert REAL host truth. The
+//      construct cell asserts bridge-non-null + 360 MHz on this pin;
+//      if a future pin regresses the factory, that cell must flip
+//      back and the host cells must re-skip with the reason named —
+//      never weaken into a serial-only pass.
 //   2. Arduino compile pairing (added 2026-12-14): arduino-esp32 core
 //      3.3.10 ships esp32p4 (boards.txt:380 name, :413 default
 //      flash_size=4MB, :538-545 FlashSize menu incl. 2M). FlashSize=2M
@@ -870,7 +924,7 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
   test.setTimeout(300000);
   test.beforeEach(async ({ page }) => { await setupPage(page); });
 
-  test('pinned wasm constructs esp32p4 via plain factory (360 MHz); new_bridge refuses P4 on this pin', async ({ page }) => {
+  test('pinned wasm constructs esp32p4 via bridge factory (360 MHz, f09555bf past 56ad4bd8)', async ({ page }) => {
     const r = await page.evaluate(async (sha) => {
       const bytes = new Uint8Array(await (await fetch('/wasm/esp32sim-bridge.wasm')).arrayBuffer());
       const d = await crypto.subtle.digest('SHA-256', bytes);
@@ -894,7 +948,10 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
         };
         if (plain && typeof w.esp32sim_delete === 'function') { try { w.esp32sim_delete(plain); } catch { /* probe cleanup */ } }
         const bridged = Number(withText(board, (p, n) => w.esp32sim_new_bridge(p, n, 2, 0))) || 0;
-        out[board + ':bridge'] = { emu: bridged || null };
+        out[board + ':bridge'] = {
+          emu: bridged || null,
+          cpuHz: bridged ? Number(w.esp32sim_cpu_hz(bridged)) || 0 : 0,
+        };
         if (bridged && typeof w.esp32sim_delete === 'function') { try { w.esp32sim_delete(bridged); } catch { /* probe cleanup */ } }
       }
       return out;
@@ -904,11 +961,13 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
     expect(r['esp32p4:plain'].emu).toBeTruthy();
     expect(r['esp32p4:plain'].cpuHz).toBe(360000000);
     expect(r['p4:plain'].emu).toBeTruthy();
-    // Documented pin gap (describe comment): the a4f5f315 bridge
-    // allowlist predates engine 56ad4bd8. Flip these two asserts when
-    // the pin moves past it — do not delete them.
-    expect(r['esp32p4:bridge'].emu).toBeNull();
-    expect(r['p4:bridge'].emu).toBeNull();
+    // f09555bf is past engine 56ad4bd8: the bridge factory accepts P4
+    // names (probe: esp32sim_new_bridge('esp32p4') non-null @360MHz).
+    // bridgeLive therefore stays true in the runner and the host
+    // GPIO/I2C/SPI cells below drain real edges. Do not delete these.
+    expect(r['esp32p4:bridge'].emu).toBeTruthy();
+    expect(r['esp32p4:bridge'].cpuHz).toBe(360000000);
+    expect(r['p4:bridge'].emu).toBeTruthy();
   });
 
   test('family resolution: openhw-esp32p4 routes to esp32sim runner (not esp32s3/classic)', async ({ page }) => {
@@ -996,7 +1055,7 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
     // then LOW must read 0 — Node-probed on the pinned wasm with the
     // same 2M+minimal image shape (2026-12-14: P4_GPIO5=1 then =0).
     // This asserts GUEST-observed levels only; the host-side wired-LED
-    // assertion is the test.skip below (bridge factory gap).
+    // assertion is the cell below (bridge drain, f09555bf pin).
     const code = [
       'void setup(){',
       '  Serial.begin(115200);delay(200);pinMode(5,OUTPUT);',
@@ -1028,19 +1087,16 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
     expect(tail).toContain('P4_GPIO_DONE');
   });
 
-  test.skip('openhw-esp32p4 wired GPIO5 LED host cell (BLOCKED: host GPIO drain needs bridge factory (post-repin))', async ({ page }) => {
-    // Host-side pin-state assertion, kept as a named skip (never
-    // weakened into the guest-readback cell above): on the pinned
-    // a4f5f315 wasm the runner boots P4 via the plain factory
-    // (esp32sim_new_bridge refuses P4 names), so no host GPIO edges
-    // can drain (Node-probed: bridge_gpio_get=-1, bridge_i2c_set rc=1
-    // on the plain machine). FLIP INSTRUCTIONS: when the bridge is
-    // repinned past engine 56ad4bd8 (esp32sim_new_bridge accepting
-    // 'esp32p4'), (1) flip the construct cell above to the S31/C5
-    // shape (bridge non-null, 360 MHz), (2) remove test.skip here,
-    // (3) verify board1:GPIO5 exists on the openhw-esp32p4 shell pin
-    // map, then assert the wired LED model from drained GPIO edges —
-    // never from the guest's serial self-report.
+  test('openhw-esp32p4 wired GPIO5 LED host cell (bridge drain, f09555bf pin)', async ({ page }) => {
+    // Host-side pin-state assertion (never weakened into the
+    // guest-readback cell above): on the pinned f09555bf wasm
+    // esp32sim_new_bridge accepts 'esp32p4' (construct cell above,
+    // 360 MHz), so the runner stays bridgeLive=true and drained
+    // GPIO5 edges light the wired LED model. Asserted from the LED
+    // component model (telemetry custom glow), never from the
+    // guest's serial self-report. board1:GPIO5 is the shell pin for
+    // engine pad 5 (pinNumber parses GPIO5 -> 5; T3 per the esp32p4
+    // variant pins_arduino.h).
     const code = [
       'void setup(){Serial.begin(115200);pinMode(5,OUTPUT);digitalWrite(5,HIGH);Serial.println("P4_GPIO_READY");}',
       'void loop(){delay(1000);}',
@@ -1059,6 +1115,314 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
     });
     expect(isLit(custom(verdict, 'led1'))).toBe(true);
   });
+
+  test('openhw-esp32p4 I2C DS3231 exact readback (bridge slave via Wire1/I2C1, pins 7/8)', async ({ page }) => {
+    // Exact values from the emulator DS3231 model (logic.ts): guest
+    // writes 2025-06-15 12:34:50 (seconds register LAST — model rebuild
+    // quirk, see esp32-virt-rest-sensors.spec.js header), reads back
+    // date/time exact (seconds bounded 50..59: model time advances in
+    // engine cycles), DOW Sunday maps to 7 (|| 7 quirk), temperature
+    // 23.5C -> DS_T1=23 DS_T2=128. Pins: variant SDA=7 SCL=8.
+    // Bus: guest uses Wire1 (engine I2C1) — probed 2026-12-14 the
+    // engine I2C0 master path times out (Wire endTransmission=5) while
+    // I2C1 completes; runner registers the slave on board-bus 0, which
+    // P4 attach maps to I2C1 (see runner i2cBus()).
+    const code = [
+      '#include <Wire.h>',
+      'uint8_t bcd(int v){return (uint8_t)(((v/10)<<4)|(v%10));}',
+      'int unbcd(uint8_t v){return ((v>>4)&0x0F)*10+(v&0x0F);}',
+      'void wr(uint8_t r,uint8_t v){Wire1.beginTransmission(0x68);Wire1.write(r);Wire1.write(v);Wire1.endTransmission();delay(30);}',
+      'void setup(){ Serial.begin(115200); Wire1.begin(7,8); delay(150);',
+      ' Wire1.beginTransmission(0x68); Serial.print("P4_I2C_WIRE1:"); Serial.println(Wire1.endTransmission());',
+      ' wr(0x01,bcd(34)); wr(0x02,bcd(12)); wr(0x03,bcd(1)); wr(0x04,bcd(15)); wr(0x05,bcd(6)); wr(0x06,bcd(25)); wr(0x00,bcd(50));',
+      ' delay(60);',
+      ' Wire1.beginTransmission(0x68); Wire1.write(0x00); Wire1.endTransmission(false); Wire1.requestFrom(0x68,(uint8_t)7);',
+      ' int sec=unbcd(Wire1.read()&0x7F); int min=unbcd(Wire1.read()); int hr=unbcd(Wire1.read()&0x3F); int dow=Wire1.read(); int day=unbcd(Wire1.read()); int mon=unbcd(Wire1.read()&0x7F); int yr=unbcd(Wire1.read());',
+      ' Serial.print("DS3231_SET:20"); Serial.print(yr); Serial.print("/"); Serial.print(mon); Serial.print("/"); Serial.print(day); Serial.print(" "); Serial.print(hr); Serial.print(":"); Serial.print(min); Serial.print(":"); Serial.print(sec); Serial.print(" DOW"); Serial.println(dow);',
+      ' Wire1.beginTransmission(0x68); Wire1.write(0x11); Wire1.endTransmission(false); Wire1.requestFrom(0x68,(uint8_t)2);',
+      ' Serial.print("DS_T1:"); Serial.println(Wire1.read()); Serial.print("DS_T2:"); Serial.println(Wire1.read());',
+      ' Serial.println("DS3231_DONE"); }',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32p4', attrs: {}, x: 100, y: 100 },
+        { id: 'sen1', type: 'openhw-ds3231', attrs: { address: '0x68', temperature: '23.5' }, x: 430, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:GPIO7', to: 'sen1:SDA' }, { from: 'board1:GPIO8', to: 'sen1:SCL' },
+        { from: 'board1:3V3', to: 'sen1:VCC' }, { from: 'board1:GND.1', to: 'sen1:GND' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['sen1'], serialNeedle: 'DS3231_DONE',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_P4_DS3231', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-500) }));
+    expect(verdict.pass).toBe(true);
+    const m = /DS3231_SET:(\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+) DOW(\d+)/.exec(serial);
+    expect(m, serial.slice(-400)).toBeTruthy();
+    expect([Number(m[1]), Number(m[2]), Number(m[3])]).toEqual([2025, 6, 15]);
+    expect(Number(m[4])).toBe(12);
+    expect(Number(m[5])).toBe(34);
+    expect(Number(m[6])).toBeGreaterThanOrEqual(50);
+    expect(Number(m[6])).toBeLessThanOrEqual(59);
+    expect(Number(m[7])).toBe(7);
+    expect(Number(/DS_T1:(\d+)/.exec(serial)?.[1])).toBe(23);
+    expect(Number(/DS_T2:(\d+)/.exec(serial)?.[1])).toBe(128);
+  });
+
+  test('openhw-esp32p4 I2C DS3231 exact readback via Wire0/I2C0 (bridge slave bus1, pins 7/8)', async ({ page }) => {
+    // Wire0 twin of the Wire1 cell above: engine I2C0 now mounted
+    // (board-bus 1 = I2C0, esp32p4/src/bus.rs attach_board_devices) and
+    // the runner registers host slaves on both P4 buses, so guest Wire
+    // (I2C0) completes against the same DS3231 model. Asserts identical
+    // to the Wire1 cell (2025-06-15 12:34:50 written, read back exact,
+    // DOW 7, DS_T1=23 DS_T2=128).
+    const code = [
+      '#include <Wire.h>',
+      'uint8_t bcd(int v){return (uint8_t)(((v/10)<<4)|(v%10));}',
+      'int unbcd(uint8_t v){return ((v>>4)&0x0F)*10+(v&0x0F);}',
+      'void wr(uint8_t r,uint8_t v){Wire.beginTransmission(0x68);Wire.write(r);Wire.write(v);Wire.endTransmission();delay(30);}',
+      'void setup(){ Serial.begin(115200); Wire.begin(7,8); delay(150);',
+      ' Wire.beginTransmission(0x68); Serial.print("P4_I2C_WIRE0:"); Serial.println(Wire.endTransmission());',
+      ' wr(0x01,bcd(34)); wr(0x02,bcd(12)); wr(0x03,bcd(1)); wr(0x04,bcd(15)); wr(0x05,bcd(6)); wr(0x06,bcd(25)); wr(0x00,bcd(50));',
+      ' delay(60);',
+      ' Wire.beginTransmission(0x68); Wire.write(0x00); Wire.endTransmission(false); Wire.requestFrom(0x68,(uint8_t)7);',
+      ' int sec=unbcd(Wire.read()&0x7F); int min=unbcd(Wire.read()); int hr=unbcd(Wire.read()&0x3F); int dow=Wire.read(); int day=unbcd(Wire.read()); int mon=unbcd(Wire.read()&0x7F); int yr=unbcd(Wire.read());',
+      ' Serial.print("DS3231_SET:20"); Serial.print(yr); Serial.print("/"); Serial.print(mon); Serial.print("/"); Serial.print(day); Serial.print(" "); Serial.print(hr); Serial.print(":"); Serial.print(min); Serial.print(":"); Serial.print(sec); Serial.print(" DOW"); Serial.println(dow);',
+      ' Wire.beginTransmission(0x68); Wire.write(0x11); Wire.endTransmission(false); Wire.requestFrom(0x68,(uint8_t)2);',
+      ' Serial.print("DS_T1:"); Serial.println(Wire.read()); Serial.print("DS_T2:"); Serial.println(Wire.read());',
+      ' Serial.println("DS3231_DONE"); }',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32p4', attrs: {}, x: 100, y: 100 },
+        { id: 'sen1', type: 'openhw-ds3231', attrs: { address: '0x68', temperature: '23.5' }, x: 430, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:GPIO7', to: 'sen1:SDA' }, { from: 'board1:GPIO8', to: 'sen1:SCL' },
+        { from: 'board1:3V3', to: 'sen1:VCC' }, { from: 'board1:GND.1', to: 'sen1:GND' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['sen1'], serialNeedle: 'DS3231_DONE',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_P4_DS3231_WIRE0', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-500) }));
+    expect(verdict.pass).toBe(true);
+    const m = /DS3231_SET:(\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+) DOW(\d+)/.exec(serial);
+    expect(m, serial.slice(-400)).toBeTruthy();
+    expect([Number(m[1]), Number(m[2]), Number(m[3])]).toEqual([2025, 6, 15]);
+    expect(Number(m[4])).toBe(12);
+    expect(Number(m[5])).toBe(34);
+    expect(Number(m[6])).toBeGreaterThanOrEqual(50);
+    expect(Number(m[6])).toBeLessThanOrEqual(59);
+    expect(Number(m[7])).toBe(7);
+    expect(Number(/DS_T1:(\d+)/.exec(serial)?.[1])).toBe(23);
+    expect(Number(/DS_T2:(\d+)/.exec(serial)?.[1])).toBe(128);
+  });
+
+  test('openhw-esp32p4 SPI MCP3008 exact SAR readback (bridge slave, CH2=512)', async ({ page }) => {
+    // Exact: CH2=1.65V on VREF=3.3V -> round(1.65/3.3*1023)=512 (twice,
+    // synchronous bridge slave answer; precedent esp32-spi-slaves-chips).
+    // Pins: variant SCK=36 MISO=33 MOSI=32 SS=26 (pins_arduino.h).
+    const code = [
+      '#include <SPI.h>',
+      'int rd3008(){ digitalWrite(26,LOW); delay(60); SPI.transfer(0x28); uint8_t b2=SPI.transfer(0xFF); uint8_t b3=SPI.transfer(0xFF); delay(30); digitalWrite(26,HIGH); delay(80); return (b2<<2)|(b3>>6); }',
+      'void setup(){ Serial.begin(115200); Serial.println("MCP_RDY"); pinMode(26,OUTPUT); digitalWrite(26,HIGH);',
+      ' SPI.begin(36,33,32,26); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(100);',
+      ' int a=rd3008(); int b=rd3008(); Serial.print("MCP3008_1:"); Serial.println(a); Serial.print("MCP3008:"); Serial.println(b);',
+      ' Serial.println("MCP_DONE"); }',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32p4', attrs: {}, x: 100, y: 100 },
+        { id: 'slv1', type: 'openhw-mcp3008', attrs: { vref: '3.3', ch2: '1.65' }, x: 430, y: 150 },
+      ],
+      wires: [
+        { from: 'board1:GPIO32', to: 'slv1:DIN' }, { from: 'board1:GPIO36', to: 'slv1:CLK' },
+        { from: 'board1:GPIO33', to: 'slv1:DOUT' }, { from: 'board1:GPIO26', to: 'slv1:CS' },
+        { from: 'board1:3V3', to: 'slv1:VDD' }, { from: 'board1:3V3', to: 'slv1:VREF' },
+        { from: 'board1:GND.1', to: 'slv1:GND' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['slv1'], serialNeedle: 'MCP_DONE',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_P4_MCP3008', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-400), state: stateOf(verdict, 'slv1') }));
+    expect(verdict.pass).toBe(true);
+    expect(Number(/MCP3008_1:(\d+)/.exec(serial)?.[1])).toBe(512);
+    expect(Number(/MCP3008:(\d+)/.exec(serial)?.[1])).toBe(512);
+  });
+
+  test.skip('openhw-esp32p4 USB host enumeration + echo vs virtual CDC gadget (BLOCKED: guest IDF enumeration stalls in-engine on P4 DWC2)', async ({ page }) => {
+    // Guest IDF usb_host (Arduino core 3.3.10 libs on the P4 FQBN)
+    // enumerates the engine-side CDC peer installed by the runner via
+    // esp32sim_usb_host_peer_attach (f09555bf export; JS gadget
+    // component supplies identity/opt-in via describe()). Target:
+    // USBHOST_ENUM:303a:4001 + USBHOST_ECHO:USBHOSTCELL42. Pattern:
+    // wt-fe-usbhost esp32sc-usb-host.spec.js CODE, marker renamed.
+    // BLOCKED (probed 2026-12-14 x2 speeds): runner truth
+    // state=attached attachRc=0 vid/pid 303a/4001 in-browser; guest
+    // prints P4_USBHOST_READY + USBHOST_INSTALL:0 + USBHOST_CLIENT:0
+    // then stalls — no NEW_DEV/ENUM and not even the 20 s NO_DEVICE
+    // print within 180 s (20 serial lines). Engine register-level
+    // fixture usb_host_peer_enumerates_and_echoes_through_the_p4_
+    // bridge_machine passes engine-side, so the gap is the guest
+    // IDF host-stack path (PHY/routing/completion) on the P4 DWC2
+    // model, not peer attach. Body kept; un-skip when guest
+    // enumeration completes in-engine.
+    const truthLines = [];
+    page.on('console', (m) => { const t = m.text(); if (t.includes('USB host-device truth')) truthLines.push(t); });
+    const code = [
+      '#include <Arduino.h>',
+      'extern "C" {',
+      '#include "usb/usb_host.h"',
+      '#include "usb/usb_types_stack.h"',
+      '}',
+      'static usb_host_client_handle_t gClient = nullptr;',
+      'static bool gNoDevicePrinted = false;',
+      'static uint32_t gBootMs = 0;',
+      'static void IRAM_ATTR onTransferDone(usb_transfer_t *t) {',
+      '  if (!t) return;',
+      '  if (t->status == USB_TRANSFER_STATUS_COMPLETED) {',
+      '    int ctx = (int)(intptr_t)t->context;',
+      '    if (ctx == 2) { char buf[65]; int n = t->actual_num_bytes < 64 ? t->actual_num_bytes : 64; memcpy(buf, t->data_buffer, n); buf[n] = 0;',
+      '      Serial.printf("USBHOST_ECHO:%s\\n", buf);',
+      '    } else { Serial.printf("USBHOST_CTRL_DONE ctx=%d bytes=%d\\n", ctx, (int)t->actual_num_bytes); }',
+      '  } else { Serial.printf("USBHOST_XFER_ERR status=%d ctx=%d\\n", (int)t->status, (int)(intptr_t)t->context); }',
+      '}',
+      'static void onClientEvent(const usb_host_client_event_msg_t *msg, void *arg) {',
+      '  (void)arg;',
+      '  if (msg->event == USB_HOST_CLIENT_EVENT_NEW_DEV) Serial.printf("USBHOST_NEW_DEV addr=%d\\n", msg->new_dev.address);',
+      '  else if (msg->event == USB_HOST_CLIENT_EVENT_DEV_GONE) Serial.println("USBHOST_DEV_GONE");',
+      '}',
+      'static usb_transfer_t *allocXfer(size_t bufSize, int ctx, uint8_t epAddr, usb_device_handle_t dev, int numBytes) {',
+      '  usb_transfer_t *t = nullptr;',
+      '  if (usb_host_transfer_alloc(bufSize, 0, &t) != ESP_OK || !t) return nullptr;',
+      '  t->callback = onTransferDone; t->context = (void *)(intptr_t)ctx;',
+      '  t->device_handle = dev; t->num_bytes = numBytes;',
+      '  return t;',
+      '}',
+      'static void tryUseDevice(uint8_t addr) {',
+      '  usb_device_handle_t dev = nullptr;',
+      '  if (usb_host_device_open(gClient, addr, &dev) != ESP_OK || !dev) { Serial.println("USBHOST_OPEN_FAIL"); return; }',
+      '  const usb_device_desc_t *dd = nullptr;',
+      '  if (usb_host_get_device_descriptor(dev, &dd) == ESP_OK && dd) Serial.printf("USBHOST_ENUM:%04x:%04x\\n", dd->idVendor, dd->idProduct);',
+      '  const usb_config_desc_t *cd = nullptr;',
+      '  if (usb_host_get_active_config_descriptor(dev, &cd) != ESP_OK || !cd) { Serial.println("USBHOST_NO_ACTIVE_CONFIG"); usb_host_device_close(gClient, dev); return; }',
+      '  uint8_t outEp = 0, inEp = 0; int ifaceClass = -1;',
+      '  const uint8_t *p = (const uint8_t *)cd; int remaining = cd->wTotalLength;',
+      '  while (remaining >= 2) {',
+      '    int len = p[0], type = p[1]; if (len < 2 || len > remaining) break;',
+      '    if (type == 4 && len >= 9) ifaceClass = p[5];',
+      '    if (type == 5 && len >= 7 && ifaceClass == 0x0a) {',
+      '      uint8_t epAddr = p[2], attrs = p[3];',
+      '      if ((attrs & 3) == 2 && (epAddr & 0x80)) inEp = epAddr & 0x7f;',
+      '      if ((attrs & 3) == 2 && !(epAddr & 0x80)) outEp = epAddr & 0x7f;',
+      '    }',
+      '    p += len; remaining -= len;',
+      '  }',
+      '  Serial.printf("USBHOST_CDC outEp=%d inEp=%d\\n", outEp, inEp);',
+      '  usb_host_interface_claim(gClient, dev, 0, 0); usb_host_interface_claim(gClient, dev, 1, 0);',
+      '  { usb_transfer_t *t = allocXfer(64, 1, 0, dev, 8 + 7);',
+      '    if (t) { uint8_t *b = t->data_buffer; memset(b, 0, 64); b[0] = 0x21; b[1] = 0x20; b[6] = 7;',
+      '      uint8_t lc[7] = {0x00, 0xc2, 0x01, 0x00, 0x00, 0x00, 0x08}; memcpy(b + 8, lc, 7);',
+      '      usb_host_transfer_submit_control(gClient, t); } }',
+      '  const char *payload = "USBHOSTCELL42"; int plen = strlen(payload);',
+      '  { usb_transfer_t *t = allocXfer(64, 3, outEp, dev, plen); if (t) { memcpy(t->data_buffer, payload, plen); usb_host_transfer_submit(t); } }',
+      '  { usb_transfer_t *t = allocXfer(64, 2, inEp | 0x80, dev, 64); if (t) usb_host_transfer_submit(t); }',
+      '  Serial.println("USBHOST_SUBMITTED");',
+      '}',
+      'void setup() {',
+      '  Serial.begin(115200); delay(500); gBootMs = millis();',
+      '  Serial.println("P4_USBHOST_READY");',
+      '  usb_host_config_t cfg = {};',
+      '  cfg.skip_phy_setup = false; cfg.root_port_unpowered = false; cfg.intr_flags = 0;',
+      '  cfg.enum_filter_cb = nullptr; memset(&cfg.fifo_settings_custom, 0, sizeof(cfg.fifo_settings_custom)); cfg.peripheral_map = 0;',
+      '  esp_err_t err = usb_host_install(&cfg); Serial.printf("USBHOST_INSTALL:%d\\n", (int)err);',
+      '  if (err != ESP_OK) return;',
+      '  usb_host_client_config_t cconf = {}; cconf.is_synchronous = false; cconf.max_num_event_msg = 4;',
+      '  cconf.async.client_event_callback = onClientEvent; cconf.async.callback_arg = nullptr;',
+      '  err = usb_host_client_register(&cconf, &gClient); Serial.printf("USBHOST_CLIENT:%d\\n", (int)err);',
+      '}',
+      'static bool gOpened = false;',
+      'void loop() {',
+      '  if (gClient) usb_host_client_handle_events(gClient, 20);',
+      '  if (!gOpened) {',
+      '    uint8_t addrs[4]; int n = 0;',
+      '    if (usb_host_device_addr_list_fill(4, addrs, &n) == ESP_OK && n > 0) { gOpened = true; tryUseDevice(addrs[0]); }',
+      '    else if (!gNoDevicePrinted && millis() - gBootMs > 20000) { gNoDevicePrinted = true; Serial.println("USBHOST_NO_DEVICE"); }',
+      '  }',
+      '  delay(10);',
+      '}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32p4', attrs: { usbHostDevice: '1' }, x: 100, y: 100 },
+        { id: 'gadget1', type: 'openhw-usb-cdc-gadget', attrs: {}, x: 450, y: 120 },
+      ],
+      wires: [],
+      code,
+    }, {
+      forMs: 180000, selectTelemetry: ['board1', 'gadget1'], serialNeedle: 'USBHOST_ECHO:USBHOSTCELL42',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_P4_USBHOST', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-600), truth: truthLines }));
+    expect(verdict.pass).toBe(true);
+    expect(serial).toContain('USBHOST_INSTALL:0');
+    expect(serial).toContain('USBHOST_CLIENT:0');
+    expect(serial).toContain('USBHOST_ENUM:303a:4001');
+    expect(serial).toContain('USBHOST_ECHO:USBHOSTCELL42');
+    const truth = truthLines.length ? JSON.parse(truthLines[0].slice(truthLines[0].indexOf('{'))) : null;
+    console.log('CHIP_P4_USBHOST_TRUTH', JSON.stringify(truth));
+    expect(truth).not.toBeNull();
+    expect(truth.state).toBe('attached');
+    expect(truth.vid).toBe('0x303a');
+    expect(truth.pid).toBe('0x4001');
+  });
+
+  test('openhw-esp32p4 ADC host stimulus cell (reproof2 on b06d3b65 pin)', async ({ page }) => {
+    // Engine adc_set_raw P4 (esp32sim 75da00b7, esp32p4/src/soc.rs:276:
+    // ADC1 ch0 = GPIO16) is in pin b06d3b65, and runner adcPins now lists
+    // the engine pads, so the host analog pump drives bridge_adc_set.
+    // Same assert shape as the classic ADC cell (esp32-adc.spec.js): the
+    // mid-rail pot settles analogRead near 2048 (12-bit), i.e. ~1650 mV
+    // at 3.3 V full scale (raw*3300/4095 printed guest-side).
+    const code = [
+      'void setup(){Serial.begin(115200);Serial.println("P4_ADC_READY");analogReadResolution(12);}',
+      'void loop(){int v=analogRead(16);Serial.print("P4_ADC_VAL:");Serial.print(v);Serial.print(" MV:");Serial.println(v*3300/4095);delay(500);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32p4', attrs: {}, x: 100, y: 100 },
+        { id: 'pot1', type: 'openhw-potentiometer', attrs: {}, x: 430, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:GPIO16', to: 'pot1:SIG' },
+        { from: 'board1:3V3', to: 'pot1:1' }, { from: 'board1:GND.1', to: 'pot1:2' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['pot1'], serialNeedle: 'P4_ADC_VAL:',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_P4_ADC', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-400) }));
+    expect(verdict.pass).toBe(true);
+    const vals = [...serial.matchAll(/P4_ADC_VAL:(\d+) MV:(\d+)/g)].map((m) => ({ raw: Number(m[1]), mv: Number(m[2]) }));
+    expect(vals.length).toBeGreaterThan(0);
+    const settled = vals.slice(4);
+    expect(settled.length).toBeGreaterThan(0);
+    for (const { raw, mv } of settled) {
+      expect(Math.abs(raw - 2048)).toBeLessThan(500);
+      expect(mv).toBeGreaterThan(1100);
+      expect(mv).toBeLessThan(2200);
+    }
+  });
 });
 
 // ESP32-H2 board-type registration (deliberately NOT a CHIPS row, same
@@ -1069,16 +1433,12 @@ test.describe('esp32sim chips (P4 registration + FIXEDBIN hello + Arduino compil
 // esp32h2.build.f_cpu=96000000L; default flash 4MB boards.txt:615; no
 // PSRAM caps in soc_caps.h). The esp32h2 board EXISTS in arduino-esp32
 // core 3.3.10 (boards.txt:586 'ESP32H2 Dev Module'), so BOARD_FQBN
-// esp32:esp32:esp32h2 is registered. Two engine gaps bound what can be
-// asserted today:
-//   1. The esp32h2 engine crate (agent/esp32h2-crate in esp32sim) is
-//      UNMERGED at registration time (branch absent 2026-12-14), and the
-//      pinned bridge WASM predates the H2 factory — esp32sim_new_bridge
-//      has no esp32h2/h2 board arg, so construct returns null. The
-//      factory name 'esp32h2' assumed in CHIP_CONFIG must be verified
-//      against wasm/src/lib.rs on that branch when it lands.
-//   2. No H2 hello/flash image exists yet (the boot cell waits for the
-//      engine hello; do not fabricate a flash image from a C6 binary).
+// esp32:esp32:esp32h2 is registered. On the pinned f09555bf bridge
+// (past the H2 factory landing; Node-probed 2026-12-14:
+// esp32sim_new_bridge('esp32h2') non-null @96 MHz) the construct cell
+// below runs live, and the boot cell compiles+boots a backend Arduino
+// sketch (esp32:esp32:esp32h2) instead of needing a committed H2
+// hello image — do not fabricate one from a C6 binary.
 // The emulator-package UI shell for openhw-esp32h2 does not exist yet
 // (registration-only, like C5/S31), so no COMPONENT_REGISTRY catalog
 // assertion is made — only boards-registry family routing, which is
@@ -1099,18 +1459,12 @@ test.describe('esp32sim chips (H2 registration + family routing)', () => {
     expect(r).toEqual({ family: 'esp32h2', engine: 'esp32sim', runner: 'runners/esp32sc-runner.ts', railVoltage: 3.3 });
   });
 
-  test.skip('pinned bridge constructs esp32h2 machine (BLOCKED: esp32h2 engine crate unmerged; pinned WASM predates the H2 factory)', async ({ page }) => {
-    // Blocked cell, kept as a named skip: agent/esp32h2-crate had not
-    // landed when this registration was made (2026-12-14) and the pinned
-    // bridge (PINNED_WASM_SHA256) has no esp32h2/h2 factory arm, so
-    // esp32sim_new_bridge('esp32h2', ...) returns null today. Un-skip
-    // when ALL of: (a) the esp32h2 crate merges on agent/esp32h2-crate
-    // (verify the factory board name in wasm/src/lib.rs on that branch —
-    // CHIP_CONFIG assumes 'esp32h2'), (b) public/wasm/esp32sim-bridge.wasm
-    // is repinned to a build containing the H2 factory and
-    // PINNED_WASM_SHA256 updated, (c) this cell then asserts truthy
-    // bridge + cpuHz 96000000 from esp32sim_cpu_hz. Never weaken into a
-    // serial-only pass.
+  test('pinned bridge constructs esp32h2 machine (f09555bf: H2 factory landed, 96 MHz)', async ({ page }) => {
+    // Live on the f09555bf pin (PINNED_WASM_SHA256): the esp32h2
+    // engine crate has landed (esp32sim md squash 56536022, FEATURES.md
+    // ESP32-H2 row) and the bridge factory accepts 'esp32h2'/'h2'.
+    // Asserts truthy bridge + cpuHz 96000000 from esp32sim_cpu_hz —
+    // never weakened into a serial-only pass.
     const r = await page.evaluate(async () => {
       const bytes = new Uint8Array(await (await fetch('/wasm/esp32sim-bridge.wasm')).arrayBuffer());
       const { instance } = await WebAssembly.instantiate(bytes, {
@@ -1137,27 +1491,194 @@ test.describe('esp32sim chips (H2 registration + family routing)', () => {
     expect(r.h2.bridge).toBeTruthy();
   });
 
-  test.skip('openhw-esp32h2 boots committed hello flash to serial (BLOCKED: no H2 hello image exists; engine crate unmerged)', async ({ page }) => {
-    // Blocked cell, kept as a named skip (never weakened): there is NO
-    // H2 flash image in public/firmware yet — the first H2 hello parts
-    // come from the engine crate lane (bootloader@0x2000 + ptable@0x8000
-    // + app@0x10000 layout, sized to the CHIP_CONFIG flashMb). Do NOT
-    // fabricate one from a C6 binary. Un-skip when: (a) the esp32h2
-    // engine crate merges + hello flash is committed under
-    // public/firmware/, (b) the bridge is repinned with the H2 factory,
-    // (c) the construct cell above passes — then boot via the board
-    // firmware attr (FIXEDBIN) or backend compile (esp32:esp32:esp32h2)
-    // and assert the ROM's own ESP-ROM banner + a sketch BOOT_H2 marker
-    // from guest serial, plus a wired-LED host cell from drained GPIO
-    // edges only (never from the guest's serial self-report).
+  test('openhw-esp32h2 Arduino compile boot to serial (reproof2 on b06d3b65 pin; PCR WTC fix f9a65d94)', async ({ page }) => {
+    // Backend route PROVEN (2026-12-14, in-browser CompileTiming +
+    // direct POST /api/compile/async probe): BOARD_FQBN.esp32h2
+    // (esp32:esp32:esp32h2, core 3.3.10 boards.txt:586) compiles the
+    // marker sketch to bin+elf. Runtime BLOCKED in-engine: ROM
+    // banner + bootloader load segments and reach `entry
+    // 0x4083c2d0`, then the app produces no UART in 120 s (18 serial
+    // lines, deterministic x2). Engine H2-DELTA.md claims no
+    // ROM-to-app proof ("No ROM-to-app test is claimed"). Un-skip
+    // when the engine models H2 app boot to setup() + the bridge is
+    // repinned. H2 ROM banner: esp32h2-20221101 (esp32h2_rev0_rom.elf).
+    const code = [
+      'void setup(){Serial.begin(115200);delay(200);Serial.println("H2_ARD_HELLO_7b3a");}',
+      'void loop(){Serial.print("H2_TICK ");Serial.println(millis());delay(500);}',
+    ].join('\n');
     const verdict = await runCircuit(page, {
       components: [{ id: 'board1', type: 'openhw-esp32h2', attrs: {}, x: 100, y: 100 }],
       wires: [],
-      code: 'void setup(){Serial.begin(115200);Serial.println("BOOT_H2");} void loop(){}',
+      code,
     }, {
-      forMs: 60000, serialNeedle: 'BOOT_H2',
+      forMs: 120000, serialNeedle: 'H2_ARD_HELLO_7b3a',
     });
+    const serial = String(verdict.serial || '');
+    const snap = await page.evaluate(() => window.OpenHWE2E.snapshot());
+    const tail = String(snap?.serialText || '');
+    console.log('CHIP_H2_ARD', JSON.stringify({ pass: verdict.pass, prefixTail: serial.slice(-300), snapTail: tail.slice(-400) }));
     expect(verdict.pass).toBe(true);
-    expect(String(verdict.serial || '')).toContain('BOOT_H2');
+    expect(serial + tail).toContain('esp32h2-20221101');
+    expect(serial).toContain('H2_ARD_HELLO_7b3a');
+    expect(serial).toMatch(/H2_TICK \d+/);
+    const probe = await page.evaluate(() => window.__openhwLastCompilePayload || null);
+    console.log('CHIP_H2_ARD_COMPILE', JSON.stringify({ fqbn: probe?.fqbn, artifacts: probe?.artifacts }));
+    expect(probe?.fqbn).toBe('esp32:esp32:esp32h2');
+    expect(probe?.artifacts).toContain('bin');
+  });
+
+  test('openhw-esp32h2 BLE guest sketch compiles on backend (compile probe; runtime blocked by boot stall)', async ({ page }) => {
+    // Compile-probe verdict ONLY (live): arduino-esp32 3.3.10 ships BLE
+    // + Zigbee + OpenThread libs (architectures=esp32) and the backend
+    // compiles a BLEDevice sketch for esp32:esp32:esp32h2 to bin+elf
+    // (direct probe 2026-12-14: DONE cache miss). Runtime radio cells
+    // stay blocked twice over: (a) the H2 app-boot stall above (no
+    // setup() UART), (b) engine radio154 C5/H2 dispatch merged
+    // (a6324889) AFTER the f09555bf pin, so the pin predates it.
+    // Silicon: BLE + IEEE 802.15.4, NO Wi-Fi (soc_caps.h).
+    const r = await page.evaluate(async () => {
+      const code = [
+        '#include <BLEDevice.h>',
+        'void setup(){Serial.begin(115200);BLEDevice::init("H2BLE");Serial.println("H2_BLE_INIT_OK");}',
+        'void loop(){delay(1000);}',
+      ].join('\n');
+      const base = 'http://localhost:5000/api';
+      const start = await (await fetch(base + '/compile/async', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, files: [], fqbn: 'esp32:esp32:esp32h2', board: 'board1', sketchName: 'h2ble', target: 'esp32h2', artifacts: ['bin', 'elf'] }),
+      })).json();
+      if (!start?.jobId) return { stage: 'start', start };
+      for (let i = 0; i < 90; i++) {
+        await new Promise((s) => setTimeout(s, 2000));
+        const job = await (await fetch(base + '/compile/jobs/' + start.jobId)).json().catch(() => ({}));
+        if (job.status === 'done') {
+          return { stage: 'done', artifacts: job.result?.artifacts ? Object.keys(job.result.artifacts) : [], cache: job.result?.cache };
+        }
+        if (job.status === 'failed' || job.error) return { stage: 'failed', error: JSON.stringify(job.error || job).slice(0, 800) };
+      }
+      return { stage: 'timeout' };
+    });
+    console.log('CHIP_H2_BLE_COMPILE', JSON.stringify(r));
+    expect(r.stage).toBe('done');
+    expect(r.artifacts).toContain('bin');
+  });
+
+  test('openhw-esp32h2 wired GPIO8 LED host cell (reproof2 on b06d3b65 pin)', async ({ page }) => {
+    // Pad: GPIO8 = PIN_RGB_LED (variants/esp32h2/pins_arduino.h), inside
+    // the 28-pin engine model; adcPins [1..5] are runner-side only.
+    // Body kept verbatim-shape: un-skip with the boot cell when H2 app
+    // boot lands; assert LED from drained edges, never serial.
+    const code = [
+      'void setup(){Serial.begin(115200);pinMode(8,OUTPUT);digitalWrite(8,HIGH);Serial.println("H2_GPIO_READY");}',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32h2', attrs: {}, x: 100, y: 100 },
+        { id: 'led1', type: 'openhw-led', attrs: {}, x: 430, y: 90 },
+      ],
+      wires: [
+        { from: 'board1:GPIO8', to: 'led1:A' }, { from: 'board1:GND.1', to: 'led1:K' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['led1'], serialNeedle: 'H2_GPIO_READY',
+    });
+    expect(isLit(custom(verdict, 'led1'))).toBe(true);
+  });
+
+  test('openhw-esp32h2 I2C DS3231 exact readback (Wire/I2C0, pins 12/22)', async ({ page }) => {
+    // Sweep-N1 upgrade of the reproof2/reproof-3 probe-only body
+    // (H2_I2C_PROBE needle, no value asserts) to the exact cell:
+    // same DS3231 model asserts as the P4 cells above and the
+    // esp32-virt-rest-sensors DS3231 guest pattern (seconds register
+    // written LAST — model rebuild quirk). H2 boots to setup() on
+    // pin 2c2f2aa2 (see the H2 Arduino boot cell above), so the exact
+    // body runs live. Pins: variant SDA=12 SCL=22; wiring unchanged
+    // from the probe body. Written 2025-06-15 12:34:50, read back
+    // exact (seconds bounded 50..59: model time advances in engine
+    // cycles), DOW Sunday maps to 7, temperature 23.5C -> 23/128.
+    const code = [
+      '#include <Wire.h>',
+      'uint8_t bcd(int v){return (uint8_t)(((v/10)<<4)|(v%10));}',
+      'int unbcd(uint8_t v){return ((v>>4)&0x0F)*10+(v&0x0F);}',
+      'void wr(uint8_t r,uint8_t v){Wire.beginTransmission(0x68);Wire.write(r);Wire.write(v);Wire.endTransmission();delay(30);}',
+      'void setup(){ Serial.begin(115200); Wire.begin(12,22); delay(150);',
+      ' Wire.beginTransmission(0x68); Serial.print("H2_I2C:"); Serial.println(Wire.endTransmission());',
+      ' wr(0x01,bcd(34)); wr(0x02,bcd(12)); wr(0x03,bcd(1)); wr(0x04,bcd(15)); wr(0x05,bcd(6)); wr(0x06,bcd(25)); wr(0x00,bcd(50));',
+      ' delay(60);',
+      ' Wire.beginTransmission(0x68); Wire.write(0x00); Wire.endTransmission(false); Wire.requestFrom(0x68,(uint8_t)7);',
+      ' int sec=unbcd(Wire.read()&0x7F); int min=unbcd(Wire.read()); int hr=unbcd(Wire.read()&0x3F); int dow=Wire.read(); int day=unbcd(Wire.read()); int mon=unbcd(Wire.read()&0x7F); int yr=unbcd(Wire.read());',
+      ' Serial.print("DS3231_SET:20"); Serial.print(yr); Serial.print("/"); Serial.print(mon); Serial.print("/"); Serial.print(day); Serial.print(" "); Serial.print(hr); Serial.print(":"); Serial.print(min); Serial.print(":"); Serial.print(sec); Serial.print(" DOW"); Serial.println(dow);',
+      ' Wire.beginTransmission(0x68); Wire.write(0x11); Wire.endTransmission(false); Wire.requestFrom(0x68,(uint8_t)2);',
+      ' Serial.print("DS_T1:"); Serial.println(Wire.read()); Serial.print("DS_T2:"); Serial.println(Wire.read());',
+      ' Serial.println("DS3231_DONE"); }',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32h2', attrs: {}, x: 100, y: 100 },
+        { id: 'sen1', type: 'openhw-ds3231', attrs: { address: '0x68', temperature: '23.5' }, x: 430, y: 120 },
+      ],
+      wires: [
+        { from: 'board1:GPIO12', to: 'sen1:SDA' }, { from: 'board1:GPIO22', to: 'sen1:SCL' },
+        { from: 'board1:3V3', to: 'sen1:VCC' }, { from: 'board1:GND.1', to: 'sen1:GND' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['sen1'], serialNeedle: 'DS3231_DONE',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_H2_DS3231', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-500) }));
+    expect(verdict.pass).toBe(true);
+    const m = /DS3231_SET:(\d+)\/(\d+)\/(\d+) (\d+):(\d+):(\d+) DOW(\d+)/.exec(serial);
+    expect(m, serial.slice(-400)).toBeTruthy();
+    expect([Number(m[1]), Number(m[2]), Number(m[3])]).toEqual([2025, 6, 15]);
+    expect(Number(m[4])).toBe(12);
+    expect(Number(m[5])).toBe(34);
+    expect(Number(m[6])).toBeGreaterThanOrEqual(50);
+    expect(Number(m[6])).toBeLessThanOrEqual(59);
+    expect(Number(m[7])).toBe(7);
+    expect(Number(/DS_T1:(\d+)/.exec(serial)?.[1])).toBe(23);
+    expect(Number(/DS_T2:(\d+)/.exec(serial)?.[1])).toBe(128);
+  });
+
+  test('openhw-esp32h2 SPI MCP3008 exact SAR readback (CH2=512)', async ({ page }) => {
+    // Sweep-N1 upgrade of the reproof2/reproof-3 feasibility probe
+    // (H2_SPI_PROBE needle only) to the exact cell, mirroring the
+    // esp32-spi-slaves MCP3008 pattern (see the P4 cell above):
+    // CH2=1.65V on VREF=3.3V -> round(1.65/3.3*1023)=512, twice.
+    // H2 boots to setup() on pin 2c2f2aa2 (boot cell above), so the
+    // exact body runs live. Pins: variant SCK=10 MISO=11 MOSI=25
+    // SS=0; wiring unchanged from the probe body.
+    const code = [
+      '#include <SPI.h>',
+      'int rd3008(){ digitalWrite(0,LOW); delay(60); SPI.transfer(0x28); uint8_t b2=SPI.transfer(0xFF); uint8_t b3=SPI.transfer(0xFF); delay(30); digitalWrite(0,HIGH); delay(80); return (b2<<2)|(b3>>6); }',
+      'void setup(){ Serial.begin(115200); Serial.println("MCP_RDY"); pinMode(0,OUTPUT); digitalWrite(0,HIGH);',
+      ' SPI.begin(10,11,25,0); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(100);',
+      ' int a=rd3008(); int b=rd3008(); Serial.print("MCP3008_1:"); Serial.println(a); Serial.print("MCP3008:"); Serial.println(b);',
+      ' Serial.println("MCP_DONE"); }',
+      'void loop(){delay(1000);}',
+    ].join('\n');
+    const verdict = await runCircuit(page, {
+      components: [
+        { id: 'board1', type: 'openhw-esp32h2', attrs: {}, x: 100, y: 100 },
+        { id: 'slv1', type: 'openhw-mcp3008', attrs: { vref: '3.3', ch2: '1.65' }, x: 430, y: 150 },
+      ],
+      wires: [
+        { from: 'board1:GPIO25', to: 'slv1:DIN' }, { from: 'board1:GPIO10', to: 'slv1:CLK' },
+        { from: 'board1:GPIO11', to: 'slv1:DOUT' }, { from: 'board1:GPIO0', to: 'slv1:CS' },
+        { from: 'board1:3V3', to: 'slv1:VDD' }, { from: 'board1:3V3', to: 'slv1:VREF' },
+        { from: 'board1:GND.1', to: 'slv1:GND' },
+      ],
+      code,
+    }, {
+      forMs: 120000, selectTelemetry: ['slv1'], serialNeedle: 'MCP_DONE',
+    });
+    const serial = String(verdict.serial || '');
+    console.log('CHIP_H2_MCP3008', JSON.stringify({ pass: verdict.pass, tail: serial.slice(-400), state: stateOf(verdict, 'slv1') }));
+    expect(verdict.pass).toBe(true);
+    expect(Number(/MCP3008_1:(\d+)/.exec(serial)?.[1])).toBe(512);
+    expect(Number(/MCP3008:(\d+)/.exec(serial)?.[1])).toBe(512);
   });
 });

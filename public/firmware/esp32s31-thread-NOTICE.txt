@@ -1,0 +1,94 @@
+ESP32-S31 Thread + Zigbee IDF guest firmware (merged flash images, 2 MiB)
+Provenance (Thread): sweep-D1-completion lane, IDF v6.1 git fff9895c82d744c7237be8847347bdd1b07c6643
+(engine docs/evidence/s31-fixtures recipe pin) examples/openthread/ot_cli
+built for esp32s31 (ninja exit=0, 1281 steps; the s31fix2 .tmp-vitest IDF tree
+was gone, tree re-fetched depth-1 at the pin into lane scratch, needed
+submodules only). Guest sdkconfig: CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y,
+console USB Serial/JTAG (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y).
+Native proof: esp32sim-s31 --board none --flash-mb 2 --console usb boots
+ROM->bootloader->app to the `esp32s31>` prompt, `OpenThread attached to
+netif`, `OpenThread enter mainloop`, `Returned from app_main` (20 s).
+Browser cell: tests/e2e/esp32-virt-thread-boot.spec.js S31 describe
+(board attr console:'usb'; pin 2c2f2aa2).
+
+Offsets: bootloader@0x2000, partition table@0x8000, app@0x10000.
+
+S31 OT merged  esp32s31-thread-otcli.bin   1293184 B
+  sha256 3a45dba0af8ec3755afa7ddef80ead7890d09f4623aef66ca9fe28747889ea97
+  (UART-console build; bootloader 22256 B 961c63ad..., partition-table
+   3072 B 5295e8c4..., app 3fb14f1a...; merged = 0xFF-filled flat image)
+
+Zigbee S31: UNBLOCKED (supersedes the previous BLOCKED note below).
+
+Why the old blocker is obsolete: it was measured against the 1.x stack
+(espressif/esp-zigbee-lib ~1.6.0 + espressif/esp-zboss-lib, whose
+lib/<target>/libzboss_stack.zczr.a set — verified again for the latest
+1.6.9 registry archive, sha256 92b843455c30820bd1b041f57d7dc6a512739fc1ac159bb707eda1a2a4befa60 —
+covers esp32, esp32c3/c5/c6/h2/s2/s3 and still has no esp32s31).
+ESP-Zigbee-SDK 2.0.0 (2026-04-16) removed the ZBOSS dependency;
+2.0.2 (2026-06-30) added "esp32s31 support for preview". The 2.x line is a
+single component (espressif/esp-zigbee-lib, ezb_* API) shipping per-target
+prebuilt libs under lib/<target>/. IDF release/v6.1 examples
+(HA_on_off_light, HA_on_off_switch) pin espressif/esp-zigbee-lib >=2.0.0
+and list ESP32-S31 in Supported Targets. Registry archive used:
+esp-zigbee-lib 2.1.1, sha256
+3dd8decbb9f8e074c22e96381eea0baf446de5aa6fd86bf19b6dacd25be48a99 (zip,
+54.78 MB per registry); lib/esp32s31/ contains libesp-zigbee.release.a
+(130fbf839878996e...), libesp-zigbee-core.zczr.release.a (27485f4432e4567b...),
+libesp-zigbee-core.zed.release.a (bef3f87e656db67d...),
+libesp-zigbee-idf.native.release.a (68eda11962097a72...) plus .debug and
+.remote variants (10 files, 28.1 MB).
+
+Guest built here: IDF release/v6.1 @ f055aa2808c74600d73215977dc53365f2b4010d
+(2026-12-09) examples/zigbee/light_sample/HA_on_off_light (the coordinator
+example; in SDK v2 HA_on_off_switch is a joining end device and cannot form
+a network alone on one board). Recipe: depth-1 fetch at the commit into
+scratch + submodule update --init --depth 1; install.sh esp32s31
+(riscv32-esp-elf esp-15.2.0_20251204 already cached); sdkconfig.defaults
++= CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y, CONFIG_ESP_CONSOLE_UART_DEFAULT=y;
+idf.py --preview set-target esp32s31; ninja -j4 (928 steps, exit 0).
+Component manager resolved espressif/esp-zigbee-lib 2.1.1 (component_hash
+7ed99784797eb75ebdeb0aa50e508d9befcce63fa39c8650bb443490b89b6e45) and
+espressif/led_strip 3.0.3. Merged per flasher_args.json (0xFF-filled
+2 MiB): bootloader@0x2000 (21408 B ecee2276ad701ef06b7ba159b43...),
+partition-table@0x8000 (3072 B 39d2d1d02f9d6a6b...), ota_data@0xf000
+(8192 B 7d2c7ac4888bfd75...), app light_bulb.bin@0x20000
+(560736 B c1d2d6cff6a531609b4aac11c3173cbc101cafeadd9284d895943571134bbdcd).
+
+S31 ZB merged  esp32s31-zigbee-light.bin   2097152 B
+  sha256 91c4c3e6422a84212bdd333525181d2a8665bced46b6bfe0119291de73b3a69d
+
+Native proof (esp32sim-s31, engine efuse-MAC fix 1b23accf, cherry-picked
+from a7e8cc36): --board none --flash-mb 2
+--console uart0 boots ROM->bootloader->app to
+`I (...) ON_OFF_LIGHT: Initialize Zigbee stack`,
+`Formed network successfully: PAN ID(0xc5e7, EXT: 0x102030fffe405060),
+Channel(13), Short Address(0x0000)`, `Network steering completed`
+(EXT from the run MAC 10:20:30:40:50:60). Browser cell:
+tests/e2e/esp32-virt-thread-boot.spec.js S31 describe (bridge pin
+e31297db27a7bbc038c430bcd9fd3b4502c5dcb7b561eb842a6c180c6c667888, repin-17
+from engine 270f7935 carrying the efuse-MAC fix as 1b23accf; cell first
+passed on interim pin 26c80a7777457e02c4e31f356caba719c3e4805e694618d9495e65a6e0d351ea
+and was re-verified PASS on e31297db: formed PAN 0x741e, EXT
+0x102030fffe405060, Channel(13), steering completed).
+
+Engine bug found and fixed by this guest (engine 1b23accf,
+esp32s31/src/soc.rs BoardInputs::apply): the factory-MAC eFuse read image
+was gated on a non-empty board efuse list; the devkit/none inputs have an
+empty list, so esp_efuse_mac_get_default read 00:00:00:00:00:00 and the
+SDK v2 formation aborted at nwk_address_update (nwk_formation.c:232,
+masked in release libs: __assert_func faults on strlen(NULL) formatting
+the assert; CONFIG_ZB_DEBUG_MODE libs unmask it). Discriminators run
+before the fix: same IDF+lib on esp32c6 formed a network on the engine,
+and `--board mosaico` (non-empty efuse list) formed on S31. Regression
+test: devkit_inputs_still_program_the_factory_mac_efuse (esp32s31 lib
+suite 328/328, clippy -p esp32s31 -D warnings clean).
+
+Previous BLOCKED note (kept for provenance): building
+examples/zigbee/light_sample/HA_on_off_switch for esp32s31 at the
+fff9895c pin configured, then ninja failed: managed_components/
+espressif__esp-zboss-lib/lib/esp32s31/libzboss_stack.zczr.a missing —
+esp-zboss-lib ~1.6.0 ships lib/ only for esp32, esp32c2/c3/c5/c6/h2/s2/s3
+(no esp32s31 in the then-current listing). That pin's examples still pin
+the 1.6.x ZBOSS stack; the 2.x example rewrite landed on release/v6.1
+after the pin.

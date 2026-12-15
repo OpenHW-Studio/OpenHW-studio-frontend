@@ -63,8 +63,11 @@ driven from Python through the bridge, with virtual time.
   backward-Euler capacitor integration and a piecewise-linear diode model
   (constant drop plus on-resistance) iterated to a stable switch state.
   Fixed timestep defaults to 10 us and is configurable.
-* Elements: ideal voltage source, resistor, capacitor, diode, switch, VCVS
-  and VCCS dependent sources. GPIO
+* Elements: ideal voltage/current sources, resistor, capacitor, piecewise-
+  linear diode, switch, VCVS/VCCS dependent sources, and a piecewise-linear
+  NPN BJT (cutoff/active `Ic=beta*Ib`/saturation `Vce=VceSat+Ic*Rce`).
+  MOSFETs, PNP, inductors and AC analysis are intentionally out of scope.
+  GPIO
   output/input is built as a Thevenin source with drive-strength-derived
   series resistance, pin capacitance, real pull resistors and rail clamp
   diodes; `state().analog` reports solved node voltages, element currents,
@@ -120,12 +123,15 @@ driven from Python through the bridge, with virtual time.
   or mDNS. All network activity is in-process; TLS and external hosts raise
   `NotImplementedError`.
 * Electrical behaviour is logic thresholds, RC-style settling and deterministic
-  dither — not SPICE. There is no real-time analogue waveform, RC response
-  at physical time scales, crosstalk, ESD or current-limit trip behaviour.
-* The analogue solver is linear: ideal sources, R, C, switches and piecewise
-  diodes only. No transistors, op-amp macromodels, parasitic inductance,
+  dither. Analogue waveforms come from the MNA solver above at a chosen fixed
+  timestep, not from a full SPICE engine: no crosstalk, ESD or current-limit
+  trip behaviour.
+* The analogue solver is a small deterministic MNA core: ideal sources, R, C,
+  switches, piecewise diodes/diode clamps, dependent sources and a
+  piecewise-linear NPN. No op-amp macromodels, parasitic inductance,
   tolerance/corner variation, noise spectra, RF/EM or physical time-domain
-  accuracy beyond deterministic backward Euler at a chosen timestep.
+  accuracy beyond deterministic backward Euler at the chosen timestep.
+  Regression coverage: `tests/unit/pyodide-analog.test.mjs`.
 * Sensors follow behavioural register/command models driven by a shared
   environment, not real sensor silicon: no calibration curves, error specs,
   bus arbitration, timing jitter or device-specific quirks.

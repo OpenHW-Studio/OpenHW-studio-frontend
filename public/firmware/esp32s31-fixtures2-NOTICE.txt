@@ -1,0 +1,30 @@
+esp32s31-{touch,dac,ledc,timers,psram,cam}-fixture.bin — ESP32-S31 FIXEDBIN
+stimulus fixtures #2 (merged flash images, boots at offset 0)
+=========================================================================
+
+Copied 2026-12-15 from the engine repo (sperte/esp32sim, commit a8535567
+"test(s31): FIXEDBIN stimulus fixtures #2 (touch/DAC/LEDC/timers/PSRAM/
+camera-probe)") file-for-file from esp32s31/firmware/s31-<fix>-merged.bin.
+Full build record, native verbatim serials and per-rung pinpoints:
+engine docs/evidence/s31-fixtures2/README.md (sources: engine
+tools/s31-{touch,dac,ledc,timers,psram,cam}/main/main.c, built with
+ESP-IDF v6.1 fff9895c82d744c7237be8847347bdd1b07c6643, esp32s31 target;
+images are `esptool --chip esp32s31 merge-bin --flash-mode dio
+--flash-freq 80m --flash-size 2MB 0x2000 <bootloader> 0x8000 <ptable>
+0x10000 s31-<fix>.bin`, bootloader byte-identical to the lane-#1 hello set).
+
+Verified on copy (sha256, bytes):
+  esp32s31-touch-fixture.bin  271504  2c0ff13f25172f465c05f70ea3d70819ec0406ac2548898c50ac94e81137b6f6
+  esp32s31-dac-fixture.bin    263472  eab8ad9378072ba6d672712a42740fdc805e6f787d6449d653a2615a1dec6e58
+  esp32s31-ledc-fixture.bin   267168  0cd93f6eb4a3e2faf14a3758c7b57c738e3ecb7261e78b773924af9113ccb55e
+  esp32s31-timers-fixture.bin 252608  db0b535271d09e62f6b9e322e4164ab0b7f4c6a92a6e7b01f135577dc33f838
+  esp32s31-psram-fixture.bin  267664  652c8a434c95997657740139452d7f6c084d54fd7d124af8a113fc3cae72e083
+  esp32s31-cam-fixture.bin    284640  d79c7f48aed7856568830da490e78e4b25ffb3ec6c289e404b0483581756a616
+
+FE use (tests/e2e/esp32sim-sweepd3.spec.js, D3_ONLY=s31): board component
+openhw-esp32s31 with attrs {firmware: '/firmware/esp32s31-<fix>-fixture.bin'}
+(FIXEDBIN, mask ROM esp32s31_rev0_rom.elf, console UART0); the PSRAM cell
+additionally sets attrs.s31Board='mosaico' because the pinned wasm bridge
+has no coreboard1 board branch (engine wasm/src/lib.rs s31 allowlist is
+esp32s31/s31/mosaico; BoardInputs::function_coreboard_1 is CLI-only) — see
+the spec header for the exact pinpoints per rung.

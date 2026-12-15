@@ -155,6 +155,13 @@ export interface ArmEngineHooks {    /** Load firmware (hexData string per board
      * when the channel is unmodeled. `ref` selects the pin label.
      */
     readAnalog?(ref: string): number;
+    /**
+     * Optional: push stereo i16le PCM frames into a guest I2S RX port
+     * (host-microphone feed). Returns frames accepted (0 when the chip
+     * has no such port / engine seam). Used by esp32sc-runner to feed
+     * wired INMP441/SPH0645 models (`onMicrophoneRequest`) into GDMA-IN.
+     */
+    i2sPcm?(port: number, frames: Uint8Array): number;
 }
 
 export abstract class ArmRunnerBase implements BoardRunner {
@@ -1433,7 +1440,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * where the engine has it, else the published pin state (change-hook
      * engines such as F1/F4).
      */
-    private solveInputNets(peek: ((pinId: string) => { level: number; driving: boolean } | null) | null): void {
+    protected solveInputNets(peek: ((pinId: string) => { level: number; driving: boolean } | null) | null): void {
         if (!this.inputSolveGroups.length) return;
         for (const group of this.inputSolveGroups) {
             const netCache = new Map<number, number>();

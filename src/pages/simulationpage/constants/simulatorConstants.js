@@ -10,6 +10,7 @@ export const BOARD_BAUD_PRESETS = {
   esp32s3: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c3: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c6: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  esp32c61: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c5: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32s31: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32p4: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
@@ -36,6 +37,7 @@ export const BOARD_DEFAULT_BAUD = {
   esp32s3: '115200',
   esp32c3: '115200',
   esp32c6: '115200',
+  esp32c61: '115200',
   esp32c5: '115200',
   esp32s31: '115200',
   esp32p4: '115200',
@@ -91,10 +93,22 @@ export const BOARD_FQBN = {
   uno_r4_wifi: 'arduino:renesas_uno:unor4wifi',
   esp32c3: 'esp32:esp32:esp32c3',
   esp32c6: 'esp32:esp32:esp32c6',
+  // esp32c61: intentionally NO BOARD_FQBN entry — arduino-esp32 core
+  // 3.3.10 boards.txt DOES carry esp32c61 (:991 name, :992 hide=true;
+  // re-probed 2026-12-15, backend job 1e32f705-... failed 400), but the
+  // matching esp32c61-libs tool package (bootloader_qio_80m.elf) is
+  // absent from 3.3.10 and from every later published index checked
+  // (3.3.11/3.3.12/3.3.13/4.0.0, stable+dev — no esp32c61-libs tool or
+  // platform dep), so backend compile is unavailable (S31 precedent).
+  // resolveBoardFqbnForComponent returns an explicit unsupported
+  // sentinel for this kind instead of the Uno fallback (hardwareUtils).
+  // Boot is ROM-only (rev100 mask ROM banner to SPI_FAST_FLASH_BOOT on
+  // repin-20+; loops in SPI_init without a valid bootloader flash) via
+  // the esp32sc runner; see boards-registry esp32c61.
   // esp32c5: board exists in arduino-esp32 core 3.3.10 (backend compile
-  // probed clean 2026-12-14, merged.bin 4 MiB). NOTE: the pinned engine
-  // currently stops the C5 mask ROM at its USB_BOOT wait, so compiled
-  // sketches do not execute yet — see boards-registry 'no-flash-boot'.
+  // probed clean 2026-12-14, merged.bin 4 MiB). On pin f09555bf the
+  // rev100/eco2 ROM boots ROM-to-app (ESP-ROM:esp32c5-eco2-20250121);
+  // compiled sketches execute — see boards-registry esp32c5.
   esp32c5: 'esp32:esp32:esp32c5',
   // esp32s31: intentionally NO BOARD_FQBN entry — arduino-esp32 core
   // 3.3.10 has no esp32s31 board (backend compile unavailable). Boot is
@@ -167,6 +181,7 @@ export const BOARD_DISPLAY_NAME = {
   uno_r4_wifi: 'Arduino UNO R4 WiFi',
   esp32c3: 'ESP32-C3 (esp32sim)',
   esp32c6: 'ESP32-C6 (esp32sim)',
+  esp32c61: 'ESP32-C61 (esp32sim)',
   esp32c5: 'ESP32-C5 (esp32sim)',
   esp32s31: 'ESP32-S31 (esp32sim)',
   esp32p4: 'ESP32-P4 (esp32sim)',

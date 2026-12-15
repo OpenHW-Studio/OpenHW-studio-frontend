@@ -45,14 +45,20 @@ boundary, cleared on every firmware load), PSRAM via
 
 | file | md5 | sha256 | role |
 |---|---|---|---|
-| `picoemu.wasm.js` | `d076e6d650e968e92c9a070c1fb5cef0` | `6ba44c4ed235b266891cab569c43acb5b3b5d43410b10fe3cffea00e5f21db38` | emscripten glue (imports the wasm) |
-| `picoemu.wasm.wasm` | `fa4698dce7d0f9d9197cf7ac5bf33aa0` | `a700d5a8fa5c61109a2ef3fb8052bcae1d3ef9422a225c4cb77b7f6709084b60` | engine wasm (663604 B, CPU + peripherals) |
+| `picoemu.wasm.js` | `ff25d74672db241155c5de493b0344d3` | `dcffb776f77f8292447b2b2b64f9a6fb2bbf12fcaa92c72960814bb6cefbe09d` | emscripten glue (imports the wasm) |
+| `picoemu.wasm.wasm` | `462c7d992d26c31027c2d2e1b8a6222a` | `ae3271a3ab1dbc9ef3a5bc0d338edad3a5b7e1b0bed852c999001e2be4951bb4` | engine wasm (796817 B, CPU + peripherals) |
 
 Previous refresh 2026-11-28 (`b83786f` + the RP2350 SIO GPIO map fix): RV32
 `gpio_put(HIGH)` / `OE_SET` land on the engine's RP2040 slots, so the Hazard3
 core can drive pins. All repo mirrors (`src/engines/pico-emu/`,
 `public/vendor/board-engines/pico-emu/`, `public/wasm/picoemu.wasm.wasm`) are
-byte-identical to this pair (verified 2026-12-13 with `cmp` + sha256sum).
+byte-identical to this pair (verified 2026-12-14 with `cmp` + sha256sum). Threads pair `picoemu.wasm.threads.js/.wasm` in `public/vendor/board-engines/pico-emu/` + `public/wasm/`: js md5 `ed0b44e0150e4b30462a33a564632c70` sha256 `dabd42fa40d88399d6cf41a75460447104d5f5477a9d3cb3a8100379555fb61a`, wasm md5 `52050b1b2506288c83c4a4ca6dab838f` sha256 `44fffa6690e017c2351a7fbbb8bb7fc22ba20b4ed681a1718f94f0816640bea8`.
+The 2026-12-14 refresh adds the GDB monitor harness (vtime/run-for/
+power-cycle/flash-cut), bootrom re-entry stage, expect-bkpt/capstone
+(interpreter), and secure-element SDDs (ATECC608 personalization +
+encrypted writes, STSAFE-A120 framing/session, TPM 2.0 objects) —
+the WASM build carries the harness/secure-element code; the DWARF
+source pane and `--tui` remain native-only stubs in the browser.
 
 The same two files were already committed in this repo under
 `public/vendor/board-engines/pico-emu/picoemu.wasm.js` (glue, md5 equal) and
@@ -67,7 +73,7 @@ OOB trap) — proven 2026-10-14 by the glue×wasm pairing matrix. Never mix the
 folder glue with an npm wasm or vice versa.
 
 `picoemu.wasm.threads.js` / `picoemu.wasm.threads.wasm` (the pthreads build)
-are not imported by the runner; they stay in `public/wasm/` + `public/vendor/`.
+are not imported by the runner; they stay in `public/wasm/` + `public/vendor/` (refreshed 2026-12-14 from `build_wasm_threads.sh`, whose source list now mirrors `build_wasm.sh`).
 
 ## Engine-byte integrity (READ ONLY check)
 

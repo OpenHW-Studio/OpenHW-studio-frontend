@@ -18,7 +18,12 @@ const pick = (list) => list.filter((c) => !CHIP_ONLY || c.key === CHIP_ONLY);
 // SPI bus pins (sck, miso, mosi) + CS/CE/RST pins per chip shell.
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', sck: 12, miso: 13, mosi: 14, rfCs: 16, rfRst: 4, nrfCs: 17, nrfCe: 18, ccCs: 5 },
-  { key: 'c3', type: 'openhw-esp32c3', sck: 4, miso: 5, mosi: 6, rfCs: 7, rfRst: 20, nrfCs: 10, nrfCe: 11, ccCs: 21 },
+  // C3 rfRst was GPIO20: measured hang on pin f09555bf — guest stalls
+  // inside pinMode(20,OUTPUT) (USB D- pad; stepwise diag printed P21
+  // then never P20, all other chips + MCP3008-C3 pass). Re-pinned to
+  // GPIO2 (free digital pad on the C3 shell); ccCs stays GPIO21
+  // (pinMode(21) proven completing in the same diag).
+  { key: 'c3', type: 'openhw-esp32c3', sck: 4, miso: 5, mosi: 6, rfCs: 7, rfRst: 2, nrfCs: 10, nrfCe: 11, ccCs: 21 },
   { key: 'c6', type: 'openhw-esp32c6', sck: 6, miso: 7, mosi: 8, rfCs: 10, rfRst: 11, nrfCs: 12, nrfCe: 13, ccCs: 14 },
   // CAM breakout is only 12/13/14/15/16/2: CE shares the RST net (both
   // driven LOW, harmless for register reads); MISO=2.

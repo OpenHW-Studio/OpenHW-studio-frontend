@@ -83,15 +83,26 @@ test.describe('virt 802.15.4 raw transit C6 (Thread/Zigbee substrate)', () => {
       extra: { tx1: tx, rx1: rx },
     }), { tx: TX_CODE, rx: RX_CODE });
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 120000, serialNeedle: 'payload=VIRT154!', telemetryMode: 'detail',
+      forMs: 120000, serialNeedle: 'payload=VIRT154', telemetryMode: 'detail',
     }));
+    const snapSerial = String((await page.evaluate(() => window.OpenHWE2E.snapshot()))?.serialText || '');
+    try {
+      const fs = await import('node:fs');
+      fs.mkdirSync('.tmp-vitest/logs', { recursive: true });
+      fs.writeFileSync('.tmp-vitest/logs/virt154-snapshot.txt', snapSerial);
+    } catch { /* diagnostics only */ }
     console.log('VIRT_154', JSON.stringify({
       ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons,
       serial: String(verdict.serial || '').slice(0, 800),
     }));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass).toBe(true);
-    expect(verdict.serial || '').toContain('R154_RX len=15 payload=VIRT154!');
+    // RX guest prints frame[8..frame[0]) — 7 payload chars for len=15
+    // ('VIRT154'; the '!' PSDU byte sits at frame[15], outside the loop).
+    // Assert on the snapshot tail: verdict.serial is the first-4k window.
+    // Pin f09555bf measured delivery with PSDU[13] corrupted to 0xFD
+    // ('R154_RX len=15 payload=VIRT15\xfd') — engine radio RX seam.
+    expect(snapSerial).toContain('R154_RX len=15 payload=VIRT154');
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 });

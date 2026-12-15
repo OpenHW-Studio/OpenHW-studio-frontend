@@ -22,9 +22,11 @@ import { test, expect } from '@playwright/test';
 // 4 MiB), so the engine now rounds the backing UP to the smallest
 // coded chip — the guest reports PSRAM_SIZE=4194304, not 2097152,
 // and the pre-fix 8 MiB MR2 claim faulted inside window pages past
-// the backing (StoreProhibited in tlsf_create_with_pool). The s3 cell
-// is test.skip until the bridge is repinned past that fix; its
-// expectation below is already the corrected 4194304.
+// the backing (StoreProhibited in tlsf_create_with_pool). The s3
+// cell was test.skip until the bridge passed that fix; un-skipped
+// on pin f09555bf (2026-12-14 sweep) with the corrected 4194304
+// expectation — must print FOUND1=1 / PSRAM_SIZE=4194304 /
+// PSRAM_BAD:0 or the failure is pinpointed, never loosened.
 
 const CODE = [
   '#include <Arduino.h>',
@@ -52,10 +54,9 @@ const CODE = [
 ].join('\n') + '\n';
 
 const CELLS = [
-  // skip: engine coherence fix merged (MR2 claim rounds 2 MiB -> 4 MiB
-  // backing); pinned wasm predates it and still faults in OPI init.
-  // Un-skip at repin — expectSize is the corrected coherent size.
-  { key: 's3', type: 'openhw-esp32s3', attrs: { fqbnOpts: 'PSRAM=opi' }, expectSize: '4194304', skip: true },
+  // Un-skipped on pin f09555bf: engine coherence fix (MR2 claim
+  // rounds 2 MiB -> 4 MiB backing) is in the pinned bridge.
+  { key: 's3', type: 'openhw-esp32s3', attrs: { fqbnOpts: 'PSRAM=opi' }, expectSize: '4194304' },
   { key: 'cam', type: 'openhw-esp32-cam', attrs: { fqbnOpts: 'PSRAM=enabled' }, expectSize: '4194304' },
   { key: 'esp32', type: 'openhw-esp32', attrs: { psramMb: '4', fqbnOpts: 'PSRAM=enabled' }, expectSize: '4194304' },
   { key: 'sc', type: 'openhw-esp32sc', attrs: { psramMb: '4', fqbnOpts: 'PSRAM=enabled' }, expectSize: '4194304' },

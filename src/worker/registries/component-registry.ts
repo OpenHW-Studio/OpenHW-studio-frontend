@@ -106,6 +106,7 @@ export class UsbDeviceLogic extends BaseComponent {
     }
 }
 import { LEDLogic } from '@openhw/emulator/src/components/openhw-led/logic';
+import { UsbCdcGadgetLogic } from '@openhw/emulator/src/components/openhw-usb-cdc-gadget/logic';
 import { UnoLogic } from '@openhw/emulator/src/components/openhw-arduino-uno/logic';
 import { HCSR04Logic } from '@openhw/emulator/src/components/openhw-hc-sr04/logic';
 import { ResistorLogic } from '@openhw/emulator/src/components/openhw-resistor/logic';
@@ -207,6 +208,12 @@ import { TB6612FNGLogic } from '@openhw/emulator/src/components/openhw-tb6612fng
 import { TTP223Logic } from '@openhw/emulator/src/components/openhw-ttp223/logic';
 import { HC138Logic } from '@openhw/emulator/src/components/openhw-74hc138/logic';
 import { ST7735Logic } from '@openhw/emulator/src/components/openhw-st7735/logic';
+import { BME280Logic } from '@openhw/emulator/src/components/openhw-bme280/logic';
+import { GPSLogic } from '@openhw/emulator/src/components/openhw-gps/logic';
+import { MS5611Logic } from '@openhw/emulator/src/components/openhw-ms5611/logic';
+import { SX1276Logic } from '@openhw/emulator/src/components/openhw-sx1276/logic';
+import { SIM800LLogic } from '@openhw/emulator/src/components/openhw-sim800l/logic';
+import { SdioHostLogic } from '@openhw/emulator/src/components/openhw-sdio-host/logic';
 
 import { UNO_ANALOG_PINS, UNO_BOARD_PINS, UNO_DIGITAL_PINS } from '../board-profiles';
 import { MICROBIT_EDGE_PINS } from '../board-profiles';
@@ -291,10 +298,12 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'openhw-ili9341': ILI9341Logic,
     'openhw-ltdc-display': LtdcDisplayLogic,
     'openhw-usb-device': UsbDeviceLogic,
+    'openhw-usb-cdc-gadget': UsbCdcGadgetLogic,
     'openhw-ili9341-touch': ILI9341TouchLogic,
     'openhw-ePaperDisplay': EPaperLogic,
     'wokwi-sd-card': SDCardLogic,
     'openhw-sd-card': SDCardLogic,
+    'openhw-sdio-host': SdioHostLogic,
     'shift_register': ShiftRegisterLogic,
     'openhw-74hc595': ShiftRegisterLogic,
     'openhw-74hc165': HC165Logic,
@@ -436,6 +445,16 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'wokwi-mcp23017': MCP23017Logic,
     'openhw-pcf8574': PCF8574Logic,
     'wokwi-pcf8574': PCF8574Logic,
+    'openhw-bme280': BME280Logic,
+    'wokwi-bme280': BME280Logic,
+    'openhw-gps': GPSLogic,
+    'wokwi-gps': GPSLogic,
+    'openhw-ms5611': MS5611Logic,
+    'wokwi-ms5611': MS5611Logic,
+    'openhw-sx1276': SX1276Logic,
+    'wokwi-sx1276': SX1276Logic,
+    'openhw-sim800l': SIM800LLogic,
+    'wokwi-sim800l': SIM800LLogic,
     'openhw-uln2003': ULN2003Logic,
     'wokwi-uln2003': ULN2003Logic,
     'openhw-tb6612fng': TB6612FNGLogic,
@@ -488,6 +507,11 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-8088': [{ id: 'L0', type: 'digital_inout' }, { id: 'L1', type: 'digital_inout' }, { id: 'L2', type: 'digital_inout' }, { id: 'L3', type: 'digital_inout' }, { id: 'L4', type: 'digital_inout' }, { id: 'L5', type: 'digital_inout' }, { id: 'L6', type: 'digital_inout' }, { id: 'L7', type: 'digital_inout' }, { id: 'L8', type: 'digital_inout' }, { id: 'L9', type: 'digital_inout' }, { id: 'L10', type: 'digital_inout' }, { id: 'L11', type: 'digital_inout' }, { id: 'L12', type: 'digital_inout' }, { id: 'L13', type: 'digital_inout' }, { id: 'L14', type: 'digital_inout' }, { id: 'L15', type: 'digital_inout' }, { id: 'L16', type: 'digital_inout' }, { id: 'L17', type: 'digital_inout' }, { id: 'L18', type: 'digital_inout' }, { id: 'L19', type: 'digital_inout' }, { id: 'R0', type: 'digital_inout' }, { id: 'R1', type: 'digital_inout' }, { id: 'R2', type: 'digital_inout' }, { id: 'R3', type: 'digital_inout' }, { id: 'R4', type: 'digital_inout' }, { id: 'R5', type: 'digital_inout' }, { id: 'R6', type: 'digital_inout' }, { id: 'R7', type: 'digital_inout' }, { id: 'R8', type: 'digital_inout' }, { id: 'R9', type: 'digital_inout' }, { id: 'R10', type: 'digital_inout' }, { id: 'R11', type: 'digital_inout' }, { id: 'R12', type: 'digital_inout' }, { id: 'R13', type: 'digital_inout' }, { id: 'R14', type: 'digital_inout' }, { id: 'R15', type: 'digital_inout' }, { id: 'R16', type: 'digital_inout' }, { id: 'R17', type: 'digital_inout' }, { id: 'R18', type: 'digital_inout' }, { id: 'R19', type: 'digital_inout' }, { id: 'SWD_3V3', type: 'power' }, { id: 'SWDIO', type: 'digital_inout' }, { id: 'SWCLK', type: 'digital_inout' }, { id: 'SWD_GND', type: 'power' }],
     'openhw-a4988': [{ id: 'ENABLE', type: 'digital' }, { id: 'MS1', type: 'digital' }, { id: 'MS2', type: 'digital' }, { id: 'MS3', type: 'digital' }, { id: 'RESET', type: 'digital' }, { id: 'SLEEP', type: 'digital' }, { id: 'STEP', type: 'digital' }, { id: 'DIR', type: 'digital' }, { id: 'VMOT', type: 'power' }, { id: 'GND_MOT', type: 'power' }, { id: '2B', type: 'digital' }, { id: '2A', type: 'digital' }, { id: '1A', type: 'digital' }, { id: '1B', type: 'digital' }, { id: 'VDD', type: 'power' }, { id: 'GND_LOGIC', type: 'power' }],
     'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+    'openhw-bme280': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SDO', type: 'input' }],
+    'openhw-gps': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'TX', type: 'output' }, { id: 'RX', type: 'input' }],
+    'openhw-sx1276': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'NSS', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'MISO', type: 'output' }, { id: 'SCK', type: 'input' }, { id: 'DIO0', type: 'output' }, { id: 'DIO1', type: 'output' }, { id: 'DIO2', type: 'output' }, { id: 'NRST', type: 'input' }],
+    'openhw-sim800l': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'RXD', type: 'input' }, { id: 'TXD', type: 'output' }],
+    'openhw-ms5611': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'CSB', type: 'input' }],
     'openhw-adxl345': [{ id: 'GND', type: 'input' }, { id: 'VCC', type: 'input' }, { id: 'CS', type: 'input' }, { id: 'INT1', type: 'output' }, { id: 'INT2', type: 'output' }, { id: 'SDO', type: 'bidirectional' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SCL', type: 'input' }],
     'openhw-analog-joystick': [{ id: 'VCC', type: 'power' }, { id: 'VERT', type: 'analog' }, { id: 'HORZ', type: 'analog' }, { id: 'SEL', type: 'digital' }, { id: 'GND', type: 'power' }],
     'openhw-arduino-mega': [{ id: 'SCL', type: 'digital' }, { id: 'SDA', type: 'digital' }, { id: 'AREF', type: 'power' }, { id: 'GND.1', type: 'power' }, { id: '13', type: 'digital' }, { id: '12', type: 'digital' }, { id: '11', type: 'digital' }, { id: '10', type: 'digital' }, { id: '9', type: 'digital' }, { id: '8', type: 'digital' }, { id: '7', type: 'digital' }, { id: '6', type: 'digital' }, { id: '5', type: 'digital' }, { id: '4', type: 'digital' }, { id: '3', type: 'digital' }, { id: '2', type: 'digital' }, { id: '1', type: 'digital' }, { id: '0', type: 'digital' }, { id: '14', type: 'digital' }, { id: '15', type: 'digital' }, { id: '16', type: 'digital' }, { id: '17', type: 'digital' }, { id: '18', type: 'digital' }, { id: '19', type: 'digital' }, { id: '20', type: 'digital' }, { id: '21', type: 'digital' }, { id: '5V.1', type: 'power' }, { id: '5V.2', type: 'power' }, { id: '22', type: 'digital' }, { id: '23', type: 'digital' }, { id: '24', type: 'digital' }, { id: '25', type: 'digital' }, { id: '26', type: 'digital' }, { id: '27', type: 'digital' }, { id: '28', type: 'digital' }, { id: '29', type: 'digital' }, { id: '30', type: 'digital' }, { id: '31', type: 'digital' }, { id: '32', type: 'digital' }, { id: '33', type: 'digital' }, { id: '34', type: 'digital' }, { id: '35', type: 'digital' }, { id: '36', type: 'digital' }, { id: '37', type: 'digital' }, { id: '38', type: 'digital' }, { id: '39', type: 'digital' }, { id: '40', type: 'digital' }, { id: '41', type: 'digital' }, { id: '42', type: 'digital' }, { id: '43', type: 'digital' }, { id: '44', type: 'digital' }, { id: '45', type: 'digital' }, { id: '46', type: 'digital' }, { id: '47', type: 'digital' }, { id: '48', type: 'digital' }, { id: '49', type: 'digital' }, { id: '50', type: 'digital' }, { id: '51', type: 'digital' }, { id: '52', type: 'digital' }, { id: '53', type: 'digital' }, { id: 'GND.4', type: 'power' }, { id: 'GND.5', type: 'power' }, { id: 'IOREF', type: 'power' }, { id: 'RESET', type: 'power' }, { id: '3.3V', type: 'power' }, { id: '5V', type: 'power' }, { id: 'GND.2', type: 'power' }, { id: 'GND.3', type: 'power' }, { id: 'VIN', type: 'power' }, { id: 'A0', type: 'analog' }, { id: 'A1', type: 'analog' }, { id: 'A2', type: 'analog' }, { id: 'A3', type: 'analog' }, { id: 'A4', type: 'analog' }, { id: 'A5', type: 'analog' }, { id: 'A6', type: 'analog' }, { id: 'A7', type: 'analog' }, { id: 'A8', type: 'analog' }, { id: 'A9', type: 'analog' }, { id: 'A10', type: 'analog' }, { id: 'A11', type: 'analog' }, { id: 'A12', type: 'analog' }, { id: 'A13', type: 'analog' }, { id: 'A14', type: 'analog' }, { id: 'A15', type: 'analog' }],
@@ -589,6 +613,7 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-rp4b': [{ id: 'EN' }, { id: 'VP' }, { id: 'VN' }, { id: '34' }, { id: '35' }, { id: '32' }, { id: '33' }, { id: '25' }, { id: '26' }, { id: '27' }, { id: '14' }, { id: '12' }, { id: '13' }, { id: 'GND.2', type: 'power' }, { id: 'VIN', type: 'power' }, { id: '23' }, { id: '22' }, { id: '1' }, { id: '3' }, { id: '21' }, { id: '19' }, { id: '18' }, { id: '5' }, { id: '17' }, { id: '16' }, { id: '4' }, { id: '2' }, { id: '15' }, { id: 'GND.1', type: 'power' }, { id: '3V3', type: 'power' }],
     'openhw-rv32': [{ id: 'L0', type: 'digital_inout' }, { id: 'L1', type: 'digital_inout' }, { id: 'L2', type: 'digital_inout' }, { id: 'L3', type: 'digital_inout' }, { id: 'L4', type: 'digital_inout' }, { id: 'L5', type: 'digital_inout' }, { id: 'L6', type: 'digital_inout' }, { id: 'L7', type: 'digital_inout' }, { id: 'L8', type: 'digital_inout' }, { id: 'L9', type: 'digital_inout' }, { id: 'L10', type: 'digital_inout' }, { id: 'L11', type: 'digital_inout' }, { id: 'L12', type: 'digital_inout' }, { id: 'L13', type: 'digital_inout' }, { id: 'L14', type: 'digital_inout' }, { id: 'L15', type: 'digital_inout' }, { id: 'L16', type: 'digital_inout' }, { id: 'L17', type: 'digital_inout' }, { id: 'L18', type: 'digital_inout' }, { id: 'L19', type: 'digital_inout' }, { id: 'R0', type: 'digital_inout' }, { id: 'R1', type: 'digital_inout' }, { id: 'R2', type: 'digital_inout' }, { id: 'R3', type: 'digital_inout' }, { id: 'R4', type: 'digital_inout' }, { id: 'R5', type: 'digital_inout' }, { id: 'R6', type: 'digital_inout' }, { id: 'R7', type: 'digital_inout' }, { id: 'R8', type: 'digital_inout' }, { id: 'R9', type: 'digital_inout' }, { id: 'R10', type: 'digital_inout' }, { id: 'R11', type: 'digital_inout' }, { id: 'R12', type: 'digital_inout' }, { id: 'R13', type: 'digital_inout' }, { id: 'R14', type: 'digital_inout' }, { id: 'R15', type: 'digital_inout' }, { id: 'R16', type: 'digital_inout' }, { id: 'R17', type: 'digital_inout' }, { id: 'R18', type: 'digital_inout' }, { id: 'R19', type: 'digital_inout' }, { id: 'SWD_3V3', type: 'power' }, { id: 'SWDIO', type: 'digital_inout' }, { id: 'SWCLK', type: 'digital_inout' }, { id: 'SWD_GND', type: 'power' }],
     'openhw-sd-card': [{ id: 'CD', type: 'digital' }, { id: 'MISO', type: 'digital' }, { id: 'GND', type: 'power' }, { id: 'SCK', type: 'digital' }, { id: 'VCC', type: 'power' }, { id: 'MOSI', type: 'digital' }, { id: 'CS', type: 'digital' }],
+    'openhw-sdio-host': [],
     'openhw-servo': [{ id: 'GND', type: 'power' }, { id: 'V+', type: 'power' }, { id: 'PWM', type: 'digital' }],
     'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
     'openhw-simulation-monitor': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'TX', type: 'digital' }, { id: 'RX', type: 'digital' }],
@@ -618,6 +643,7 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
     'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
     'openhw-usb-device': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }],
+    'openhw-usb-cdc-gadget': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }],
     'openhw-z80': [{ id: 'L0', type: 'digital_inout' }, { id: 'L1', type: 'digital_inout' }, { id: 'L2', type: 'digital_inout' }, { id: 'L3', type: 'digital_inout' }, { id: 'L4', type: 'digital_inout' }, { id: 'L5', type: 'digital_inout' }, { id: 'L6', type: 'digital_inout' }, { id: 'L7', type: 'digital_inout' }, { id: 'L8', type: 'digital_inout' }, { id: 'L9', type: 'digital_inout' }, { id: 'L10', type: 'digital_inout' }, { id: 'L11', type: 'digital_inout' }, { id: 'L12', type: 'digital_inout' }, { id: 'L13', type: 'digital_inout' }, { id: 'L14', type: 'digital_inout' }, { id: 'L15', type: 'digital_inout' }, { id: 'L16', type: 'digital_inout' }, { id: 'L17', type: 'digital_inout' }, { id: 'L18', type: 'digital_inout' }, { id: 'L19', type: 'digital_inout' }, { id: 'R0', type: 'digital_inout' }, { id: 'R1', type: 'digital_inout' }, { id: 'R2', type: 'digital_inout' }, { id: 'R3', type: 'digital_inout' }, { id: 'R4', type: 'digital_inout' }, { id: 'R5', type: 'digital_inout' }, { id: 'R6', type: 'digital_inout' }, { id: 'R7', type: 'digital_inout' }, { id: 'R8', type: 'digital_inout' }, { id: 'R9', type: 'digital_inout' }, { id: 'R10', type: 'digital_inout' }, { id: 'R11', type: 'digital_inout' }, { id: 'R12', type: 'digital_inout' }, { id: 'R13', type: 'digital_inout' }, { id: 'R14', type: 'digital_inout' }, { id: 'R15', type: 'digital_inout' }, { id: 'R16', type: 'digital_inout' }, { id: 'R17', type: 'digital_inout' }, { id: 'R18', type: 'digital_inout' }, { id: 'R19', type: 'digital_inout' }, { id: 'SWD_3V3', type: 'power' }, { id: 'SWDIO', type: 'digital_inout' }, { id: 'SWCLK', type: 'digital_inout' }, { id: 'SWD_GND', type: 'power' }],
     'wokwi-pir-motion-sensor': [{ id: 'VCC', type: 'power' }, { id: 'OUT', type: 'digital' }, { id: 'GND', type: 'power' }],
     'openhw-6mm-pushbutton': [{ id: '1A' }, { id: '1B' }, { id: '2A' }, { id: '2B' }], // ORPHAN: no manifest — hand-checked
@@ -691,6 +717,11 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'wokwi-raindrop-pad': [{ id: 'AOUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked
     // Deterministic peripherals (pins from emulator manifests).
     'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+    'openhw-bme280': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SDO', type: 'input' }],
+    'openhw-gps': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'TX', type: 'output' }, { id: 'RX', type: 'input' }],
+    'openhw-sx1276': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'NSS', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'MISO', type: 'output' }, { id: 'SCK', type: 'input' }, { id: 'DIO0', type: 'output' }, { id: 'DIO1', type: 'output' }, { id: 'DIO2', type: 'output' }, { id: 'NRST', type: 'input' }],
+    'openhw-sim800l': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'RXD', type: 'input' }, { id: 'TXD', type: 'output' }],
+    'openhw-ms5611': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'CSB', type: 'input' }],
     'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
     'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
     'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
