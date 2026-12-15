@@ -1,0 +1,24 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637)
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+
+    TimeoutError: page.waitForFunction: Timeout 90000ms exceeded.
+
+      28 |   });
+      29 |   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    > 30 |   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
+         |              ^
+      31 |   await page.waitForTimeout(10000);
+      32 | }
+      33 |
+        at openSim (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:30:14)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:245:5
+
+    Error Context: test-results/stm32f4-variant-V407-timin-6d501-T22-HC-SR04-DS18B20-TM1637--chromium/error-context.md
+
+
+[1A[2K  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+v407 rc=1

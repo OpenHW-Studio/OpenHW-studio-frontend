@@ -16,8 +16,10 @@
 // byte 0 = addr|0x80 for reads, data follows with auto-increment, CS
 // deassert re-arms the address phase — so `cs` MUST be the guest's real
 // CS pin for multi-transfer protocols (cs:null desyncs after transfer 1).
-// BMI270 over SPI needs a dummy turnaround byte the MFRC framing does
-// not model (reads land one byte early); BMI270 over I2C is exact.
+// BMI270 over SPI uses FRAMING_BMI270 (Rust framing 3): MFRC shape
+// plus one dummy turnaround byte before read data (writes have no
+// dummy) — without it every BF read lands one byte early and the
+// 0x24 CHIP_ID probe never matches. BMI270 over I2C is exact as-is.
 function imuImage(kind) {
     const r = new Uint8Array(128);
     switch (kind) {
@@ -26,6 +28,17 @@ function imuImage(kind) {
             r[0x23] = 0x40; // ACCEL_DATA_Z1: Z = 0x4000 = 1g at rest (X/Y = 0)
             r[0x2D] = 0x07; // INT_STATUS1 data-ready bits
             r[0x75] = 0x47; // WHO_AM_I
+            break;
+        }
+        case 'lsm6ds3tr_c': case 'lsm6ds3': case 'lsm6ds3tr': {
+            // LSM6DS3TR-C (Pybricks prime/essential hubs, I2C): WHO_AM_I
+            // (0x0F) must read LSM6DS3TR_C_ID (0x6A per the ST driver
+            // header) or pbdrv_imu init fails and pbsys busy-waits
+            // forever (no IWDG pets -> reboot loop). CTRL3 (0x12)
+            // SW_RESET self-clears — see imuClearOnRead.
+            r[0x0F] = 0x6A; // WHO_AM_I
+            r[0x2C] = 0x00; // OUTZ_L_ACC
+            r[0x2D] = 0x40; // OUTZ_H_ACC: Z = 0x4000 = 1g at rest
             break;
         }
         case 'mpu6000': case 'mpu6050': case 'mpu6500': case 'mpu': {
@@ -48,9 +61,11 @@ function imuImage(kind) {
             // = 0: NTSC, no loss-of-sync, no fatal error — the state a
             // synced camera presents. VM0 must stay writable (guest
             // writes 0x02 and reads it back).
-            // VM0 readback: the guest writes 0x02 then polls VP
-            // (bit4, video-present, read-only on silicon) — seed
-            // 0x02|0x10 and mark RO so the write does not clobber VP.
+            // VM0 readback: iNav writes 0x02 then polls VP (bit4,
+            // video-present, read-only on silicon); BF writes reset
+            // 0x02 then polls bit1==0. Seed VP only (0x10) RO: bit4
+            // survives iNav's write, bit1 reads clear for BF's poll
+            // (0x12 hung BF in the reset poll — proven live).
             // Regs 0x08..0x1F (display timing / STATUS / DMA window)
             // are seeded and RO as a block: proven on iNav 9.1.0
             // MATEKF405 (SPI2/PB10) — writable values there are
@@ -60,10 +75,13 @@ function imuImage(kind) {
             // reaches the scheduler (~1.2B inst). STATUS (0x0A) sits
             // inside the block at the seeded 0x73 replaced below by
             // the NTSC/no-fatal value (both proven to proceed).
-            r[0x00] = 0x12; // VM0: OE bit written by guest | VP present
+            r[0x00] = 0x10; // VM0: VP present (bit4), reset bit clear (see above)
             r.set([0x70,0x6B,0x73,0x64,0x18,0xFC,0x7D,0x8E,0x43,0xD6,0xD0,0x0B,
                    0x27,0x0B,0x8C,0x00,0xF9,0xFF,0x9C,0x3C,0xF8,0xC6,0x70,0x17], 0x08);
             r[0x0A] = 0x00; // STATUS: NTSC, sync present, no fatal
+            r[0x0C] = 0x1B; // OSDM: BF device-detect key (must read 0x1B;
+                            // the seeded block's 0x18 made BF return
+                            // NOT_FOUND — proven live on KakuteF4V2)
             break;
         }
         case 'bmp280': {
@@ -114,6 +132,18 @@ function imuRoMask(kind) {
     return ro;
 }
 
+// Per-register clear-on-read masks for imu regfile kinds (self-clearing
+// bits): LSM6DS3TR-C CTRL3 (0x12) SW_RESET bit0 clears after the poll
+// read that observes it (silicon behavior; plain storage loops forever).
+function imuClearOnRead(kind) {
+    const m = new Uint8Array(128);
+    switch (kind) {
+        case 'lsm6ds3tr_c': case 'lsm6ds3': case 'lsm6ds3tr': m[0x12] = 0x01; break;
+        default: break;
+    }
+    return m;
+}
+
 // `ext_devices.imu: {kind, peripheral?, cs?, address?} | [{...}, ...]`
 // Sugar over spiRegfiles/regfile: transport 'spi' (default) registers a
 // SpiRegFile on `peripheral` (default SPI1) gated by `cs`; transport
@@ -130,6 +160,7 @@ function expandImuDevices(ext_devices) {
                 address: cfg.address ?? 0x68,
                 size: 128,
                 init,
+                clearOnRead: cfg.clearOnRead || imuClearOnRead(cfg.kind || 'icm42688'),
             }];
         } else {
             ext_devices.spiRegfiles = [...(ext_devices.spiRegfiles || []), {
@@ -138,7 +169,7 @@ function expandImuDevices(ext_devices) {
                 size: 128,
                 init,
                 status: cfg.status ?? 0,
-                framing: 0,
+                framing: cfg.framing ?? ((cfg.kind === 'bmi270' || cfg.kind === 'bmi') ? 3 : 0),
                 ro: imuRoMask(cfg.kind || 'icm42688'),
             }];
         }
@@ -155,6 +186,8 @@ export async function createEmulator(opts) {
         flash_size = 0x100000,
         ram_size = 0x20000,
         vector_table = 0x08000000,
+        flash_base = null,       // guest base of the flash window (default 0x08000000); STM32N6 XSPI = 0x80000000 (loader S7a)
+        alias_data_top = null,   // boot-alias DATA exclusion bound (default 0x10000); N6 ITCM = 0x40000
         onTx = null,          // (frame: Uint8Array, meta) called per TX capture
         eth = {},             // firmware-specific SRAM addresses (defaults above)
         ext_devices = {},
@@ -187,6 +220,12 @@ export async function createEmulator(opts) {
         tb = false,
         caches = false,
         fpDp = false,        // enable VFP double-precision (H7-class cores)
+        strictCm3 = false,   // Cortex-M3 strict profile (F103: no VFP/TBB-TBH/DSP-mul; TB off)
+        v8m = false,         // Cortex-M33 ARMv8-M NS subset (SG/TT/LDA*/MSPLIM/v8 EXC_RETURN; TB+fusions off)
+        tz = false,          // TrustZone (S4: dual-state banking + attribution + SecureFault + SG/BXNS/ITNS; pair with v8m)
+        tzen = null,         // GTZC TZEN option bit (§5.4.6): null=engine default true (TF-M reset fill); false = direct-NS demo lane (MPCBB reset clear, privilege half only)
+        secureOnly = false,  // SecureOnly tier (S3: SAU storage + TT security half + EXC_RETURN S/ES; nothing enforced; pair with v8m)
+        strictCm0 = false,   // Cortex-M0/M0+ strict profile (F0/G0: 32-bit space undefined except MRS/MSR carve-out; TB/flat off)
         // TB run-length gate: a cached shape must average at least this many
         // executed instructions per hit to keep translating (see TB_MIN_RUN).
         // Exposed so the gate can be A/B'd on the page without editing code.
@@ -224,6 +263,12 @@ export async function createEmulator(opts) {
         // passes enable_irqs:true as usual. TB remains CPU1-only.
         core2Firmware = null,
         core2Kind = 'm0plus',
+        // STM32N6 HE (Cortex-M55): core2Kind 'm55' selects the v8-M
+        // profile for CPU2 (set_m0_strict2(false) + set_v8m2(true);
+        // DLS/LE loops are v8m-gated). cpu2PrivateMem gives CPU2 its
+        // own FlatMemory copy (HP/HE TCMs alias the same addresses as
+        // private per-core banks on silicon); MMIO stays shared.
+        cpu2PrivateMem = false,
     } = opts;
 
     // Browser-safe env (Node `process` does not exist in the page; the
@@ -242,9 +287,9 @@ export async function createEmulator(opts) {
 
     const {
         periph_read, periph_write, tick, tick_n, tick_peripherals, get_uart_output,
-        dma_get_pending_count, dma_get_pending, dma_set_completed,
+        dma_get_pending_count, dma_get_pending, dma_set_completed, dma_peek_pending, uart_rx_available, uart_rx_available_at,
         dma_periph_read, dma_periph_write,
-        is_watchdog_reset_requested, add_spi_flash, add_i2c_eeprom, qspi_register_flash, sdio_bind_card, init_svd, init_svd_chip,
+        is_watchdog_reset_requested, add_spi_flash, add_i2c_eeprom, qspi_register_flash, octospi_register_flash, sdio_bind_card, init_svd, init_svd_chip,
         eth_is_tx_poll, eth_get_tx_desc_addr, eth_clear_tx_poll,
         eth_is_rx_poll, eth_get_rx_desc_addr, eth_clear_rx_poll, eth_tx_done, eth_rx_done,
         eth_mac_accept, eth_rx_csum_status, eth_check_wol, eth_tx_wire_busy,
@@ -260,13 +305,14 @@ export async function createEmulator(opts) {
         eth_signal_rx_poll, eth_signal_tx_poll,
         get_next_pending_interrupt, set_intr_pending, has_pending_interrupt, pwr_wakeup, pwr_enter_standby, pwr_wakeup_standby, uart_rx_byte, systick_next_delta,
         flash_is_programming, flash_take_erase, flash_erase_applied,
-        dma2d_take_job, dma2d_job_done, dma2d_convert, dma2d_blend,
-        spi_tap, spi_take_events, spi_push_miso, add_spi_sd_card, spi_sd_load_image, add_spi_regfile, add_spi_regfile_masked, spi_regfile_push_payload,
+        flash_take_program, flash_program_applied,
+        dma2d_take_job, dma2d_job_done, dma2d_convert, dma2d_blend, gtzc_judge_dma,
+        spi_tap, spi_take_events, spi_push_miso, add_spi_sd_card, spi_sd_load_image, add_spi_regfile, add_spi_regfile_masked, add_spi_ramtron, spi_regfile_push_payload, spi_regfile_air_flush,
         fsmc_tap, fsmc_take_events, fsmc_push_data,
-        dcmi_feed_frame, dcmi_clear,
+        dcmi_feed_frame, dcmi_clear, csi_feed_frame, csi_clear,
         i2c_register_slave, i2c_take_events, i2c_push_rx, i2c_push_rx_addr, drain_tap_queues,
-        i2c_register_regfile, i2c_regfile_get, i2c_regfile_set,
-         audio_take_capture, can_inject, tim_inject_capture,
+        i2c_register_regfile, i2c_register_regfile_ex, i2c_regfile_get, i2c_regfile_set,
+         audio_take_capture, can_inject, tim_inject_capture, hrtim_inject_event,
         gpio_read_output, gpio_read_input, gpio_set_input,
         adc_set_channel_value, adc_clear_channel_value,
     } = bindings;
@@ -576,19 +622,36 @@ export async function createEmulator(opts) {
         add_i2c_eeprom(cfg.peripheral, cfg.address, cfg.data);
     }
     // Synchronous SPI register files (MFRC522/CC1101 framing, or NRF24
-    // with framing:'nrf24' — the readback path the JS tap cannot serve
-    // at coarse steps, same structural reason as spi_sd above). Same
-    // before-init() rule. `ext_devices.spiRegfiles: [{peripheral, cs,
-    // size, init, status, framing, rxPayloads}]` where rxPayloads is
-    // `[[pipe, bytes], ...]` seeding the NRF24 RX FIFO.
+    // with framing:'nrf24', or RAMTRON FM25V FRAM with framing:'ramtron',
+    // or BMI270 with framing:'bmi270' / 3 — dummy turnaround byte)
+    // — the readback path the JS tap cannot serve at coarse steps, same
+    // structural reason as spi_sd above). Same before-init() rule.
+    // `ext_devices.spiRegfiles: [{peripheral, cs, size, init, status,
+    // framing, rxPayloads}]` where rxPayloads is
+    // `[[pipe, bytes], ...]` seeding the NRF24 RX FIFO. Two or more
+    // nrf24 regfiles on one system pair over the air automatically
+    // (Rust-side: RF_CH + TX_ADDR/RX_ADDR_P0 match at W_TX_PAYLOAD
+    // commit, EN_AA ACK -> TX_DS/MAX_RT; see spi_regfile.rs); for ramtron,
+    // `size` is the flat FRAM image size (131072 = FM25V10 default
+    // profile; pass `addrLen` + `rdid` (9 bytes) for another part,
+    // e.g. FM25V02A: addrLen 2, rdid [.., 0xC2, 0x22, 0x08]).
     // Guarded for older wasm bundles without the exports.
     expandImuDevices(ext_devices);
     for (const cfg of (ext_devices.spiRegfiles || [])) {
         try {
             if (typeof add_spi_regfile === 'function') {
-                const framing = cfg.framing === 'nrf24' || cfg.framing === 1 ? 1 : 0;
+                const framing = cfg.framing === 'nrf24' || cfg.framing === 1 ? 1
+                    : (cfg.framing === 'ramtron' || cfg.framing === 2 ? 2
+                    : (cfg.framing === 'bmi270' || cfg.framing === 3 ? 3
+                    : (cfg.framing === 'lsm6dsm' || cfg.framing === 4 ? 4 : 0)));
                 const roMask = cfg.ro ? new Uint8Array(cfg.ro) : null;
-                if (roMask && typeof add_spi_regfile_masked === 'function') {
+                if ((cfg.addrLen || cfg.rdid) && typeof add_spi_ramtron === 'function') {
+                    // Explicit FM25V part profile (addrLen + 9 RDID bytes,
+                    // e.g. PX4 FMUv6x FM25V02A: 2-byte addr, ID ..22/08).
+                    add_spi_ramtron(cfg.peripheral, cfg.cs ?? null, cfg.size || 128,
+                        new Uint8Array(cfg.init || []), cfg.addrLen || 3,
+                        new Uint8Array(cfg.rdid || []));
+                } else if (roMask && typeof add_spi_regfile_masked === 'function') {
                     add_spi_regfile_masked(cfg.peripheral, cfg.cs ?? null, cfg.size || 128,
                         new Uint8Array(cfg.init || []), cfg.status ?? 0, framing, roMask);
                 } else {
@@ -608,6 +671,11 @@ export async function createEmulator(opts) {
     // QSPI_FLASH), so the backend must be registered first.
     for (const cfg of (ext_devices.qspi || [])) {
         qspi_register_flash(cfg.peripheral || 'QUADSPI', new Uint8Array(cfg.data || new Uint8Array(cfg.size || 256)));
+    }
+    // OCTOSPI external flash (same pre-init binding rule as QSPI).
+    for (const cfg of (ext_devices.octospi || [])) {
+        if (typeof octospi_register_flash === 'function')
+            octospi_register_flash(cfg.peripheral || 'OCTOSPI2', new Uint8Array(cfg.data || new Uint8Array(cfg.size || 0x1000000)));
     }
     // SD card image backend. Unbound, the SDIO model is silicon
     // SLOT-EMPTY (card_blocks()==0): commands get no response (CTIMEOUT
@@ -637,9 +705,15 @@ export async function createEmulator(opts) {
         }] : []),
     ];
     for (const cfg of regfileCfg) {
-        i2c_register_regfile(
-            cfg.peripheral || 'I2C1', cfg.address || 0x68, cfg.size || 20,
-            new Uint8Array(cfg.init || []));
+        if ((cfg.clearOnRead || cfg.ptrBytes) && typeof i2c_register_regfile_ex === 'function') {
+            i2c_register_regfile_ex(
+                cfg.peripheral || 'I2C1', cfg.address || 0x68, cfg.size || 20,
+                new Uint8Array(cfg.init || []), new Uint8Array(cfg.clearOnRead || []), cfg.ptrBytes || 1);
+        } else {
+            i2c_register_regfile(
+                cfg.peripheral || 'I2C1', cfg.address || 0x68, cfg.size || 20,
+                new Uint8Array(cfg.init || []));
+        }
     }
     // Virtual peripheral devices (JS hardware layer). Each is a real device
     // protocol implemented in JS on top of the bus taps, driven by the
@@ -649,6 +723,9 @@ export async function createEmulator(opts) {
     }
     if (ext_devices.tft) {
         spi_tap(ext_devices.tft.spi || 'SPI2', ext_devices.tft.cs || null, ext_devices.tft.dc || null);
+    }
+    if (ext_devices.st756x) {
+        spi_tap(ext_devices.st756x.spi || 'SPI2', ext_devices.st756x.cs || null, ext_devices.st756x.dc || null);
     }
     // Custom SPI/I2C devices (site/components.js-style embedder devices):
     // { peripheral, cs?, dc?, handler(events, push) } / { peripheral, address, handler }.
@@ -716,9 +793,12 @@ export async function createEmulator(opts) {
     // Device protocols implemented in JS on top of the bus taps:
     //  - oled:   SSD1306 128x64 over I2C (page-addressed framebuffer)
     //  - tft:    ILI9341 240x320 RGB565 over SPI with a DC line
+    //  - st756x: ST756x page-addressed 128x64 over SPI with a DC line
+    //            (Flipper Zero's u8x8_d_st756x_flipper wire protocol:
+    //            B0+page / column cmds, then 128 data bytes per page)
     //  - buzzer: TIM PWM frequency/duty read from the modeled timer regs
     //  - speaker:I2S TX samples drained from the model's capture FIFO
-    // Enabled per-firmware via ext_devices.{oled,tft,buzzer,speaker}.
+    // Enabled per-firmware via ext_devices.{oled,tft,st756x,buzzer,speaker}.
 
     const oled = ext_devices.oled ? {
         w: 128, h: 64, col: 0, page: 0, cmdArg: 0, cmdLeft: 0,
@@ -833,6 +913,42 @@ export async function createEmulator(opts) {
                     }
                     tft.mode = 'idle';
                 }
+            }
+        }
+    };
+
+    const st756x = ext_devices.st756x ? {
+        w: 128, h: 64, col: 0, page: 0,
+        fb: new Uint8Array(128 * 8), frame: 0, bytes: 0,
+    } : null;
+    const st756xSpi = ext_devices.st756x ? (ext_devices.st756x.spi || 'SPI2') : null;
+    // ST756x page-addressed framebuffer (Flipper Zero wire protocol, decoded
+    // from the guest's SPI2 traffic): DC=0 command bytes (0xB0+page sets the
+    // page, 0x10/0x00 set column hi/lo nibbles), DC=1 data bytes land at
+    // fb[page*128+col] (one vertical 8-pixel column per byte, bit0 = top).
+    // No CS framing needed: every DC=0 byte starts a fresh command, which
+    // also survives guests that leave the CS pin in AF (hardware NSS) mode.
+    const processSt756x = (events) => {
+        if (!st756x) return;
+        for (const ev of events) {
+            if (ev & 0x80000000) continue;              // CS edges: framing-free protocol
+            const dc = (ev >> 29) & 1;
+            const b = ev & 0xFF;
+            if (!dc) {                                  // command byte
+                if (b >= 0xB0 && b <= 0xB7) st756x.page = b & 0x07;
+                else if (b >= 0x10 && b <= 0x1F) st756x.col = (st756x.col & 0x0F) | ((b & 0x0F) << 4);
+                else if (b <= 0x0F) st756x.col = (st756x.col & 0xF0) | b;
+                continue;
+            }
+            if (st756x.col < st756x.w) {
+                st756x.fb[st756x.page * st756x.w + st756x.col] = b;
+                st756x.bytes++;
+            }
+            st756x.col++;
+            if (st756x.col >= st756x.w) {
+                st756x.col = 0;
+                st756x.page++;
+                if (st756x.page > 7) { st756x.page = 0; st756x.frame++; }
             }
         }
     };
@@ -968,6 +1084,10 @@ export async function createEmulator(opts) {
     // can't break the rest: each delivery is guarded.
     const spiGroups = new Map();
     if (tft) spiGroups.set(tftSpi, [(events) => processTft(events)]);
+    if (st756x) {
+        if (!spiGroups.has(st756xSpi)) spiGroups.set(st756xSpi, []);
+        spiGroups.get(st756xSpi).push((events) => processSt756x(events));
+    }
     for (const d of spiDevices) {
         if (!spiGroups.has(d.peripheral)) spiGroups.set(d.peripheral, []);
         spiGroups.get(d.peripheral).push(
@@ -1124,6 +1244,7 @@ export async function createEmulator(opts) {
         // (loud faultInfo halt on the first step) instead of the host
         // refusing to load the image.
         let dualOn = false;
+        let cpu2Priv = false;
         let m0sp0 = 0, m0pc0 = 0;
         // Phase 2: the M0+ image as loaded at create, kept so
         // loadImage/bootPreset/fullReset can reapply it (phase 1 only
@@ -1131,10 +1252,50 @@ export async function createEmulator(opts) {
         // the image window would silently run stale bytes).
         let m0Image = null;
         const cpu = new bindings.WasmCpu(sp0, pc0 | 1, flash_size, ram_size);
+        // H7 parts own [0, 0x10000) as ITCM RAM for data: the boot-alias
+        // data window below 0x10000 must stay off there (OpenMV stacks).
+        // F4/WB keep the default (alias data everywhere, flash-ignore).
+        try {
+            let hint = String(opts.chipHint || opts.svdFile || '').toLowerCase();
+            if (!hint && svdXml) {
+                // No explicit hint (direct createEmulator callers): derive
+                // from the SVD device name so H7 ITCM parts still turn the
+                // data alias off (OpenMV regression: default-on aliased
+                // the ITCM stack into flash and zeroed return slots).
+                const dev = String(svdXml).match(/<name>\s*(STM32[^\s<]*)\s*<\/name>/i);
+                if (dev) hint = dev[1].toLowerCase();
+            }
+            if (typeof cpu.set_alias_data_low === 'function' && (hint.includes('h743') || hint.includes('h745') || hint.includes('stm32f7'))) cpu.set_alias_data_low(false);
+        } catch {}
+        // S7a loader parameterization: move the flash window / raise the
+        // boot-alias data bound BEFORE load_firmware (setup-time only in
+        // the model). typeof-guarded so older wasm bundles keep the
+        // historical defaults bit-identically.
+        if (typeof flash_base === 'number' && typeof cpu.set_flash_base === 'function') cpu.set_flash_base(flash_base >>> 0);
+        if (typeof alias_data_top === 'number' && typeof cpu.set_alias_data_top === 'function') cpu.set_alias_data_top(alias_data_top >>> 0);
         if (wantIrqs && typeof cpu.set_deliver_irqs === 'function') cpu.set_deliver_irqs(true);
         if (fpDp && typeof cpu.set_fp_dp === 'function') cpu.set_fp_dp(true);
+        if (strictCm3 && typeof cpu.set_m3_strict === 'function') cpu.set_m3_strict(true);
+        if (v8m && typeof cpu.set_v8m === 'function') cpu.set_v8m(true);
+        if (tz && typeof cpu.set_tz === 'function') cpu.set_tz(true);
+        if (typeof tzen === 'boolean' && typeof cpu.set_tzen === 'function') cpu.set_tzen(tzen);
+        if (secureOnly && typeof cpu.set_secure_only === 'function') cpu.set_secure_only(true);
+        if (strictCm0 && typeof cpu.set_m0_strict === 'function') cpu.set_m0_strict(true);
+        // DFU-style images (vector_table != flash base, e.g. OpenMV at
+        // 0x08040000): the bootloader programs SCB VTOR before jumping;
+        // direct boot must do the same or exception delivery fetches
+        // vectors from 0x08000000 (zeros) and IRQs vanish into ITCM.
+        const pokeVtor = () => { try { if (vector_table !== 0x08000000) periph_write(0xE000ED08, 4, vector_table >>> 0); } catch {} };
         cpu.load_firmware(firmware, vector_table);
-        for (const r of extra_ram) cpu.load_firmware(new Uint8Array(r.size), r.addr);
+        pokeVtor();
+        for (const r of extra_ram) {
+            // Explicit RAM mapping (creates the region even inside a
+            // peripheral-numbered range like the FSMC window, where
+            // load()'s region creation is blocked); older bundles fall
+            // back to the zero-fill load.
+            if (typeof cpu.map_extra_ram === 'function') cpu.map_extra_ram(r.addr >>> 0, r.size >>> 0);
+            else cpu.load_firmware(new Uint8Array(r.size), r.addr);
+        }
         for (const seg of extra_mem) cpu.load_firmware(seg.data, seg.addr);
         // Dual-core phase 1: M0+ image + CPU2 reset vector (see opts doc).
         // Older wasm bundles without cpu2_step stay silently single-core
@@ -1156,7 +1317,15 @@ export async function createEmulator(opts) {
             // Zero M0+ vector accepted like CPU1's (core faults precisely).
             cpu.load_firmware(m0Bytes, m0Base);
             m0Image = { bytes: m0Bytes, base: m0Base };
-            if (core2IsM4f) {
+            const core2IsM55 = core2Kind === 'm55';
+            if (core2IsM55) {
+                // M55 profile (STM32N6 HE): wide Thumb-2 + ARMv8-M
+                // (DLS/LE scalar loops). Older bundles without the
+                // exports keep M0-strict defaults (dualOn still boots).
+                try { if (typeof cpu.set_m0_strict2 === 'function') cpu.set_m0_strict2(false); } catch {}
+                try { if (typeof cpu.set_v8m2 === 'function') cpu.set_v8m2(true); } catch {}
+                try { if (typeof cpu.set_fp_dp2 === 'function') cpu.set_fp_dp2(false); } catch {}
+            } else if (core2IsM4f) {
                 // M4F profile: wide Thumb-2 + DP-capable FPU flag.
                 // Older bundles without the exports keep M0-strict
                 // defaults (the dualOn gate above still boots CPU2).
@@ -1164,6 +1333,11 @@ export async function createEmulator(opts) {
                 try { if (typeof cpu.set_fp_dp2 === 'function') cpu.set_fp_dp2(true); } catch {}
             } else {
                 try { if (typeof cpu.set_m0_strict2 === 'function') cpu.set_m0_strict2(true); } catch {}
+            }
+            // Private-memory CPU2 (N6 HE): arm BEFORE cpu2_set_pc_sp so
+            // the clone snapshots both images + extra_ram regions.
+            if (cpu2PrivateMem && typeof cpu.set_cpu2_private_mem === 'function') {
+                try { cpu.set_cpu2_private_mem(true); cpu2Priv = typeof cpu.cpu2_read32 === 'function'; } catch {}
             }
             cpu.cpu2_set_pc_sp(m0pc0, m0sp0);
         }
@@ -1182,8 +1356,9 @@ export async function createEmulator(opts) {
         devRead32 = wread32;
         // Reject out-of-range MMIO (the edge-case test requires
         // mem_read/mem_write to throw, not silently drop).
+        const flashBase = (typeof flash_base === 'number' ? flash_base >>> 0 : 0x08000000);
         const wMapped = (addr, len) => {
-            if (addr >= 0x08000000 && addr + len <= 0x08000000 + flash_size) return true;
+            if (addr >= flashBase && addr + len <= flashBase + flash_size) return true;
             if (addr >= 0x20000000 && addr + len <= 0x20000000 + ram_size) return true;
             if ((addr >= 0x40000000 && addr + len <= 0xB0000000) ||
                 (addr >= 0xE0000000 && addr + len <= 0xE1000000)) return true;
@@ -1201,9 +1376,12 @@ export async function createEmulator(opts) {
         let instCount = 0;
         let lastTxLen = 0; // bytes of the last TX frame (wire pacing)
         // ── reset / boot control (host-driven, like real hardware) ──
-        // resetCpu(): CPU back to the vector-table SP/PC (peripherals keep
-        //   state — same as the watchdog path in step(), which calls
-        //   cpu.reset_cpu(sp0, pc0 | 1)).
+        // resetCpu(): fullReset — fresh peripheral model + CPU back to
+        //   the vector-table SP/PC (handle below). The watchdog/SYSRESET
+        //   path in step() goes through watchdogReboot(): the same
+        //   fullReset minus firmware reload, plus GPIO-input/RTC-backup
+        //   snapshot-restore (silicon carve-outs) — peripherals do NOT
+        //   keep state across a watchdog reset.
         // nrstAsserted: while true, step() is a no-op that only advances
         //   the model clock (peripherals held in reset, CPU not executing)
         //   — the NRST pin-hold half of a real reset button. Release with
@@ -1587,22 +1765,313 @@ export async function createEmulator(opts) {
             else if (eth_is_rx_poll()) { try { eth_clear_rx_poll(); } catch {} }
         };
         const wIsPeriph = (a) => (a >= 0x40000000 && a < 0xB0000000) || (a >= 0xE0000000 && a < 0xE1000000);
+        // MDMA packet transform mirror (mdma.rs pack_block): mode 1 =
+        // PKE pack/unpack right-aligned; 2 = PAM00 right zero-pad;
+        // 3 = PAM01 right sign-extend; 4 = PAM10 left-align. Input is
+        // the SOURCE byte stream (`size` bytes); output length differs
+        // whenever SSIZE != DSIZE (the model's DAR advance already
+        // accounts for the packed length).
+        const wPackBlock = (data, ssize, dsize, mode) => {
+            const src = data instanceof Uint8Array ? data : new Uint8Array(data);
+            if (!mode || !ssize || !dsize) return src;
+            const out = [];
+            if (mode === 1 && ssize < dsize) {
+                for (let i = 0; i < src.length; i += dsize) {
+                    for (let j = 0; j < dsize; j++) out.push(j < src.length - i ? src[i + j] : 0);
+                }
+                return Uint8Array.from(out);
+            }
+            const n = Math.floor(src.length / ssize);
+            for (let e = 0; e < n; e++) {
+                let v = 0;
+                for (let i = 0; i < ssize; i++) v |= src[e * ssize + i] << (8 * i);
+                v >>>= 0;
+                if (mode === 3) {
+                    const bits = ssize * 8;
+                    if (v & (1 << (bits - 1))) v |= (~0 << bits) >>> 0;
+                } else if (mode === 4) {
+                    if (dsize >= ssize) v = (v << (8 * (dsize - ssize))) >>> 0;
+                    else {
+                        for (let i = 0; i < dsize; i++) out.push(src[e * ssize + (ssize - dsize) + i]);
+                        continue;
+                    }
+                }
+                for (let i = 0; i < dsize; i++) out.push((v >>> (8 * i)) & 0xFF);
+            }
+            return Uint8Array.from(out);
+        };
+        // MDMA endianness-exchange mirror (mdma.rs endian_block):
+        // per destination element, BEX swaps bytes in each halfword,
+        // HEX halfwords in each word, WEX words in a doubleword.
+        const wEndianBlock = (data, width, mask) => {
+            const src = data instanceof Uint8Array ? data : new Uint8Array(data);
+            if (!mask || !width) return src;
+            const out = new Uint8Array(src);
+            for (let base = 0; base < src.length; base += width) {
+                const n = Math.min(width, src.length - base);
+                for (let p = 0; p < n; p++) {
+                    let q = p;
+                    if ((mask & 1) && (p ^ 1) < n) q ^= 1;
+                    if ((mask & 2) && (p ^ 2) < n) q ^= 2;
+                    if ((mask & 4) && (p ^ 4) < n) q ^= 4;
+                    out[base + p] = src[base + q];
+                }
+            }
+            return out;
+        };
+        // GPDMA SBX mirror (mdma.rs sbx_block): swap the middle
+        // bytes of each 4-byte source element (pre-PAM); ignored
+        // for narrower source widths.
+        const wSbxBlock = (data, ssize) => {
+            const src = data instanceof Uint8Array ? data : new Uint8Array(data);
+            if (ssize !== 4) return src;
+            const out = new Uint8Array(src);
+            for (let i = 0; i + 2 < out.length; i += 4) {
+                const t = out[i + 1]; out[i + 1] = out[i + 2]; out[i + 2] = t;
+            }
+            return out;
+        };
+        // GPDMA burst/block segment walk mirror (gpdma.rs
+        // desc_segments): [addr,len] per programmed burst in stream
+        // order — contiguous advance inside a burst iff inc, signed
+        // burst jump after each completed (non-shortened) burst,
+        // signed block jump after each block.
+        const wDescSegments = (base, total, burst, block, nb, inc, burstOff, blockOff) => {
+            const segs = [];
+            if (!burst || !block || !nb || !total) return segs;
+            let addr = base | 0, remaining = total;
+            for (let b = 0; b < nb && remaining > 0; b++) {
+                let inBlock = Math.min(block, remaining);
+                while (inBlock > 0) {
+                    const len = Math.min(burst, inBlock);
+                    segs.push([addr >>> 0, len]);
+                    addr = (addr + (inc ? len : 0)) | 0;
+                    if (len === burst) addr = (addr + burstOff) | 0;
+                    inBlock -= len; remaining -= len;
+                }
+                addr = (addr + blockOff) | 0;
+            }
+            return segs;
+        };
+        // USART DR addresses (base+4): peri->mem DMA completions are
+        // gated on actually-queued RX bytes. Silicon DMA advances one
+        // beat per received byte; phantom-completing with zeros on an
+        // empty queue desyncs byte-stream parsers (Pybricks prime BT
+        // HCI: btstack H4 transport consumed phantom zero bytes as
+        // packet types and never accepted the real HCI_Reset reply).
+        const USART_DR = new Set([0x40011004, 0x40004404, 0x40004804, 0x40004c04, 0x40005004, 0x40008004]);
         const wProcessDma = () => {
             const count = dma_get_pending_count();
+            // Peek without consuming so gated transfers stay staged.
+            const peeked = [];
+            const canPeek = typeof dma_peek_pending === 'function';
             for (let i = 0; i < count; i++) {
-                const pending = dma_get_pending(0);
-                if (pending.length < 5) continue;
+                const pending = canPeek ? dma_peek_pending(i) : null;
+                if (pending && pending.length >= 5) peeked.push({ idx: i, pending });
+            }
+            if (!canPeek) {
+                for (let i = 0; i < count; i++) {
+                    const pending = dma_get_pending(0);
+                    if (pending.length >= 5) peeked.push({ idx: i, pending, taken: true });
+                }
+            }
+            // Service memory->peripheral streams BEFORE peripheral->
+            // memory ones: a full-duplex DMA exchange (SPI TX+RX pair)
+            // clocks its TX bytes first, and the RX stream then drains
+            // the model's RX FIFO in order. Servicing in stage order
+            // (guest enables RX first) read an empty FIFO into zeros.
+            const ordered = [
+                ...peeked.filter((e) => e.pending[0] !== 0),
+                ...peeked.filter((e) => e.pending[0] === 0),
+            ];
+            const takenIdx = new Set();
+            for (const entry of ordered) {
+                const pending = entry.pending;
+                // UART RX gate: leave the transfer staged until at
+                // least `size` bytes are actually queued (silicon
+                // completes the DMA only after NDTR beats). Seat
+                // resolution is the model's (uart_rx_available_at:
+                // DR+4 F4-layout, RDR+0x24 wb-layout); the old JS-side
+                // F4-only seat set missed every wb-layout console
+                // (H7/F7/WB/G4/L4/U5/H5/N6), whose CIRC RX DMA then
+                // completed instantly every drain and stormed its
+                // IRQ forever (PX4 FMUv6C §70 lane: DMA2S1/IRQ57
+                // re-taken every ~134 insts, thread starved at fine
+                // cadences; the pend itself was never lost).
+                if (!entry.taken && pending[0] === 0 && pending[5]) {
+                    let rxAv = -1;
+                    if (typeof uart_rx_available_at === 'function') {
+                        rxAv = uart_rx_available_at(pending[5] || 0);
+                    } else if (USART_DR.has(pending[5] || 0) && typeof uart_rx_available === 'function') {
+                        rxAv = uart_rx_available((pending[5] || 0) - 4);
+                    }
+                    if (rxAv >= 0 && rxAv < Math.min(pending[4] || 0, 64)) continue;
+                }
+                if (!entry.taken) {
+                    let curIdx = entry.idx;
+                    for (const t of takenIdx) if (t < entry.idx) curIdx--;
+                    const taken = dma_get_pending(curIdx);
+                    takenIdx.add(entry.idx);
+                    if (!taken || taken.length < 5) continue;
+                }
                 const dir = pending[0], stream = pending[1], src = pending[2], dst = pending[3], size = pending[4];
                 const peri_addr = pending[5] || 0;
                 const peripheral = pending[6] || 0;
+                if (globalThis.__PX4_DMA_LOG__ && peri_addr === 0x40012c80) console.log(`[SDIO-DMA] dir=${dir} stream=${stream} src=0x${src.toString(16)} dst=0x${dst.toString(16)} size=${size} pc=0x${(cpu.get_pc() >>> 0).toString(16)}`);
                 try {
+                    // MDMA packet packing (pending[9]=DSIZE, [10]=mode;
+                    // mdma.rs pack_block is the authority — this is its
+                    // JS mirror for the peripheral/fallback drains).
+                    const dSize = pending[9] || 0, packMode = pending[10] || 0;
+                    const pSize = pending[8] || 4;
+                    const pack = (bytes) => packMode > 0 && dSize > 0
+                        ? wPackBlock(bytes, pSize, dSize, packMode) : bytes;
+                    // MDMA increment offsets + endianness exchange
+                    // (pending[12]=src_stride, [13]=dst_stride,
+                    // [14]=flags|mask<<2|width<<5; mdma.rs stage() is
+                    // the authority — this mirrors the Rust drain).
+                    const exMode = pending.length > 14 ? (pending[14] || 0) : 0;
+                    const srcStrided = (exMode & 1) !== 0, dstStrided = (exMode & 2) !== 0;
+                    const endianMask = (exMode >> 2) & 7, endianWidth = (exMode >> 5) & 7;
+                    const sStride = pending.length > 12 ? (pending[12] | 0) : 0;
+                    const dStride = pending.length > 13 ? (pending[13] | 0) : 0;
+                    // GPDMA exchange + burst/block descriptor
+                    // (pending[15]=exch, [16]=src_burst, [17]=dst_burst,
+                    // [18]=sao, [19]=dao, [20]=brsao, [21]=brdao,
+                    // [22]=block_src, [23]=nblocks, [24]=sinc|dinc<<1;
+                    // gpdma.rs stage() — descriptor active iff [16] != 0).
+                    const gExch = pending.length > 15 ? (pending[15] || 0) : 0;
+                    const descActive = pending.length > 16 && (pending[16] || 0) !== 0;
+                    const srcBurst = descActive ? (pending[16] || 0) : 0;
+                    const dstBurst = descActive ? (pending[17] || 0) : 0;
+                    const sao = descActive ? (pending[18] | 0) : 0;
+                    const dao = descActive ? (pending[19] | 0) : 0;
+                    const brsao = descActive ? (pending[20] | 0) : 0;
+                    const brdao = descActive ? (pending[21] | 0) : 0;
+                    const blockSrc = descActive ? (pending[22] || 0) : 0;
+                    const nblocks = descActive ? (pending[23] || 0) : 0;
+                    const gFlags = descActive ? (pending[24] || 0) : 0;
+                    const gSinc = (gFlags & 1) !== 0, gDinc = (gFlags & 2) !== 0;
+                    const xform = (bytes) => {
+                        let p = (gExch & 1) ? wSbxBlock(bytes, pSize) : bytes;
+                        p = pack(p);
+                        if (endianMask && endianWidth) p = wEndianBlock(p, endianWidth, endianMask);
+                        // GPDMA DBX/DHX/DWX post-PAM (same permute as
+                        // the MDMA endian mirror per dst element).
+                        const gMask = ((gExch >> 1) & 1) | (((gExch >> 2) & 1) << 1) | (((gExch >> 3) & 1) << 2);
+                        if (gMask) {
+                            const dstElem = packMode > 0 && dSize > 0 ? dSize : pSize;
+                            p = wEndianBlock(p, dstElem, gMask);
+                        }
+                        return p;
+                    };
+                    const gatherMem = (addr, ok) => {
+                        if (descActive) {
+                            // Per-segment GTZC judge (attr is in scope
+                            // by call time); denied segment reads 0.
+                            const out = new Uint8Array(size);
+                            let cur = 0;
+                            for (const [a, len] of wDescSegments(addr, size, srcBurst, blockSrc, nblocks, gSinc, sao, brsao)) {
+                                let segOk = ok;
+                                if (segOk && (attr & 8) !== 0 && typeof gtzc_judge_dma === 'function') {
+                                    segOk = gtzc_judge_dma(a, len, false, (attr & 1) !== 0, (attr & 4) !== 0) === 0;
+                                }
+                                if (segOk) out.set(wuc.mem_read(BigInt(a), len), cur);
+                                cur += len;
+                            }
+                            return out;
+                        }
+                        if (!srcStrided) return ok ? wuc.mem_read(BigInt(src), size) : new Uint8Array(size);
+                        if (!ok) return new Uint8Array(size);
+                        const ew = Math.max(1, pSize), n = Math.ceil(size / ew), parts = [];
+                        for (let i = 0; i < n; i++) parts.push(wuc.mem_read(BigInt(((addr + i * sStride) >>> 0)), ew));
+                        const all = new Uint8Array(n * ew);
+                        parts.forEach((p, i) => all.set(p, i * ew));
+                        return all.slice(0, size);
+                    };
+                    const scatterMem = (addr, bytes) => {
+                        if (descActive) {
+                            // Packed per-block length (mirrors the
+                            // Rust judge dstLen law per block).
+                            let blockDst = blockSrc;
+                            if (packMode > 0 && dSize > 0 && pSize > 0) {
+                                blockDst = (packMode === 1 && pSize < dSize)
+                                    ? Math.ceil(blockSrc / dSize) * dSize
+                                    : Math.floor(blockSrc / pSize) * dSize;
+                            }
+                            let cur = 0;
+                            for (const [a, len] of wDescSegments(addr, bytes.length, dstBurst, blockDst, nblocks, gDinc, dao, brdao)) {
+                                let segOk = true;
+                                if ((attr & 8) !== 0 && typeof gtzc_judge_dma === 'function') {
+                                    segOk = gtzc_judge_dma(a, len, true, (attr & 2) !== 0, (attr & 4) !== 0) === 0;
+                                }
+                                if (segOk) wuc.mem_write(BigInt(a), bytes.slice(cur, cur + len));
+                                cur += len;
+                            }
+                            return;
+                        }
+                        if (!dstStrided) { wuc.mem_write(BigInt(addr), bytes); return; }
+                        const dw = Math.max(1, packMode > 0 && dSize > 0 ? dSize : pSize);
+                        for (let j = 0, off = 0; off < bytes.length; j++, off += dw) {
+                            wuc.mem_write(BigInt(((addr + j * dStride) >>> 0)), bytes.slice(off, off + dw));
+                        }
+                    };
+                    // DMA-master GTZC judge (§dmaattr): pending[11] packs
+                    // src_secure | dst_secure<<1 | privileged<<2 |
+                    // enforcement<<3 (stage-time snapshot, Rust side).
+                    // Denied read -> zeros (peripheral FIFO not consumed);
+                    // denied write -> dropped. Inert when bit3 is clear.
+                    const attr = pending[11] || 0;
+                    let rdOk = true, wrOk = true;
+                    if ((attr & 8) !== 0 && typeof gtzc_judge_dma === 'function') {
+                        let dstLen = size;
+                        if (packMode > 0 && dSize > 0 && pSize > 0) {
+                            dstLen = (packMode === 1 && pSize < dSize)
+                                ? Math.ceil(size / dSize) * dSize
+                                : Math.floor(size / pSize) * dSize;
+                        }
+                        rdOk = gtzc_judge_dma(src, size, false, (attr & 1) !== 0, (attr & 4) !== 0) === 0;
+                        wrOk = gtzc_judge_dma(dst, dstLen, true, (attr & 2) !== 0, (attr & 4) !== 0) === 0;
+                    }
                     if (dir === 2 || !peripheral || !wIsPeriph(peri_addr)) {
-                        wuc.mem_write(BigInt(dst), wuc.mem_read(BigInt(src), size));
+                        const data = gatherMem(src, rdOk);
+                        // Descriptor jobs judge per segment inside
+                        // the walk; the global range gate is legacy.
+                        if (wrOk || descActive) scatterMem(dst, xform(data));
                     } else if (dir === 0) {
-                        const data = dma_periph_read(peri_addr, size, (pending[7] || 0) === 1, pending[8] || 4);
-                        wuc.mem_write(BigInt(dst), data);
+                        let data;
+                        if (srcStrided) {
+                            if (rdOk) {
+                                const ew = Math.max(1, pSize), n = Math.ceil(size / ew), parts = [];
+                                for (let i = 0; i < n; i++) {
+                                    parts.push(dma_periph_read(((peri_addr + i * sStride) >>> 0), ew, false, ew));
+                                }
+                                const all = new Uint8Array(n * ew);
+                                parts.forEach((p, i) => all.set(p instanceof Uint8Array ? p : new Uint8Array(p), i * ew));
+                                data = all.slice(0, size);
+                            } else {
+                                data = new Uint8Array(size);
+                            }
+                        } else {
+                            data = rdOk
+                                ? dma_periph_read(peri_addr, size, (pending[7] || 0) === 1, pSize)
+                                : new Uint8Array(size);
+                        }
+                        if (wrOk || descActive) scatterMem(dst, xform(data));
                     } else {
-                        dma_periph_write(peri_addr, wuc.mem_read(BigInt(src), size));
+                        const chunk = packMode > 0 && dSize > 0 ? dSize : pSize;
+                        const data = xform(gatherMem(src, rdOk));
+                        if (wrOk) {
+                            if (dstStrided) {
+                                const dw = Math.max(1, chunk);
+                                for (let j = 0, off = 0; off < data.length; j++, off += dw) {
+                                    const piece = data.slice(off, off + dw);
+                                    dma_periph_write(((peri_addr + j * dStride) >>> 0), piece, false, piece.length);
+                                }
+                            } else {
+                                dma_periph_write(peri_addr, data, (pending[7] || 0) === 1, chunk);
+                            }
+                        }
                     }
                 } catch (e) { /* ignore */ }
                 dma_set_completed(stream, true);
@@ -1614,9 +2083,22 @@ export async function createEmulator(opts) {
         const wProcessFlash = () => {
             try {
                 const q = flash_take_erase();
-                if (!q || q.length < 2) return;
-                try { cpu.flash_fill_erase(q[0] >>> 0, q[1] >>> 0); } catch {}
-                try { flash_erase_applied(); } catch {}
+                if (q && q.length >= 2) {
+                    try { cpu.flash_fill_erase(q[0] >>> 0, q[1] >>> 0); } catch {}
+                    try { flash_erase_applied(); } catch {}
+                }
+            } catch {}
+            // WB0 FLASH_CTRL program queue: [addr, count, w0..w3] with
+            // NOR semantics via flash_program_word, then confirm.
+            try {
+                const p = flash_take_program();
+                if (p && p.length >= 2) {
+                    const addr = p[0] >>> 0, n = p[1] >>> 0;
+                    for (let i = 0; i < n && i < 4; i++) {
+                        try { cpu.flash_program_word((addr + i * 4) >>> 0, p[2 + i] >>> 0); } catch {}
+                    }
+                    try { flash_program_applied(); } catch {}
+                }
             } catch {}
         };
         // DMA2D Chrom-ART job: gather source lines from guest RAM, convert/
@@ -1629,13 +2111,25 @@ export async function createEmulator(opts) {
             if (!job || job.length < 16) return;
             const j = Array.from(job, (v) => v >>> 0);
             const [mode, w, h, fgA, fgCM, fgOff, bgA, bgCM, bgOff, outA, outCM, outOff, ocolr, fgAlpha] = j;
+            // DMA-master attrs (§dmaattr): word14 = secure | enforce<<1,
+            // word15 = privileged (TZSC DMA2DSEC/DMA2DPRIV snapshot at
+            // START). Per-line judge when the enforce bit is set:
+            // denied read -> zero line, denied write -> line dropped.
+            const dSec = (j[14] & 1) !== 0, dEnf = (j[14] & 2) !== 0, dPriv = (j[15] & 1) !== 0;
+            const dJudge = (addr, len, wr) => !dEnf || typeof gtzc_judge_dma !== 'function'
+                || gtzc_judge_dma(addr, len, wr, dSec, dPriv) === 0;
+            const dRead = (addr, len) => dJudge(addr, len, false)
+                ? wuc.mem_read(BigInt(addr >>> 0), len) : new Uint8Array(len);
+            const dWrite = (addr, bytes) => {
+                if (dJudge(addr, bytes.length, true)) wuc.mem_write(BigInt(addr >>> 0), bytes);
+            };
             try {
                 const ob = dma2dBpp(outCM);
                 if (mode === 0) {
                     // M2M: raw 32-bit word copy with line offsets.
                     for (let y = 0; y < h; y++) {
-                        const src = wuc.mem_read(BigInt(((fgA + y * (w + fgOff) * 4) >>> 0)), w * 4);
-                        wuc.mem_write(BigInt(((outA + y * (w + outOff) * 4) >>> 0)),
+                        const src = dRead(fgA + y * (w + fgOff) * 4, w * 4);
+                        dWrite(outA + y * (w + outOff) * 4,
                             new Uint8Array(src.buffer, src.byteOffset, w * 4));
                     }
                 } else if (mode === 3) {
@@ -1646,27 +2140,27 @@ export async function createEmulator(opts) {
                     const line = new Uint8Array(w * ob);
                     for (let x = 0; x < w; x++) line.set(px, x * ob);
                     for (let y = 0; y < h; y++) {
-                        wuc.mem_write(BigInt(((outA + y * (w + outOff) * ob) >>> 0)), line);
+                        dWrite(outA + y * (w + outOff) * ob, line);
                     }
                 } else if (mode === 1) {
                     // M2M+PFC: convert FG lines.
                     const fb = dma2dBpp(fgCM);
                     for (let y = 0; y < h; y++) {
-                        const src = wuc.mem_read(BigInt(((fgA + y * (w + fgOff) * fb) >>> 0)), w * fb);
+                        const src = dRead(fgA + y * (w + fgOff) * fb, w * fb);
                         const out = dma2d_convert(fgCM, outCM, w, 1,
                             new Uint8Array(src.buffer, src.byteOffset, w * fb));
-                        wuc.mem_write(BigInt(((outA + y * (w + outOff) * ob) >>> 0)), out);
+                        dWrite(outA + y * (w + outOff) * ob, out);
                     }
                 } else {
                     // M2M+blend: FG over BG, one line per convert call.
                     const fb = dma2dBpp(fgCM), bb = dma2dBpp(bgCM);
                     for (let y = 0; y < h; y++) {
-                        const fgs = wuc.mem_read(BigInt(((fgA + y * (w + fgOff) * fb) >>> 0)), w * fb);
-                        const bgs = wuc.mem_read(BigInt(((bgA + y * (w + bgOff) * bb) >>> 0)), w * bb);
+                        const fgs = dRead(fgA + y * (w + fgOff) * fb, w * fb);
+                        const bgs = dRead(bgA + y * (w + bgOff) * bb, w * bb);
                         const out = dma2d_blend(fgCM, bgCM, outCM, w, 1, fgAlpha,
                             new Uint8Array(fgs.buffer, fgs.byteOffset, w * fb),
                             new Uint8Array(bgs.buffer, bgs.byteOffset, w * bb));
-                        wuc.mem_write(BigInt(((outA + y * (w + outOff) * ob) >>> 0)), out);
+                        dWrite(outA + y * (w + outOff) * ob, out);
                     }
                 }
             } catch {}
@@ -1679,6 +2173,19 @@ export async function createEmulator(opts) {
         // latent bug where reset() never zeroed instCount.
         const fullReset = (sp, pc) => {
             try { reinitModel(); } catch {}
+            // reinitModel's reset_globals clears the v8-M/TZ profile
+            // latches (system atomics paired with this persistent CPU
+            // object): re-apply the creation profile or MPU attribution
+            // decodes v8 regions as v7 (Device) and faults unaligned
+            // accesses the guest legitimately makes (AE3 REPL eval:
+            // CFSR UNALIGNED with CCR.UNALIGN_TRP=0, proven in
+            // .pw-scratch/ae3usb/probe12.log).
+            try {
+                if (v8m && typeof cpu.set_v8m === 'function') cpu.set_v8m(true);
+                if (tz && typeof cpu.set_tz === 'function') cpu.set_tz(true);
+                if (typeof tzen === 'boolean' && typeof cpu.set_tzen === 'function') cpu.set_tzen(tzen);
+                if (secureOnly && typeof cpu.set_secure_only === 'function') cpu.set_secure_only(true);
+            } catch {}
             try { rxQueue.length = 0; } catch {}
             try { E.rxInjectIdx = 0; } catch {}
             lastTxLen = 0;
@@ -1691,11 +2198,74 @@ export async function createEmulator(opts) {
             try {
                 if (dualOn && m0pc0) {
                     if (m0Image) cpu.load_firmware(m0Image.bytes, m0Image.base);
+                    // Private-mem CPU2 runs on its clone: reapply there too.
+                    if (cpu2Priv && m0Image && typeof cpu.load_firmware2 === 'function') {
+                        try { cpu.load_firmware2(m0Image.bytes, m0Image.base); } catch {}
+                    }
                     cpu.cpu2_set_pc_sp(m0pc0, m0sp0);
                 }
             } catch {}
             instCount = 0;
             resetBusState();
+        };
+        // Watchdog / SYSRESETREQ reboot: silicon performs a full chip
+        // reset (peripherals to reset values, queues empty) — the old
+        // cpu.reset_cpu-only path leaked UART RX bytes, NVIC pending
+        // bits, SysTick LOAD and staged DMA transfers into the rebooted
+        // guest (probe-proven, .pw-scratch/iwdghunt/probe3.mjs). Route
+        // through fullReset (model reinit, no firmware reload) with two
+        // silicon carve-outs snapshot/restored around the reinit:
+        // host-driven GPIO input levels (external pins are not reset by
+        // an MCU reset) and the RTC backup domain (TR/DR/BKPR survive
+        // IWDG-class resets on silicon; F2/F4 layout only). Reset-cause
+        // bits need no carve-out: they live in process-global atomics
+        // init_svd never clears (the firmware's RMVF write clears them).
+        // instCount stays cumulative across the reboot (facade deltas);
+        // the model clock is monotonic by design. §104 follow-up.
+        const watchdogReboot = () => {
+            tbWatchdogPending = false;
+            let gpioSnap = null;
+            try {
+                if (typeof gpio_read_input === 'function' && typeof gpio_set_input === 'function') {
+                    gpioSnap = [];
+                    for (let p = 0; p < 11; p++) {
+                        let w = 0;
+                        for (let n = 0; n < 16; n++) {
+                            try { if (gpio_read_input(p, n)) w |= (1 << n); } catch {}
+                        }
+                        gpioSnap.push(w);
+                    }
+                }
+            } catch { gpioSnap = null; }
+            let rtcSnap = null;
+            try {
+                const hint = String(opts.chipHint || opts.svdFile || '').toLowerCase().split('/').pop();
+                if (!hint || /f[24]\d/.test(hint)) {
+                    rtcSnap = { tr: periph_read(0x40002800, 4) >>> 0, dr: periph_read(0x40002804, 4) >>> 0, bkp: [] };
+                    for (let i = 0; i < 20; i++) rtcSnap.bkp.push(periph_read(0x40002850 + i * 4, 4) >>> 0);
+                }
+            } catch { rtcSnap = null; }
+            const keepInst = instCount;
+            fullReset(sp0, pc0 | 1);
+            instCount = keepInst;
+            pokeVtor(); // reinit cleared VTOR; direct-boot images need the boot-time poke
+            if (gpioSnap) {
+                gpioSnap.forEach((w, p) => {
+                    for (let n = 0; n < 16; n++) {
+                        try { gpio_set_input(p, n, ((w >> n) & 1) !== 0); } catch {}
+                    }
+                });
+            }
+            if (rtcSnap) {
+                try {
+                    const isr = periph_read(0x4000280C, 4) >>> 0;
+                    periph_write(0x4000280C, 4, (isr | (1 << 7)) >>> 0);
+                    periph_write(0x40002800, 4, rtcSnap.tr);
+                    periph_write(0x40002804, 4, rtcSnap.dr);
+                    periph_write(0x4000280C, 4, (isr & ~(1 << 7)) >>> 0);
+                    rtcSnap.bkp.forEach((v, i) => periph_write(0x40002850 + i * 4, 4, v));
+                } catch {}
+            }
         };
         // ── translated-block execution (static binary translation) ─────
         // Loops only (translator v1 loop regions: register-only bodies +
@@ -1708,7 +2278,12 @@ export async function createEmulator(opts) {
         // delivery predicate; an older wasm bundle without it keeps the
         // interpreter-only path those presets were validated on.
         const tbIrqGate = !deliverIrqs || typeof cpu.pending_exception_ready === 'function';
-        const tbEnabled = !!tb && !caches && tbIrqGate && typeof bindings.tb_translate === 'function';
+        // TB declines under strictCm3: the translator's shape subset is
+        // M4-shaped and could emit M3-undefined forms (VFP/DSP-mul) the
+        // strict gate must fault; F103-class firmware has ~0 TB hits.
+        // Same for strictCm0 (the whole 32-bit space is undefined on
+        // ARMv6-M except the MRS/MSR carve-out the decoder gates).
+        const tbEnabled = !!tb && !caches && !strictCm3 && !strictCm0 && !v8m && !tz && !secureOnly && tbIrqGate && typeof bindings.tb_translate === 'function';
         // TB-active fusion gate: with translation on, the interpreter's
         // stack-counter fusion stands down (see cpu TB_ACTIVE) so
         // submits land on loop boundaries. Old bundles lack the export.
@@ -1744,6 +2319,12 @@ export async function createEmulator(opts) {
         const noMetaCache = typeof process !== 'undefined' && process.env && process.env.TB_NOMETACACHE;
         let tbFirstErr = '';
         let tbDeviceCalls = 0, tbDeviceNotDevice = 0, tbDeviceErr = 0, tbDeviceIrq = 0, tbDeviceReset = 0;
+        // tbDevice consumes the watchdog event (swap) and reports it via
+        // the RESET status bit; kind-4 exits only set pc, so the latch is
+        // re-asserted here for the step-end watchdogReboot check —
+        // without it a translated run that latches expiry mid-run loses
+        // the reset entirely (probe_tb.mjs: deviceReset=1, never fired).
+        let tbWatchdogPending = false;
         // TB frozen-clock flush accounting (A-narrow): executed_before
         // values handed to tbDevice during the CURRENT translated run,
         // and how much of the run's instruction count has already been
@@ -1751,6 +2332,15 @@ export async function createEmulator(opts) {
         // every tbExecDirect/flatTry entry; the run-exit tick_n adds
         // only the remainder, so total added == insts exactly once.
         let tbClockTicked = 0, tbClockFlushes = 0, tbClockFlushed = 0;
+        // ART fetch-stall accounting for translated runs: tbActiveEx is
+        // the module instance currently executing (direct runs only —
+        // tbDevice reads its stall global for mid-run flushes);
+        // tbStallTicked is how much of its stall total has already been
+        // ticked. Seeded per run from the CPU ART state + FLASH_ACR
+        // mirror; read back and written back at run exit. LATENCY=0
+        // charges zero (the emitted checks still advance the line
+        // state, exactly like the interpreter loop-top hook).
+        let tbActiveEx = null, tbStallTicked = 0, tbArtStalls = 0;
 
 
         let tbPagesIn = 0, tbPagesOut = 0;
@@ -1843,6 +2433,7 @@ export async function createEmulator(opts) {
             deviceCalls: tbDeviceCalls, deviceNotDevice: tbDeviceNotDevice, deviceErr: tbDeviceErr,
             deviceIrq: tbDeviceIrq, deviceReset: tbDeviceReset,
             clockFlushes: tbClockFlushes, clockFlushed: tbClockFlushed,
+            artStalls: tbArtStalls,
             direct: tbDirect,
 
 
@@ -1860,7 +2451,7 @@ export async function createEmulator(opts) {
             if (tbSegsCached) return tbSegsCached;
             const list = [
                 { base: 0x20000000, size: ram_size >>> 0 },
-                { base: 0x08000000, size: flash_size >>> 0 },
+                { base: flashBase, size: flash_size >>> 0 },
             ];
             for (const r of extra_ram) list.push({ base: r.addr >>> 0, size: r.size >>> 0 });
             const flat = [];
@@ -2023,12 +2614,21 @@ export async function createEmulator(opts) {
             if (executedBefore !== undefined && tbIsTimeReg(addr >>> 0)) {
                 try {
                     const target = Number(executedBefore);
-                    const delta = target - tbClockTicked;
+                    // Stall-aware flush: include ART stalls accrued up
+                    // to this item (the active module's stall global)
+                    // so mid-run CYCCNT/SysTick reads see the same
+                    // virtual time the interpreter would publish.
+                    let stallNow = tbStallTicked;
+                    try {
+                        if (tbActiveEx && tbActiveEx.tbArtStall) stallNow = Number(tbActiveEx.tbArtStall.value);
+                    } catch {}
+                    const delta = (target - tbClockTicked) + (stallNow - tbStallTicked);
                     if (delta > 0) {
                         tick_n(delta >>> 0);
+                        tbClockFlushed += (target - tbClockTicked);
                         tbClockTicked = target;
+                        tbStallTicked = stallNow;
                         tbClockFlushes++;
-                        tbClockFlushed += delta;
                     }
                 } catch {}
             }
@@ -2039,6 +2639,17 @@ export async function createEmulator(opts) {
                 let v = 0;
                 if (mode) {
                     periph_write(addr >>> 0, width >>> 0, value >>> 0);
+                    // ART ACR refresh: the active translated run sampled
+                    // FLASH_ACR at seed time; a guest ACR write through
+                    // this service must apply to the REST of the run
+                    // (the interpreter reads the mirror per fetch).
+                    // Map-independent: only the mirror compare gates it.
+                    try {
+                        if (tbActiveEx && tbActiveEx.tbArtAcr && typeof bindings.flash_acr === 'function') {
+                            const a = bindings.flash_acr() | 0;
+                            if (a !== tbActiveEx.tbArtAcr.value) tbActiveEx.tbArtAcr.value = a;
+                        }
+                    } catch {}
                 } else {
                     v = (periph_read(addr >>> 0, width >>> 0) >>> 0);
                 }
@@ -2046,7 +2657,7 @@ export async function createEmulator(opts) {
                 try { if (deliverIrqs && has_pending_interrupt()) st |= IRQ; } catch {}
                 try { if (is_watchdog_reset_requested()) st |= RESET; } catch {}
                 if (st & IRQ) tbDeviceIrq++;
-                if (st & RESET) tbDeviceReset++;
+                if (st & RESET) { tbDeviceReset++; tbWatchdogPending = true; }
                 return pack(v, st);
             } catch (e) {
                 tbDeviceErr++;
@@ -2445,6 +3056,36 @@ export async function createEmulator(opts) {
             }
             return _r2;
         };
+        // ART seed/take for translated runs. Seed: module stall=0,
+        // buffered/prefetched lines from the CPU, ACR mirror from the
+        // model (sampled per run AND refreshed mid-run by tbDevice
+        // after any write that changes the mirror — a guest ACR
+        // write inside a run applies immediately, like the
+        // interpreter's per-fetch read). Take:
+        // stall total out + line state written back to the CPU so the
+        // next interpreter fetch (or TB run) continues the same ART
+        // machine. Older modules without the globals skip both (zero
+        // charge, pre-ART behavior). Returns true when seeded.
+        const tbArtSeed = (ex) => {
+            try {
+                if (!ex || !ex.tbArtStall) return false;
+                if (typeof cpu.get_art_state !== 'function' || typeof bindings.flash_acr !== 'function') return false;
+                const st = cpu.get_art_state();
+                ex.tbArtStall.value = 0n;
+                ex.tbArtLine.value = st[0] | 0;
+                ex.tbArtNext.value = st[1] | 0;
+                ex.tbArtAcr.value = bindings.flash_acr() | 0;
+                return true;
+            } catch { return false; }
+        };
+        const tbArtTake = (ex) => {
+            try {
+                if (!ex || !ex.tbArtStall || typeof cpu.set_art_state !== 'function') return 0;
+                const stall = Number(ex.tbArtStall.value);
+                cpu.set_art_state(ex.tbArtLine.value >>> 0, ex.tbArtNext.value >>> 0);
+                return stall;
+            } catch { return 0; }
+        };
         // Direct (shared-memory) executor: guest stores are already
         // committed to live memory, so a run is just regs-in, run,
         // regs-out, resume pc. A miss (kind 1) sets tb_pc to the faulting
@@ -2473,9 +3114,17 @@ export async function createEmulator(opts) {
                 ex.xpsr.value = xpsr;
                 ex.sp.value = sp;
                 tbClockTicked = 0; // fresh run: no in-run flush yet
+                tbStallTicked = 0;
+                const artSeeded = tbArtSeed(ex);
+                tbActiveEx = artSeeded ? ex : null;
                 const ret = ex.run(budget | 0);
                 const insts = Number(ret & 0xFFFFFFFFn);
                 const kind = Number(ret >> 32n);
+                // ART readback (executed prefix on miss paths too):
+                // stall total + line state back to the CPU.
+                let stallTotal = 0;
+                if (artSeeded) { stallTotal = tbArtTake(ex); tbArtStalls += stallTotal; }
+                tbActiveEx = null;
                 // Registers always describe the executed prefix: a miss
                 // does not execute the faulting item.
                 for (let i = 0; i < 8; i++) regs[i] = ex['r' + i].value;
@@ -2489,10 +3138,13 @@ export async function createEmulator(opts) {
                     for (const [r] of HI) cpu.set_reg(r, regs[r]);
                     cpu.set_xpsr(ex.xpsr.value);
                 }
-                if (insts > 0) {
+                if (insts > 0 || stallTotal > tbStallTicked) {
                     // Remainder only: in-run time-register flushes already
-                    // ticked tbClockTicked of these insts (see tbDevice).
-                    const rem = insts - tbClockTicked;
+                    // ticked tbClockTicked insts + tbStallTicked stalls
+                    // (see tbDevice). Total ticked per run is exactly
+                    // insts + stallTotal — the same cycle-clock delta
+                    // the interpreter publishes for the same fetches.
+                    const rem = (insts - tbClockTicked) + (stallTotal - tbStallTicked);
                     if (rem > 0) { try { tick_n(rem); } catch {} }
                     tbTranslated += insts;
                     // Run-length accounting (tbShort gate) counts only
@@ -2547,6 +3199,7 @@ export async function createEmulator(opts) {
                 }
                 return insts;
             } catch (err) {
+                tbActiveEx = null;
                 try { if (!tbFirstErr) tbFirstErr = String((err && err.message) || err).slice(0, 200); } catch {}
                 return 0;
             }
@@ -2589,9 +3242,20 @@ export async function createEmulator(opts) {
                 ex.sp.value = sp;
                 ex.tbFuel.value = 4096; // wasm call-stack bound (blocks/run)
                 tbClockTicked = 0; // fresh run: no in-run flush yet
+                tbStallTicked = 0;
+                // Flat modules charge the same ART stalls as loop TB
+                // (tbArt* globals at 23-26, same seed/take contract):
+                // seed from the CPU ART state + ACR mirror, take the
+                // stall total back below. In-run device flushes stay
+                // stall-aware via tbActiveEx.
+                const artSeeded = tbArtSeed(ex);
+                tbActiveEx = artSeeded ? ex : null;
                 const ret = ex.run(pc >>> 0, budget | 0);
                 const insts = Number(ret & 0xFFFFFFFFn);
                 const kind = Number(ret >> 32n);
+                let stallTotal = 0;
+                if (artSeeded) { stallTotal = tbArtTake(ex); tbArtStalls += stallTotal; }
+                tbActiveEx = null;
                 for (let i = 0; i < 8; i++) regs[i] = ex['r' + i].value;
                 for (const [r, nm] of HI_REGS) regs[r] = ex[nm].value;
                 if (!noBulk && typeof cpu.set_regs_bulk === 'function') {
@@ -2612,12 +3276,15 @@ export async function createEmulator(opts) {
                 if (typeof cpu.set_sp === 'function') {
                     try { cpu.set_sp(ex.sp.value >>> 0); } catch {}
                 }
-                if (insts > 0) {
+                if (insts > 0 || stallTotal > tbStallTicked) {
                     // Remainder only (see tbExecDirectInner): in-run
-                    // time-register flushes already ticked tbClockTicked.
-                    // The miss path's native step(1) below publishes its
-                    // own instruction, keeping the total exact.
-                    const rem = insts - tbClockTicked;
+                    // time-register flushes already ticked tbClockTicked
+                    // insts + tbStallTicked stalls. The miss path's
+                    // native step(1) below publishes its own instruction
+                    // (+ its fetch stall — a hit, since the flat fetch
+                    // charge above already buffered the line), keeping
+                    // the total exact.
+                    const rem = (insts - tbClockTicked) + (stallTotal - tbStallTicked);
                     if (rem > 0) { try { tick_n(rem); } catch {} }
                     tbTranslated += insts;
                     tbHits++;
@@ -2653,7 +3320,7 @@ export async function createEmulator(opts) {
                 return 0;
             }
         };
-        const flatOn = flat && tbDirect && typeof bindings.tb_flat_build === 'function';
+        const flatOn = flat && !strictCm0 && !strictCm3 && !v8m && !tz && !secureOnly && tbDirect && typeof bindings.tb_flat_build === 'function';
         const tbExec = (e, base, budget, meta, segs) => (tbDirect
             ? tbExecDirect(e, base, budget, meta)
             : tbExecMirror(e, base, budget, meta, segs));
@@ -2940,6 +3607,10 @@ export async function createEmulator(opts) {
                 ensureValid();
                 let retries = 0;
                 for (;;) {
+                    // ART: reseed per attempt (a retry re-runs from the
+                    // entry snapshot; the CPU ART state is untouched
+                    // until the success-path take below).
+                    tbArtSeed(ex);
                     const ret = ex.run(budget | 0);
                     const insts = Number(ret & 0xFFFFFFFFn);
                     const kind = Number(ret >> 32n);
@@ -2980,7 +3651,12 @@ export async function createEmulator(opts) {
                     writeback();
                     readRegsBack(ex, regs);
                     cpuBulk(regs, ex.xpsr.value);
-                    try { tick_n(insts); } catch {}
+                    // ART: success-path take (stall total + line state
+                    // writeback); give-up returns above never take, so
+                    // the interpreter re-charges from the entry state.
+                    const stallTotalM = tbArtTake(ex);
+                    tbArtStalls += stallTotalM;
+                    try { tick_n(insts + stallTotalM); } catch {}
                     tbHits++;
                     tbTranslated += insts;
                     e.run = ((e.run | 0) + 1) | 0;
@@ -3155,6 +3831,7 @@ export async function createEmulator(opts) {
             getRegisters: () => { const r = cpu.get_regs(); return { R0: r[0], R1: r[1], R2: r[2], R3: r[3], R4: r[4], R5: r[5], R6: r[6], R7: r[7], R8: r[8], R9: r[9], R10: r[10], R11: r[11], R12: r[12], SP: r[13], LR: r[14], PC: r[15], XPSR: cpu.get_xpsr() >>> 0 }; },
             // VFPv4-SP file visibility (debugger pokes; Dd aliases S(2d)/S(2d+1)).
             getFpuState: () => ({ s: Array.from(cpu.get_sregs(), (v) => v >>> 0), fpscr: cpu.get_fpscr() >>> 0 }),
+            getCoreState: () => ({ primask: cpu.get_primask ? cpu.get_primask() : -1, basepri: cpu.get_basepri ? cpu.get_basepri() : -1, faultmask: cpu.get_faultmask ? cpu.get_faultmask() : -1, excDepth: cpu.get_exc_depth ? cpu.get_exc_depth() : -1, ipsr: cpu.get_ipsr ? cpu.get_ipsr() : -1, psp: cpu.get_psp ? cpu.get_psp() : -1, msp: cpu.get_msp ? cpu.get_msp() : -1, control: cpu.get_control ? cpu.get_control() : -1, invpcDiag: cpu.get_invpc_diag ? cpu.get_invpc_diag() : -1, tailDiag: cpu.get_tail_diag ? cpu.get_tail_diag() : -1, itState: cpu.get_it_state ? cpu.get_it_state() : -1, svcTramp: cpu.get_svc_tramp_diag ? cpu.get_svc_tramp_diag() : [], excLog: cpu.get_exc_log ? cpu.get_exc_log() : [] }),
             setSreg: (i, v) => { cpu.set_sreg(i >>> 0, v >>> 0); },
             setFpscr: (v) => { cpu.set_fpscr(v >>> 0); },
             step: (n = 100000) => {
@@ -3222,6 +3899,19 @@ export async function createEmulator(opts) {
                         // drop above guarantees nothing was delivered early,
                         // so the queued magic is still here for IRQ62.
                         try { wDeliverRx(true); } catch {}
+                        // Watchdog expiry while asleep: silicon resets
+                        // even from STOP/WFI. Without this check a WFI
+                        // guest with no pending IRQ sleeps forever — the
+                        // step-end check is unreachable on the early
+                        // return below and the latched event is never
+                        // consumed there. Reset wins over wake.
+                        let wdFired = false;
+                        try { wdFired = is_watchdog_reset_requested(); } catch {}
+                        if (wdFired) {
+                            instCount += sleepAdv;
+                            watchdogReboot();
+                            return { instCount, stopped: false, pc: cpu.get_pc() };
+                        }
                         if (has_pending_interrupt()) break;
                     }
                     if (has_pending_interrupt()) {
@@ -3245,7 +3935,19 @@ export async function createEmulator(opts) {
                         return { instCount, stopped: false, pc: cpu.get_pc() };
                     }
                 }
-                const c = tbEnabled ? tbRun(n) : cpu.step(n);
+                // Debug stand-down (debug fabric): translated blocks
+                // would skip breakpoint PCs / watched accesses and run
+                // straight through a halt, so while the core is halted
+                // or breakpoints/watchpoints are armed this step is
+                // interpreter-only. cpu.step() returns 0 while halted
+                // (the Rust run loop checks at slice entry).
+                let dbgHaltedNow = false;
+                let dbgActive = false;
+                try {
+                    dbgHaltedNow = typeof cpu.debug_halted === 'function' && cpu.debug_halted();
+                    dbgActive = dbgHaltedNow || (typeof cpu.debug_armed === 'function' && cpu.debug_armed());
+                } catch {}
+                const c = (tbEnabled && !dbgActive) ? tbRun(n) : cpu.step(n);
                 instCount += c;
                 if (dualOn) {
                     // CPU2 slice at half rate (WB CM0+ 32 MHz vs CM4
@@ -3267,15 +3969,22 @@ export async function createEmulator(opts) {
                 wProcessEth();
                 try { processDevices(); } catch {}
                 if (ENV.WASM_DBG && rxQueue.length > 0) console.log(`[wasm-step] pc=0x${(cpu.get_pc() >>> 0).toString(16)} rxpoll=${eth_is_rx_poll() ? 1 : 0} q=${rxQueue.length}`);
-                if (is_watchdog_reset_requested()) cpu.reset_cpu(sp0, pc0 | 1);
+                if (tbWatchdogPending || is_watchdog_reset_requested()) watchdogReboot();
                 const faulted = cpu.fault_pc() !== 0xFFFFFFFF;
-                return { instCount, stopped: faulted, pc: cpu.get_pc() };
+                return { instCount, stopped: faulted, halted: dbgHaltedNow || (typeof cpu.debug_halted === 'function' && cpu.debug_halted()), pc: cpu.get_pc() };
             },
             drainUart: () => { try { return get_uart_output(); } catch { return ''; } },
             dualCore: dualOn,
             // CPU2's live PC (0xFFFFFFFF until created / on old bundles).
             // Probes assert each core executes in its own flash bank.
             cpu2Pc: () => { try { return typeof cpu.get_pc2 === 'function' ? cpu.get_pc2() >>> 0 : 0xFFFFFFFF; } catch { return 0xFFFFFFFF; } },
+            // CPU2-memory read (private copy when cpu2PrivateMem, else
+            // the shared memory) — HE RAM evidence for dual-core probes.
+            cpu2Read32: (a) => { try { return typeof cpu.cpu2_read32 === 'function' ? cpu.cpu2_read32(a >>> 0) >>> 0 : cpu.read32(a) >>> 0; } catch { return 0; } },
+            cpu2Regs: () => { try { return typeof cpu.get_regs2 === 'function' ? cpu.get_regs2() : []; } catch { return []; } },
+            // MHU diagnostic counters [HP->SE, HP->HE, HE->SE, HE->HP,
+            // se_replies HP, se_replies HE] (zeros on old bundles).
+            mhuStats: () => { try { return typeof bindings.mhu_stats === 'function' ? Array.from(bindings.mhu_stats()) : [0, 0, 0, 0, 0, 0]; } catch { return [0, 0, 0, 0, 0, 0]; } },
             // Phase 2: the M0+ image CPU2 boots from (null single-core),
             // kept on the handle so hosts/tests can verify what
             // loadImage/bootPreset reapplies.
@@ -3304,6 +4013,12 @@ export async function createEmulator(opts) {
             // Inject a CAN frame from an external transmitter onto the shared bus.
             canInject: (id, dlc, data) => { can_inject(id & 0x7FF, dlc & 0xF, new Uint8Array(data)); },
             timInjectCapture: (name, ch) => { tim_inject_capture(name, ch & 0x3); },
+            // HRTIM external event (1..10) on timer 0=A..5=F — captures
+            // CNT into units with EXEVnCPT set (no EEFx pin layer).
+            hrtimInjectEvent: (timer, ev) => {
+                try { return typeof hrtim_inject_event === 'function' ? !!hrtim_inject_event(timer & 7, ev & 15) : false; }
+                catch { return false; }
+            },
             sendUart: (bytes) => {
                 const arr = typeof bytes === 'string' ? [...bytes].map((c) => c.charCodeAt(0)) : [...bytes];
                 for (const b of arr) { try { uart_rx_byte(uart_addr, b & 0xFF); } catch {} }
@@ -3325,6 +4040,7 @@ export async function createEmulator(opts) {
             takeTrace: () => { try { return cpu.take_trace(); } catch { return []; } },
             oled: oled ? { fb: oled.fb, frame: () => oled.frame } : null,
             tft: tft ? { fb: tft.fb, w: tft.w, h: tft.h, frame: () => tft.frame } : null,
+            st756x: st756x ? { fb: st756x.fb, w: st756x.w, h: st756x.h, frame: () => st756x.frame, bytes: () => st756x.bytes } : null,
             buzzer: buzzer ? { get freq() { return buzzer.freq; }, get duty() { return buzzer.duty; }, get change() { return buzzer.change; } } : null,
             rtc: rtc ? { get time() { return rtc.time; }, get temp() { return rtc.temp; }, get change() { return rtc.change; } } : null,
             camera: {
@@ -3347,6 +4063,7 @@ export async function createEmulator(opts) {
                 const sp = wread32(vector_table);
                 const pc = wread32(vector_table + 4);
                 fullReset(sp, pc | 1);
+                pokeVtor(); // fullReset reinits the model (VTOR back to reset)
                 nrstAsserted = false;
             },
             close: () => { try { cpu.free(); } catch {} },
@@ -3361,6 +4078,7 @@ export async function createEmulator(opts) {
                 const sp = wread32(vector_table);
                 const pc = wread32(vector_table + 4);
                 fullReset(sp, pc | 1);
+                pokeVtor(); // fullReset reinits the model (VTOR back to reset)
                 nrstAsserted = false;
             },
             faultInfo: () => {
@@ -3368,6 +4086,26 @@ export async function createEmulator(opts) {
                 if (fpc === 0xFFFFFFFF) return null;
                 return { pc: fpc, op1: cpu.fault_op1(), op2: cpu.fault_op2(), len: cpu.fault_len() };
             },
+            // Debug fabric passthroughs (host SWD DP + halt/step/
+            // breakpoints/watchpoints — see debug_fabric.rs). Guarded:
+            // older wasm bundles without the exports degrade to the
+            // old honest-shim answers (never halted, empty trips).
+            debugHalt: () => { try { if (typeof cpu.debug_halt === 'function') cpu.debug_halt(); } catch {} },
+            debugRun: () => { try { if (typeof cpu.debug_run === 'function') cpu.debug_run(); } catch {} },
+            debugStep: () => { try { return typeof cpu.debug_step === 'function' ? cpu.debug_step() : 0; } catch { return 0; } },
+            debugHalted: () => { try { return typeof cpu.debug_halted === 'function' ? !!cpu.debug_halted() : false; } catch { return false; } },
+            debugArmed: () => { try { return typeof cpu.debug_armed === 'function' ? !!cpu.debug_armed() : false; } catch { return false; } },
+            debugSetBreakpoint: (addr) => { try { return typeof cpu.debug_set_breakpoint === 'function' ? cpu.debug_set_breakpoint(addr >>> 0) : -1; } catch { return -1; } },
+            debugClearBreakpoint: (slot) => { try { return typeof cpu.debug_clear_breakpoint === 'function' ? !!cpu.debug_clear_breakpoint(slot >>> 0) : false; } catch { return false; } },
+            debugSetWatchpoint: (kind, addr, len) => { try { return typeof cpu.debug_set_watchpoint === 'function' ? cpu.debug_set_watchpoint(kind >>> 0, addr >>> 0, len >>> 0) : -1; } catch { return -1; } },
+            debugClearWatchpoint: (slot) => { try { return typeof cpu.debug_clear_watchpoint === 'function' ? !!cpu.debug_clear_watchpoint(slot >>> 0) : false; } catch { return false; } },
+            debugTakeTrips: () => { try { return typeof cpu.debug_take_trips === 'function' ? Array.from(cpu.debug_take_trips(), (v) => v >>> 0) : []; } catch { return []; } },
+            swdDpRead: (addr) => { try { return typeof cpu.swd_dp_read === 'function' ? cpu.swd_dp_read(addr >>> 0) >>> 0 : 0; } catch { return 0; } },
+            swdDpWrite: (addr, v) => { try { if (typeof cpu.swd_dp_write === 'function') cpu.swd_dp_write(addr >>> 0, v >>> 0); } catch {} },
+            swdSelect: () => { try { return typeof cpu.swd_select === 'function' ? cpu.swd_select() >>> 0 : 0; } catch { return 0; } },
+            swdApRead: (bank, reg) => { try { return typeof cpu.swd_ap_read === 'function' ? cpu.swd_ap_read(bank >>> 0, reg >>> 0) >>> 0 : 0; } catch { return 0; } },
+            swdApWrite: (bank, reg, v) => { try { if (typeof cpu.swd_ap_write === 'function') cpu.swd_ap_write(bank >>> 0, reg >>> 0, v >>> 0); } catch {} },
+            swdRegWrite: (idx, v) => { try { return typeof cpu.swd_reg_write === 'function' ? !!cpu.swd_reg_write(idx >>> 0, v >>> 0) : false; } catch { return false; } },
         };
     }
 }

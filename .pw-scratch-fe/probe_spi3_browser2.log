@@ -1,0 +1,23 @@
+memwait avail=4604MB 23:26:06
+[setup] {"ok":true,"components":6,"wires":34,"codeLen":2050}
+[verdict.pass] true reasons= []
+[serial] "SPI3_RDY\r\nMFRC_VER:0\r\nNRF_STATUS:FF\r\nCC_VER:FF\r\nMCP3008:\u0000SPI3_DONE1023\r\nSD_R0:1\r\nSD_R41:0\r\nSD_R17:0\r\nSD_TOK:FE SD_SIG0:0\r\nSPI3_DONE\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_"
+[telemetry nrf] {"id":"nrf","type":"openhw-nrf24l01","summary":"Freq: 0Hz | Avg: 0.00ms | power: OFF | mode: TX | frequency: 2402 MHz | rxQueueSize: 0.00 | txQueueSize: 0.00 | statusReg: 0x0e | pins: {} | pinToggles: {}","details":{"id":"nrf","type":"openhw-nrf24l01","state":{"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"core":"js","pins":{},"pinToggles":{},"analogVoltages":{"VCC":3.3,"GND":0,"CE":0,"CSN":3.3,"SCK":0,"MOSI":0,"MISO":0,"IRQ":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0},"metrics":{"updateFreq":0,"timing":{"totalMs":0,"maxMs":0,"avgMs":0,"count":0,"lastUpdateAtMs":0},"pinToggles":{},"stateSize":112,"stateStability":{"lastStateChangeAtMs":1797184976839,"lastStateChangeCycles":null,"stateMutationCount":1,"idleMs":123295},"ioThroughput":{"i2cTransactions":0,"i2cBytes":0,"spiTransactions":0,"spiBytes":0,"uartBytes":0,"lastIoAtMs":0},"interactionAudit":{"onEventCount":0,"onPinStateChangeCount":0,"byType":{},"lastEventAtMs":0},"powerProfile":{"vcc":{"current":0,"average":0,"samples":0},"gnd":{"current":0,"average":0,"samples":0},"railDelta":0},"custom":{"core":"js","power":"OFF","mode":"TX","frequency":"2402 MHz","rxQueueSize":0,"txQueueSize":0,"statusReg":"0x0e"}},"heuristics":{"status":"ok","summary":"OK: No anomalies detected.","findings":[]},"capturedAt":"2026-12-13T18:05:00.134Z"},"status":"ok"}
+[telemetry mf] {"id":"mf","type":"openhw-mfrc522","summary":"Freq: 0Hz | Avg: 0.00ms | powered: true | cardPresent: false | cardUID: DE AD BE EF | pins: {} | pinToggles: {}","details":{"id":"mf","type":"openhw-mfrc522","state":{"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"powered":true,"cardPresent":false,"cardUID":"DE AD BE EF","pins":{},"pinToggles":{},"an
+[worker] NRFDBG-TEMP f4RfLive=true f4RfWanted=undefined
+[page] NRFDBG-TEMP f4RfLive=true f4RfWanted=undefined
+[worker] NRFDBG-TEMP sd id=sd sdCs=PC6 hasRfPeer=true chosen=PC6
+[page] NRFDBG-TEMP sd id=sd sdCs=PC6 hasRfPeer=true chosen=PC6
+[worker] NRFDBG-TEMP rf type=openhw-mfrc522 id=mf pins=["3V3","RST","GND","IRQ","MISO","MOSI","SCK","SDA"] rfCs=PA4 boardId=f41
+[page] NRFDBG-TEMP rf type=openhw-mfrc522 id=mf pins=["3V3","RST","GND","IRQ","MISO","MOSI","SCK","SDA"] rfCs=PA4 boardId=f41
+[worker] NRFDBG-TEMP rf type=openhw-nrf24l01 id=nrf pins=["VCC","GND","CE","CSN","SCK","MOSI","MISO","IRQ"] rfCs=PB13 boardId=f41
+[page] NRFDBG-TEMP rf type=openhw-nrf24l01 id=nrf pins=["VCC","GND","CE","CSN","SCK","MOSI","MISO","IRQ"] rfCs=PB13 boardId=f41
+[worker] NRFDBG-TEMP csPins=["PB13","PB15","PC6","PC7"] rfCsPins=["PA4","PB13"]
+[page] NRFDBG-TEMP csPins=["PB13","PB15","PC6","PC7"] rfCsPins=["PA4","PB13"]
+[worker] NRFDBG-TEMP postcreate get37=146 get00=0 dmaWlen=3 rfcs=["PA4/0","PB13/nrf24"]
+[page] NRFDBG-TEMP postcreate get37=146 get00=0 dmaWlen=3 rfcs=["PA4/0","PB13/nrf24"]
+[worker] NRFDBG-TEMP poke mfrcAddr=255 mfrcVer=255 nrfStatus=255 get37after=146
+[page] NRFDBG-TEMP poke mfrcAddr=255 mfrcVer=255 nrfStatus=255 get37after=146
+[done] DBG_LINES_ABOVE
+PROBE_EXIT=0 23:35:01
+OUTER_EXIT=0 23:35:01

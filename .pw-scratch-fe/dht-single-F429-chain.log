@@ -1,0 +1,10 @@
+availMB=4826 start=2026-12-13T22:33:29+05:30 tag=F429
+54a701898f7e1301a14910aa52211010231ae99ab525d4ea064e351a5d15d2dc  src/worker/runners/stm32f4-runner.ts
+633:            if (c.includes('429')) return 72;
+vite pid=621034
+vite ready iter=2
+WARMUP DONE
+PLAYWRIGHT rc=0
+VAR F429 timing pass=true sr=[2] dhtOk=true ds=false tmDigits=[0,0,0,0] serial="VT_RDY\r\nTM_DONE\r\nSR:2\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nTEMP:-1.00\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nV"
+  1 passed (2.9m)
+vite killed

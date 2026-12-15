@@ -1,0 +1,26 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711)
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    Error: page.goto: net::ERR_INSUFFICIENT_RESOURCES at http://localhost:5173/simulator
+    Call log:
+    [2m  - navigating to "http://localhost:5173/simulator", waiting until "domcontentloaded"[22m
+
+
+      27 |     window.localStorage.setItem('openhw.compiler.mode', 'backend');
+      28 |   });
+    > 29 |   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+         |              ^
+      30 |   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
+      31 |   await page.waitForTimeout(10000);
+      32 | }
+        at openSim (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:29:14)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:272:5
+
+    Error Context: test-results/stm32f4-variant-F411-bus-s-5c634--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+
+[1A[2K  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

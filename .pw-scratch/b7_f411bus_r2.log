@@ -1,0 +1,21 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:273:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711)
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:273:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    Error: page.evaluate: TypeError: Cannot read properties of undefined (reading 'setupCircuit')
+        at eval (eval at evaluate (:302:30), <anonymous>:1:23)
+        at UtilityScript.evaluate (<anonymous>:304:16)
+        at UtilityScript.<anonymous> (<anonymous>:1:44)
+        at eval (eval at evaluate (:302:30), <anonymous>:1:23)
+        at UtilityScript.evaluate (<anonymous>:304:16)
+        at UtilityScript.<anonymous> (<anonymous>:1:44)
+        at setupRun (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:36:28)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:276:11
+
+    Error Context: test-results/stm32f4-variant-F411-bus-s-5c634--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+
+[1A[2K  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:273:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

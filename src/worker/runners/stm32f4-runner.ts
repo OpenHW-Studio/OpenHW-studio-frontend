@@ -11,11 +11,16 @@
  *   (Disco F407VG + F401 + F429 serial needles green): uartAddr per board
  *   (Disco USART2 0x40004400, others USART1) + enable_irqs:true, matching
  *   the package's own site/test_arduino_boards.mjs harness.
- * `chip` option selects the F401/F411/F407/F407VE/F429 table (default
- *   stm32f407 Discovery; board TYPE implies the chip when the opt is absent).
- *   Per-chip LEDs follow the package BOARD_LED map (401/411→PC13,
- *   407→PD12, 407ve→PA6, 429→PG13); per-chip SVD is fetched from
- *   public/vendor (vendored this change).
+ * `chip` option selects a facade CHIPS entry (default stm32f407
+ *   Discovery; board TYPE implies the chip when the opt is absent).
+ *   The runnable set is the STM32F4_EMU_CHIPS table in boards-registry.ts
+ *   (43 chips: the original F401/F411/F407/F407VE/F429 plus every late
+ *   chip — F446RE/F412CE/F417IG/F746/WB55/F0/G0/WB0/G4/H7/F207/M33/L4/
+ *   F303/F469I/F769I/F7/F413/L432/G431/F405/F415/N657X0; stm32f103cb
+ *   stays with the F1 lane). Per-chip LED/clock/Serial defaults come
+ *   from that table (engine boards.js BOARD_LED + maxClockMHz, engine
+ *   Arduino harness uartAddr); per-chip SVD is fetched from
+ *   public/vendor (41 files mirrored).
  *
  * UART: TX capture is GLOBAL in the package (get_uart_output → usart1._emit
  * regardless of port — verified: usart2.onData never fires, usart1.onData
@@ -24,6 +29,7 @@
  * GPIO: `gpio.pin()`.
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
+import { stm32F4ChipForType, stm32F4ChipInfo } from '../boards-registry.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 import {
@@ -47,17 +53,39 @@ const F4_UART_TX = ['PA9', 'A9', 'TX', 'TX0', 'TX1'];
 const F4_UART_RX = ['PA10', 'A10', 'RX', 'RX0', 'RX1'];
 const F4_UART2_TX = ['PA2', 'A2', 'TX2'];
 const F4_UART2_RX = ['PA3', 'A3', 'RX2'];
+// USART3/UART4 Serial candidates for the late chips whose Arduino
+// Serial is not USART1/2 (Nucleo-144 VCP = USART3 PB10/PB11 or PD8/PD9;
+// generic UART4 = PC10/PC11 on F4-class). Candidate-only: the monitor
+// pin matcher intersects with the shell's actual pins, and shells for
+// these boards are a separate FE lane (see boards-registry table note).
+const F4_UART3_TX = ['PB10', 'B10', 'PD8', 'D8', 'TX3'];
+const F4_UART3_RX = ['PB11', 'B11', 'PD9', 'D9', 'RX3'];
+const F4_UART4_TX = ['PC10', 'C10', 'TX4'];
+const F4_UART4_RX = ['PC11', 'C11', 'RX4'];
 
 // Board LED map (package site/boards.js BOARD_LED — matches emulator shells):
 //   stm32f401/stm32f411 → PC13, stm32f407 → PD12, stm32f407ve → PA6,
 //   stm32f429 → PG13.
-function f4SerialUsart(chip: string): 1 | 2 {
-    // Only the plain-Discovery F407 build uses USART2; every other F4
-    // board (F401/F411/F407VE/F429) uses USART1.
-    return String(chip || '').toLowerCase() === 'stm32f407' ? 2 : 1;
+function f4SerialPort(chip: string): { port: number; addr: number } {
+    // Late-chip table first (engine Arduino harness Serial per chip);
+    // legacy fallback: only plain-Discovery F407 uses USART2, every
+    // other board USART1 at the F4-layout base.
+    const info = stm32F4ChipInfo(chip);
+    if (info) return info.serial;
+    return String(chip || '').toLowerCase() === 'stm32f407'
+        ? { port: 2, addr: 0x40004400 }
+        : { port: 1, addr: 0x40011000 };
+}
+
+function f4SerialUsart(chip: string): number {
+    return f4SerialPort(chip).port;
 }
 
 function f4LedFor(chip: string): { bank: string; pin: number } {
+    // Engine BOARD_LED via the registry table (all late chips); the
+    // substring cascade below remains the fallback for unknown chips.
+    const info = stm32F4ChipInfo(chip);
+    if (info?.led) return { bank: info.led.bank, pin: info.led.pin };
     const c = String(chip || '').toLowerCase();
     if (c.includes('429')) return { bank: 'G', pin: 13 };
     if (c.includes('407ve') || c.includes('407ze')) return { bank: 'A', pin: 6 };
@@ -68,6 +96,11 @@ function f4LedFor(chip: string): { bank: string; pin: number } {
 // Board type → package chip key (explicit `chip` opt/attr always wins).
 // Matches the 4 new emulator shells + legacy openhw-stm32f4 (F407 default).
 function f4ChipForType(boardType: string): string {
+    // Late-chip table first (specific tokens incl. f407ve→f407 order);
+    // the cascade below is the legacy fallback (bare stm32f4/discovery
+    // types resolve to stm32f407 there, unchanged).
+    const hit = stm32F4ChipForType(boardType);
+    if (hit) return hit;
     const t = String(boardType || '').toLowerCase();
     if (t.includes('429')) return 'stm32f429';
     if (t.includes('407ve') || t.includes('407ze') || t.includes('f407ve')) return 'stm32f407ve';
@@ -79,6 +112,10 @@ function f4ChipForType(boardType: string): string {
 
 // Package SVD asset per chip (vendored under public/vendor + public root).
 function f4SvdFor(chip: string): string {
+    // Registry table first (mirrors the facade CHIPS svd per chip);
+    // legacy substring cascade below for unknown chips.
+    const info = stm32F4ChipInfo(chip);
+    if (info) return info.svd;
     const c = String(chip || '').toLowerCase();
     if (c.includes('401')) return 'stm32f401.svd';
     if (c.includes('411')) return 'stm32f411.svd';
@@ -188,6 +225,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 } catch { return null; }
             },
         };
+        // Default-bus seating per Arduino variant pins (STM32 core 2.12):
+        // DISCO_F429ZI routes the global SPI to PF7/PF8/PF9 = SPI5 and the
+        // global Wire to PA8/PC9 = I2C3; every other F4 variant here uses
+        // PA5/6/7 = SPI1 and PB6/PB7 = I2C1. Tapping SPI1/I2C1 only left the
+        // F429 bus cell dead (MAX7219 scrolls 0 bytes, SD reads FF — engine
+        // SPI5 tap proven innocent node-side). Tap specs seat on BOTH buses
+        // when they differ (per-peripheral event streams are disjoint, so
+        // no double delivery); model-owned devices (SD/regfile) seat on the
+        // default bus only, matching Arduino `SPI`/`Wire` semantics.
+        const f4ChipStr = String((this as any).chip || '');
+        const spiDefault = /429/.test(f4ChipStr) ? 'SPI5' : 'SPI1';
+        const i2cDefault = /429/.test(f4ChipStr) ? 'I2C3' : 'I2C1';
+        try { (this as any).f4SpiDefault = spiDefault; (this as any).f4I2cDefault = i2cDefault; } catch { /* ignore */ }
+        const i2cPeris = i2cDefault === 'I2C1' ? ['I2C1'] : ['I2C1', i2cDefault];
+        const spiPeris = spiDefault === 'SPI1' ? ['SPI1'] : ['SPI1', spiDefault];
         const addrs = collectI2CSlaveAddresses(bridgeCtx);
         if (addrs.length > 0) {
             const br = createI2CBridge(bridgeCtx);
@@ -207,10 +259,33 @@ export class Stm32f4Runner extends ArmRunnerBase {
             try {
                 for (const inst of this.instances.values()) {
                     const t = String((inst as any)?.type || '').toLowerCase();
+                    // DS1307RTCLogic exposes onI2CWriteRegister (register
+                    // writes) but NOT onI2CStart — gating the exclusion on
+                    // onI2CStart alone missed it, so a tap spec shadowed
+                    // the engine regfile and reads drained the empty tap
+                    // queue (0xFF: V407 combo RTC:165:165:165). Accept
+                    // either surface; the regfile is the ride for both.
                     if ((t === 'openhw-ds1307-rtc' || t === 'wokwi-ds1307-rtc')
-                        && typeof (inst as any)?.onI2CStart === 'function') {
+                        && (typeof (inst as any)?.onI2CStart === 'function'
+                            || typeof (inst as any)?.onI2CWriteRegister === 'function')) {
                         const v = this.busAddrOf(inst);
                         if (v >= 0) rtcAddrs.add(v & 0x7f);
+                    }
+                }
+            } catch { /* never breaks boot */ }
+            // FT5336 touch (openhw-ili9341-touch at 0x38): same shadow
+            // hazard as RTC — the tap spec would serve FT6206-format
+            // bytes one transfer late while the regfile sits behind it.
+            // The regfile is the read path; drainFt5336 mirrors the
+            // component touch state into it (FT5336 register format).
+            let ftAddrs: Set<number> = new Set();
+            try {
+                for (const inst of this.instances.values()) {
+                    const t = String((inst as any)?.type || '').toLowerCase();
+                    if (t === 'openhw-ili9341-touch'
+                        && typeof (inst as any)?.ft5336Register === 'function') {
+                        const v = this.busAddrOf(inst);
+                        if (v >= 0) ftAddrs.add(v & 0x7f);
                     }
                 }
             } catch { /* never breaks boot */ }
@@ -221,8 +296,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
             // POWER_CTL arrived as [0x2D,0x2D,0x08]). Only the owning
             // spec (its address matched the START) forwards writes/stop.
             let curOwner = -1;
-            withAssets.i2c = addrs.slice(0, 8).filter((a) => !rtcAddrs.has(a & 0x7f)).map((a) => ({
-                peripheral: 'I2C1',
+            withAssets.i2c = addrs.slice(0, 8).filter((a) => !rtcAddrs.has(a & 0x7f) && !ftAddrs.has(a & 0x7f)).flatMap((a) => i2cPeris.map((peri) => ({
+                peripheral: peri,
                 address: a,
                 // Claim read-mode on EVERY start: the facade fires onStart
                 // for write and repeated-start-read alike (parseI2c passes
@@ -247,7 +322,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // Non-owning specs stay silent (marker addr demux).
                 onRead: (addr: number) => { if (addr && addr !== a) return []; try { br.start(a, true); } catch { /* ignore */ } try { return br.readChunk(32); } catch { return [0xff]; } },
                 onStop: () => { if (curOwner !== a) return; curOwner = -1; try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
-            }));
+            })));
             // Fine stepping while tap-served I2C devices exist: the facade
             // drains bus events (fills) once per execute() call, so with
             // SysTick-sized coarse slices a whole read transaction completes
@@ -282,9 +357,9 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // cap had no attached device and the core NACKed the
                     // address outright (F4 sweep: BH1750/SHT31/ADS1115
                     // endTransmission=3 at 0x23/0x44/0x48).
-                    ext.regfile = sinks.slice(0, 8).map((address) => ({
-                        peripheral: 'I2C1', address, size: 256, init: [],
-                    }));
+                    ext.regfile = sinks.slice(0, 8).flatMap((address) => i2cPeris.map((peripheral) => ({
+                        peripheral, address, size: 256, init: [],
+                    })));
                 }
                 withAssets.ext_devices = ext;
             } catch { /* devices never break boot */ }
@@ -342,7 +417,24 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // same sketch passes engine-side. The JS bridge still
                 // CS-gates model telemetry; the wire-level device ignores
                 // CS edges it already tolerated in the owner harness.
-                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: null }];
+                // EXCEPTION (shared-bus shadowing, node-proven): on SPI1 a
+                // cs-less device is ALWAYS selected by the engine
+                // (peripherals/spi.rs sel_state: cs=None counts as asserted
+                // and SD entries precede regfiles/taps in
+                // find_spi_devices), so cs:null SD starves every NRF24/
+                // MFRC522 regfile AND tap peer on the bus (spi3-readback:
+                // MFRC_VER:FF NRF_STATUS:FF). When a regfile peer shares
+                // SPI1, register SD with its discovered CS pin instead
+                // (node probe: CMD0 answers identically, R1 after idle
+                // polling, with cs:'PC6'). SD-only boards keep cs:null.
+                let hasRfPeer = false;
+                try {
+                    for (const peer of this.instances.values()) {
+                        const pt = String((peer as any)?.type || '').toLowerCase();
+                        if (pt === 'openhw-nrf24l01' || pt === 'openhw-mfrc522' || pt === 'wokwi-mfrc522') { hasRfPeer = true; break; }
+                    }
+                } catch { /* peer scan never breaks boot */ }
+                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: spiDefault, blocks: 8192, cs: hasRfPeer && sdCs ? sdCs : null }];
                 // FS image seed (prebuilt FAT16, HELLO.TXT): turns the
                 // block device into a mountable volume for FS-level cells.
                 try {
@@ -360,6 +452,100 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 break;
             }
         } catch { /* sd attach never breaks boot */ }
+        // NRF24L01 / MFRC522 register files (engine synchronous SPI
+        // devices, ext_devices.spiRegfiles): the JS tap round-trip is
+        // one transfer late for register readbacks inside one coarse
+        // step, so wire answers come from the model (same pattern as
+        // spi_sd above). CS pin resolved per instance from its net
+        // (MFRC522 CS is named SDA — getCSPinName(); NRF24 CSN).
+        // Peripheral is SPI1: the runner taps SPI1 only, devices are
+        // separated by CS pin (components spi3-readback wiring:
+        // MFRC PA4, NRF PB13).
+        let rfCsPins: Set<string> = new Set();
+        try { (this as any).f4RfCsPins = rfCsPins; } catch { /* ignore */ }
+        // NRF24 air peers (this boot): one entry per attached nrf24
+        // regfile {peri, cs, cePin, prev} for the CE-edge flush poll
+        // (nrfCePoll). Fresh array per buildBusSpecs like rfCsPins —
+        // loadFirmware's per-boot reset block must NOT delete it
+        // (buildBusSpecs already stored this boot's set by then).
+        const nrfPeers: any[] = [];
+        try { (this as any).f4NrfPeers = nrfPeers; } catch { /* ignore */ }
+        try {
+            const rfInitMfrc = new Array(128).fill(0); rfInitMfrc[0x37] = 0x92; // VersionReg v2
+            const rfInitNrf = [0x08, 0x3F, 0x03, 0x03, 0x03, 0x02, 0x0E, 0x0E];
+            for (const inst of this.instances.values()) {
+                const t = String((inst as any)?.type || '').toLowerCase();
+                const isNrf = t === 'openhw-nrf24l01';
+                const isMfrc = t === 'openhw-mfrc522' || t === 'wokwi-mfrc522';
+                if (!isNrf && !isMfrc) continue;
+                let rfCs: string | null = null;
+                try {
+                    const pins: string[] = [];
+                    try {
+                        const p = (inst as any)?.pins;
+                        if (p && typeof p === 'object') pins.push(...Object.keys(p));
+                    } catch { /* ignore */ }
+                    const cands = pins.filter((p) => isMfrc
+                        ? /^(SDA|CS|CSN|NSS|SS|STE)$/i.test(String(p || '').trim())
+                        : /^(CSN|CS|NSS|SS|STE)$/i.test(String(p || '').trim()));
+                    for (const cp of [...cands, isMfrc ? 'SDA' : 'CSN']) {
+                        try {
+                            const net = (this as any).pinToNet?.get?.(`${(inst as any)?.id}:${cp}`);
+                            if (net === undefined) continue;
+                            for (const [node, netId] of (this as any).pinToNet) {
+                                if (netId !== net) continue;
+                                const sep = node.indexOf(':');
+                                if (sep < 0) continue;
+                                if (node.slice(0, sep) !== this.boardId) continue;
+                                rfCs = node.slice(sep + 1).toUpperCase();
+                                break;
+                            }
+                        } catch { /* ignore */ }
+                        if (rfCs) break;
+                    }
+                } catch { /* discovery never breaks boot */ }
+                // No resolved CS pin -> do not attach: a cs:null regfile
+                // is always-selected in the engine (sel_state) and would
+                // shadow tap peers on SPI1 (same shadowing as spi_sd
+                // above), while reply suppression below is scoped by
+                // rfCsPins and could never engage. Unresolved falls back
+                // to the legacy JS tap path for this instance.
+                if (!rfCs) continue;
+                const ext = (withAssets.ext_devices && typeof withAssets.ext_devices === 'object')
+                    ? withAssets.ext_devices : {};
+                ext.spiRegfiles = [...(ext.spiRegfiles || []), isNrf
+                    ? { peripheral: spiDefault, cs: rfCs, size: 32, init: rfInitNrf, status: 0, framing: 'nrf24' }
+                    : { peripheral: spiDefault, cs: rfCs, size: 128, init: rfInitMfrc, status: 0, framing: 0 }];
+                withAssets.ext_devices = ext;
+                rfCsPins.add(rfCs);
+                (this as any).f4RfWanted = true;
+                if (isNrf) {
+                    // Air pair: every nrf24 regfile links with every
+                    // other at engine registration (Rust
+                    // link_spi_regfile_air_peers), so two RF modules
+                    // on this bus exchange payloads with no further
+                    // wiring; record the CE board pin so the runner
+                    // can re-attempt a MAX_RT-retained head on a
+                    // guest CE rising edge (nrfCePoll) — the modeled
+                    // CE pulse spi_regfile_air_flush exists for.
+                    let cePin: string | null = null;
+                    try {
+                        const net = (this as any).pinToNet?.get?.(`${(inst as any)?.id}:CE`);
+                        if (net !== undefined) {
+                            for (const [node, netId] of (this as any).pinToNet) {
+                                if (netId !== net) continue;
+                                const sep = node.indexOf(':');
+                                if (sep < 0) continue;
+                                if (node.slice(0, sep) !== this.boardId) continue;
+                                cePin = node.slice(sep + 1).toUpperCase();
+                                break;
+                            }
+                        }
+                    } catch { /* CE discovery never breaks boot */ }
+                    nrfPeers.push({ peri: spiDefault, cs: rfCs, cePin, prev: false });
+                }
+            }
+        } catch { /* rf attach never breaks boot */ }
         // TIM3 buzzer tap for PWM observe (PA6 = TIM3_CH1; the engine's
         // buzzer device reads freq/duty from the modeled timer regs —
         // CCR1, so channel-1 pins). Polled in drainUartOut into onPWM.
@@ -451,12 +637,30 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 },
             };
             try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
-            withAssets.spi = (csPins.length ? csPins.slice(0, 8) : [null]).map((csPin) => ({
-                peripheral: 'SPI1',
+            withAssets.spi = (csPins.length ? csPins.slice(0, 8) : [null]).flatMap((csPin) => spiPeris.map((peri) => ({
+                peripheral: peri,
                 ...(csPin ? { cs: csPin } : {}),
                 onTransfer: spiHandlers.onTransfer,
-                onByte: spiHandlers.onByte,
-            }));
+                // B7 adaptation vs patch text: `this` not `self` — buildBusSpecs
+                // is a class method with no `self` binding (verbatim self would
+                // ReferenceError outside the try on every byte).
+                onByte: (ch: string, byte: number, respond: (b: number) => void) => {
+                    // Register-file-owned CS window (NRF24/MFRC522):
+                    // the engine device answers synchronously
+                    // in-transfer; a JS respond() would land one
+                    // transfer late and poison the next readback
+                    // (spi_sd pattern). Gated on confirmed attach
+                    // (f4RfLive) + a discovered regfile CS pin —
+                    // unconfirmed keeps the legacy JS path.
+                    if ((this as any).f4RfLive === true && (this as any).f4RfWanted === true
+                        && csPin && rfCsPins.has(csPin)) {
+                        try { br.exchange(Number(byte) & 0xff, 0); } catch { /* ignore */ }
+                        try { (this as any).f4SpiHot = 4; } catch { /* ignore */ }
+                        return;
+                    }
+                    spiHandlers.onByte(ch, byte, respond);
+                },
+            })));
         }
     }
 
@@ -505,9 +709,26 @@ export class Stm32f4Runner extends ArmRunnerBase {
     protected override cyclesPerMicrosecond(): number {
         try {
             const c = String((this as any).chip || '').toLowerCase();
-            if (c.includes('429')) return 180;
+            // DISCO_F429ZI Arduino default clock is 72MHz, NOT the 180MHz
+            // silicon max: variant SystemClock_Config uses HSE (8MHz
+            // HSE_VALUE default) PLLM=4 PLLN=72 PLLP=2 -> SYSCLK 72MHz
+            // (guest SystemCoreClock probe = 72000000, delay(1) = ~72K
+            // inst). At 180 every us-scaled one-wire model (DHT22 wake
+            // threshold, HC-SR04 echo, DS18B20 slots) was 2.5x off.
+            if (c.includes('429')) return 72;
             if (c.includes('401')) return 84;
-            if (c.includes('411')) return 100;
+            // BLACKPILL_F411CE Arduino variant: HSE 25MHz, PLLM=25
+            // PLLN=192 PLLP=2 -> 96MHz (core 2.12.0
+            // variant_BLACKPILL_F411CE.cpp), NOT the 100MHz silicon max
+            // (100 is the Nucleo F411RE HSE-bypass config; the catalog
+            // maps stm32f411 to Blackpill). Same class of error as the
+            // F429 180->72 fix above.
+            if (c.includes('411')) return 96;
+            // Late chips: engine boards.js silicon clock (registry
+            // table). The legacy Arduino-variant overrides above stay
+            // ahead of the table for f429/f411.
+            const info = stm32F4ChipInfo(c);
+            if (info) return info.clockMHz;
             return 168;
         } catch { return 168; }
     }
@@ -663,6 +884,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
             let r: any = null;
             try { r = mcu.execute(c); } catch { break; }
             done += this.f4Delta(Number(r?.instCount), c);
+            try { this.nrfCePoll(); } catch { /* poll never breaks stepping */ }
             remaining -= c;
             if (r?.stopped) break;
         }
@@ -682,6 +904,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
     protected override pollGpioBidirectional(): void {
         try { super.pollGpioBidirectional(); } catch { /* never break the tick */ }
         try { this.dhtPollInput(); } catch { /* poll never breaks the tick */ }
+        try { this.nrfCePoll(); } catch { /* poll never breaks the tick */ }
     }
 
     /** GPIO MODER bit for a board pin (RM0090 §GPIO_MODER): true when
@@ -801,14 +1024,74 @@ export class Stm32f4Runner extends ArmRunnerBase {
         }
     }
 
+    /** NRF24 CE-edge air flush: on a guest CE rising edge for an
+     *  attached nrf24 peer, re-attempt over-air transmission of its TX
+     *  FIFO head (the modeled CE pulse — spi_regfile_air_flush via the
+     *  facade's spi.nrfAirFlush). Commit-time attempts already deliver
+     *  the common case inside the engine; this covers the retained
+     *  MAX_RT head a guest retries by re-pulsing CE after the peer
+     *  joins the channel. CE is a guest OUTPUT, sampled from ODR (the
+     *  dhtPollInput OUTPUT-branch pattern); edges are deduped per peer.
+     *  Idle cost when no NRF24 is attached: one property read +
+     *  length check. Feature-detected: older engine bundles without
+     *  spi.nrfAirFlush keep commit-time delivery only. */
+    private nrfCePoll(): void {
+        let peers: any[] | null = null;
+        try { peers = (this as any).f4NrfPeers; } catch { return; }
+        if (!peers || peers.length === 0) return;
+        const emu = (this as any).mcu;
+        if (!emu || typeof emu.periphRead !== 'function') return;
+        const spiApi = (emu as any)?.spi;
+        if (!spiApi || typeof spiApi.nrfAirFlush !== 'function') return;
+        for (const peer of peers) {
+            try {
+                const cePin = String(peer?.cePin || '').toUpperCase();
+                const m = cePin.match(/^P?([A-K])(\d{1,2})$/);
+                if (!m) continue;
+                const base = 0x40020000 + (m[1].charCodeAt(0) - 65) * 0x400;
+                const odr = emu.periphRead(base + 0x14, 4) >>> 0;
+                const hi = ((odr >>> Number(m[2])) & 1) === 1;
+                if (hi && !peer.prev) {
+                    try { spiApi.nrfAirFlush(peer.peri, peer.cs); } catch { /* flush never breaks stepping */ }
+                }
+                peer.prev = hi;
+            } catch { /* one peer never breaks the poll */ }
+        }
+    }
+
     /** F4 delta contract: the facade reports CUMULATIVE instCount (zeroed
      *  only on reset), so every execute() return must be differenced before
      *  it reaches the base simCycleCount — otherwise the pace pill climbs
      *  without bound. Same discipline as F1 retiredDelta. */
     private f4LastAbs = -1;
+    private f4LastCycleAbs = -1;
     private f4Delta(abs: number, fallback: number): number {
-        const a = Math.floor(Number(abs));
         const fb = Math.max(1, Math.floor(Number(fallback)) || 1);
+        // Cycle-domain preference (v129 ART): the engine's shared clock
+        // (instruction_count()) counts executed instructions PLUS ART
+        // fetch-stall cycles — the same domain the guest's DWT CYCCNT /
+        // SysTick / micros() run in. The facade's instCount counts
+        // instructions only. Crediting simCycleCount in the instruction
+        // domain while the guest measures time in the cycle domain
+        // collapses DHT22 wakeUs (guest delayMicroseconds(1100) exits
+        // after ~33-41K instructions on V407/F401 at LATENCY=5, measured
+        // 198-317us against the model's >=500us wake threshold → NaN;
+        // F429@72MHz passes only because its stall ratio is ~1).
+        // Components stamp/schedule in simCycleCount units, so credit
+        // that domain from instruction_count() when the bundle offers
+        // it; older bundles fall through to the instruction delta.
+        try {
+            const cycleNow = (this as any).f4CycleNowFn;
+            if (typeof cycleNow === 'function') {
+                const now = Number(cycleNow());
+                if (Number.isFinite(now) && now >= 0) {
+                    const last = this.f4LastCycleAbs;
+                    this.f4LastCycleAbs = now;
+                    if (last >= 0 && now >= last) return Math.max(1, now - last);
+                }
+            }
+        } catch { /* fall through to the instruction delta */ }
+        const a = Math.floor(Number(abs));
         if (Number.isFinite(a) && a >= 0 && this.f4LastAbs >= 0 && a >= this.f4LastAbs) {
             const d = a - this.f4LastAbs;
             this.f4LastAbs = a;
@@ -856,10 +1139,49 @@ export class Stm32f4Runner extends ArmRunnerBase {
             for (let o = 0; o < 7; o++) {
                 try { regs.push(Number(rg.call(mcu, 'I2C1', o)) & 0xff); } catch { return; }
             }
+            // F429 default Wire = I2C3: if the guest wrote there, the I2C1
+            // regfile stays all-zero — fall back to the default-bus regfile.
+            try {
+                const alt = String((this as any).f4I2cDefault || '');
+                if (alt && alt !== 'I2C1' && regs.every((v) => v === 0)) {
+                    const altRegs: number[] = [];
+                    for (let o = 0; o < 7; o++) altRegs.push(Number(rg.call(mcu, alt, o)) & 0xff);
+                    if (altRegs.some((v) => v !== 0)) { regs.length = 0; regs.push(...altRegs); }
+                }
+            } catch { /* mirror fallback never breaks the drain */ }
             const key = regs.join(',');
             if ((this as any).f4RtcKey === key) return;
             (this as any).f4RtcKey = key;
             try { inst.onI2CWriteRegister(0, regs); } catch { /* ignore */ }
+        } catch { /* mirror never breaks the drain */ }
+    }
+
+    /** JS→native FT5336 touch mirror (see buildBusSpecs ftAddrs):
+     *  the guest reads the engine regfile at 0x38 synchronously, so
+     *  push the component touch image (TD_STATUS 0x02, TOUCH1
+     *  XH/XL/YH/YL 0x03..0x06 — FocalTech FT5336 register map) into
+     *  regs 0x02..0x06 whenever it changes. Idle cost: one property
+     *  read when no touch instance is cached. */
+    private drainFt5336(): void {
+        try {
+            const inst = (this as any).f4FtTouch;
+            if (!inst || typeof inst.ft5336Register !== 'function') return;
+            const mcu = (this as any).mcu;
+            if (!mcu || typeof mcu.regfileSet !== 'function') return;
+            const vals: number[] = [];
+            for (let r = 0x02; r <= 0x06; r++) {
+                vals.push(Number(inst.ft5336Register(r)) & 0xff);
+            }
+            const key = vals.join(',');
+            if ((this as any).f4FtKey === key) return;
+            (this as any).f4FtKey = key;
+            for (let i = 0; i < vals.length; i++) {
+                try { mcu.regfileSet('I2C1', 0x02 + i, vals[i]); } catch { /* ignore */ }
+                try {
+                    const alt = String((this as any).f4I2cDefault || '');
+                    if (alt && alt !== 'I2C1') mcu.regfileSet(alt, 0x02 + i, vals[i]);
+                } catch { /* ignore */ }
+            }
         } catch { /* mirror never breaks the drain */ }
     }
 
@@ -971,15 +1293,29 @@ export class Stm32f4Runner extends ArmRunnerBase {
         options: AVRRunnerOptions & { chip?: string; sessionId?: string; gatewayUrl?: string } = {},
     ) {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
-        // Chip map: F401/F411/F407/F407VE/F429 package table (default
-        // stm32f407 Discovery). Attr / option wins; board TYPE implies the
-        // chip when absent (openhw-stm32f429 → stm32f429, …).
+        // Chip map: STM32F4_EMU_CHIPS table (default stm32f407 Discovery).
+        // Attr / option wins; board TYPE implies the chip when absent
+        // (openhw-stm32f429 → stm32f429, openhw-nucleo-f767zi → …767zi).
+        // A bare token chip attr ('F767ZI', 'nucleo_f767zi') normalizes
+        // through the same table — the facade only accepts exact keys.
         const optChip = String((options as any)?.chip || '');
         const typeStr = String((options as any)?.boardType || '');
-        this.chip = (/^[a-z0-9_+-]+$/i.test(optChip) && optChip ? optChip : f4ChipForType(typeStr)).toLowerCase();
-        if (f4SerialUsart(this.chip) === 2) {
+        if (/^[a-z0-9_+-]+$/i.test(optChip) && optChip) {
+            const raw = optChip.toLowerCase();
+            this.chip = stm32F4ChipInfo(raw) ? raw : (stm32F4ChipForType(raw) || raw);
+        } else {
+            this.chip = f4ChipForType(typeStr);
+        }
+        const sport = f4SerialPort(this.chip).port;
+        if (sport === 2) {
             this.uartTxPins = [...F4_UART2_TX, ...F4_UART_TX];
             this.uartRxPins = [...F4_UART2_RX, ...F4_UART_RX];
+        } else if (sport === 3) {
+            this.uartTxPins = [...F4_UART3_TX, ...F4_UART_TX];
+            this.uartRxPins = [...F4_UART3_RX, ...F4_UART_RX];
+        } else if (sport === 4) {
+            this.uartTxPins = [...F4_UART4_TX, ...F4_UART_TX];
+            this.uartRxPins = [...F4_UART4_RX, ...F4_UART_RX];
         }
         try { this.snapshotCompAttrs(componentsDef); } catch { /* never breaks construction */ }
         // Unified-gateway Ethernet (F407/F429 only — F401/F411 have no
@@ -991,9 +1327,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
         void this.boot('openhw-stm32f4');
     }
 
-    /** True when this chip has Ethernet silicon (F407 family + F429). */
+    /** True when this chip has Ethernet silicon (registry table
+     *  `ethernet` flag — engine FEATURES matrix — or the legacy
+     *  F407/F429 substring for unknown chips). */
     private get f4EthCapable(): boolean {
         const c = String(this.chip || '').toLowerCase();
+        if (stm32F4ChipInfo(c)?.ethernet) return true;
         return c.includes('407') || c.includes('429');
     }
 
@@ -1028,14 +1367,30 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     (self as any).sdModelLive =
                         typeof (bindingsMod as any)?.add_spi_sd_card === 'function';
                 } catch { try { (self as any).sdModelLive = false; } catch { /* ignore */ } }
+                try {
+                    (self as any).f4RfLive =
+                        typeof (bindingsMod as any)?.add_spi_regfile === 'function';
+                } catch { try { (self as any).f4RfLive = false; } catch { /* ignore */ } }
+                // Cycle-domain clock for f4Delta (see its comment): the
+                // bindings' instruction_count() is the engine's shared
+                // instr+ART-stall clock. Absent on older bundles → the
+                // instruction delta stands. Cursor reseeded per boot.
+                try {
+                    (self as any).f4CycleNowFn =
+                        typeof (bindingsMod as any)?.instruction_count === 'function'
+                            ? () => Number((bindingsMod as any).instruction_count())
+                            : null;
+                    (self as any).f4LastCycleAbs = -1;
+                } catch { try { (self as any).f4CycleNowFn = null; } catch { /* ignore */ } }
                 if (!STM32F4) {
                     console.warn('[Stm32f4Runner] engine unavailable (test env?) — idle.');
                     return;
                 }
                 // Fetch SVD + wasm bytes from public/ so the facade never
-                // touches the filesystem. SVD is per-chip (vendored 401/407/
-                // 411/429; 407ve shares the 407 SVD); the root copy is the
-                // F407 fallback when the per-chip asset is missing.
+                // touches the filesystem. SVD is per-chip via the
+                // registry table (41 files mirrored; f407ve shares the
+                // f407 SVD); the root copy is the F407 fallback when the
+                // per-chip asset is missing.
                 let svdXml: string | undefined;
                 let wasmBytes: Uint8Array | undefined;
                 const svdName = f4SvdFor(self.chip);
@@ -1071,7 +1426,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // enable_irqs:true for every Arduino board row).
                 const withAssets: any = {
                     chip: self.chip, bindings,
-                    uart_addr: f4SerialUsart(self.chip) === 2 ? 0x40004400 : 0x40011000,
+                    // Per-chip Serial base from the registry table (engine
+                    // harness uartAddr; SVD-verified there). Legacy chips
+                    // resolve identically (f407 → USART2, else USART1).
+                    uart_addr: f4SerialPort(self.chip).addr,
                     enable_irqs: true,
                 };
                 // Translated-block execution: the owner build's general
@@ -1135,7 +1493,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     const battrs = self.compAttrById?.get?.(self.boardId) || {};
                     const ethIrqAttr = String((battrs as any)?.ethIrq ?? '').toLowerCase();
                     const wantIrq = (ethIrqAttr === 'on' || ethIrqAttr === '1' || ethIrqAttr === 'true');
-                    if (wantIrq && /407|429/.test(String(self.chip || ''))) {
+                    if (wantIrq && self.f4EthCapable) {
                         (withAssets as any).irq_eth = true;
                     }
                 } catch { /* irq flag never breaks boot */ }
@@ -1169,6 +1527,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     delete (self as any).f4FinePresent; delete (self as any).f4NeoPresent;
                     delete (self as any).f4SpiFine; delete (self as any).f4I2cFine; delete (self as any).f4I2cBusy;
                     delete (self as any).f4RtcMirror; delete (self as any).f4RtcKey; delete (self as any).f4DhtDrive;
+                    delete (self as any).f4FtTouch; delete (self as any).f4FtKey;
+                    delete (self as any).f4RfLive; delete (self as any).f4RfWanted; // f4RfCsPins intentionally NOT deleted here: buildBusSpecs (above) already stored this boot's fresh set
                     delete (self as any).f4SaiTick;
                     delete (self as any).f4NeedsLevel; delete (self as any).f4AdcLast; delete (self as any).f4DrainCount;
                     let cell = '';
@@ -1207,7 +1567,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // so drains never scan the instance map (LTDC + USB +
                     // cell sinks, PWM listeners, one-wire presence).
                     try {
-                        let ltdcSink: any = null, usbSink: any = null, rtcMirror: any = null;
+                        let ltdcSink: any = null, usbSink: any = null, rtcMirror: any = null, ftTouch: any = null;
                         const pwmInsts: any[] = [];
                         let dhtPresent = false;
                         // Unified fine-stepping presence (see f4FineEngaged):
@@ -1221,6 +1581,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 else if (t === 'openhw-usb-device' && !usbSink) usbSink = inst;
                                 else if ((t === 'openhw-ds1307-rtc' || t === 'wokwi-ds1307-rtc') && !rtcMirror
                                     && typeof (inst as any)?.onI2CWriteRegister === 'function') rtcMirror = inst;
+                                // FT5336 touch instance (regfile mirror source).
+                                // B7 adaptation vs patch text: folded into this
+                                // self.instances loop (patch's `this.instances`
+                                // here would be the engine object, not the runner).
+                                else if (t === 'openhw-ili9341-touch' && !ftTouch
+                                    && typeof (inst as any)?.ft5336Register === 'function') ftTouch = inst;
                                 try {
                                     if (typeof (inst as any)?.onPWM === 'function'
                                         && typeof (inst as any)?.getPWMPinNames !== 'function') pwmInsts.push(inst);
@@ -1242,6 +1608,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             } catch { /* ignore */ }
                         }
                         (self as any).f4Sinks = { ltdc: ltdcSink, usb: usbSink };
+                        (self as any).f4FtTouch = ftTouch || null;
+                        try { delete (self as any).f4FtKey; } catch { /* ignore */ }
                         (self as any).f4RtcMirror = rtcMirror || null;
                         try { delete (self as any).f4RtcKey; } catch { /* ignore */ }
                         (self as any).f4PwmInsts = pwmInsts;
@@ -1401,7 +1769,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             const c = Math.min(20000, remaining);
                             let r: any = null;
                             try { r = self.mcu.execute(c); } catch { break; }
-                            coarseDone += self.f4Delta(Number(r?.instCount), c);
+                            const chunkDelta = self.f4Delta(Number(r?.instCount), c);
+                            coarseDone += chunkDelta;
+                            // Credit simCycleCount BEFORE the poll below:
+                            // dhtPollInput stamps edges with simCycleCount,
+                            // and the base runLoop only credits the wrapper
+                            // return after stepBudget finishes — without
+                            // this, every coarse poll in the tick stamps
+                            // tick-start time and the DHT model's wakeUs
+                            // collapses (V407 measured 198us for a nominal
+                            // 1100us delayMicroseconds(1100) LOW; F401 317us;
+                            // F429 passed only because its stale delta
+                            // happened to exceed 500us at 72MHz). Returning
+                            // 0 below keeps the base +1 floor, matching the
+                            // stepDhtFine discipline (no double count).
+                            try { (self as any).simCycleCount += chunkDelta; } catch { /* ignore */ }
                             remaining -= c;
                             if (r?.stopped) break;
                             // Mid-chunk DHT poll: the engine gpio hooks are
@@ -1419,7 +1801,11 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 }
                             } catch { /* gate never breaks stepping */ }
                         }
-                        return coarseDone || 0;
+                        // Chunks already credited simCycleCount above (and
+                        // stepDhtFine credits its own slices): return 0 so
+                        // the base adds only its +1 floor — returning
+                        // coarseDone would double-count every chunk.
+                        return 0;
                     }
                     (self as any).f4SpiHot--;
                     let done = 0;
@@ -1467,6 +1853,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // Native→JS RTC mirror (served-partition read addresses):
                 // keeps the JS RTC clock tracking the guest-set time.
                 try { (self as any).drainRtc(); } catch { /* mirror never breaks the drain */ }
+                try { (self as any).drainFt5336(); } catch { /* mirror never breaks the drain */ }
                 // RNG entropy top-up: while the guest holds RNGEN, keep
                 // ≥8 words pooled (one word per regen; the boot seed covers
                 // short reads, sustained polling drains it). Gated on RNGEN
@@ -1725,6 +2112,25 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     const mcu: any = self.mcu;
                     if (usink && mcu && typeof mcu.usbInjectSetup === 'function') {
                         const st: any = ((self as any).f4Usb = (self as any).f4Usb || { phase: 'init', waits: 0, rx: 0, echo: '', link: '' });
+                        // Host kind from the board firmware attr (engine
+                        // usbhost.js opts.kind parity): FIXEDBIN images for
+                        // usb_hid_test/usb_msc_test select the HID/MSC class
+                        // scripts; everything else is CDC. Resolved once.
+                        if (!st.kind) {
+                            try {
+                                const fwAttr = String(((self.compAttrById?.get?.(self.boardId) || {}) as any)?.firmware || '');
+                                st.kind = fwAttr.includes('usb_hid_test') ? 'hid' : fwAttr.includes('usb_msc_test') ? 'msc' : 'cdc';
+                            } catch { st.kind = 'cdc'; }
+                        }
+                        const cbwBytes = (tag: number, flags: number, xferLen: number, cdb: number[]): number[] => {
+                            const b = new Array(31).fill(0);
+                            b[0] = 0x55; b[1] = 0x53; b[2] = 0x42; b[3] = 0x43;
+                            b[4] = tag & 0xff; b[5] = (tag >> 8) & 0xff; b[6] = (tag >> 16) & 0xff; b[7] = (tag >> 24) & 0xff;
+                            b[8] = xferLen & 0xff; b[9] = (xferLen >> 8) & 0xff; b[10] = (xferLen >> 16) & 0xff; b[11] = (xferLen >> 24) & 0xff;
+                            b[12] = flags; b[14] = 16;
+                            for (let i = 0; i < cdb.length; i++) b[15 + i] = cdb[i] & 0xff;
+                            return b;
+                        };
                         try {
                             let chunk = '';
                             const qlen = Math.min(txQueue.length, 1024);
@@ -1732,11 +2138,17 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             if (chunk) st.uart = (String(st.uart || '') + chunk).slice(-8000);
                         } catch { /* markers are best-effort */ }
                         const uart: string = String(st.uart || '');
+                        // Source 'uart0' (not 'usbhost'): the page serial
+                        // ingress arbitrates ONE active source per board and
+                        // drops other-source chunks within 240ms of the guest
+                        // stream (RP2040 mirror dedup) — interleaved host
+                        // proof lines were silently eaten (USB_ECHO missing
+                        // while guest echo + sink state were perfect).
                         const say = (line: string) => {
                             try {
                                 const tag = line + '\n';
                                 for (let i = 0; i < tag.length; i++) {
-                                    try { (self as any).emitTxByte(tag.charCodeAt(i), 'usbhost'); } catch { break; }
+                                    try { (self as any).emitTxByte(tag.charCodeAt(i), 'uart0'); } catch { break; }
                                 }
                             } catch { /* ignore */ }
                         };
@@ -1793,8 +2205,18 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 if (uart.includes('USBRST')) {
                                     try { mcu.usbEnumerated(); } catch { /* ignore */ }
                                     try { dbg(`USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x${(Number(mcu.read32?.(0x50000014)) >>> 0).toString(16)}`); } catch { dbg('USBRST marker seen -> usbEnumerated called'); }
-                                    st.phase = 'setupDev'; st.waits = 0;
+                                    st.phase = 'waitEnum'; st.waits = 0;
                                 } else if (bump()) fail('no USBRST');
+                                break;
+                            case 'waitEnum':
+                                // Engine usbhost gate ({waitUart:'ENUMDNE'}): the
+                                // guest must consume ENUMDNE (and print it) before
+                                // the first SETUP lands — injecting in the same
+                                // drain as usbEnumerated() loses the latch before
+                                // the guest's WAIT polls it (guest: USB FAIL
+                                // enumdne while host-side GINTSTS reads 0x2038).
+                                if (uart.includes('ENUMDNE')) { st.phase = 'setupDev'; st.waits = 0; }
+                                else if (bump()) fail('no ENUMDNE print');
                                 break;
                             case 'setupDev':
                                 try { mcu.usbInjectSetup([0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00]); } catch { fail('setup inject'); break; }
@@ -1818,7 +2240,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 if (r === 'STALL') fail('STALL on config desc');
                                 else if (Array.isArray(r)) {
                                     const total = (r[2] | (r[3] << 8)) >>> 0;
-                                    if (r[1] !== 2 || total !== 67 || r.length !== 67 || r[4] !== 2) fail('bad config desc');
+                                    const exp = st.kind === 'hid' ? [34, 1] : st.kind === 'msc' ? [32, 1] : [67, 2];
+                                    if (r[1] !== 2 || total !== exp[0] || r.length !== exp[0] || r[4] !== exp[1]) fail('bad config desc');
                                     else { outZlp(0); st.phase = 'setupLang'; st.waits = 0; }
                                 } else if (bump()) fail('config desc timeout');
                                 break;
@@ -1832,8 +2255,19 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 if (r === 'STALL') fail('STALL on lang string');
                                 else if (Array.isArray(r)) {
                                     if (!eq(r.slice(0, 4), [4, 3, 9, 4])) fail('bad lang string');
-                                    else { outZlp(0); st.phase = 'setupStall'; st.waits = 0; }
+                                    else { outZlp(0); st.phase = st.kind === 'cdc' ? 'setupStall' : 'setupStr2'; st.waits = 0; }
                                 } else if (bump()) fail('lang string timeout');
+                                break;
+                            }
+                            case 'setupStr2':
+                                try { mcu.usbInjectSetup([0x80, 0x06, 0x02, 0x03, 0x00, 0x00, 0xFF, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'takeStr2'; st.waits = 0;
+                                break;
+                            case 'takeStr2': {
+                                const r = takeIn(0);
+                                if (r === 'STALL') fail('STALL on string2');
+                                else if (Array.isArray(r)) { outZlp(0); st.phase = 'setupAddr'; st.waits = 0; }
+                                else if (bump()) fail('string2 timeout');
                                 break;
                             }
                             case 'setupStall':
@@ -1850,7 +2284,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             case 'waitStallClear': {
                                 let si = 0, so = 0;
                                 try { si = Number(mcu.usbInStatus(0)) || 0; so = Number(mcu.usbOutStatus(0)) || 0; } catch { /* ignore */ }
-                                if (uart.includes('USB stall clear') && si !== 2 && so !== 2) { st.phase = 'setupAddr'; st.waits = 0; }
+                                if (uart.includes('USB stall clear') && si !== 2 && so !== 2) { st.phase = st.kind === 'hid' ? 'hidRep3' : 'setupAddr'; st.waits = 0; }
                                 else if (bump()) fail('STALL stuck');
                                 break;
                             }
@@ -1874,7 +2308,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 const r = takeIn(0);
                                 if (Array.isArray(r)) {
                                     if (r.length !== 0) fail('SET_CONFIGURATION should ZLP');
-                                    else { st.phase = 'setupLine'; st.waits = 0; }
+                                    else { st.phase = st.kind === 'hid' ? 'hidWaitEnum' : st.kind === 'msc' ? 'mscWaitEnum' : 'setupLine'; st.waits = 0; }
                                 } else if (bump()) fail('SET_CONFIGURATION timeout');
                                 break;
                             }
@@ -1904,6 +2338,174 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 } else if (bump()) fail('SET_LINE_CODING timeout');
                                 break;
                             }
+                            // HID class script (engine usbhost.js kind=hid
+                            // parity): interrupt-IN reports on EP1, report
+                            // descriptor fetch, SET/GET_PROTOCOL +
+                            // SET/GET_IDLE, SET_REPORT data stage, then the
+                            // shared STALL probe (setupStall phases) and a
+                            // third report. PKTSTS complete words (4/3) are
+                            // guest-consumed from GRXSTSP — the host never
+                            // pops RX status words, so no host-side handling
+                            // is needed for them.
+                            case 'hidWaitEnum':
+                                if (uart.includes('USB enum done')) { st.phase = 'hidRep1'; st.waits = 0; }
+                                else if (bump()) fail('no HID enum done');
+                                break;
+                            case 'hidRep1': case 'hidRep2': case 'hidRep3': {
+                                const r = takeIn(1);
+                                if (r === 'STALL') fail('STALL on HID EP1');
+                                else if (Array.isArray(r)) {
+                                    st.rx = Number(st.rx || 0) + r.length; st.echo = 'HID report';
+                                    st.phase = st.phase === 'hidRep1' ? 'hidRepDescSetup' : st.phase === 'hidRep2' ? 'setupStall' : 'hidWaitDone';
+                                    st.waits = 0;
+                                } else if (bump()) fail('HID report timeout');
+                                break;
+                            }
+                            case 'hidRepDescSetup':
+                                try { mcu.usbInjectSetup([0x81, 0x06, 0x00, 0x22, 0x00, 0x00, 0xFF, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'hidRepDescTake'; st.waits = 0;
+                                break;
+                            case 'hidRepDescTake': {
+                                const r = takeIn(0);
+                                if (r === 'STALL') fail('STALL on report desc');
+                                else if (Array.isArray(r)) { outZlp(0); st.phase = 'hidSetProtoSetup'; st.waits = 0; }
+                                else if (bump()) fail('report desc timeout');
+                                break;
+                            }
+                            case 'hidSetProtoSetup':
+                                try { mcu.usbInjectSetup([0x21, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'hidSetProtoTake'; st.waits = 0;
+                                break;
+                            case 'hidSetProtoTake': {
+                                const r = takeIn(0);
+                                if (Array.isArray(r)) { if (r.length !== 0) fail('SET_PROTOCOL should ZLP'); else { st.phase = 'hidGetProtoSetup'; st.waits = 0; } }
+                                else if (bump()) fail('SET_PROTOCOL timeout');
+                                break;
+                            }
+                            case 'hidGetProtoSetup':
+                                try { mcu.usbInjectSetup([0xA1, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'hidGetProtoTake'; st.waits = 0;
+                                break;
+                            case 'hidGetProtoTake': {
+                                const r = takeIn(0);
+                                if (r === 'STALL') fail('STALL on GET_PROTOCOL');
+                                else if (Array.isArray(r)) { outZlp(0); st.phase = 'hidSetIdleSetup'; st.waits = 0; }
+                                else if (bump()) fail('GET_PROTOCOL timeout');
+                                break;
+                            }
+                            case 'hidSetIdleSetup':
+                                try { mcu.usbInjectSetup([0x21, 0x0A, 0x00, 0x7D, 0x00, 0x00, 0x00, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'hidSetIdleTake'; st.waits = 0;
+                                break;
+                            case 'hidSetIdleTake': {
+                                const r = takeIn(0);
+                                if (Array.isArray(r)) { if (r.length !== 0) fail('SET_IDLE should ZLP'); else { st.phase = 'hidGetIdleSetup'; st.waits = 0; } }
+                                else if (bump()) fail('SET_IDLE timeout');
+                                break;
+                            }
+                            case 'hidGetIdleSetup':
+                                try { mcu.usbInjectSetup([0xA1, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'hidGetIdleTake'; st.waits = 0;
+                                break;
+                            case 'hidGetIdleTake': {
+                                const r = takeIn(0);
+                                if (r === 'STALL') fail('STALL on GET_IDLE');
+                                else if (Array.isArray(r)) { outZlp(0); st.phase = 'hidSetReportSetup'; st.waits = 0; }
+                                else if (bump()) fail('GET_IDLE timeout');
+                                break;
+                            }
+                            case 'hidSetReportSetup':
+                                try { mcu.usbInjectSetup([0x21, 0x09, 0x00, 0x02, 0x00, 0x00, 0x01, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'hidSetReportOut'; st.waits = 0;
+                                break;
+                            case 'hidSetReportOut':
+                                justOut = true;
+                                try { mcu.usbInjectOut(0, [0x02]); } catch { fail('set report inject'); break; }
+                                st.phase = 'hidSetReportTake'; st.waits = 0;
+                                break;
+                            case 'hidSetReportTake': {
+                                const r = takeIn(0);
+                                if (Array.isArray(r)) { if (r.length !== 0) fail('SET_REPORT status should ZLP'); else { st.phase = 'hidRep2'; st.waits = 0; } }
+                                else if (bump()) fail('SET_REPORT timeout');
+                                break;
+                            }
+                            case 'hidWaitDone':
+                                if (uart.includes('USB hid done')) { say('USB_HOST:PASS'); st.echo = 'HID reports'; st.phase = 'done'; }
+                                else if (bump()) fail('no USB hid done');
+                                break;
+                            // MSC bulk-only transport (engine usbhost.js
+                            // kind=msc parity): GET_MAX_LUN, then CBW EP1 OUT
+                            // / data+CSW EP1 IN rounds (TEST UNIT READY,
+                            // INQUIRY, REQUEST SENSE, READ CAPACITY(10),
+                            // READ(10) 1024B). OUT cases set justOut so the
+                            // drain loop stops until the guest consumes.
+                            case 'mscWaitEnum':
+                                if (uart.includes('USB enum done')) { st.phase = 'mscMaxLunSetup'; st.waits = 0; }
+                                else if (bump()) fail('no MSC enum done');
+                                break;
+                            case 'mscMaxLunSetup':
+                                try { mcu.usbInjectSetup([0xA1, 0xFE, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00]); } catch { fail('setup inject'); break; }
+                                st.phase = 'mscMaxLunTake'; st.waits = 0;
+                                break;
+                            case 'mscMaxLunTake': {
+                                const r = takeIn(0);
+                                if (r === 'STALL') fail('STALL on GET_MAX_LUN');
+                                else if (Array.isArray(r)) { outZlp(0); st.phase = 'mscTurOut'; st.waits = 0; }
+                                else if (bump()) fail('GET_MAX_LUN timeout');
+                                break;
+                            }
+                            case 'mscTurOut':
+                                justOut = true;
+                                try { mcu.usbInjectOut(1, cbwBytes(0x11111111, 0x00, 0, [0x00])); } catch { fail('bulk inject'); break; }
+                                st.phase = 'mscTurTake'; st.waits = 0;
+                                break;
+                            case 'mscTurTake': {
+                                const r = takeIn(1);
+                                if (r === 'STALL') fail('STALL on TUR CSW');
+                                else if (Array.isArray(r)) { st.rx = Number(st.rx || 0) + r.length; st.phase = 'mscInqOut'; st.waits = 0; }
+                                else if (bump()) fail('TUR CSW timeout');
+                                break;
+                            }
+                            case 'mscInqOut':
+                                justOut = true;
+                                try { mcu.usbInjectOut(1, cbwBytes(0x22222222, 0x80, 36, [0x12, 0, 0, 0, 36])); } catch { fail('bulk inject'); break; }
+                                st.phase = 'mscInqTake1'; st.waits = 0;
+                                break;
+                            case 'mscInqTake1': case 'mscInqTake2': case 'mscSenseTake1': case 'mscSenseTake2':
+                            case 'mscCapTake1': case 'mscCapTake2': case 'mscReadTake1': case 'mscReadTake2': {
+                                const r = takeIn(1);
+                                if (r === 'STALL') fail('STALL on MSC EP1');
+                                else if (Array.isArray(r)) {
+                                    st.rx = Number(st.rx || 0) + r.length;
+                                    const nxt: Record<string, string> = {
+                                        mscInqTake1: 'mscInqTake2', mscInqTake2: 'mscSenseOut',
+                                        mscSenseTake1: 'mscSenseTake2', mscSenseTake2: 'mscCapOut',
+                                        mscCapTake1: 'mscCapTake2', mscCapTake2: 'mscReadOut',
+                                        mscReadTake1: 'mscReadTake2', mscReadTake2: 'mscWaitDone',
+                                    };
+                                    st.phase = nxt[st.phase] || 'mscWaitDone'; st.waits = 0;
+                                } else if (bump()) fail('MSC EP1 timeout');
+                                break;
+                            }
+                            case 'mscSenseOut':
+                                justOut = true;
+                                try { mcu.usbInjectOut(1, cbwBytes(0x33333333, 0x80, 18, [0x03, 0, 0, 0, 18])); } catch { fail('bulk inject'); break; }
+                                st.phase = 'mscSenseTake1'; st.waits = 0;
+                                break;
+                            case 'mscCapOut':
+                                justOut = true;
+                                try { mcu.usbInjectOut(1, cbwBytes(0x44444444, 0x80, 8, [0x25])); } catch { fail('bulk inject'); break; }
+                                st.phase = 'mscCapTake1'; st.waits = 0;
+                                break;
+                            case 'mscReadOut':
+                                justOut = true;
+                                try { mcu.usbInjectOut(1, cbwBytes(0x01020304, 0x80, 1024, [0x28, 0, 0, 0, 0, 2, 0, 0, 2, 0])); } catch { fail('bulk inject'); break; }
+                                st.phase = 'mscReadTake1'; st.waits = 0;
+                                break;
+                            case 'mscWaitDone':
+                                if (uart.includes('USB msc done')) { say('USB_HOST:PASS'); st.echo = 'MSC BOT'; st.phase = 'done'; }
+                                else if (bump()) fail('no USB msc done');
+                                break;
                             case 'echo1':
                                 try { mcu.usbInjectOut(1, HELLO); } catch { fail('bulk inject'); break; }
                                 st.phase = 'takeEcho1'; st.waits = 0;
@@ -1957,7 +2559,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         try {
                             const tag = line + '\n';
                             for (let i = 0; i < tag.length; i++) {
-                                try { (self as any).emitTxByte(tag.charCodeAt(i), 'f4cell'); } catch { break; }
+                                try { (self as any).emitTxByte(tag.charCodeAt(i), 'uart0'); } catch { break; }
                             }
                         } catch { /* ignore */ }
                     };
@@ -2110,12 +2712,22 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 return txQueue.splice(0, Math.min(txQueue.length, 1024));
             },
             injectUartByte(value: number) {
-                // RX goes to the board's own Serial port: usart2 on plain
-                // Disco F407, usart1 everywhere else (mirrors uart_addr).
+                // RX goes to the board's own Serial port. Preferred path:
+                // the emulator's uart_addr injection (per-chip Serial
+                // base from the registry table — correct on every family
+                // layout: USART3/UART4/LPUART1/plain-USART bases differ
+                // from the facade's fixed F4-layout USART_BASE slots).
+                // Equivalent for the legacy chips (their uart_addr IS
+                // their slot base). Fallback: the facade slot object.
+                try {
+                    const emu = (self.mcu as any)?._emu;
+                    if (typeof emu?.sendUartByte === 'function') { emu.sendUartByte(value & 0xff); return; }
+                } catch { /* ignore */ }
                 const ch = String.fromCharCode(value & 0xff);
                 try {
-                    if (f4SerialUsart(self.chip) === 2) self.mcu?.usart2?.send?.(ch);
-                    else self.mcu?.usart1?.send?.(ch);
+                    const port = f4SerialUsart(self.chip);
+                    const u = (self.mcu as any)?.[`usart${port}`] || self.mcu?.usart1;
+                    u?.send?.(ch);
                 } catch { /* ignore */ }
             },
             getPc(): number {
@@ -2128,6 +2740,34 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     const raw = String(pinId || '').toUpperCase();
                     const m = raw.match(/^P?([A-K])(\d{1,2})$/);
                     if (!m) return;
+                    // Guest-output pins are driven by the firmware (ODR);
+                    // the harness must never force input_state on them.
+                    // Engine CS selection reads input_state|output_state
+                    // (gpio.rs read_port), so a net-idle HIGH mirrored
+                    // here permanently deselects SPI regfiles whose CSN
+                    // the guest pulls LOW (NRF24 STATUS:FF, node-proven
+                    // via gpio.pin.setInput(true)). Regfile CS pins are
+                    // skipped+cleared outright (boot pre-poll latches
+                    // input_state while MODER is still input-at-reset,
+                    // before any mode guard could engage); other output
+                    // pins (MODER!=00) keep input_state cleared.
+                    try {
+                        const pinKey = `P${m[1]}${Number(m[2])}`;
+                        const rfSet = (self as any).f4RfCsPins;
+                        if (rfSet && typeof rfSet.has === 'function' && rfSet.has(pinKey)) {
+                            try { self.mcu?.gpio?.pin?.(m[1], Number(m[2]))?.setInput?.(false); } catch { /* ignore */ }
+                            return;
+                        }
+                        const emu0 = (self.mcu as any)?._emu;
+                        if (emu0 && typeof emu0.periphRead === 'function') {
+                            const moderAddr = 0x40020000 + (m[1].charCodeAt(0) - 65) * 0x400;
+                            const mode = (Number(emu0.periphRead(moderAddr, 4)) >>> (Number(m[2]) * 2)) & 3;
+                            if (mode !== 0) {
+                                try { self.mcu?.gpio?.pin?.(m[1], Number(m[2]))?.setInput?.(false); } catch { /* ignore */ }
+                                return;
+                            }
+                        }
+                    } catch { /* mode probe never blocks injection */ }
                     self.mcu?.gpio?.pin?.(m[1], Number(m[2]))?.setInput?.(!!high);
                     // IDR is what digitalRead() samples. The engine only
                     // refreshes it on an observed edge, so a level static from
@@ -2306,16 +2946,18 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 } catch { /* skip missing pin */ }
             }
         }
-        // F429 PG13 lives outside the A–E subset — watch it explicitly.
-        if (led.bank === 'G') {
+        // LEDs outside the A–E subset (F429 PG13, F469I PG6, F769I PJ13,
+        // N657X0 PG0) — watch the LED pin explicitly, whatever bank.
+        if (!['A', 'B', 'C', 'D', 'E'].includes(led.bank)) {
             try {
-                const h = this.mcu.gpio.pin('G', 13);
+                const h = this.mcu.gpio.pin(led.bank, led.pin);
+                const label = `P${led.bank}${led.pin}`;
                 const u = h.on('change', (high: boolean) => {
-                    this.publishGpio('PG13', !!high);
+                    this.publishGpio(label, !!high);
                     try { (this.instances.get(this.boardId) as any)?.setState?.({ builtInLed: !!high }); } catch { /* ignore */ }
                 });
                 if (typeof u === 'function') unsubs.push(u);
-            } catch { /* skip missing pin */ }
+            } catch { /* skip missing pin (bank absent on this chip) */ }
         }
     }
 
@@ -2462,6 +3104,16 @@ export class Stm32f4Runner extends ArmRunnerBase {
     }
 
     protected maxBudgetPerTick(): number {
+        // USB-host cadence: the runner drains the USB host once per tick
+        // (in drainUartOut), but the guest firmware's WAIT budgets are
+        // 3M polls (~15M inst) per gate (USBRST/ENUMDNE/RX). At the 60M
+        // cap the guest burns a whole gate budget between drains (FAIL
+        // enumdne/rx while host-side GINTSTS already shows the latch —
+        // the engine usbhost comment's per-burst failure). Cap ticks at
+        // 2M inst when a USB device sink is on the board so every latch
+        // lands ~7x inside its budget (engine harness drains per 20K
+        // step; 2M/tick at 2ms ticks still allows 1G inst/s ceiling).
+        try { if ((this as any).f4Sinks?.usb) return 2_000_000; } catch { /* ignore */ }
         // 8M (1.2M -> 4M -> 6M -> 8M): bounds a stalled tab while letting
         // 10M (1.2M -> 4M -> 6M -> 8M -> 10M): bounds a stalled tab while
         // letting each tick cover ~60 guest-ms at the rate above. The

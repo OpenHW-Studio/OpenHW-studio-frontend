@@ -1,0 +1,97 @@
+✅ Environment variables loaded
+Using component directory: /home/danish1075/Documents/simulator/openhw-studio-emulator/src/components
+✅ Google OAuth strategy registered
+
+=============================================================
+  OPENHW STUDIO BACKEND - ROLE: SINGLE
+  Port: 5000
+=============================================================
+
+[LibraryIndex] Loading Arduino library index from /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/library_index.json...
+[LibraryIndex] Loaded 57290 Arduino library releases in 302ms.
+[LibraryIndex] Loading Python bundle index from /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/python_bundle_index.json...
+[LibraryIndex] Loaded Python bundle index successfully.
+Boot Sync: Checking permanent libraries pool...
+[LibrarySync] Permanent library verified: Adafruit NeoPixel
+[LibrarySync] Permanent library verified: Stepper
+[LibrarySync] Permanent library verified: Servo
+[LibrarySync] Permanent library verified: Adafruit GFX Library
+[LibrarySync] Permanent library verified: Adafruit SSD1306
+[LibrarySync] Permanent library verified: Adafruit ILI9341
+[LibrarySync] Permanent library verified: LiquidCrystal I2C
+[LibrarySync] Permanent library verified: PubSubClient
+[LibrarySync] Permanent library verified: ArduinoJson
+[LibrarySync] Permanent library verified: Adafruit MPU6050
+[LibrarySync] Permanent library verified: Adafruit BusIO
+[LibrarySync] Permanent library verified: Adafruit Unified Sensor
+[LibrarySync] Permanent library verified: Ticker
+[LibrarySync] Permanent library verified: DHT sensor library
+[LibrarySync] Permanent library verified: SparkFun MAX3010x Pulse and Proximity Sensor Library
+[LibrarySync] Permanent library verified: AccelStepper
+[LibrarySync] Permanent library verified: GxEPD2
+[LibrarySync] Permanent library verified: DallasTemperature
+[LibrarySync] Permanent library verified: ESP32Servo
+[LibrarySync] Permanent library verified: LedControl
+[LibrarySync] Permanent library verified: LiquidCrystal
+[LibrarySync] Permanent library verified: OneWire
+[LibrarySync] Permanent library verified: Blynk
+Attempting to connect to MongoDB...
+Connecting to MongoDB at: 127.0.0.1 ANOD
+MongoDB connection failed. Continuing without database-backed features.
+MongooseServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017
+    at _handleConnectionErrors (/home/danish1075/Documents/simulator/openhw-studio-backend/node_modules/mongoose/lib/connection.js:1169:11)
+    at NativeConnection.openUri (/home/danish1075/Documents/simulator/openhw-studio-backend/node_modules/mongoose/lib/connection.js:1100:11)
+    at async connectDB (file:///home/danish1075/Documents/simulator/openhw-studio-backend/src/db/connections.js:18:5)
+    at async file:///home/danish1075/Documents/simulator/openhw-studio-backend/src/server.js:63:19 {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'Unknown',
+    servers: Map(1) { '127.0.0.1:27017' => [ServerDescription] },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: null,
+    maxElectionId: null,
+    maxSetVersion: null,
+    commonWireVersion: 0,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  cause: TopologyDescription {
+    type: 'Unknown',
+    servers: Map(1) { '127.0.0.1:27017' => [ServerDescription] },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: null,
+    maxElectionId: null,
+    maxSetVersion: null,
+    commonWireVersion: 0,
+    logicalSessionTimeoutMinutes: null
+  }
+}
+⚠️  Running in DEGRADED MODE: Database-backed features (Auth, Profiles) will be unavailable.
+[Examples] Serving static files from: /home/danish1075/Documents/simulator/openhw-studio-examples/examples
+Live simulation WebSocket server ready on /api/live-simulations/ws
+node:events:497
+      throw er; // Unhandled 'error' event
+      ^
+
+Error: listen EADDRINUSE: address already in use :::5000
+    at Server.setupListenHandle [as _listen2] (node:net:1940:16)
+    at listenInCluster (node:net:1997:12)
+    at Server.listen (node:net:2102:7)
+    at file:///home/danish1075/Documents/simulator/openhw-studio-backend/src/server.js:322:8
+Emitted 'error' event on Server instance at:
+    at emitErrorNT (node:net:1976:8)
+    at process.processTicksAndRejections (node:internal/process/task_queues:89:21) {
+  code: 'EADDRINUSE',
+  errno: -98,
+  syscall: 'listen',
+  address: '::',
+  port: 5000
+}
+
+Node.js v22.22.2

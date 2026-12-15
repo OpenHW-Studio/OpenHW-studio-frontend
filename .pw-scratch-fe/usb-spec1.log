@@ -1,0 +1,77 @@
+
+Running 1 test using 1 worker
+
+USBDBG-WORKER: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-CONSOLE: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-WORKER: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-CONSOLE: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-WORKER: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-CONSOLE: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-WORKER: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#5 phase=setupLang GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#5 phase=setupLang GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#6 phase=takeLang GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#6 phase=takeLang GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#7 phase=setupStall GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#7 phase=setupStall GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#8 phase=waitStall GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#8 phase=waitStall GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#9 phase=takeAddr GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#9 phase=takeAddr GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#10 phase=takeCfg1 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#10 phase=takeCfg1 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#11 phase=takeLine GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#11 phase=takeLine GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#12 phase=takeLineData GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#12 phase=takeLineData GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#13 phase=takeEcho1 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#13 phase=takeEcho1 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#14 phase=takeEcho2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#14 phase=takeEcho2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#15 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#15 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#16 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#16 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#17 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#17 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#18 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#18 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#19 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#19 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#20 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#20 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#21 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#21 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#22 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#22 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#23 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#23 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#24 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#24 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#25 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#25 phase=done GINTSTS=0x80038
+  ✘  1 [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip (50.1s)
+
+
+  1) [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      40 |     }), CODE);
+      41 |     expect(setup.ok).toBe(true);
+    > 42 |     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+         |                                ^
+      43 |       forMs: 150000, selectTelemetry: ['usb1'], serialNeedle: 'USB done', telemetryMode: 'detail',
+      44 |     }));
+      45 |     expect(verdict.ok).toBe(true);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-usb.spec.js:42:32
+
+    Error Context: test-results/stm32f4-usb-F4-USB-OTG-FS--152fd-on-CDC-bulk-echo-round-trip-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip 

@@ -1,0 +1,977 @@
+✅ Environment variables loaded
+Using component directory: /home/danish1075/Documents/simulator/openhw-studio-emulator/src/components
+✅ Google OAuth strategy registered
+
+=============================================================
+  OPENHW STUDIO BACKEND - ROLE: SINGLE
+  Port: 5000
+=============================================================
+
+[LibraryIndex] Loading Arduino library index from /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/library_index.json...
+[LibraryIndex] Loaded 57290 Arduino library releases in 351ms.
+[LibraryIndex] Loading Python bundle index from /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/python_bundle_index.json...
+[LibraryIndex] Loaded Python bundle index successfully.
+Boot Sync: Checking permanent libraries pool...
+[LibrarySync] Permanent library verified: Adafruit NeoPixel
+[LibrarySync] Permanent library verified: Stepper
+[LibrarySync] Permanent library verified: Servo
+[LibrarySync] Permanent library verified: Adafruit GFX Library
+[LibrarySync] Permanent library verified: Adafruit SSD1306
+[LibrarySync] Permanent library verified: Adafruit ILI9341
+[LibrarySync] Permanent library verified: LiquidCrystal I2C
+[LibrarySync] Permanent library verified: PubSubClient
+[LibrarySync] Permanent library verified: ArduinoJson
+[LibrarySync] Permanent library verified: Adafruit MPU6050
+[LibrarySync] Permanent library verified: Adafruit BusIO
+[LibrarySync] Permanent library verified: Adafruit Unified Sensor
+[LibrarySync] Permanent library verified: Ticker
+[LibrarySync] Permanent library verified: DHT sensor library
+[LibrarySync] Permanent library verified: SparkFun MAX3010x Pulse and Proximity Sensor Library
+[LibrarySync] Permanent library verified: AccelStepper
+[LibrarySync] Permanent library verified: GxEPD2
+[LibrarySync] Permanent library verified: DallasTemperature
+[LibrarySync] Permanent library verified: ESP32Servo
+[LibrarySync] Permanent library verified: LedControl
+[LibrarySync] Permanent library verified: LiquidCrystal
+[LibrarySync] Permanent library verified: OneWire
+[LibrarySync] Permanent library verified: Blynk
+Attempting to connect to MongoDB...
+Connecting to MongoDB at: 127.0.0.1 ANOD
+MongoDB connection failed. Continuing without database-backed features.
+MongooseServerSelectionError: connect ECONNREFUSED 127.0.0.1:27017
+    at _handleConnectionErrors (/home/danish1075/Documents/simulator/openhw-studio-backend/node_modules/mongoose/lib/connection.js:1169:11)
+    at NativeConnection.openUri (/home/danish1075/Documents/simulator/openhw-studio-backend/node_modules/mongoose/lib/connection.js:1100:11)
+    at async connectDB (file:///home/danish1075/Documents/simulator/openhw-studio-backend/src/db/connections.js:18:5)
+    at async file:///home/danish1075/Documents/simulator/openhw-studio-backend/src/server.js:63:19 {
+  errorLabelSet: Set(0) {},
+  reason: TopologyDescription {
+    type: 'Unknown',
+    servers: Map(1) { '127.0.0.1:27017' => [ServerDescription] },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: null,
+    maxElectionId: null,
+    maxSetVersion: null,
+    commonWireVersion: 0,
+    logicalSessionTimeoutMinutes: null
+  },
+  code: undefined,
+  cause: TopologyDescription {
+    type: 'Unknown',
+    servers: Map(1) { '127.0.0.1:27017' => [ServerDescription] },
+    stale: false,
+    compatible: true,
+    heartbeatFrequencyMS: 10000,
+    localThresholdMS: 15,
+    setName: null,
+    maxElectionId: null,
+    maxSetVersion: null,
+    commonWireVersion: 0,
+    logicalSessionTimeoutMinutes: null
+  }
+}
+⚠️  Running in DEGRADED MODE: Database-backed features (Auth, Profiles) will be unavailable.
+[Examples] Serving static files from: /home/danish1075/Documents/simulator/openhw-studio-examples/examples
+Live simulation WebSocket server ready on /api/live-simulations/ws
+OpenHW Studio Backend running on port 5000
+[AccountPurge] Running scheduled account purge and reminder check...
+[AccountPurge] Account purge & reminder worker scheduled (hourly).
+[AccountPurge] Error during 1-day reminder check: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[AccountPurge] Purge job failed: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: rp2040:rp2040:rpipico2
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: rp2040:rp2040:rpipico2
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: rp2040:rp2040:rpipico2
+[LibraryResolver] DHT sensor library satisfied by permanent pool (latest)
+[CompileQueue] Requesting 350 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 350 for tag "compiler". Pool: 350/7168
+[ccache] disabled for STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE: ccache binary not found on PATH (set COMPILE_CCACHE_BIN)
+[CompileTiming] fqbn=STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE builder=arduino-cli libs=2ms queue=8ms exec=15875ms total=15898ms buildDirFilesBefore=11 buildDirObjects=234 ccacheMode=none ccacheHits=null ccacheMiss=null rss=50MB free=2785MB load=15.88 ok=true
+[Compile Cache Pool] Current total storage usage: 383.85 MB
+[ResourceManager] 🔴 Releasing allocation "yviz2s3" (350 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: rp2040:rp2040:rpipico2
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: rp2040:rp2040:rpipico2
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: rp2040:rp2040:rpipico2w
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[ccache] disabled for esp32:esp32:esp32: ccache binary not found on PATH (set COMPILE_CCACHE_BIN)
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5934ms total=5941ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=65MB free=2316MB load=12.24 ok=true
+[Compile Cache Pool] Current total storage usage: 409.02 MB
+[ResourceManager] 🔴 Releasing allocation "i7juka0" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5798ms total=5803ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=195MB free=3583MB load=9.21 ok=true
+[Compile Cache Pool] Current total storage usage: 434.51 MB
+[ResourceManager] 🔴 Releasing allocation "okijotn" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 350 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 350 for tag "compiler". Pool: 350/7168
+[ccache] disabled for STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI: ccache binary not found on PATH (set COMPILE_CCACHE_BIN)
+[CompileTiming] fqbn=STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI builder=arduino-cli libs=0ms queue=2ms exec=1920ms total=1927ms buildDirFilesBefore=11 buildDirObjects=223 ccacheMode=none ccacheHits=null ccacheMiss=null rss=280MB free=1971MB load=8.68 ok=true
+[Compile Cache Pool] Current total storage usage: 434.71 MB
+[ResourceManager] 🔴 Releasing allocation "xz5forz" (350 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=7798ms total=7801ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=224MB free=3300MB load=10.13 ok=true
+[Compile Cache Pool] Current total storage usage: 460.12 MB
+[ResourceManager] 🔴 Releasing allocation "ph5ltcs" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=3ms exec=6049ms total=6057ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=202MB free=1940MB load=9.19 ok=true
+[Compile Cache Pool] Current total storage usage: 485.19 MB
+[ResourceManager] 🔴 Releasing allocation "uj8t4bw" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F411CE
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=7290ms total=7298ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=198MB free=1599MB load=8.55 ok=true
+[Compile Cache Pool] Current total storage usage: 510.35 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (510.35 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: ea9e0381a4f55777da188668ce6532587f916d37 (25.75 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 3ac17bb90b850106abb5ad185900356952ab3a04 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: ed09a0e4b3116b5920898f472e84ab296a66f7e0 (25.48 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 7d102ff515712bcc3dc60dde1c2eb57e0d72b2cf (25.48 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 037618adc062b274d5c390c62bb289416141adba (25.46 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 383.01 MB
+[ResourceManager] 🔴 Releasing allocation "ynm9llq" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=2ms queue=1ms exec=8699ms total=8705ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=253MB free=1993MB load=11.55 ok=true
+[Compile Cache Pool] Current total storage usage: 408.49 MB
+[ResourceManager] 🔴 Releasing allocation "t28f33u" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 350 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 350 for tag "compiler". Pool: 350/7168
+[ccache] disabled for STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CE: ccache binary not found on PATH (set COMPILE_CCACHE_BIN)
+[CompileTiming] fqbn=STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CE builder=arduino-cli libs=2ms queue=0ms exec=2487ms total=2500ms buildDirFilesBefore=11 buildDirObjects=228 ccacheMode=none ccacheHits=null ccacheMiss=null rss=83MB free=926MB load=11.97 ok=true
+[Compile Cache Pool] Current total storage usage: 408.70 MB
+[ResourceManager] 🔴 Releasing allocation "7o5vabc" (350 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=2ms queue=2ms exec=11128ms total=11138ms buildDirFilesBefore=19 buildDirObjects=63 ccacheMode=none ccacheHits=null ccacheMiss=null rss=41MB free=2040MB load=12.06 ok=true
+[Compile Cache Pool] Current total storage usage: 434.11 MB
+[ResourceManager] 🔴 Releasing allocation "nasd5ik" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=3ms queue=1ms exec=5986ms total=5995ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=32MB free=1311MB load=11.66 ok=true
+[Compile Cache Pool] Current total storage usage: 459.90 MB
+[ResourceManager] 🔴 Releasing allocation "z9qzwuc" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 350 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 350 for tag "compiler". Pool: 350/7168
+[CompileTiming] fqbn=STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI builder=arduino-cli libs=0ms queue=1ms exec=9192ms total=9196ms buildDirFilesBefore=11 buildDirObjects=227 ccacheMode=none ccacheHits=null ccacheMiss=null rss=265MB free=6539MB load=8.84 ok=true
+[Compile Cache Pool] Current total storage usage: 460.12 MB
+[ResourceManager] 🔴 Releasing allocation "ncco5u0" (350 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=6280ms total=6284ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=266MB free=7053MB load=8.13 ok=true
+[Compile Cache Pool] Current total storage usage: 485.91 MB
+[ResourceManager] 🔴 Releasing allocation "ozt2gks" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=4425ms total=4427ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=319MB free=6984MB load=5.43 ok=true
+[Compile Cache Pool] Current total storage usage: 511.30 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (511.30 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: c9fc0fe1f81b6501bf556c3afa9dd067fb4b774f (27.50 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: f9b508e3d44decf6fca0d47abc374ee562d90f0a (0.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 491be667f0e688398d49feaf603ca23477af615c (25.79 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 1e429d30eaa517818a8f5f209508062b587f0569 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: ff41ebcc057e8871a0cfe16e696e177eb10faa66 (0.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 2922a56c85ceead3db37459228293431ea85abe9 (0.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 8306da4a9cd442d77cf053c518cb9fefbf61838b (43.61 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 388.63 MB
+[ResourceManager] 🔴 Releasing allocation "wfl735c" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3457ms total=3459ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=299MB free=8243MB load=4.97 ok=true
+[Compile Cache Pool] Current total storage usage: 414.21 MB
+[ResourceManager] 🔴 Releasing allocation "864mf5n" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=1ms exec=11197ms total=11200ms buildDirFilesBefore=19 buildDirObjects=75 ccacheMode=none ccacheHits=null ccacheMiss=null rss=333MB free=8382MB load=4.84 ok=true
+[Compile Cache Pool] Current total storage usage: 453.99 MB
+[ResourceManager] 🔴 Releasing allocation "znxhzes" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4197ms total=4200ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=434MB free=7389MB load=4.31 ok=true
+[Compile Cache Pool] Current total storage usage: 479.16 MB
+[ResourceManager] 🔴 Releasing allocation "4ytr6a9" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=5117ms total=5121ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=359MB free=6927MB load=6.46 ok=true
+[Compile Cache Pool] Current total storage usage: 504.32 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (504.32 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 0b5682da755a186695824588f3c14ce48766f1cc (26.96 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 66f767e9af6a899629a95c7222bf5412820512a2 (3.55 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: cbebd007a630a6724161feb62becd85958340db4 (0.19 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: ec6e2113d14356a16ddf4675b35f3d0d2d75e588 (39.95 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: b8c816059cb0a0515904cc30f8ce82a8ee546e61 (39.94 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 393.74 MB
+[ResourceManager] 🔴 Releasing allocation "waoqs27" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=4425ms total=4429ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=385MB free=6817MB load=7.2 ok=true
+[Compile Cache Pool] Current total storage usage: 418.90 MB
+[ResourceManager] 🔴 Releasing allocation "dm0dzqb" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=7149ms total=7153ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=414MB free=6429MB load=8.09 ok=true
+[Compile Cache Pool] Current total storage usage: 444.29 MB
+[ResourceManager] 🔴 Releasing allocation "lrzmek9" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=5964ms total=5967ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=438MB free=6493MB load=7.72 ok=true
+[Compile Cache Pool] Current total storage usage: 470.07 MB
+[ResourceManager] 🔴 Releasing allocation "b6qm1c9" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=5250ms total=5255ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=455MB free=5637MB load=9.11 ok=true
+[Compile Cache Pool] Current total storage usage: 495.85 MB
+[ResourceManager] 🔴 Releasing allocation "crg3hyt" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4910ms total=4913ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=476MB free=5961MB load=8.64 ok=true
+[Compile Cache Pool] Current total storage usage: 521.32 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (521.32 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 441afc5bad0e4e39b5088e20471c50c723ebab97 (3.81 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: b0cc4edb0538f154adf546a8f5f7572f2ed8885c (0.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 2bc58812a5ecad8e26f475fef6c7e8242d23e38d (3.81 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 32173c0f41db9a243d76c724785bd86687fe7535 (5.22 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 3dfe7abfe28a8474386976b0b0c686c57757f566 (9.82 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: de0cce2a51a339d068155463f3e57b9a3d15c218 (0.22 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: f60774ee16df3101443bbc6d416ccd8ee3b7bc35 (25.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 8488398f81afa3716e3bbd8c586225132759a625 (25.49 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 620cb437b63cdbc688ce013a9260cc60e4698e62 (0.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 2d7931545ee8052bc6158b1ecbf2967ae7adde6f (25.41 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 190b5736350cdc4774d6cb8ffc3f6c3033a314da (25.07 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 396.93 MB
+[ResourceManager] 🔴 Releasing allocation "huc0lnr" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5304ms total=5306ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=491MB free=5745MB load=7.81 ok=true
+[Compile Cache Pool] Current total storage usage: 422.39 MB
+[ResourceManager] 🔴 Releasing allocation "r9hg8rz" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=6537ms total=6541ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=512MB free=6067MB load=9.43 ok=true
+[Compile Cache Pool] Current total storage usage: 448.18 MB
+[ResourceManager] 🔴 Releasing allocation "e4bfldb" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[AccountPurge] Running scheduled account purge and reminder check...
+[AccountPurge] Error during 1-day reminder check: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[AccountPurge] Purge job failed: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=5096ms total=5102ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=549MB free=6253MB load=10.32 ok=true
+[Compile Cache Pool] Current total storage usage: 473.96 MB
+[ResourceManager] 🔴 Releasing allocation "ht8r6az" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=25ms exec=7047ms total=7075ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=574MB free=5955MB load=16.35 ok=true
+[Compile Cache Pool] Current total storage usage: 499.42 MB
+[ResourceManager] 🔴 Releasing allocation "fs0sk7b" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5641ms total=5646ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=593MB free=6576MB load=16.14 ok=true
+[Compile Cache Pool] Current total storage usage: 524.96 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (524.96 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: a8c40b97e27c3d5b9cb003e3010ff08621f6b3ad (0.21 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: c27947f7d9d6bcccddf6e90ce137fd7092f2bac3 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 586430357911738246427910b862f3258f13ee2e (25.48 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: f45dd6535b6b50fbdc1e53187d1cd2c890847751 (0.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 856d10d5ed64145c93abb2f29f57c106613d020f (25.42 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: fceb2b5ee62bd872b27007b1a7d890cb7d179826 (25.79 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: cb33263369f4ddf2d79ded540a5f8538d15af302 (0.23 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: cde5ede13df7ca6a68d956359c057b02975771f4 (25.79 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 396.69 MB
+[ResourceManager] 🔴 Releasing allocation "euufa1i" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=5433ms total=5436ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=619MB free=6464MB load=14.5 ok=true
+[Compile Cache Pool] Current total storage usage: 422.23 MB
+[ResourceManager] 🔴 Releasing allocation "h7i7mkz" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=4603ms total=4607ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=643MB free=6545MB load=10.33 ok=true
+[Compile Cache Pool] Current total storage usage: 447.39 MB
+[ResourceManager] 🔴 Releasing allocation "jii0du3" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=3900ms total=3903ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=667MB free=6782MB load=9.2 ok=true
+[Compile Cache Pool] Current total storage usage: 472.56 MB
+[ResourceManager] 🔴 Releasing allocation "87ztf7u" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=7751ms total=7757ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=698MB free=6191MB load=7.51 ok=true
+[Compile Cache Pool] Current total storage usage: 497.94 MB
+[ResourceManager] 🔴 Releasing allocation "q8lxdbb" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=7443ms total=7446ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=680MB free=6488MB load=6.93 ok=true
+[Compile Cache Pool] Current total storage usage: 523.73 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (523.73 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 70382350f0f331c061fe9a96af5249f661270070 (25.39 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 37d50e24923a5ab14ae1ddeb06779f060d1257e0 (25.57 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: dcdae83fe27133fe71db84c046fe691cf82c2a2d (39.79 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: faa36c27df944751a889cf99f45a2057f712c9c9 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: b7e0a1ba86486ea0c2b6f7069456f53759b77bdb (25.16 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 382.65 MB
+[ResourceManager] 🔴 Releasing allocation "jh0zx4u" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5536ms total=5539ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=736MB free=6266MB load=6.8 ok=true
+[Compile Cache Pool] Current total storage usage: 408.44 MB
+[ResourceManager] 🔴 Releasing allocation "13s5skz" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5991ms total=5994ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=753MB free=6220MB load=7.39 ok=true
+[Compile Cache Pool] Current total storage usage: 434.22 MB
+[ResourceManager] 🔴 Releasing allocation "2uce4at" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=5701ms total=5704ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=771MB free=5730MB load=6.78 ok=true
+[Compile Cache Pool] Current total storage usage: 460.00 MB
+[ResourceManager] 🔴 Releasing allocation "09100de" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=6749ms total=6753ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=756MB free=6352MB load=15.44 ok=true
+[Compile Cache Pool] Current total storage usage: 485.57 MB
+[ResourceManager] 🔴 Releasing allocation "7gij4db" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=4000ms total=4004ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=781MB free=7957MB load=6.96 ok=true
+[Compile Cache Pool] Current total storage usage: 511.36 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (511.36 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: c70aa1b303e1d0748c859882aa3a3cc5e03e1540 (25.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 048ecc69a6f523837033dd7674a55bcbc3a5306e (25.39 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 0f4746406c5275bfbd06d08755f796f53478ad01 (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 0b05cee12cc49055f2694e3563df1f3c19a8f361 (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: e48131560f77724d6932270f43d11c7ffac9b4e1 (25.46 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 383.78 MB
+[ResourceManager] 🔴 Releasing allocation "7a3niyk" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 350 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 350 for tag "compiler". Pool: 350/7168
+[CompileTiming] fqbn=STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI builder=arduino-cli libs=0ms queue=0ms exec=1115ms total=1118ms buildDirFilesBefore=11 buildDirObjects=223 ccacheMode=none ccacheHits=null ccacheMiss=null rss=783MB free=6384MB load=4.44 ok=true
+[Compile Cache Pool] Current total storage usage: 383.98 MB
+[ResourceManager] 🔴 Releasing allocation "41x242v" (350 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=5172ms total=5176ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=784MB free=6206MB load=4.24 ok=true
+[Compile Cache Pool] Current total storage usage: 409.77 MB
+[ResourceManager] 🔴 Releasing allocation "6p1e4t1" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5089ms total=5093ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=770MB free=7253MB load=5.85 ok=true
+[Compile Cache Pool] Current total storage usage: 435.15 MB
+[ResourceManager] 🔴 Releasing allocation "piu0znz" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=5724ms total=5728ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=765MB free=6434MB load=8.06 ok=true
+[Compile Cache Pool] Current total storage usage: 460.32 MB
+[ResourceManager] 🔴 Releasing allocation "5ith60r" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=8ms exec=3486ms total=3495ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=768MB free=6833MB load=5.46 ok=true
+[Compile Cache Pool] Current total storage usage: 485.48 MB
+[ResourceManager] 🔴 Releasing allocation "2yvbx5j" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=17ms exec=7655ms total=7679ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=761MB free=6393MB load=14.13 ok=true
+[Compile Cache Pool] Current total storage usage: 510.87 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (510.87 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 801c40423e3ed7ddda75dd73bcb39ebdfdebc40c (25.46 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 616b92480a1d1e6f0ad08ee2f291c556f7c3da9e (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 77913148bb162a322b7c358b8b0cd8790e781985 (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 816b34ce750dae1f03bd6ec112b4cd0b784edcba (25.46 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: f02fd6f99f4cf8cdd2be77dbf2b6940c58ef252c (25.54 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 382.84 MB
+[ResourceManager] 🔴 Releasing allocation "yzfii5j" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=14678ms total=14680ms buildDirFilesBefore=19 buildDirObjects=81 ccacheMode=none ccacheHits=null ccacheMiss=null rss=761MB free=6324MB load=12.54 ok=true
+[Compile Cache Pool] Current total storage usage: 423.95 MB
+[ResourceManager] 🔴 Releasing allocation "vvbwhx7" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=2ms exec=13857ms total=13862ms buildDirFilesBefore=19 buildDirObjects=75 ccacheMode=none ccacheHits=null ccacheMiss=null rss=824MB free=6675MB load=13.87 ok=true
+[Compile Cache Pool] Current total storage usage: 463.73 MB
+[ResourceManager] 🔴 Releasing allocation "kzpiybd" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=12654ms total=12656ms buildDirFilesBefore=0 buildDirObjects=75 ccacheMode=none ccacheHits=null ccacheMiss=null rss=770MB free=6778MB load=12.45 ok=true
+[Compile Cache Pool] Current total storage usage: 503.51 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (503.51 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 63dd83b8853019b4ef8cda82bf2365324d865147 (25.54 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 6401cee1f22d672c55a1bb94d693b90f6fc11794 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: a7dc2930b263bccf9c6c2828e1e33e0dfdfa6d46 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 2a8ac375b89d648fab81b5ecfee2364ea785babf (25.39 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 70c8370f4f65345969b84317d22464738e3e220a (25.78 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 376.48 MB
+[ResourceManager] 🔴 Releasing allocation "zs1av6y" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4177ms total=4180ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=779MB free=7538MB load=5.33 ok=true
+[Compile Cache Pool] Current total storage usage: 401.56 MB
+[ResourceManager] 🔴 Releasing allocation "w17vll4" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3418ms total=3420ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=762MB free=6842MB load=3.87 ok=true
+[Compile Cache Pool] Current total storage usage: 426.72 MB
+[ResourceManager] 🔴 Releasing allocation "asml4q6" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=3366ms total=3367ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=764MB free=6738MB load=4.47 ok=true
+[Compile Cache Pool] Current total storage usage: 451.88 MB
+[ResourceManager] 🔴 Releasing allocation "38yw4cw" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=1ms exec=8810ms total=8811ms buildDirFilesBefore=19 buildDirObjects=72 ccacheMode=none ccacheHits=null ccacheMiss=null rss=773MB free=6366MB load=4.05 ok=true
+[Compile Cache Pool] Current total storage usage: 478.84 MB
+[ResourceManager] 🔴 Releasing allocation "ym7qyph" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=4397ms total=4400ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=775MB free=7333MB load=5.56 ok=true
+[Compile Cache Pool] Current total storage usage: 504.23 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (504.23 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 427f057a26105fe66567d13355eff5ca8d4bc9b2 (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: f376cd346e6716ac59bb6857634f64e21b9a368c (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: ef13df6b238b5b03a5416d07a97582614ec03893 (25.78 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: d1fb55175cd7b3e4be4ce470162697a55b668ae2 (25.57 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 491be667f0e688398d49feaf603ca23477af615c (25.79 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 375.53 MB
+[ResourceManager] 🔴 Releasing allocation "oitpigg" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=17ms exec=3410ms total=3429ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=774MB free=6463MB load=4.32 ok=true
+[Compile Cache Pool] Current total storage usage: 400.69 MB
+[ResourceManager] 🔴 Releasing allocation "qbwpk96" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=5518ms total=5522ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=781MB free=6599MB load=10.26 ok=true
+[Compile Cache Pool] Current total storage usage: 425.86 MB
+[ResourceManager] 🔴 Releasing allocation "5t1l0g6" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3567ms total=3569ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=781MB free=7326MB load=14.66 ok=true
+[Compile Cache Pool] Current total storage usage: 451.40 MB
+[ResourceManager] 🔴 Releasing allocation "a1vdbo2" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=1ms exec=3510ms total=3513ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=789MB free=6713MB load=7.11 ok=true
+[Compile Cache Pool] Current total storage usage: 476.57 MB
+[ResourceManager] 🔴 Releasing allocation "3p6fynf" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[AccountPurge] Running scheduled account purge and reminder check...
+[AccountPurge] Error during 1-day reminder check: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[AccountPurge] Purge job failed: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=5497ms total=5501ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=311MB free=7061MB load=4.79 ok=true
+[Compile Cache Pool] Current total storage usage: 501.96 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (501.96 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 620cb437b63cdbc688ce013a9260cc60e4698e62 (0.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 7cecad26149c905ac5bdd5eb7b9cb991926f7f3e (25.79 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 526032ddce44e61dc242e0ddf3118be0b3271f94 (25.39 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 1bf4470f10b1333d03d5c5c633464bafef0d2b52 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: a85b421f1c66f12a81453356cd98eb2c1d53e01e (25.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: f9535f17d643b7fae69b9fa6810a8cd7f184153f (25.39 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 374.86 MB
+[ResourceManager] 🔴 Releasing allocation "dru156b" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=5834ms total=5839ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=437MB free=6823MB load=12.37 ok=true
+[Compile Cache Pool] Current total storage usage: 400.09 MB
+[ResourceManager] 🔴 Releasing allocation "pigz8yy" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4921ms total=4923ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=449MB free=4774MB load=8.37 ok=true
+[Compile Cache Pool] Current total storage usage: 425.35 MB
+[ResourceManager] 🔴 Releasing allocation "y8gjco9" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=5617ms total=5621ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=333MB free=4746MB load=6.74 ok=true
+[Compile Cache Pool] Current total storage usage: 450.52 MB
+[ResourceManager] 🔴 Releasing allocation "jir1lah" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=3889ms total=3893ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=377MB free=4976MB load=7.02 ok=true
+[Compile Cache Pool] Current total storage usage: 476.01 MB
+[ResourceManager] 🔴 Releasing allocation "l9t1zl8" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=5775ms total=5779ms buildDirFilesBefore=19 buildDirObjects=64 ccacheMode=none ccacheHits=null ccacheMiss=null rss=372MB free=8426MB load=2.8 ok=true
+[Compile Cache Pool] Current total storage usage: 501.34 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (501.34 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 9afba4d31aaa7cd63c90d6ab1a7ec00ee5132fea (41.11 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 7003d5cabfa9c7366b539caff077b74c4a188a11 (39.79 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 58feafbf7a70dc0201d3b5873385fb206a8032cb (39.78 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 380.66 MB
+[ResourceManager] 🔴 Releasing allocation "xo49efy" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=2ms exec=3334ms total=3338ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=395MB free=5249MB load=3.85 ok=true
+[Compile Cache Pool] Current total storage usage: 405.86 MB
+[ResourceManager] 🔴 Releasing allocation "a9jo2za" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3300ms total=3302ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=457MB free=7930MB load=3.08 ok=true
+[Compile Cache Pool] Current total storage usage: 431.42 MB
+[ResourceManager] 🔴 Releasing allocation "f1mio46" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=1911ms total=1914ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=480MB free=8464MB load=2.98 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:3:13: error: 'void setup()' was declared 'extern' and later 'static' [-fpermissive]
+    3 | void setup(){Serial.begin(115200);Serial.println("RMTIR_READY");if(!rmtInit(18,RMT_TX_MODE,RMT_MEM_NUM_BLOCKS_1,1000000)){Serial.println("RMT_INIT_FAIL");return;}rmtSetEOT(18,1);Serial.println("RMT_INIT_OK");static rmt_data_t frame[68];necFill(frame,0,0x00,0x16);necFill(frame,34,0x00,0x16);size_t n=rmtWrite(18,frame,68,3000);Serial.print("RMT_WROTE:");Serial.println((int)n);Serial.println("RMT_SENT");}
+      |             ^~~~~
+In file included from /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build/sketch/esp1_a39a86f1.ino.cpp:1:
+/home/danish1075/.arduino15/packages/esp32/hardware/esp32/3.3.10/cores/esp32/Arduino.h:155:6: note: previous declaration of 'void setup()'
+  155 | void setup(void);
+      |      ^~~~~
+Error during build: exit status 1
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:304:5) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "cbbsbdo" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=4366ms total=4368ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=471MB free=7995MB load=1.93 ok=true
+[Compile Cache Pool] Current total storage usage: 456.83 MB
+[ResourceManager] 🔴 Releasing allocation "kr68att" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=3653ms total=3656ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=496MB free=7439MB load=3.84 ok=true
+[Compile Cache Pool] Current total storage usage: 481.99 MB
+[ResourceManager] 🔴 Releasing allocation "fjoo1h5" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=8ms exec=4409ms total=4420ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=524MB free=6354MB load=6.18 ok=true
+[Compile Cache Pool] Current total storage usage: 507.45 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (507.45 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: a7135c6f49d7ff689f33e3c517702c25e2af943f (25.08 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 80e50aa5a81fcf9c80bf53b4763a0b2a53a43c06 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: cbf61224f79e53e5e1d510ec3077da579df1fce4 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: ce6493ae695310083eceeacb4da629e181461f0f (26.96 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: b9b5ac2e27850a047de67052570c0cfaffe2b3b4 (25.39 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 379.70 MB
+[ResourceManager] 🔴 Releasing allocation "rg1wihi" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=2ms exec=3627ms total=3631ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=553MB free=6249MB load=6.78 ok=true
+[Compile Cache Pool] Current total storage usage: 405.16 MB
+[ResourceManager] 🔴 Releasing allocation "2odumxx" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=3841ms total=3843ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=524MB free=7281MB load=7.43 ok=true
+[Compile Cache Pool] Current total storage usage: 430.23 MB
+[ResourceManager] 🔴 Releasing allocation "hnlzmje" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4462ms total=4464ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=559MB free=7678MB load=4.06 ok=true
+[Compile Cache Pool] Current total storage usage: 455.62 MB
+[ResourceManager] 🔴 Releasing allocation "tk62h0s" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3361ms total=3362ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=578MB free=7853MB load=2.49 ok=true
+[Compile Cache Pool] Current total storage usage: 480.90 MB
+[ResourceManager] 🔴 Releasing allocation "hj4ni5r" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=1ms exec=3760ms total=3763ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=570MB free=6260MB load=3.68 ok=true
+[Compile Cache Pool] Current total storage usage: 505.97 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (505.97 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: fae153969899fa773b942f947f7da8f3a14e1381 (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: dc998f6ee2a58a7610f34f291989ad17b4fae1b0 (25.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 5975841a304e43499af2eeea9611da44d86606ae (25.54 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: e3dc783436b714f4de34d00250b7e6212f33a5b4 (25.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: e4d55b8dfd7b537268e34e81a07d11ac9f3b6428 (25.39 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 379.54 MB
+[ResourceManager] 🔴 Releasing allocation "olsjzm8" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=3692ms total=3695ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=581MB free=5174MB load=8.55 ok=true
+[Compile Cache Pool] Current total storage usage: 405.11 MB
+[ResourceManager] 🔴 Releasing allocation "q0h75qm" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=49274ms total=49282ms buildDirFilesBefore=19 buildDirObjects=72 ccacheMode=none ccacheHits=null ccacheMiss=null rss=249MB free=5704MB load=31.46 ok=true
+[Compile Cache Pool] Current total storage usage: 432.07 MB
+[ResourceManager] 🔴 Releasing allocation "8nrpr8z" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=1ms exec=7522ms total=7528ms buildDirFilesBefore=19 buildDirObjects=72 ccacheMode=none ccacheHits=null ccacheMiss=null rss=295MB free=4050MB load=20.04 ok=true
+[Compile Cache Pool] Current total storage usage: 459.06 MB
+[ResourceManager] 🔴 Releasing allocation "yv3939i" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=3212ms total=3216ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=331MB free=6549MB load=9.92 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino: In function 'void setup()':
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:2:137: error: invalid conversion from 'int' to 'const esp_task_wdt_config_t*' [-fpermissive]
+    2 | void setup(){Serial.begin(115200);delay(200);Serial.print("WDT_BOOT reason=");Serial.println((int)esp_reset_reason());esp_task_wdt_init(1,true);esp_task_wdt_add(NULL);Serial.println("WDT_ARMED");for(;;){delay(100);}}
+      |                                                                                                                                         ^
+      |                                                                                                                                         |
+      |                                                                                                                                         int
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:2:136: error: too many arguments to function 'esp_err_t esp_task_wdt_init(const esp_task_wdt_config_t*)'
+    2 | void setup(){Serial.begin(115200);delay(200);Serial.print("WDT_BOOT reason=");Serial.println((int)esp_reset_reason());esp_task_wdt_init(1,true);esp_task_wdt_add(NULL);Serial.println("WDT_ARMED");for(;;){delay(100);}}
+      |                                                                                                                       ~~~~~~~~~~~~~~~~~^~~~~~~~
+In file included from /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:1:
+/home/danish1075/.arduino15/packages/esp32/tools/esp32-libs/3.3.10/include/esp_system/include/esp_task_wdt.h:47:11: note: declared here
+   47 | esp_err_t esp_task_wdt_init(const esp_task_wdt_config_t *config);
+      |           ^~~~~~~~~~~~~~~~~
+Error during build: exit status 1
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at Socket.<anonymous> (node:internal/child_process:456:11)
+    at Socket.emit (node:events:519:28)
+    at Pipe.<anonymous> (node:net:346:12) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "7fhxlwq" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=5936ms total=5939ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=331MB free=5905MB load=6.81 ok=true
+[Compile Cache Pool] Current total storage usage: 484.26 MB
+[ResourceManager] 🔴 Releasing allocation "mt7nnys" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=6087ms total=6091ms buildDirFilesBefore=19 buildDirObjects=62 ccacheMode=none ccacheHits=null ccacheMiss=null rss=362MB free=6071MB load=7.97 ok=true
+[Compile Cache Pool] Current total storage usage: 509.64 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (509.64 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 2f744f8f5998575e95aa99be285fccf130d88b8b (25.23 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 9bac57ef56b79cb7ff2d72c838c3cf40493d4e5f (25.25 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 605e35abf1dc7029c1c26c19c7919cc3c218ca41 (25.17 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 4fff4b5588ccf30cbcf72eb8c8fd679afbe75726 (25.49 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 4ee767bebd8269a3157c86f70aeb0cfe4b255390 (25.33 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 383.17 MB
+[ResourceManager] 🔴 Releasing allocation "anvmar1" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4327ms total=4330ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=393MB free=7228MB load=9.03 ok=true
+[Compile Cache Pool] Current total storage usage: 408.92 MB
+[ResourceManager] 🔴 Releasing allocation "au517go" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=104ms exec=5158ms total=5265ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=418MB free=5943MB load=15.48 ok=true
+[Compile Cache Pool] Current total storage usage: 434.08 MB
+[ResourceManager] 🔴 Releasing allocation "qdc4f4r" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=3518ms total=3520ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=459MB free=6450MB load=19.5 ok=true
+[Compile Cache Pool] Current total storage usage: 459.56 MB
+[ResourceManager] 🔴 Releasing allocation "vein550" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=7ms exec=4117ms total=4130ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=484MB free=6241MB load=12.89 ok=true
+[Compile Cache Pool] Current total storage usage: 485.05 MB
+[ResourceManager] 🔴 Releasing allocation "zgwsm6z" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=6059ms total=6063ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=500MB free=6333MB load=28.89 ok=true
+[Compile Cache Pool] Current total storage usage: 510.61 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (510.61 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 2c84c8e266a7cef51b5ceb2d726f4cd437c61204 (25.20 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 1bb2f4d52bda57a9486460cfbdcf0b87ecf99557 (25.56 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: cf270a4844362d6671941d7703f3abac21d13a97 (25.41 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: ac73462c9a140d2ebbbe49a4b3c3ee258dfe8e0d (25.16 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 11a8b25ef2ab60603d4e0d17f2fd3cc8a25ad701 (25.46 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 383.82 MB
+[ResourceManager] 🔴 Releasing allocation "cunzl3w" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=8418ms total=8421ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=576MB free=6696MB load=27.63 ok=true
+[Compile Cache Pool] Current total storage usage: 408.99 MB
+[ResourceManager] 🔴 Releasing allocation "pp2r835" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=4020ms total=4023ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=607MB free=6544MB load=19.62 ok=true
+[Compile Cache Pool] Current total storage usage: 434.78 MB
+[ResourceManager] 🔴 Releasing allocation "44f1qg8" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[AccountPurge] Running scheduled account purge and reminder check...
+[AccountPurge] Error during 1-day reminder check: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[AccountPurge] Purge job failed: Cannot call `users.find()` before initial connection is complete if `bufferCommands = false`. Make sure you `await mongoose.connect()` if you have `bufferCommands = false`.
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=2021ms total=2024ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=623MB free=7199MB load=10.02 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:3:13: error: 'void setup()' was declared 'extern' and later 'static' [-fpermissive]
+    3 | void setup(){Serial.begin(115200);Serial.println("RMTIR_READY");if(!rmtInit(18,RMT_TX_MODE,RMT_MEM_NUM_BLOCKS_1,1000000)){Serial.println("RMT_INIT_FAIL");return;}rmtSetEOT(18,1);Serial.println("RMT_INIT_OK");static rmt_data_t frame[68];necFill(frame,0,0x00,0x16);necFill(frame,34,0x00,0x16);size_t n=rmtWrite(18,frame,68,3000);Serial.print("RMT_WROTE:");Serial.println((int)n);Serial.println("RMT_SENT");}
+      |             ^~~~~
+In file included from /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build/sketch/esp1_a39a86f1.ino.cpp:1:
+/home/danish1075/.arduino15/packages/esp32/hardware/esp32/3.3.10/cores/esp32/Arduino.h:155:6: note: previous declaration of 'void setup()'
+  155 | void setup(void);
+      |      ^~~~~
+Error during build: exit status 1
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:304:5) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "a2qssw0" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=2013ms total=2014ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=597MB free=7977MB load=4.88 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino: In function 'void setup()':
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:2:137: error: invalid conversion from 'int' to 'const esp_task_wdt_config_t*' [-fpermissive]
+    2 | void setup(){Serial.begin(115200);delay(200);Serial.print("WDT_BOOT reason=");Serial.println((int)esp_reset_reason());esp_task_wdt_init(1,true);esp_task_wdt_add(NULL);Serial.println("WDT_ARMED");for(;;){delay(100);}}
+      |                                                                                                                                         ^
+      |                                                                                                                                         |
+      |                                                                                                                                         int
+/home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:2:136: error: too many arguments to function 'esp_err_t esp_task_wdt_init(const esp_task_wdt_config_t*)'
+    2 | void setup(){Serial.begin(115200);delay(200);Serial.print("WDT_BOOT reason=");Serial.println((int)esp_reset_reason());esp_task_wdt_init(1,true);esp_task_wdt_add(NULL);Serial.println("WDT_ARMED");for(;;){delay(100);}}
+      |                                                                                                                       ~~~~~~~~~~~~~~~~~^~~~~~~~
+In file included from /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1/esp1_a39a86f1.ino:1:
+/home/danish1075/.arduino15/packages/esp32/tools/esp32-libs/3.3.10/include/esp_system/include/esp_task_wdt.h:47:11: note: declared here
+   47 | esp_err_t esp_task_wdt_init(const esp_task_wdt_config_t *config);
+      |           ^~~~~~~~~~~~~~~~~
+Error during build: exit status 1
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:304:5) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "7i9zveq" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3587ms total=3589ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=571MB free=7176MB load=8.55 ok=true
+[Compile Cache Pool] Current total storage usage: 459.95 MB
+[ResourceManager] 🔴 Releasing allocation "cv4f6xd" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3937ms total=3940ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=589MB free=6512MB load=9.4 ok=true
+[Compile Cache Pool] Current total storage usage: 485.53 MB
+[ResourceManager] 🔴 Releasing allocation "j4oxv0k" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=3574ms total=3586ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=603MB free=7215MB load=5.97 ok=true
+[Compile Cache Pool] Current total storage usage: 513.03 MB
+[Compile Cache Pool] ⚠️ Storage limit exceeded (513.03 MB > 500 MB). Starting LRU eviction...
+[Compile Cache Pool] 🧹 Evicted least-used build: 2955ff24a94103d7a8ad14e087ac9e35ead32f8b (25.46 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 979a99875a9f5151022a69f5e72400efea0c5e77 (25.07 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: bf044e1e5bcf534d38d9cf875d72499cc79b064e (25.27 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 3535a3d7f655cd09b78f1d63176cb56a43776501 (25.08 MB)
+[Compile Cache Pool] 🧹 Evicted least-used build: 2c6d2b0a33beb52abebd429e43ec932afb3473d1 (26.95 MB)
+[Compile Cache Pool] 🟢 Eviction complete. Storage usage reduced to: 385.19 MB
+[ResourceManager] 🔴 Releasing allocation "mtmnabz" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[Compile Cache] 🟢 Cache hit! Skipping compilation for target FQBN: esp32:esp32:esp32
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=21ms exec=16203ms total=16246ms buildDirFilesBefore=19 buildDirObjects=75 ccacheMode=none ccacheHits=null ccacheMiss=null rss=171MB free=7706MB load=15.89 ok=true
+[Compile Cache Pool] Current total storage usage: 424.98 MB
+[ResourceManager] 🔴 Releasing allocation "lvocia2" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=0ms exec=4020ms total=4022ms buildDirFilesBefore=19 buildDirObjects=78 ccacheMode=none ccacheHits=null ccacheMiss=null rss=358MB free=6737MB load=7.55 ok=true
+[Compile Cache Pool] Current total storage usage: 468.59 MB
+[ResourceManager] 🔴 Releasing allocation "6lmj5ur" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=1ms exec=796ms total=800ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=422MB free=4792MB load=2.36 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+[PYI-585745:ERROR] Failed to extract bitarray/_bitarray.cpython-313-x86_64-linux-gnu.so: decompression resulted in return code -1!
+[PYI-585745:ERROR] Failed to extract entry: bitarray/_bitarray.cpython-313-x86_64-linux-gnu.so.
+Error during build: exit status 255
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:304:5) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "06ki566" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=0ms queue=1ms exec=616ms total=620ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=423MB free=4634MB load=2.07 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+[PYI-586962:ERROR] Failed to extract bitarray/_bitarray.cpython-313-x86_64-linux-gnu.so: decompression resulted in return code -1!
+[PYI-586962:ERROR] Failed to extract entry: bitarray/_bitarray.cpython-313-x86_64-linux-gnu.so.
+Error during build: exit status 255
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:304:5) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "ra7cp97" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168
+[CompileQueue] Requesting 400 points for "compiler" from Resource Manager (fail-fast, no queue)...
+[ResourceManager] 🟢 Points acquired: 400 for tag "compiler". Pool: 400/7168
+[CompileTiming] fqbn=esp32:esp32:esp32 builder=arduino-cli libs=1ms queue=0ms exec=616ms total=620ms buildDirFilesBefore=19 buildDirObjects=61 ccacheMode=none ccacheHits=null ccacheMiss=null rss=424MB free=5177MB load=2.8 ok=false
+Compile error: Error: Command failed: arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1
+[PYI-588899:ERROR] Failed to extract bitarray/_bitarray.cpython-313-x86_64-linux-gnu.so: decompression resulted in return code -1!
+[PYI-588899:ERROR] Failed to extract entry: bitarray/_bitarray.cpython-313-x86_64-linux-gnu.so.
+Error during build: exit status 255
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at ChildProcess.exithandler (node:child_process:417:12)
+    at ChildProcess.emit (node:events:519:28)
+    at maybeClose (node:internal/child_process:1101:16)
+    at ChildProcess._handle.onexit (node:internal/child_process:304:5) {
+  code: 1,
+  killed: false,
+  signal: null,
+  cmd: 'arduino-cli compile --fqbn esp32:esp32:esp32 --build-path /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/build --jobs 8 --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/permanent --libraries /home/danish1075/Documents/simulator/openhw-studio-backend/data/libraries/cache /home/danish1075/Documents/simulator/openhw-studio-backend/temp/compile-workspaces/a39a86f1f9dcfc74e9a4b03e22aa7174e6194f1c/esp1_a39a86f1'
+}
+[ResourceManager] 🔴 Releasing allocation "bsj5nw3" (400 pts, tag: "compiler")
+[ResourceManager] Pool status after release: 0/7168

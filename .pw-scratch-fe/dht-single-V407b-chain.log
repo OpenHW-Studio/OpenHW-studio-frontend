@@ -1,0 +1,10 @@
+availMB=5124 start=2026-12-13T23:59:55+05:30 tag=V407
+ab1fe1e1c5e086ead3fa60175fd0c3b8a4bf5fc81d52f657148830ee4e3a0f20  src/worker/runners/stm32f4-runner.ts
+636:            if (c.includes('429')) return 72;
+vite pid=1477676
+vite ready iter=2
+WARMUP DONE
+PLAYWRIGHT rc=0
+VAR V407 timing pass=true sr=[5800] dhtOk=true ds=false tmDigits=[0,0,0,0] serial="VT_RDY\r\nTM_DONE\r\nSR:5800\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nOW_NOPRESENCE\r\nTEMP:0.00\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT"
+  1 passed (2.9m)
+vite killed

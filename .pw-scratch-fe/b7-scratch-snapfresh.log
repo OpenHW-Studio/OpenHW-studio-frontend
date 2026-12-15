@@ -1,0 +1,36 @@
+
+Running 1 test using 1 worker
+
+B7SCR CONSOLE: Failed to load resource: the server responded with a status of 504 (Outdated Optimize Dep)
+B7SCR PAGEERR: Failed to fetch dynamically imported module: http://127.0.0.1:5247/src/pages/simulationpage/SimulatorPage.jsx
+B7SCR PAGEERR: Failed to fetch dynamically imported module: http://127.0.0.1:5247/src/pages/simulationpage/SimulatorPage.jsx
+B7SCR CONSOLE: The above error occurred in one of your React components:
+
+    at Lazy
+    at ResponsiveSimulatorRoute (http://127.0.0.1:5247/src/App.jsx:145:37)
+    at RenderedRoute (http://127.0.0.1:5247/node_modules/.vite/deps/react-router-dom.js?v=7d3db587:4131:5)
+    at Routes (http://127.0.0.1:5247/node_modules/.vite/deps/react-router-dom.js?v=7d3db587:4601:5)
+    at Suspense
+    at MaintenanceGuard (http:/
+B7SCR PAGEERR: Failed to fetch dynamically imported module: http://127.0.0.1:5247/src/pages/simulationpage/SimulatorPage.jsx
+B7SCR CONSOLE: Failed to load resource: the server responded with a status of 504 (Outdated Optimize Dep)
+B7SCR CONSOLE: Failed to load resource: the server responded with a status of 504 (Outdated Optimize Dep)
+  ✘  1 [chromium] › tests/e2e/stm32f4-b7scratch.spec.js:43:3 › B7 scratch wire7 › wire7 on F407VE+rtc (1.7m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-b7scratch.spec.js:43:3 › B7 scratch wire7 › wire7 on F407VE+rtc 
+
+    Error: page.evaluate: TypeError: Cannot read properties of undefined (reading 'setupCircuit')
+        at eval (eval at evaluate (:302:30), <anonymous>:1:26)
+        at UtilityScript.evaluate (<anonymous>:304:16)
+        at UtilityScript.<anonymous> (<anonymous>:1:44)
+        at eval (eval at evaluate (:302:30), <anonymous>:1:26)
+        at UtilityScript.evaluate (<anonymous>:304:16)
+        at UtilityScript.<anonymous> (<anonymous>:1:44)
+        at attempt (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-b7scratch.spec.js:54:32)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-b7scratch.spec.js:74:29
+
+    Error Context: test-results/stm32f4-b7scratch-B7-scratch-wire7-wire7-on-F407VE-rtc-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-b7scratch.spec.js:43:3 › B7 scratch wire7 › wire7 on F407VE+rtc ─

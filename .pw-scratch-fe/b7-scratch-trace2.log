@@ -1,0 +1,7 @@
+
+Running 1 test using 1 worker
+
+B7SCR WORKERCON: [DHT22] BUSDIAG addrs=104 rtcAddrs=104 ftAddrs= sinks=104 specs= | type=openhw-ds1307-rtc addr=104 start=function wrReg=function getAddr=function
+B7SCR CONSOLE: [DHT22] BUSDIAG addrs=104 rtcAddrs=104 ftAddrs= sinks=104 specs= | type=openhw-ds1307-rtc addr=104 start=function wrReg=function getAddr=function
+B7SCR WORKERCON: [DHT22] TRACEHIST dc=1 n=229100 0x8000ec0:15440 0x8000ec2:15440 0x8000ec4:15440 0x8004da0:15374 0x8004dd0:15373 0x80037a4:15372 0x8004da4:15371 0x8004da8:15369 0x8004daa:15367 0x8004dac:15367
+B7SCR CONSOLE: [DHT22] TRACEHIST dc=1 n=229100 0x8000ec0:15440 0x8000ec2:15440 0x8000ec4:15440 0x8004da0:15374 0x8004dd0:15373 0x80037a4:15372 0x8004da4:15371 0x8004da8:15369 0x8004daa:15367 0x8004dac:15367

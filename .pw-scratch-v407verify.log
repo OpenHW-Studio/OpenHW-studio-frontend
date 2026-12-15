@@ -1,0 +1,380 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:246:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637)
+[1A[2K[chromium] › tests/e2e/stm32f4-variant.spec.js:246:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637)
+DHTLOG: [DHT22] [dht] Constructed. T=24 H=50
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=IDLE cycles=0
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IDLE→WAKE_WAIT (LOW detected at cycles=0)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=WAKE_WAIT cycles=0
+
+[1A[2KDHTLOG: [DHT22] [dht]   → WAKE_WAIT got HIGH. wakeUs=0.0us (need ≥500us)
+
+[1A[2KDHTLOG: [DHT22] [dht]   → Wake too short (0.0us < 500us) — ignored
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=IDLE cycles=188595
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IDLE→WAKE_WAIT (LOW detected at cycles=188595)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=WAKE_WAIT cycles=367797
+
+[1A[2KDHTLOG: [DHT22] [dht]   → WAKE_WAIT got HIGH. wakeUs=1066.7us (need ≥500us)
+
+[1A[2KDHTLOG: [DHT22] [dht]   → Starting ACK sequence
+
+[1A[2KDHTLOG: [DHT22] [dht] startAckSequence: waiting 30us before ACK LOW
+
+[1A[2KDHTLOG: [DHT22] [dht] sendAckLow: driving LOW 80us
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=ACKING cycles=372919
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=ACKING)
+
+[1A[2KDHTLOG: [DHT22] [dht] sendAckHigh: driving HIGH 80us
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=ACKING cycles=386743
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=ACKING)
+
+[1A[2KDHTLOG: [DHT22] [dht] prepareDataBits: T=24 H=50 → bytes=[0x1,0xf4,0x0,0xf0] cksum=0xe5
+
+[1A[2KDHTLOG: [DHT22] [dht] Starting data transmission (T=24 H=50)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=400567
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=409271
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=414391
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=423095
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=428215
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=436919
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=442039
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=450743
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=455863
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=464567
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=469687
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=478391
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=483511
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=492215
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=497335
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=506039
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=517815
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=526519
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=538295
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=546999
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=558775
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=567479
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=579255
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=587959
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=599735
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=608439
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=613559
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=622263
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=634039
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=642743
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=647863
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=656567
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=661687
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=670391
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=675511
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=684215
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=689335
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=698039
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=703159
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=711863
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=716983
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=725687
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=730807
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=739511
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=744631
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=753335
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=758455
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=767159
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=772279
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=780983
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=792759
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=801463
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=813239
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=821943
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=833719
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=842423
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=854199
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=862903
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=868023
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=876727
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=881847
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=890551
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=895671
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=904375
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=909495
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=918199
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=929975
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=938679
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=950455
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=959159
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=970935
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=979639
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=984759
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=993463
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=998583
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=1007287
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=1019063
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=1027767
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=1032887
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=SENDING cycles=1041591
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] All 40 bits sent — ending with 50us LOW then idle HIGH
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=SENDING cycles=1053367
+
+[1A[2KDHTLOG: [DHT22] [dht]   → IGNORED (state=SENDING)
+
+[1A[2KDHTLOG: [DHT22] [dht] Transmission complete → IDLE
+
+[1A[2KDHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=IDLE cycles=1062071
+
+[1A[2KDHTLOG: [DHT22] [dht]   → UNEXPECTED: pin=DATA isHigh=true in state=IDLE
+
+[1A[2KVAR V407 timing pass=true sr=[1] dhtOk=true ds=false tmDigits=[0,0,0,0] serial="VT_RDY\r\nCLKPROBE SCC:168000000 DLY1CYC:175471\r\nMD1000 MIC:1014 CYC:173562\r\nTM_DONE\r\nSR:1\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nTEMP:0.00\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK"
+
+[1A[2K  1 passed (3.2m)

@@ -1,0 +1,15 @@
+available=2821MB
+--- SHA MATCH CHECK ---
+MAIN stm32_periph_wasm_bg.wasm 416925d1ae34b438d1c30be4eeebb7aee7e031d0821cc15f5541b66309b844c8
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/src/engines/stm32f4-emu/vendor/stm32_periph_wasm_bg.wasm 416925d1ae34b438d1c30be4eeebb7aee7e031d0821cc15f5541b66309b844c8
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm_bg.wasm 416925d1ae34b438d1c30be4eeebb7aee7e031d0821cc15f5541b66309b844c8
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/public/wasm/stm32_periph_wasm_bg.wasm 416925d1ae34b438d1c30be4eeebb7aee7e031d0821cc15f5541b66309b844c8
+MAIN stm32_periph_wasm.js 933c56946177ada1590a0177bb43b46b0039ae7d3b64a9e82832eea5b67fe85e
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/src/engines/stm32f4-emu/vendor/stm32_periph_wasm.js 933c56946177ada1590a0177bb43b46b0039ae7d3b64a9e82832eea5b67fe85e
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm.js 933c56946177ada1590a0177bb43b46b0039ae7d3b64a9e82832eea5b67fe85e
+MAIN emulator.js c6bfdfd6a2ded378656cce7c82b8e622f30e01566a4519071debcdfe32149a41
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/src/engines/stm32f4-emu/emulator.js c6bfdfd6a2ded378656cce7c82b8e622f30e01566a4519071debcdfe32149a41
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/public/vendor/board-engines/stm32f4-emu/site/emulator.js c6bfdfd6a2ded378656cce7c82b8e622f30e01566a4519071debcdfe32149a41
+MAIN stm32f4.js b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/src/engines/stm32f4-emu/stm32f4.js b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8
+FE   /home/danish1075/Documents/simulator/wt-stm32f4/public/vendor/board-engines/stm32f4-emu/site/stm32f4.js b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8

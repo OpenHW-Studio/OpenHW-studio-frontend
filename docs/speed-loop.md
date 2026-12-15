@@ -130,9 +130,11 @@ inner iters/s). This loop removes that dependency.
      latch remains for mirror mode (unchanged).
    Two Rust regression pins; `cargo test --lib` 296/296 serial.
    `VENDOR_V 73→74` (all site version literals bumped together), wasm
-   rebuilt with unchanged glue. Frontend mirrors refreshed byte-matched:
-   glue `5df75c9a`, wasm **`eaa153aa`**, facades `3dcca2e2`/`1f36d0ed`,
-   loader `abd3334f`. `npm run check:engine-bytes` exit 0, repo side OK.
+   rebuilt with unchanged glue. Frontend mirrors refreshed byte-matched
+   (the 2026-11-28 hashes recorded here originally were superseded by
+   the 2026-12-15 vendor-v264 mirror sync; current pinned set: glue
+   `1c7eb799`, wasm **`ad3aa715`**, facades `d295dc75`/`caaf405b`,
+   loader `06f67370`). `npm run check:engine-bytes` exit 0, repo side OK.
 
 9. **F4 for-loop result (80M inner iterations, ordinary `forup` default).**
    Before: **0.398**. After, back-to-back: **1.052 / 1.124 / 1.005**

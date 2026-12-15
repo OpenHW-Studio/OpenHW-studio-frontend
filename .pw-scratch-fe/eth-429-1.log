@@ -1,0 +1,36 @@
+
+Running 1 test using 1 worker
+
+F4ETH-429 verdict: [] lines: [33m1445[39m
+F4ETH-429 serial: 
+=== ETH DHCP Test ===
+ETH clock ON
+DMA reset
+MAC RE+TE
+MAC addr set
+link up
+DMA ST+SR
+RX descriptors ready
+ETH ready
+Sending ARP...
+ARP sent OK
+Sending DHCP Discover...
+DHCP Discover sent
+Waiting for DHCP Offer...
+DHCP Offer: IP=192.168.004.002 GW=192.168.004.001 SN=255.255.255.000 Server=192.168.004.001
+Sending DHCP Request...
+DHCP Request sent
+Waiting for DHCP Ack...
+DHCP Ack: IP=192.168.004.002
+=== DHCP SUCCESS ===
+Sending ARP...
+ARP sent OK
+Sending DHCP Discover...
+DHCP Discover sent
+Waiting for DHCP Offer...
+DHCP Offer: IP=192.168.004.002 GW=192.168.004.001 SN=2
+  ✓  1 [chromium] › tests/e2e/stm32f4-eth-gateway-429.spec.js:25:3 › F4 Ethernet gateway (F429) › F429 DORA via gateway (8.3m)
+
+  Slow test file: [chromium] › tests/e2e/stm32f4-eth-gateway-429.spec.js (8.3m)
+  Consider running tests from slow files in parallel. See: https://playwright.dev/docs/test-parallel
+  1 passed (8.3m)

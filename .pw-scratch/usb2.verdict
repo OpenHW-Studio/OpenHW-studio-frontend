@@ -1,0 +1,27 @@
+START 2026-12-13T22:05:33+05:30 spec=tests/e2e/stm32f4-usb.spec.js args=
+EXIT=1 2026-12-13T22:06:49+05:30
+
+Running 1 test using 1 worker
+
+USBDBG-WORKER: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-CONSOLE: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+  ✘  1 [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip (13.8s)
+
+
+  1) [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      40 |     }), CODE);
+      41 |     expect(setup.ok).toBe(true);
+    > 42 |     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+         |                                ^
+      43 |       forMs: 150000, selectTelemetry: ['usb1'], serialNeedle: 'USB done', telemetryMode: 'detail',
+      44 |     }));
+      45 |     expect(verdict.ok).toBe(true);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-usb.spec.js:42:32
+
+    Error Context: test-results/stm32f4-usb-F4-USB-OTG-FS--152fd-on-CDC-bulk-echo-round-trip-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip 

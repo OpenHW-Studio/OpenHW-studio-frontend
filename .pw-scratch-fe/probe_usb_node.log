@@ -1,0 +1,23 @@
+wasm sha256 67c5839491f9bb8011a8f9badcf1e5c0ed8d203c427de3360e31ebbc01850b76
+---UART---
+=== USB CDC Test ===
+USB init done
+USBRST
+ENUMDNE
+REQ 0680
+REQ 0680
+REQ 0680
+REQ 0680
+USB stall set
+USB stall clear
+REQ 0500
+REQ 0900
+USB enum done
+REQ 2221
+REQ 2021
+USB echo 1
+USB echo 2
+USB echo OK
+USB done
+
+USB PASS (FE-mirror Node probe)

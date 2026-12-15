@@ -84,6 +84,15 @@ export class WasmCpu {
         wasm.__wbg_wasmcpu_free(ptr, 0);
     }
     /**
+     * CPU2-memory read (private copy when enabled, shared otherwise).
+     * @param {number} addr
+     * @returns {number}
+     */
+    cpu2_read32(addr) {
+        const ret = wasm.wasmcpu_cpu2_read32(this.__wbg_ptr, addr);
+        return ret >>> 0;
+    }
+    /**
      * Create/reset CPU2 at (pc, sp) — the M0+ reset vector, read by the
      * driver from its image's vector table. Argument order is (pc, sp)
      * to mirror `cpu2_step` naming; the Thumb bit on pc is OR'd in.
@@ -110,6 +119,109 @@ export class WasmCpu {
     cpu2_step(budget) {
         const ret = wasm.wasmcpu_cpu2_step(this.__wbg_ptr, budget);
         return ret >>> 0;
+    }
+    /**
+     * CPU2-memory write (see `cpu2_read32`).
+     * @param {number} addr
+     * @param {number} v
+     */
+    cpu2_write32(addr, v) {
+        wasm.wasmcpu_cpu2_write32(this.__wbg_ptr, addr, v);
+    }
+    /**
+     * Breakpoints or watchpoints armed (translated-block stand-down
+     * predicate for the JS driver; halted is checked separately).
+     * @returns {boolean}
+     */
+    debug_armed() {
+        const ret = wasm.wasmcpu_debug_armed(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} slot
+     * @returns {boolean}
+     */
+    debug_clear_breakpoint(slot) {
+        const ret = wasm.wasmcpu_debug_clear_breakpoint(this.__wbg_ptr, slot);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} slot
+     * @returns {boolean}
+     */
+    debug_clear_watchpoint(slot) {
+        const ret = wasm.wasmcpu_debug_clear_watchpoint(this.__wbg_ptr, slot);
+        return ret !== 0;
+    }
+    /**
+     * Halt the core at the next instruction boundary (the run loop
+     * stops before executing the instruction at the live PC; guest
+     * registers stay readable). Also drives the DBGMCU halt flag, so
+     * freeze-bit clocks actually hold while halted.
+     */
+    debug_halt() {
+        wasm.wasmcpu_debug_halt(this.__wbg_ptr);
+    }
+    /**
+     * @returns {boolean}
+     */
+    debug_halted() {
+        const ret = wasm.wasmcpu_debug_halted(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * Resume execution, stepping over a breakpoint at the resume PC.
+     */
+    debug_run() {
+        wasm.wasmcpu_debug_run(this.__wbg_ptr);
+    }
+    /**
+     * Host breakpoint at `addr` (halfword-exact). Returns the slot id.
+     * @param {number} addr
+     * @returns {number}
+     */
+    debug_set_breakpoint(addr) {
+        const ret = wasm.wasmcpu_debug_set_breakpoint(this.__wbg_ptr, addr);
+        return ret >>> 0;
+    }
+    /**
+     * Watchpoint over `[addr, addr+len)`; kind mask 1=read, 2=write,
+     * 3=both (0 maps to both). Returns the slot id.
+     * @param {number} kind
+     * @param {number} addr
+     * @param {number} len
+     * @returns {number}
+     */
+    debug_set_watchpoint(kind, addr, len) {
+        const ret = wasm.wasmcpu_debug_set_watchpoint(this.__wbg_ptr, kind, addr, len);
+        return ret >>> 0;
+    }
+    /**
+     * Execute exactly one instruction (fusions stand down), stepping
+     * over a breakpoint at the current PC. Returns instructions run.
+     * @returns {number}
+     */
+    debug_step() {
+        const ret = wasm.wasmcpu_debug_step(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Drain the trip log: flat `[code, addr, pc]` triples (codes in
+     * debug_fabric.rs: 1 host-BP, 2 FPB-BP, 3 watch-R, 4 watch-W).
+     * @returns {Uint32Array}
+     */
+    debug_take_trips() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmcpu_debug_take_trips(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
      * @returns {number}
@@ -152,6 +264,80 @@ export class WasmCpu {
         wasm.wasmcpu_flash_fill_erase(this.__wbg_ptr, start, len);
     }
     /**
+     * Program one word into mapped flash with NOR semantics (applied by
+     * the JS flash driver after `flash_take_program`; clamped).
+     * @param {number} addr
+     * @param {number} word
+     */
+    flash_program_word(addr, word) {
+        wasm.wasmcpu_flash_program_word(this.__wbg_ptr, addr, word);
+    }
+    /**
+     * ART-lite buffered/prefetched flash line ids (pc>>4;
+     * 0xFFFF_FFFF = none). The TB driver seeds translated modules
+     * with these and writes the post-run state back, so TB and
+     * interpreter fetches share one ART state machine.
+     * @returns {Uint32Array}
+     */
+    get_art_state() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmcpu_get_art_state(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get_basepri() {
+        const ret = wasm.wasmcpu_get_basepri(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get_control() {
+        const ret = wasm.wasmcpu_get_control(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get_exc_depth() {
+        const ret = wasm.wasmcpu_get_exc_depth(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Diagnostic: recent take/chain/return event ring (see `Cpu::dbg_exc_log`).
+     * @returns {Uint32Array}
+     */
+    get_exc_log() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmcpu_get_exc_log(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get_faultmask() {
+        const ret = wasm.wasmcpu_get_faultmask(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * Current DP profile state (driver/board wiring readback).
      * @returns {boolean}
      */
@@ -178,10 +364,25 @@ export class WasmCpu {
         return ret >>> 0;
     }
     /**
+     * Diagnostic: packed last-INVPC record (see `Cpu::invpc_diag`).
+     * @returns {number}
+     */
+    get_invpc_diag() {
+        const ret = wasm.wasmcpu_get_invpc_diag(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @returns {number}
      */
     get_ipsr() {
         const ret = wasm.wasmcpu_get_ipsr(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get_ipsr_val() {
+        const ret = wasm.wasmcpu_get_ipsr_val(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
@@ -192,6 +393,22 @@ export class WasmCpu {
      */
     get_it_n() {
         const ret = wasm.wasmcpu_get_it_n(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Diagnostic: live IT-block state packed [n:(idx<<8)|(cond<<12)|(mask<<16)]
+     * (arduhunt2 svc-in-IT wedge discrimination; permanent diag export).
+     * @returns {number}
+     */
+    get_it_state() {
+        const ret = wasm.wasmcpu_get_it_state(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get_msp() {
+        const ret = wasm.wasmcpu_get_msp(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
@@ -219,12 +436,37 @@ export class WasmCpu {
         return ret >>> 0;
     }
     /**
+     * @returns {number}
+     */
+    get_psp() {
+        const ret = wasm.wasmcpu_get_psp(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
      * @returns {Uint32Array}
      */
     get_regs() {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             wasm.wasmcpu_get_regs(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * CPU2's live register file (r0-r15; empty when never created) —
+     * dual-core fault-frame evidence (mirrors `get_regs` for CPU1).
+     * @returns {Uint32Array}
+     */
+    get_regs2() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmcpu_get_regs2(retptr, this.__wbg_ptr);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var v1 = getArrayU32FromWasm0(r0, r1).slice();
@@ -277,6 +519,42 @@ export class WasmCpu {
         }
     }
     /**
+     * Diagnostic: last fmuv3 trampoline-svc gate snapshot (see
+     * `Cpu::dbg_svc_tramp`): [it_n, it_idx, it_cond, it_mask, basepri,
+     * svc_group, masked, taken, faulted, svc_prio_byte].
+     * @returns {Uint32Array}
+     */
+    get_svc_tramp_diag() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmcpu_get_svc_tramp_diag(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Diagnostic: tail-chain frame mismatches (see `Cpu::tail_diag`).
+     * @returns {number}
+     */
+    get_tail_diag() {
+        const ret = wasm.wasmcpu_get_tail_diag(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Current CPU2 v8M state (pending flag before creation, live
+     * instance value afterwards — mirrors `get_fp_dp2`).
+     * @returns {boolean}
+     */
+    get_v8m2() {
+        const ret = wasm.wasmcpu_get_v8m2(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
      * @returns {number}
      */
     get_xpsr() {
@@ -301,6 +579,31 @@ export class WasmCpu {
         const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_export2);
         const len0 = WASM_VECTOR_LEN;
         wasm.wasmcpu_load_firmware(this.__wbg_ptr, ptr0, len0, base);
+    }
+    /**
+     * Load firmware into CPU2's private memory (creating the clone
+     * first when private mode is on; the shared memory otherwise).
+     * @param {Uint8Array} data
+     * @param {number} base
+     */
+    load_firmware2(data, base) {
+        const ptr0 = passArray8ToWasm0(data, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.wasmcpu_load_firmware2(this.__wbg_ptr, ptr0, len0, base);
+    }
+    /**
+     * Explicitly map a zero-filled RAM region (the JS driver's
+     * `extra_ram`): unlike load(), this creates the region even
+     * inside a peripheral-numbered range (STM32N6 AXI SRAM at
+     * 0x62000000..0x63400000 sits in the FSMC window, where load()'s
+     * new-region creation is blocked by the never-load-into-MMIO
+     * guard). Driver intent is explicit here, so mapped RAM wins
+     * over MMIO routing for exactly this span (periph_routed).
+     * @param {number} base
+     * @param {number} size
+     */
+    map_extra_ram(base, size) {
+        wasm.wasmcpu_map_extra_ram(this.__wbg_ptr, base, size);
     }
     /**
      * Last unmapped-memory access address, or 0xFFFF_FFFF when none.
@@ -433,6 +736,31 @@ export class WasmCpu {
         wasm.wasmcpu_reset_cpu(this.__wbg_ptr, sp, pc);
     }
     /**
+     * Boot-alias DATA window below 0x10000 (see FlatMemory::alias_data_low):
+     * true (default) on F4/WB, false on H7 (ITCM). The JS driver sets it
+     * from the SVD/chip hint at emulator creation.
+     * @param {boolean} v
+     */
+    set_alias_data_low(v) {
+        wasm.wasmcpu_set_alias_data_low(this.__wbg_ptr, v);
+    }
+    /**
+     * Boot-alias DATA exclusion bound (default 0x10000; STM32N6
+     * ITCM needs 0x40000). See FlatMemory::alias_data_top.
+     * @param {number} top
+     */
+    set_alias_data_top(top) {
+        wasm.wasmcpu_set_alias_data_top(this.__wbg_ptr, top);
+    }
+    /**
+     * Restore ART-lite line state after a translated run.
+     * @param {number} line
+     * @param {number} next
+     */
+    set_art_state(line, next) {
+        wasm.wasmcpu_set_art_state(this.__wbg_ptr, line, next);
+    }
+    /**
      * Opt-in functional I/D cache model (Cortex-M7 class): when on, the
      * memory path consults line-buffered I/D caches and SCB maintenance
      * (MMIO + cp15) actually cleans/invalidates; DMA paths bypass (no
@@ -444,6 +772,16 @@ export class WasmCpu {
         wasm.wasmcpu_set_caches_enabled(this.__wbg_ptr, v);
     }
     /**
+     * Enable CPU2 private memory (see the `cpu2_private_mem` field).
+     * Call before `cpu2_set_pc_sp`; the clone happens there (images
+     * must already be loaded into the shared memory). Disabling after
+     * creation keeps the existing copy (cpu2_step keeps using it).
+     * @param {boolean} v
+     */
+    set_cpu2_private_mem(v) {
+        wasm.wasmcpu_set_cpu2_private_mem(this.__wbg_ptr, v);
+    }
+    /**
      * Enable/disable inline guest exception delivery (NVIC SysTick, ETH,
      * USART RX, SVC, PendSV...). Off by default (polling-only: pending
      * model IRQs never stop execution).
@@ -451,6 +789,16 @@ export class WasmCpu {
      */
     set_deliver_irqs(v) {
         wasm.wasmcpu_set_deliver_irqs(this.__wbg_ptr, v);
+    }
+    /**
+     * Move the flash window before `load_firmware` (default
+     * 0x08000000): STM32N6 XSPI flash @0x80000000 sits inside the
+     * FSMC/peripheral range, so without this every loaded byte
+     * drops. See FlatMemory::set_flash_base.
+     * @param {number} base
+     */
+    set_flash_base(base) {
+        wasm.wasmcpu_set_flash_base(this.__wbg_ptr, base);
     }
     /**
      * Enable the double-precision FPU profile (Cortex-M7 class: DP
@@ -498,6 +846,16 @@ export class WasmCpu {
         wasm.wasmcpu_set_m0_strict2(this.__wbg_ptr, v);
     }
     /**
+     * Cortex-M3 strict mode (ARMv7-M base profile: no VFP, no
+     * TBB/TBH, no DSP-extension multiplies; decoder faults take the
+     * UsageFault ladder). Default false (M4F profile). Survives
+     * `reset` like `m0_strict`; CPU1 only, mirroring `set_m0_strict`.
+     * @param {boolean} v
+     */
+    set_m3_strict(v) {
+        wasm.wasmcpu_set_m3_strict(this.__wbg_ptr, v);
+    }
+    /**
      * Write PC (TB-driver fallthrough advance; Thumb bit preserved).
      * @param {number} v
      */
@@ -528,6 +886,19 @@ export class WasmCpu {
         wasm.wasmcpu_set_regs_bulk(this.__wbg_ptr, ptr0, len0);
     }
     /**
+     * SecureOnly tier (S3): the Security Extension is present and the
+     * PE stays Secure — SAU storage feeds `TT`'s security half and
+     * EXC_RETURN carries S/ES; nothing is enforced (no SecureFault,
+     * which is the S4 full-TrustZone tier). Implies being an ARMv8-M
+     * part (pair with `set_v8m(true)`); only consulted inside the v8m
+     * paths. Also latches the model-side SAU gate (system atomic).
+     * CPU1 only, mirroring `set_v8m`.
+     * @param {boolean} v
+     */
+    set_secure_only(v) {
+        wasm.wasmcpu_set_secure_only(this.__wbg_ptr, v);
+    }
+    /**
      * Write the live SP (r13). Needed by the flat translator, whose
      * PUSH/POP decomposition moves SP inside a translated run; the
      * interpreter re-syncs the MSP/PSP bank on its next dispatch.
@@ -554,6 +925,48 @@ export class WasmCpu {
         wasm.wasmcpu_set_tb_active(this.__wbg_ptr, v);
     }
     /**
+     * TrustZone present (S4): full dual-state Security Extension —
+     * banked registers, SAU/IDAU attribution enforcement, SecureFault,
+     * SG/BXNS/BLXNS/FNC_RETURN, callee-saved frames, ITNS/PRIS/
+     * BFHFNMINS. Implies ARMv8-M (pair with `set_v8m(true)`). CPU1 only.
+     * Also latches the model-side tz gate (system atomic).
+     * @param {boolean} v
+     */
+    set_tz(v) {
+        wasm.wasmcpu_set_tz(this.__wbg_ptr, v);
+    }
+    /**
+     * GTZC TZEN option-bit state (RM0456 §5.4.6): true (default) is
+     * the TF-M target — MPCBB SEC/PRIV reset to all-set and the
+     * security half of the §5.4.2 judge live; false clears the
+     * MPCBB reset fill (direct-NS demo lane: privilege half only).
+     * Re-seeds the MPCBB fills when called after init_svd.
+     * @param {boolean} v
+     */
+    set_tzen(v) {
+        wasm.wasmcpu_set_tzen(this.__wbg_ptr, v);
+    }
+    /**
+     * Cortex-M33 (ARMv8-M Mainline, NS subset) mode: SG/TT/TTT,
+     * LDAx/STLx (+exclusive forms), MSPLIM/PSPLIM + STKOF, v8-M
+     * EXC_RETURN format. Default false (ARMv7-M profile). Survives
+     * `reset` like `m3_strict`; CPU1 only, mirroring `set_m3_strict`.
+     * Also latches the SCB CCR RES1 composition (system atomic).
+     * @param {boolean} v
+     */
+    set_v8m(v) {
+        wasm.wasmcpu_set_v8m(this.__wbg_ptr, v);
+    }
+    /**
+     * Set CPU2's ARMv8-M mode (mirror of `set_v8m` / `set_fp_dp2`).
+     * May be called before `cpu2_set_pc_sp` (applied at creation) or
+     * after (applies live). Default false.
+     * @param {boolean} v
+     */
+    set_v8m2(v) {
+        wasm.wasmcpu_set_v8m2(this.__wbg_ptr, v);
+    }
+    /**
      * Write xPSR (TB-driver sync-back; translated flag writes are exact).
      * @param {number} v
      */
@@ -575,6 +988,69 @@ export class WasmCpu {
      */
     step(budget) {
         const ret = wasm.wasmcpu_step(this.__wbg_ptr, budget);
+        return ret >>> 0;
+    }
+    /**
+     * AP read for the selected AP (DP SELECT APSEL). Only AP0 exists:
+     * bank 0 CSW(0x00)/TAR(0x04)/DRW(0x08)/BASE(0xF8)/IDR(0xFC); DRW
+     * reads guest memory at TAR (32-bit, CSW AddrInc single steps
+     * TAR by 4) and mirrors into DP RDBUFF like every AP read. Other
+     * APs/banks read 0 (no AP fabric — documented subset).
+     * @param {number} bank
+     * @param {number} reg
+     * @returns {number}
+     */
+    swd_ap_read(bank, reg) {
+        const ret = wasm.wasmcpu_swd_ap_read(this.__wbg_ptr, bank, reg);
+        return ret >>> 0;
+    }
+    /**
+     * AP write (subset mirror of `swd_ap_read`; DRW writes guest
+     * memory at TAR with the same AddrInc rule).
+     * @param {number} bank
+     * @param {number} reg
+     * @param {number} v
+     */
+    swd_ap_write(bank, reg, v) {
+        wasm.wasmcpu_swd_ap_write(this.__wbg_ptr, bank, reg, v);
+    }
+    /**
+     * DP register read (byte offset: 0x00 DPIDR (= live DBGMCU
+     * IDCODE), 0x04 ABORT, 0x08 CTRL/STAT, 0x0C RDBUFF, 0x10 SELECT
+     * readback — see debug_fabric::dp_read).
+     * @param {number} addr
+     * @returns {number}
+     */
+    swd_dp_read(addr) {
+        const ret = wasm.wasmcpu_swd_dp_read(this.__wbg_ptr, addr);
+        return ret >>> 0;
+    }
+    /**
+     * @param {number} addr
+     * @param {number} v
+     */
+    swd_dp_write(addr, v) {
+        wasm.wasmcpu_swd_dp_write(this.__wbg_ptr, addr, v);
+    }
+    /**
+     * DCRSR-style core register write (0-12, 13 SP, 14 LR, 15 PC,
+     * 16 xPSR). Like silicon, writes land only while the core is
+     * halted; returns true when applied.
+     * @param {number} idx
+     * @param {number} v
+     * @returns {boolean}
+     */
+    swd_reg_write(idx, v) {
+        const ret = wasm.wasmcpu_swd_reg_write(this.__wbg_ptr, idx, v);
+        return ret !== 0;
+    }
+    /**
+     * Stored DP SELECT word (host convenience; silicon reads RDBUFF
+     * at the SELECT address instead).
+     * @returns {number}
+     */
+    swd_select() {
+        const ret = wasm.wasmcpu_swd_select(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
@@ -784,11 +1260,40 @@ export function add_spi_flash(peripheral, jedec_id, data, cs) {
 }
 
 /**
+ * Add an FM25V RAMTRON FRAM peer with an explicit part profile:
+ * `addr_len` address bytes per READ/WRITE (2 for FM25V02-class, 3 for
+ * FM25V10-class) and the 9 RDID data bytes clocked after cmd 0x9F
+ * (bytes [7..8] are the capacity/part match key table drivers check —
+ * FM25V02A: [.., 0xC2, 0x22, 0x08]). `init` seeds the flat image
+ * (pass 0xFF-filled for erased FRAM). Must be called before init().
+ * @param {string} peripheral
+ * @param {string | null | undefined} cs
+ * @param {number} size
+ * @param {Uint8Array} init
+ * @param {number} addr_len
+ * @param {Uint8Array} rdid
+ */
+export function add_spi_ramtron(peripheral, cs, size, init, addr_len, rdid) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    var ptr1 = isLikeNone(cs) ? 0 : passStringToWasm0(cs, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    var len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArray8ToWasm0(init, wasm.__wbindgen_export2);
+    const len2 = WASM_VECTOR_LEN;
+    const ptr3 = passArray8ToWasm0(rdid, wasm.__wbindgen_export2);
+    const len3 = WASM_VECTOR_LEN;
+    wasm.add_spi_ramtron(ptr0, len0, ptr1, len1, size, ptr2, len2, addr_len, ptr3, len3);
+}
+
+/**
  * Add a synchronous SPI register file. `framing`: 0 = MFRC522/CC1101
  * (address byte bit7=read, bits6:0=addr, auto-inc data phase; the
  * address-phase transfer returns `status`), 1 = nRF24L01+ (command
  * byte, STATUS-first wire byte, R/W_REGISTER, payload FIFOs — queue
- * RX payloads with `spi_regfile_push_payload`). Must be called before
+ * RX payloads with `spi_regfile_push_payload`), 2 = FM25V RAMTRON
+ * (cmd byte + 24-bit address), 3 = Bosch BMI270 (MFRC shape plus one
+ * dummy turnaround byte before read data; writes have no dummy).
+ * Must be called before
  * init(). `size` is the register count (<=128); `init` seeds the
  * registers. Answers per byte in the same transfer, unlike the JS tap
  * (see spi_regfile.rs).
@@ -1027,6 +1532,25 @@ export function clock_ppm() {
 }
 
 /**
+ * Forget any fed CSI frame (model falls back to its gradient).
+ */
+export function csi_clear() {
+    wasm.csi_clear();
+}
+
+/**
+ * Provide frame bytes to the Alif CSI capture model (raw pixel bytes,
+ * tiled/truncated to the programmed frame size at each CR start).
+ * AE3 stand-in maps only (peripherals/alif_csi.rs).
+ * @param {Uint8Array} pixels
+ */
+export function csi_feed_frame(pixels) {
+    const ptr0 = passArray8ToWasm0(pixels, wasm.__wbindgen_export2);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.csi_feed_frame(ptr0, len0);
+}
+
+/**
  * Harness = a trigger arrival on DAC channel `ch` from source `src`
  * (0..7 = TIM6/TIM8/TIM7/TIM5/TIM2/TIM4/EXTI9/SW). With DMAEN set and
  * no fresh sample staged, latches DMAUDR; otherwise loads DOR.
@@ -1206,6 +1730,26 @@ export function dma_get_pending_count() {
 }
 
 /**
+ * Like `dma_get_pending` but leaves the entry staged (driver peek for
+ * readiness-gated completions, e.g. UART RX DMA).
+ * @param {number} index
+ * @returns {Uint32Array}
+ */
+export function dma_peek_pending(index) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.dma_peek_pending(retptr, index);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayU32FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export(r0, r1 * 4, 4);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * DMA peripheral-side chunked read: read `size` bytes from peripheral
  * `addr` (4-byte-aligned, tail chunk partial). Replaces the JS per-chunk
  * periph_read loop (one WASM call instead of size/4).
@@ -1231,15 +1775,22 @@ export function dma_periph_read(addr, size, pinc, psize) {
 
 /**
  * DMA peripheral-side chunked write: write `bytes` to peripheral `addr` in
- * 4-byte chunks (tail chunk partial). Replaces the JS per-chunk periph_write
- * loop (one WASM call instead of size/4).
+ * PSIZE beats (tail beat partial). Replaces the JS per-chunk periph_write
+ * loop (one WASM call instead of size/4). Beats follow the guest's DMA
+ * PSIZE, like the read path: an 8-bit beat clocks ONE byte at SPI/USART
+ * DR (the old fixed 4-byte chunking clocked only the low byte per chunk,
+ * silently dropping 3/4 of DMA-driven SPI — ArduPilot's ChibiOS DMA SPI
+ * RDID never reached the peer), while 32-bit beats keep SDIO FIFO word
+ * writes intact.
  * @param {number} addr
  * @param {Uint8Array} bytes
+ * @param {boolean} pinc
+ * @param {number} psize
  */
-export function dma_periph_write(addr, bytes) {
+export function dma_periph_write(addr, bytes, pinc, psize) {
     const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_export2);
     const len0 = WASM_VECTOR_LEN;
-    wasm.dma_periph_write(addr, ptr0, len0);
+    wasm.dma_periph_write(addr, ptr0, len0, pinc, psize);
 }
 
 /**
@@ -1754,6 +2305,19 @@ export function fdcan_note_error(node, lec, data_phase, recover) {
 }
 
 /**
+ * Stored FLASH_ACR mirror (LATENCY[3:0] | PRFTEN<<8 | ICEN<<9 |
+ * DCEN<<10), published by the flash peripheral on every ACR write.
+ * The TB driver seeds each translated module's ART globals from this
+ * plus the CPU's buffered/prefetched line state, so translated runs
+ * charge the same fetch stalls as interpreted ones. 0 = reset state.
+ * @returns {number}
+ */
+export function flash_acr() {
+    const ret = wasm.flash_acr();
+    return ret >>> 0;
+}
+
+/**
  * Called by the JS driver after it applied the queued erase to guest memory;
  * clears BSY/EOP so the firmware's busy-wait can proceed.
  */
@@ -1769,6 +2333,14 @@ export function flash_erase_applied() {
 export function flash_is_programming() {
     const ret = wasm.flash_is_programming();
     return ret !== 0;
+}
+
+/**
+ * Called by the JS driver after it applied the queued program words to
+ * guest memory; completes the WB0 command (CMDDONE) for the poller.
+ */
+export function flash_program_applied() {
+    wasm.flash_program_applied();
 }
 
 /**
@@ -1798,6 +2370,26 @@ export function flash_take_erase() {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         wasm.flash_take_erase(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayU32FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export(r0, r1 * 4, 4);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Consume a queued WB0 FLASH_CTRL program request the JS driver must apply
+ * to guest memory with NOR semantics: [addr, count, w0, w1, w2, w3].
+ * Empty vec = nothing pending.
+ * @returns {Uint32Array}
+ */
+export function flash_take_program() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.flash_take_program(retptr);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var v1 = getArrayU32FromWasm0(r0, r1).slice();
@@ -1937,6 +2529,24 @@ export function gpio_set_input(port, pin, value) {
 }
 
 /**
+ * DMA-master GTZC judge for one transfer side (JS drain mirror of
+ * the Rust sync drain in cpu/mem.rs `service_sync_dma`): judges with
+ * the stage-time snapshot attrs and raises the TZIC flag on denial.
+ * Returns 0 = pass, 1 = silent (RAZ/WI), 2 = denied (flag raised).
+ * Fast-paths to 0 when enforcement is off.
+ * @param {number} addr
+ * @param {number} len
+ * @param {boolean} write
+ * @param {boolean} secure
+ * @param {boolean} privileged
+ * @returns {number}
+ */
+export function gtzc_judge_dma(addr, len, write, secure, privileged) {
+    const ret = wasm.gtzc_judge_dma(addr, len, write, secure, privileged);
+    return ret >>> 0;
+}
+
+/**
  * Check if any interrupt is pending (non-consuming).
  * @returns {boolean}
  */
@@ -1952,6 +2562,20 @@ export function has_pending_interrupt() {
  */
 export function hrtim_fault_input(flt, level) {
     wasm.hrtim_fault_input(flt, level);
+}
+
+/**
+ * Harness = the EEFx pin: fire HRTIM external event `ev` (1..=10) on
+ * `timer` (0=A..5=F) so capture units with EXEVnCPT enabled latch CNT
+ * (tim_inject_capture analogue — the model has no EEFx pin layer).
+ * Returns true iff a capture fired. See peripherals/hrtim.rs.
+ * @param {number} timer
+ * @param {number} ev
+ * @returns {boolean}
+ */
+export function hrtim_inject_event(timer, ev) {
+    const ret = wasm.hrtim_inject_event(timer, ev);
+    return ret !== 0;
 }
 
 /**
@@ -2067,6 +2691,28 @@ export function i2c_register_regfile(peripheral, address, size, init) {
     const ptr1 = passArray8ToWasm0(init, wasm.__wbindgen_export2);
     const len1 = WASM_VECTOR_LEN;
     wasm.i2c_register_regfile(ptr0, len0, address, size, ptr1, len1);
+}
+
+/**
+ * Like `i2c_register_regfile`, plus per-register clear-on-read masks
+ * (self-clearing bits, e.g. LSM6DS3TR-C CTRL3 SW_RESET at 0x12 mask 0x01)
+ * and the register-pointer width (`ptr_bytes`: 1 = DS3231 style,
+ * 2 = SCCB camera sensors with 16-bit BE register addresses).
+ * @param {string} peripheral
+ * @param {number} address
+ * @param {number} size
+ * @param {Uint8Array} init
+ * @param {Uint8Array} clear_on_read
+ * @param {number} ptr_bytes
+ */
+export function i2c_register_regfile_ex(peripheral, address, size, init, clear_on_read, ptr_bytes) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(init, wasm.__wbindgen_export2);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passArray8ToWasm0(clear_on_read, wasm.__wbindgen_export2);
+    const len2 = WASM_VECTOR_LEN;
+    wasm.i2c_register_regfile_ex(ptr0, len0, address, size, ptr1, len1, ptr2, len2, ptr_bytes);
 }
 
 /**
@@ -2193,6 +2839,17 @@ export function init_svd_chip(svd_xml, chip) {
     const ptr1 = passStringToWasm0(chip, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
     const len1 = WASM_VECTOR_LEN;
     wasm.init_svd_chip(ptr0, len0, ptr1, len1);
+}
+
+/**
+ * Published virtual-cycle clock (INSTRUCTION_COUNT): executed
+ * instructions + ART stalls, ppm-scaled. The TB/fetch pin reads it
+ * to compare TB-on vs TB-off cycle deltas at LATENCY>0.
+ * @returns {bigint}
+ */
+export function instruction_count() {
+    const ret = wasm.instruction_count();
+    return BigInt.asUintN(64, ret);
 }
 
 /**
@@ -2350,6 +3007,41 @@ export function mdma_trigger_source(channel, tsel) {
 }
 
 /**
+ * MHU diagnostic counters ([sent HP->SE, HP->HE, HE->SE, HE->HP,
+ * se_replies HP, se_replies HE]); zeros when unclaimed.
+ * @returns {Uint32Array}
+ */
+export function mhu_stats() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.mhu_stats(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v1 = getArrayU32FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export(r0, r1 * 4, 4);
+        return v1;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Register an external OCTOSPI flash image for the named OCTOSPI1/
+ * OCTOSPI2 peripheral. Must be called before init() (same binding
+ * rule as QSPI above); indirect read/write/erase and the
+ * memory-mapped window are serviced from `data`.
+ * @param {string} name
+ * @param {Uint8Array} data
+ */
+export function octospi_register_flash(name, data) {
+    const ptr0 = passStringToWasm0(name, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(data, wasm.__wbindgen_export2);
+    const len1 = WASM_VECTOR_LEN;
+    wasm.octospi_register_flash(ptr0, len0, ptr1, len1);
+}
+
+/**
  * @param {number} addr
  * @param {number} width
  * @returns {number}
@@ -2395,6 +3087,7 @@ export function pwr_wakeup_standby() {
 }
 
 /**
+ * QSPI memory-mapped window live (scope probe: FMODE=11 switch settled).
  * @returns {boolean}
  */
 export function qspi_mmap_live() {
@@ -2655,6 +3348,27 @@ export function spi_push_miso(peripheral, bytes) {
     const ptr1 = passArray8ToWasm0(bytes, wasm.__wbindgen_export2);
     const len1 = WASM_VECTOR_LEN;
     wasm.spi_push_miso(ptr0, len0, ptr1, len1);
+}
+
+/**
+ * Attempt over-air transmission of queued NRF24 TX payloads on the
+ * regfile registered on `peripheral` (optionally narrowed by `cs`,
+ * for two NRF24s sharing one SPI bus): the modeled CE pulse. The
+ * commit-time attempt already runs at W_TX_PAYLOAD CS-deassert;
+ * this re-attempts a MAX_RT-retained head after the peer joined
+ * the channel. Returns true if any payload left the TX FIFO.
+ * Works before or after init() — mutates the registered device.
+ * @param {string} peripheral
+ * @param {string | null} [cs]
+ * @returns {boolean}
+ */
+export function spi_regfile_air_flush(peripheral, cs) {
+    const ptr0 = passStringToWasm0(peripheral, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    const len0 = WASM_VECTOR_LEN;
+    var ptr1 = isLikeNone(cs) ? 0 : passStringToWasm0(cs, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
+    var len1 = WASM_VECTOR_LEN;
+    const ret = wasm.spi_regfile_air_flush(ptr0, len0, ptr1, len1);
+    return ret !== 0;
 }
 
 /**
@@ -3359,6 +4073,29 @@ export function uart_lin_break(base) {
 export function uart_muted(base) {
     const ret = wasm.uart_muted(base);
     return ret !== 0;
+}
+
+/**
+ * Queued RX bytes on the USART at `base` (0 when absent).
+ * @param {number} base
+ * @returns {number}
+ */
+export function uart_rx_available(base) {
+    const ret = wasm.uart_rx_available(base);
+    return ret >>> 0;
+}
+
+/**
+ * Queued RX bytes iff `addr` is a USART RX data seat on this map
+ * (DR+0x04 F4-layout, RDR+0x24 wb-layout), else -1. The JS DMA
+ * drain's UART RX gate keys on this so wb-layout RX DMA cannot
+ * phantom-complete (see Peripherals::uart_rx_available_at).
+ * @param {number} addr
+ * @returns {number}
+ */
+export function uart_rx_available_at(addr) {
+    const ret = wasm.uart_rx_available_at(addr);
+    return ret;
 }
 
 /**

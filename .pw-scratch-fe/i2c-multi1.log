@@ -1,0 +1,10 @@
+
+Running 1 test using 1 worker
+
+MULTI-I2C reasons: [] lines: [33m34[39m
+MULTI-I2C serial: "MULTI_READY\r\nMULTI_OLED_BEGIN:1\r\nMULTI_OLED_DRAWN\r\nMULTI_LCD_DONE\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TICK\r\nMULTI_TIC"
+MULTI-OLED vramFill: [33m2.6[39m
+MULTI-LCD liveOop lines: "HelloMulti          \nBus2                \n                    \n                 "
+  ✓  1 [chromium] › tests/e2e/stm32f4-i2c-multi.spec.js:19:3 › STM32F4 multi-slave I2C1 (OLED + LCD2004) › OLED 0x3C and LCD 0x27 both served on shared I2C1 (1.1m)
+
+  1 passed (1.1m)

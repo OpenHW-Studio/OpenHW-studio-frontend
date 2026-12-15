@@ -3,6 +3,9 @@
  * Defines the available state parameters for all OpenHW and Wokwi component types.
  * Used for O(1) zero-overhead parameter lookup in the Telemetry Selection Modal and Delta mode filtering.
  */
+import { STM32_BOARD_SHELLS } from '../../../worker/board-profiles.ts';
+
+const STM32_SHELL_TELEMETRY = ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'];
 
 export const COMPONENT_TELEMETRY_PARAMS = {
   // OpenHW Components
@@ -108,6 +111,9 @@ export const COMPONENT_TELEMETRY_PARAMS = {
   'openhw-stm32f411': ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'],
   'openhw-stm32f407ve': ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'],
   'openhw-stm32f429': ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'],
+  // Late-chip STM32 shells (STM32_BOARD_SHELLS): same telemetry surface
+  // as the stm32f4 rows above, derived from the one shell table.
+  ...Object.fromEntries(STM32_BOARD_SHELLS.map((s) => [s.type, STM32_SHELL_TELEMETRY])),
   'openhw-arduino-sensor-shield': [],
   'logic-mux-2to1': ['d0High', 'd1High', 'selHigh', 'outputHigh'],
   'logic-d-flipflop': ['d', 'clk', 'q', 'qbar'],

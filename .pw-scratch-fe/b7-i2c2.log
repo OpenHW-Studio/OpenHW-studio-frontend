@@ -1,0 +1,57 @@
+
+Running 1 test using 1 worker
+
+[RSSCURVE] i2c2 rssMB=104
+[RSSCURVE] i2c2 rssMB=104
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=105
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=108
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=121
+F4COMP i2c2 renderer heapMB=5 rssMB=121
+  ✘  1 [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP i2c2 (1.0m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP i2c2 ────────────────────────
+
+    TimeoutError: page.goto: Timeout 60000ms exceeded.
+    Call log:
+    [2m  - navigating to "http://127.0.0.1:5247/simulator", waiting until "domcontentloaded"[22m
+
+
+      77 |   page.on('pageerror', (e) => console.log(`F4COMP ${b.name} PAGEERR: ${String(e.message).slice(0, 300)}`));
+      78 |   page.on('worker', (w) => w.on('console', async (m) => { try { const t = m.text(); if (/tb6612|uln|instantiat|LogicClass|error|Error|failed|I2C53|USBDBG|RSSCURVE/i.test(t)) console.log(`F4COMP ${b.name} WORKERCON[${m.type()}]: ${t.slice(0, 300)}`); } catch { /* ignore */ } }));
+    > 79 |   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+         |              ^
+      80 |   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
+      81 |   // Warm the dep optimizer (first worker import lazily optimizes avr8js and
+      82 |   // vite full-reloads) BEFORE the timed run, like the stm32f4-* specs' 8s wait.
+        at runBatch (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:79:14)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:1181:9
+
+    Error Context: test-results/stm32f4-components-F4COMP-i2c2-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP i2c2 ─────────────────────────

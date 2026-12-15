@@ -1,0 +1,28 @@
+
+Running 1 test using 1 worker
+
+VAR F429 busCompile={"success":true,"fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI","boardId":"f429","compileSource":"backend","compilerFallback":null,"artifactType":"bin","cache":"hit","totalMs":null,"browserCompile":null,"diagnostics":{"ok":true,"stage":"compile","builder":"arduino-cli","fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI","category":"clean","warningCount":0,"highlights":[]},"finished
+VAR F429 bus pass=false rtc=true sd=false/false hx=[] mxState={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"matrix":[0,0,0,0,0,0,0,0],"active":false,"intensity":8,"shutdown":true,"decodeMode":0,"pins":{},"pinToggles":{},"analog serial="VB_RDY\r\nRTC:12:34:56 D1/1/2024\r\nMX_DRAWN\r\nSD_R0:FF\r\n"
+  ✘  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F429 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) (2.9m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F429 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      289 |     console.log(`VAR ${V.tag} bus pass=${verdict.pass} rtc=${/RTC:12:34:56 D1\/1\/2024/.test(String(verdict.serial || ''))} sd=${String(verdict.serial || '').includes('SD_R0:1')}/${String(verdict.serial || '').includes('SD_R41:0')} hx=${JSON.stringify(hx)} mxState=${JSON.stringify(st(verdict, 'mx1')).slice(0, 220)} serial=${JSON.stringify(String(verdict.serial || '').slice(0, 300))}`);
+      290 |     expect(verdict.ok).toBe(true);
+    > 291 |     expect(verdict.pass).toBe(true);
+          |                          ^
+      292 |     expect(String(verdict.serial || '')).toMatch(/RTC:12:34:56 D1\/1\/2024/);
+      293 |     await page.evaluate(() => window.OpenHWE2E.stop());
+      294 |     await page.waitForTimeout(1500);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:291:26
+
+    Error Context: test-results/stm32f4-variant-F429-bus-s-23f95--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F429 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

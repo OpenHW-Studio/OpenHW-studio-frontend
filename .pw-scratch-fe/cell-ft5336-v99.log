@@ -1,0 +1,24 @@
+
+Running 1 test using 1 worker
+
+FT5336 CONSOLE: [Compile] releaseCompilerWorker: no active worker.
+FT5336 CONSOLE: [BackendCompile] Request: {board: undefined, fqbn: STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI, compilerUrl: http://localhost:5000/api}
+FT5336 CONSOLE: [BackendCompile] Polling job: eb817975-cc45-47ec-9d73-832a91d8e451
+FT5336 CONSOLE: [BackendCompile] Done in 1997ms {cache: miss, timing: Object}
+FT5336 CONSOLE: [Compile Cache] 💾 Saved compile result to client-side IndexedDB cache.
+FT5336 CONSOLE: [CompileTiming][STM32F429 Discovery (f42)] {cache: miss, fqbn: STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI, builder: arduino-cli, libsMs: 0, queueMs: 2}
+FT5336 CONSOLE: [SIM] Compiler worker not active (cache hit or already unloaded). Starting simulation engine...
+FT5336 CONSOLE: [SIM] Compiled! Connecting to emulator...
+FT5336 WORKERCON: [DisplayRenderWorker] received message from main: DISPLAY_MOUNT {type: DISPLAY_MOUNT, compId: ili9341_unknown, canvas: OffscreenCanvas, displayType: ili9341, width: 240}
+FT5336 CONSOLE: [DisplayRenderWorker] received message from main: DISPLAY_MOUNT {type: DISPLAY_MOUNT, compId: ili9341_unknown, canvas: OffscreenCanvas, displayType: ili9341, width: 240}
+FT5336 WORKERCON: [DisplayRenderWorker] DISPLAY_MOUNT: ili9341_unknown ili9341 true
+FT5336 CONSOLE: [DisplayRenderWorker] DISPLAY_MOUNT: ili9341_unknown ili9341 true
+FT5336 WORKERCON: [Worker] Creating runner for board: openhw-stm32f429, boardId: f42
+FT5336 CONSOLE: [Worker] Creating runner for board: openhw-stm32f429, boardId: f42
+FT5336 compile: {"success":true,"fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI","boardId":"f42","compileSource":"backend","compilerFallback":null,"artifactType":"bin","cache":"miss","totalMs":null,"browserCompile":null,"diagnostics":{"ok":true,"stage":"compile","builder":"arduino-cli","fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI","category":"clean","warningCount":0,"highlights":[]},"finishedAt":1797147454551}
+FT5336 reasons: [] lines: [33m25[39m
+FT5336 serial: "FT5336_RDY\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:1 XH:1 XL:2C YH:1 YL:90 X:300 Y:400\r\nFT_TOUCH_SEEN\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT_RELEASE_SEEN\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\nFT TD:0 XH:0 XL:0 YH:0 YL:0 X:0 Y:0\r\n"
+FT5336 CONSOLE: [Compile] releaseCompilerWorker: no active worker.
+  ✓  1 [chromium] › tests/e2e/stm32f4-ft5336.spec.js:60:3 › F429 FT5336 touch (regfile/tap register read + injection) › idle → touch (300,400) → release over I2C 0x38 (1.4m)
+
+  1 passed (1.4m)

@@ -1,0 +1,37 @@
+
+Running 1 test using 1 worker
+
+[RSSCURVE] spi3-readback rssMB=201
+[RSSCURVE] spi3-readback rssMB=331
+[RSSCURVE] spi3-readback rssMB=494
+[RSSCURVE] spi3-readback rssMB=537
+[RSSCURVE] spi3-readback rssMB=528
+[RSSCURVE] spi3-readback rssMB=538
+F4COMP spi3-readback setup={"ok":true,"components":6,"wires":34,"codeLen":2050}
+F4COMP spi3-readback CONSOLE[info]: [Compile] releaseCompilerWorker: no active worker.
+[RSSCURVE] spi3-readback rssMB=549
+[RSSCURVE] spi3-readback rssMB=600
+[RSSCURVE] spi3-readback rssMB=793
+[RSSCURVE] spi3-readback rssMB=1050
+F4COMP spi3-readback RSS WATCHDOG breach rssMB=1050 > 1024 — closing page
+F4COMP spi3-readback renderer heapMB=-1 rssMB=-1
+  ✘  1 [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP spi3-readback (20.3s)
+
+
+  1) [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP spi3-readback ───────────────
+
+    Error: renderer RSS breach 1050MB > 1024MB in cell spi3-readback
+
+      1192 |         await context.close().catch(() => {});
+      1193 |       }
+    > 1194 |       if (rssBreachMB > 0) throw new Error(`renderer RSS breach ${rssBreachMB}MB > ${rssAbort}MB in cell ${b.name}`);
+           |                                  ^
+      1195 |       if (cellErr) throw cellErr;
+      1196 |     } finally {
+      1197 |       await browser.close().catch(() => {});
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:1194:34
+
+    Error Context: test-results/stm32f4-components-F4COMP-spi3-readback-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP spi3-readback ────────────────

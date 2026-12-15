@@ -42,6 +42,7 @@ import {
   STARTER_W,
   STARTER_H,
 } from './componentCreatorStarter';
+import { registerStm32BoardShells } from '../constants/stm32BoardShells.jsx';
 
 // ---- Mutable registry slots (populated by ensureEmulatorRegistry) ---------
 // These are the SAME object identities importers hold; we mutate in place so
@@ -200,6 +201,9 @@ export function buildRegistryInto(EmulatorComponents, rawSources, slots, groupMa
     .filter(Boolean)
     .forEach((t) => BUILTIN_COMPONENT_TYPES.add(t));
 
+  // Late-chip STM32 board shells (FE-local; see stm32BoardShells.jsx):
+  // register before the catalog build so they appear in 'Board Variants'.
+  registerStm32BoardShells(slots);
   const catalog = buildCatalog(registry, groupMapping);
   LOCAL_CATALOG.length = 0;
   catalog.forEach((g) => LOCAL_CATALOG.push(g));

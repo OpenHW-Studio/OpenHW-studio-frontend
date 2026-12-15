@@ -1,0 +1,6 @@
+stm32f401: recordRam=0x18000 expect=0x18000 top=0x20018000 inside(w=ok r=0xdeadbeef) outside(w=ok r=0x0) => PASS
+stm32f411: recordRam=0x20000 expect=0x20000 top=0x20020000 inside(w=ok r=0xdeadbeef) outside(w=ok r=0x0) => PASS
+stm32f407: recordRam=0x30000 expect=0x30000 top=0x20030000 inside(w=ok r=0xdeadbeef) outside(w=ok r=0x0) => PASS
+stm32f407ve: recordRam=0x30000 expect=0x30000 top=0x20030000 inside(w=ok r=0xdeadbeef) outside(w=ok r=0x0) => PASS
+stm32f429: recordRam=0x40000 expect=0x40000 top=0x20040000 inside(w=ok r=0xdeadbeef) outside(w=ok r=0x0) => PASS
+RAM PROBE PASS

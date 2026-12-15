@@ -1,0 +1,7 @@
+
+Running 1 test using 1 worker
+
+VAR F429 timing pass=true sr=[5803] dhtOk=true ds=false tmDigits=[0,0,0,0] serial="VT_RDY\r\nTM_DONE\r\nSR:5803\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nDHT_READ DHT_T:24.00 DHT_H:50.01\r\nOW_NOPRESENCE\r\nTEMP:0.00\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT"
+  ✓  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F429 timing subset (DHT22/HC-SR04/DS18B20/TM1637) (2.9m)
+
+  1 passed (2.9m)

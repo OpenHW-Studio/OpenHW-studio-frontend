@@ -1,5 +1,5 @@
 import { BoardRunner, AVRRunnerOptions } from './registries/component-registry.ts';
-import { resolveBoardEngineRequest } from './boards-registry.ts';
+import { resolveBoardEngineRequest, stm32F4ChipForType } from './boards-registry.ts';
 
 // Merge user-selected attrs (chip, arch, board, …) into runner options.
 // Attrs arrive as plain strings OR {value}/{default} wrapper objects (the
@@ -106,14 +106,21 @@ export async function createRunnerForBoard(
         const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
         return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
+    // Late STM32 chips on stm32f4-emu (registry STM32F4_EMU_CHIPS
+    // tokens: F446RE/F412/F417/F746/WB55/F0/G0/WB0/G4/H7/F207/M33/L4/F3/
+    // F469/F769/F7/F413/L432/G431/F405/F415/N657…). A token hit here
+    // wins over the F1 branch below (a 'stm32-nucleo-f767zi' type holds
+    // both 'nucleo' and an F4 token); F1 types (f103/bluepill/maple/
+    // nucleo/gd32) carry no F4 token and are unaffected.
+    const f4emuChip = stm32F4ChipForType(t);
     // STM32F1 Blue Pill + variants over stm32f1-emu (chip opt: c8/cb/rc,
     // maple_mini, nucleo_f103rb, gd32_*). maple/nucleo/gd32 aliases included.
-    if (t.includes('stm32') && (t.includes('f1') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('103') || t.includes('maple') || t.includes('nucleo') || t.includes('gd32'))) {
+    if (!f4emuChip && t.includes('stm32') && (t.includes('f1') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('103') || t.includes('maple') || t.includes('nucleo') || t.includes('gd32'))) {
         const { Stm32f1Runner } = await import('./runners/stm32f1-runner.ts');
         return new Stm32f1Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
-    // STM32F4 Discovery + variants over stm32f4-emu (chip opt: F401/F411/F407/F407VE/F429).
-    if (t.includes('stm32') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
+    // STM32F4 Discovery + variants over stm32f4-emu (chip opt: F401/F411/F407/F407VE/F429 + late table).
+    if (f4emuChip || t.includes('stm32') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
         const { Stm32f4Runner } = await import('./runners/stm32f4-runner.ts');
         return new Stm32f4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }

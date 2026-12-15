@@ -1,0 +1,154 @@
+
+Running 1 test using 1 worker
+
+NRF24 HEXDUMP len=31056
+NRF24 pass=true reasons=[] compile=browser/STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG backendCompiles=0
+NRF24 serial="NRF_RDY\r\nNRF_STATUS:FF\r\nNRF_CFG:FF\r\nNRF_CH:FF\r\nNRF_CFG2:FF\r\nNRF_CH2:FF\r\nNRF_TXFULL:1\r\nNRF_FLUSH:FF\r\nNRF_DONE\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\nNRF_TICK\r\n"
+  ✘  1 [chromium] › tests/e2e/stm32f4-nrf24.spec.js:42:1 › F407VG NRF24L01 register read/write + TX FIFO (SPI1 regfile) (2.7m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-nrf24.spec.js:42:1 › F407VG NRF24L01 register read/write + TX FIFO (SPI1 regfile) 
+
+    Error: missing marker NRF_STATUS:0E
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoContain[2m([22m[32mexpected[39m[2m) // indexOf[22m
+
+    Expected substring: [32m"NRF_STATUS:0E"[39m
+    Received string:    [31m"NRF_RDY·[39m
+    [31mNRF_STATUS:FF·[39m
+    [31mNRF_CFG:FF·[39m
+    [31mNRF_CH:FF·[39m
+    [31mNRF_CFG2:FF·[39m
+    [31mNRF_CH2:FF·[39m
+    [31mNRF_TXFULL:1·[39m
+    [31mNRF_FLUSH:FF·[39m
+    [31mNRF_DONE·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31mNRF_TICK·[39m
+    [31m"[39m
+
+      109 |   expect(backendCompiles).toBe(0);
+      110 |   for (const m of ['NRF_STATUS:0E', 'NRF_CFG:08', 'NRF_CH:02', 'NRF_CFG2:0A', 'NRF_CH2:28', 'NRF_TXFULL:1', 'NRF_FLUSH:0E']) {
+    > 111 |     expect(serial, `missing marker ${m}`).toContain(m);
+          |                                           ^
+      112 |   }
+      113 |   await page.evaluate(() => window.OpenHWE2E.stop());
+      114 |   await page.waitForTimeout(1500);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-nrf24.spec.js:111:43
+
+    Error Context: test-results/stm32f4-nrf24-F407VG-NRF24-7503e-write-TX-FIFO-SPI1-regfile--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-nrf24.spec.js:42:1 › F407VG NRF24L01 register read/write + TX FIFO (SPI1 regfile) 

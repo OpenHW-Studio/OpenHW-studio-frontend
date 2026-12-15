@@ -1,0 +1,10 @@
+
+Running 1 test using 1 worker
+
+B7SCR WORKERCON: [DHT22] BUSDIAG addrs=104 rtcAddrs=104 ftAddrs= sinks=104 specs= | type=openhw-ds1307-rtc addr=104 start=function wrReg=function getAddr=function
+B7SCR CONSOLE: [DHT22] BUSDIAG addrs=104 rtcAddrs=104 ftAddrs= sinks=104 specs= | type=openhw-ds1307-rtc addr=104 start=function wrReg=function getAddr=function
+B7SCR serial: "W7_RDY\r\nEW:0\r\nSB:1\r\nADDRW:1\r\nTXE:1\r\nBTF:1\r\nSB2:1\r\nADDRR:1\r\nSR1A:2\r\nMB0:56\r\nMB1:34\r\nMB2:12\r\nMB3:1\r\nMB4:1\r\nMB5:1\r\nMB6:24\r\nW7_DONE\r\n"
+B7SCR pass: [33mtrue[39m reasons: []
+  ✓  1 [chromium] › tests/e2e/stm32f4-b7scratch.spec.js:65:3 › B7 scratch wire7 › wire7 on F407VE+rtc (1.8m)
+
+  1 passed (1.9m)

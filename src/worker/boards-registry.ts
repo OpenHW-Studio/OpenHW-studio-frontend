@@ -47,6 +47,113 @@ export interface BoardFamily {
 
 const NO_LIMITS: BoardLimit[] = [];
 
+/**
+ * STM32 chips runnable on the stm32f4-emu facade (mirrored engine bytes).
+ * Single source for the FE runner's chip/SVD/LED/clock/Serial wiring:
+ * `stm32f4-runner.ts` consumes this table instead of its frozen 5-chip
+ * substring cascade. Keys are the facade's CHIPS keys (engine
+ * `site/stm32f4.js`); values mirror engine `site/boards.js` (clock =
+ * silicon maxClockMHz, led = BOARD_LED) and the engine Arduino harness
+ * (`site/test_arduino_boards.mjs` uartAddr / board docs) for Serial.
+ * stm32f103cb is deliberately absent: the F1 lane (stm32f1-runner, the
+ * 'stm32f1'/'103'/'bluepill' families below) owns it in the FE.
+ * Keep in sync with the mirrored facade CHIPS set — the opt-in unit
+ * test pins table == facade keys minus stm32f103cb and every SVD file.
+ */
+export interface Stm32F4EmuChip {
+  /** Facade chip key, e.g. 'stm32f767zi'. */
+  chip: string;
+  /** Mirrored SVD filename under the stm32f4-emu vendor dir. */
+  svd: string;
+  /** Board-type substrings implying this chip (specific first). */
+  tokens: string[];
+  /** On-board LED (engine BOARD_LED); absent = no canonical LED_BUILTIN. */
+  led?: { bank: string; pin: number };
+  /** Silicon max clock MHz (engine boards.js). The runner keeps its
+    * Arduino-variant overrides for f429 (72) / f411 (96) ahead of this. */
+  clockMHz: number;
+  /** Arduino `Serial` port: facade slot number + SVD base (uart_addr). */
+  serial: { port: number; addr: number };
+  /** Ethernet MAC silicon (engine FEATURES matrix row). */
+  ethernet?: boolean;
+}
+
+export const STM32F4_EMU_CHIPS: Stm32F4EmuChip[] = [
+  { chip: 'stm32f401', svd: 'stm32f401.svd', tokens: ['f401'], led: { bank: 'C', pin: 13 }, clockMHz: 84, serial: { port: 1, addr: 0x40011000 } },
+  { chip: 'stm32f411', svd: 'stm32f411.svd', tokens: ['f411'], led: { bank: 'C', pin: 13 }, clockMHz: 100, serial: { port: 1, addr: 0x40011000 } },
+  // f407ve BEFORE f407: 'f407' is a substring of f407ve/f407ze types.
+  { chip: 'stm32f407ve', svd: 'stm32f407.svd', tokens: ['f407ve', 'f407ze'], led: { bank: 'A', pin: 6 }, clockMHz: 168, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32f407', svd: 'stm32f407.svd', tokens: ['f407'], led: { bank: 'D', pin: 12 }, clockMHz: 168, serial: { port: 2, addr: 0x40004400 }, ethernet: true },
+  { chip: 'stm32f429', svd: 'stm32f429.svd', tokens: ['f429'], led: { bank: 'G', pin: 13 }, clockMHz: 180, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32f446re', svd: 'stm32f446.svd', tokens: ['f446re', 'f446'], led: { bank: 'A', pin: 5 }, clockMHz: 180, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32f412ce', svd: 'stm32f412.svd', tokens: ['f412ce', 'f412'], led: { bank: 'C', pin: 13 }, clockMHz: 100, serial: { port: 1, addr: 0x40011000 } },
+  { chip: 'stm32f417ig', svd: 'stm32f417.svd', tokens: ['f417ig', 'f417'], led: { bank: 'A', pin: 6 }, clockMHz: 168, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32f746', svd: 'stm32f746.svd', tokens: ['f746'], led: { bank: 'B', pin: 0 }, clockMHz: 216, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32wb55', svd: 'stm32wb55xx.svd', tokens: ['wb55'], led: { bank: 'B', pin: 5 }, clockMHz: 64, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32f042', svd: 'stm32f0x2.svd', tokens: ['f042'], led: { bank: 'B', pin: 1 }, clockMHz: 48, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32f072', svd: 'stm32f0x2.svd', tokens: ['f072'], led: { bank: 'A', pin: 5 }, clockMHz: 48, serial: { port: 2, addr: 0x40004400 } },
+  // G071 Serial = LPUART1 (addr-driven RX; facade slot 1 is nominal).
+  { chip: 'stm32g071', svd: 'stm32g071.svd', tokens: ['g071'], led: { bank: 'A', pin: 5 }, clockMHz: 64, serial: { port: 1, addr: 0x40008000 } },
+  { chip: 'stm32wb09ke', svd: 'stm32wb09.svd', tokens: ['wb09ke', 'wb09'], led: { bank: 'B', pin: 1 }, clockMHz: 64, serial: { port: 1, addr: 0x41004000 } },
+  // WB05KZ: generic variant, no LED_BUILTIN (engine BOARD_LED has no
+  // entry) — led omitted on purpose, not invented.
+  { chip: 'stm32wb05kz', svd: 'stm32wb05.svd', tokens: ['wb05kz', 'wb05'], clockMHz: 64, serial: { port: 1, addr: 0x41004000 } },
+  { chip: 'stm32f030', svd: 'stm32f0x0.svd', tokens: ['f030'], led: { bank: 'A', pin: 5 }, clockMHz: 48, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32g474re', svd: 'stm32g474.svd', tokens: ['g474re', 'g474'], led: { bank: 'A', pin: 5 }, clockMHz: 170, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32h743zi', svd: 'stm32h743.svd', tokens: ['h743zi', 'h743'], led: { bank: 'B', pin: 0 }, clockMHz: 480, serial: { port: 3, addr: 0x40004800 }, ethernet: true },
+  { chip: 'stm32h745zi', svd: 'stm32h745.svd', tokens: ['h745zi', 'h745'], led: { bank: 'B', pin: 0 }, clockMHz: 480, serial: { port: 3, addr: 0x40004800 }, ethernet: true },
+  { chip: 'stm32f207', svd: 'stm32f207.svd', tokens: ['f207'], led: { bank: 'D', pin: 12 }, clockMHz: 120, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32u575zi', svd: 'stm32u575.svd', tokens: ['u575zi', 'u575'], led: { bank: 'A', pin: 5 }, clockMHz: 160, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32u585ai', svd: 'stm32u585.svd', tokens: ['u585ai', 'u585'], led: { bank: 'A', pin: 5 }, clockMHz: 160, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32h563zi', svd: 'stm32h563.svd', tokens: ['h563zi', 'h563'], led: { bank: 'A', pin: 5 }, clockMHz: 250, serial: { port: 1, addr: 0x40013800 }, ethernet: true },
+  { chip: 'stm32h573', svd: 'stm32h573.svd', tokens: ['h573'], led: { bank: 'A', pin: 5 }, clockMHz: 250, serial: { port: 1, addr: 0x40013800 }, ethernet: true },
+  { chip: 'stm32l552ze', svd: 'stm32l552.svd', tokens: ['l552ze', 'l552'], led: { bank: 'A', pin: 5 }, clockMHz: 110, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32l562', svd: 'stm32l562.svd', tokens: ['l562'], led: { bank: 'A', pin: 5 }, clockMHz: 110, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32l476', svd: 'stm32l476.svd', tokens: ['l476'], led: { bank: 'A', pin: 5 }, clockMHz: 80, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32f303', svd: 'stm32f303.svd', tokens: ['f303'], led: { bank: 'A', pin: 5 }, clockMHz: 72, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32f469i', svd: 'stm32f469.svd', tokens: ['f469i', 'f469'], led: { bank: 'G', pin: 6 }, clockMHz: 180, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32f769i', svd: 'stm32f769.svd', tokens: ['f769i', 'f769'], led: { bank: 'J', pin: 13 }, clockMHz: 216, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32h742ii', svd: 'stm32h742.svd', tokens: ['h742ii', 'h742'], led: { bank: 'B', pin: 0 }, clockMHz: 480, serial: { port: 4, addr: 0x40004c00 }, ethernet: true },
+  // H750VB led = boards.js PB0 blinky convention (the WeAct Arduino
+  // variant's LED_BLUE is PE3 — panel highlight follows boards.js).
+  { chip: 'stm32h750vb', svd: 'stm32h750.svd', tokens: ['h750vb', 'h750'], led: { bank: 'B', pin: 0 }, clockMHz: 480, serial: { port: 1, addr: 0x40011000 }, ethernet: true },
+  { chip: 'stm32g491re', svd: 'stm32g491.svd', tokens: ['g491re', 'g491'], led: { bank: 'A', pin: 5 }, clockMHz: 170, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32f767zi', svd: 'stm32f767.svd', tokens: ['f767zi', 'f767'], led: { bank: 'B', pin: 0 }, clockMHz: 216, serial: { port: 3, addr: 0x40004800 }, ethernet: true },
+  { chip: 'stm32f765ii', svd: 'stm32f765.svd', tokens: ['f765ii', 'f765'], led: { bank: 'B', pin: 0 }, clockMHz: 216, serial: { port: 4, addr: 0x40004c00 }, ethernet: true },
+  { chip: 'stm32f413zh', svd: 'stm32f413.svd', tokens: ['f413zh', 'f413'], led: { bank: 'B', pin: 0 }, clockMHz: 100, serial: { port: 3, addr: 0x40004800 } },
+  { chip: 'stm32l432kc', svd: 'stm32l432.svd', tokens: ['l432kc', 'l432'], led: { bank: 'B', pin: 3 }, clockMHz: 80, serial: { port: 2, addr: 0x40004400 } },
+  { chip: 'stm32g431kb', svd: 'stm32g431.svd', tokens: ['g431kb', 'g431'], led: { bank: 'B', pin: 8 }, clockMHz: 170, serial: { port: 1, addr: 0x40013800 } },
+  { chip: 'stm32f405rg', svd: 'stm32f405.svd', tokens: ['f405rg'], led: { bank: 'A', pin: 6 }, clockMHz: 168, serial: { port: 4, addr: 0x40004c00 }, ethernet: true },
+  { chip: 'stm32f405vg', svd: 'stm32f405.svd', tokens: ['f405vg'], led: { bank: 'A', pin: 6 }, clockMHz: 168, serial: { port: 4, addr: 0x40004c00 }, ethernet: true },
+  { chip: 'stm32f415og', svd: 'stm32f415.svd', tokens: ['f415og', 'f415'], led: { bank: 'A', pin: 6 }, clockMHz: 168, serial: { port: 4, addr: 0x40004c00 }, ethernet: true },
+  { chip: 'stm32f756zg', svd: 'stm32f756.svd', tokens: ['f756zg', 'f756'], led: { bank: 'B', pin: 0 }, clockMHz: 216, serial: { port: 3, addr: 0x40004800 }, ethernet: true },
+  { chip: 'stm32n657x0', svd: 'stm32n657.svd', tokens: ['n657x0', 'n657'], led: { bank: 'G', pin: 0 }, clockMHz: 800, serial: { port: 1, addr: 0x42001000 }, ethernet: true },
+];
+
+/** Table row for a facade chip key, or null (unknown / F1-lane chip). */
+export function stm32F4ChipInfo(chip: string): Stm32F4EmuChip | null {
+  const k = String(chip || '').toLowerCase();
+  return STM32F4_EMU_CHIPS.find((c) => c.chip === k) || null;
+}
+
+/**
+ * Resolve a board TYPE (or a bare chip attr) to a facade chip key via
+ * STM32F4_EMU_CHIPS tokens, specific entries first (f407ve precedes
+ * f407). Null when no token hits — callers keep their legacy fallbacks
+ * (F1 lane for f103/bluepill types, stm32f407 default for bare
+ * 'stm32f4'/'discovery' types).
+ */
+export function stm32F4ChipForType(boardType: string): string | null {
+  const t = String(boardType || '').toLowerCase();
+  if (!t) return null;
+  const byKey = STM32F4_EMU_CHIPS.find((c) => c.chip === t);
+  if (byKey) return byKey.chip;
+  for (const c of STM32F4_EMU_CHIPS) {
+    if (c.tokens.some((tok) => tok && t.includes(tok))) return c.chip;
+  }
+  return null;
+}
+
 export const BOARD_FAMILIES: BoardFamily[] = [
   {
     family: 'arduino_uno',
@@ -338,6 +445,389 @@ export const BOARD_FAMILIES: BoardFamily[] = [
       { code: 'no-wifi-gateway', detail: 'Same opt-in gateway relay as esp32sc (attrs gateway:1/gatewayUrl) on the shared runner.' },
     ],
   },
+  // Late-chip opt-ins on stm32f4-emu (engine boards.js/CHIPS records;
+  // table-driven from STM32F4_EMU_CHIPS above). Placed before the F1
+  // rows so specific chip tokens win over generic 'stm32'/'nucleo'.
+  {
+    family: 'stm32f446re',
+    match: ['f446re', 'f446'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f412ce',
+    match: ['f412ce', 'f412'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f417ig',
+    match: ['f417ig', 'f417'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f746',
+    match: ['f746'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32wb55',
+    match: ['wb55'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'cm4-side-only', detail: 'FE runner boots the CM4 side via the facade single-instance create; the CM0+ radio core is not bridged in the FE runner.' }],
+  },
+  {
+    family: 'stm32f042',
+    match: ['f042'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f072',
+    match: ['f072'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32g071',
+    match: ['g071'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32wb09ke',
+    match: ['wb09ke', 'wb09'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32wb05kz',
+    match: ['wb05kz', 'wb05'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f030',
+    match: ['f030'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32g474re',
+    match: ['g474re', 'g474'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32h743zi',
+    match: ['h743zi', 'h743'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32h745zi',
+    match: ['h745zi', 'h745'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }, { code: 'cm7-side-only', detail: 'Dual-core chip: FE runner boots the CM7 side only; the CM4 core2 image (core2Firmware opts) is not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32f207',
+    match: ['f207'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32u575zi',
+    match: ['u575zi', 'u575'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32u585ai',
+    match: ['u585ai', 'u585'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32h563zi',
+    match: ['h563zi', 'h563'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32h573',
+    match: ['h573'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32l552ze',
+    match: ['l552ze', 'l552'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32l562',
+    match: ['l562'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
+  {
+    family: 'stm32l476',
+    match: ['l476'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f303',
+    match: ['f303'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f469i',
+    match: ['f469i', 'f469'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f769i',
+    match: ['f769i', 'f769'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32h742ii',
+    match: ['h742ii', 'h742'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32h750vb',
+    match: ['h750vb', 'h750'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32g491re',
+    match: ['g491re', 'g491'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f767zi',
+    match: ['f767zi', 'f767'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f765ii',
+    match: ['f765ii', 'f765'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f413zh',
+    match: ['f413zh', 'f413'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32l432kc',
+    match: ['l432kc', 'l432'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32g431kb',
+    match: ['g431kb', 'g431'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
+    family: 'stm32f405rg',
+    match: ['f405rg'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f405vg',
+    match: ['f405vg'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f415og',
+    match: ['f415og', 'f415'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32f756zg',
+    match: ['f756zg', 'f756'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }],
+  },
+  {
+    family: 'stm32n657x0',
+    match: ['n657x0', 'n657'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target', 'ethernet'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }, { code: 'ethernet-gateway', detail: 'On-chip MAC via unified gateway (:5030); link driven up at boot.' }, { code: 'tz-direct-ns-default', detail: 'TrustZone direct-NS default via facade chip defaults (engine boards.js tzen:false lane); secure-boot/TF-M images needing tzen opts are not wired in the FE runner.' }],
+  },
   {
     family: 'stm32_maple_mini',
     match: ['maple'],
@@ -370,7 +860,11 @@ export const BOARD_FAMILIES: BoardFamily[] = [
   },
   {
     family: 'stm32f1',
-    match: ['stm32f1', 'bluepill', 'blue-pill', '103', 'stm32'],
+    // Bare 'stm32' removed: it shadowed every specific stm32f4/f7/h7/g4/
+    // l4/u5/h5/n6 family row below (and the late-chip rows above) —
+    // 'openhw-stm32f429' resolved here instead of 'stm32f429'. F1 types
+    // still hit via 'stm32f1'/'103'/'bluepill' tokens.
+    match: ['stm32f1', 'bluepill', 'blue-pill', '103'],
     railVoltage: 3.3,
     engine: 'stm32f1-emu',
     runner: 'runners/stm32f1-runner.ts',

@@ -1,0 +1,52 @@
+ Vitest  "deps.inline" is deprecated. If you rely on vite-node directly, use "server.deps.inline" instead. Otherwise, consider using "deps.optimizer.web.include"
+
+ RUN  v1.6.1 /home/danish1075/Documents/simulator/wt-stm32f4
+
+stdout | tests/unit/worker/stm32f4-feboards-smoke.test.mjs > feboards smoke: late chips boot on mirrored bytes > all newly-enabled chips reach their marker fault-free
+PASS stm32f446re fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f412ce fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f417ig fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f746 fault=none out="=== Blinky F746 ===\r\nNo ethernet required\r\ntick 0 LED=ON\r\n"
+PASS stm32wb55 fault=none out="=== Blinky WB55 ===\r\nLED: GPIOB PB5 (Nucleo-WB55RG LED1)\r\nUART1: 115200 8N1 (PB6/PB7, ST-Link VCP)\r\nCM4 core only (radio core idle)\r\ntick 0 LED=ON\r\n"
+PASS stm32f042 fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f072 fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32g071 fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32wb09ke fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32wb05kz fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f030 fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32g474re fault=none out="=== Blinky G474 ===\r\nLED: GPIOA PA5 (Nucleo G474RE)\r\nUART2: 115200 8N1 (PA2/PA3, ST-Link VCP)\r\ntick 0 LED=ON\r\n"
+PASS stm32h743zi fault=none out="743 ===\r\nLED: GPIOB PB0 (Nucleo-144 H743ZI LD1)\r\nUART3: 115200 8N1 (PD8/PD9, ST-Link VCP)\r\nCM7 core, stack in AXI SRAM @0x24080000\r\nAXI SRAM OK\r\ntick 0 LED=ON\r\n"
+PASS stm32h745zi fault=none out="743 ===\r\nLED: GPIOB PB0 (Nucleo-144 H743ZI LD1)\r\nUART3: 115200 8N1 (PD8/PD9, ST-Link VCP)\r\nCM7 core, stack in AXI SRAM @0x24080000\r\nAXI SRAM OK\r\ntick 0 LED=ON\r\n"
+PASS stm32f207 fault=none out="=== Blinky F207 ===\r\nLED: GPIOD PD12\r\nUART: 115200 8N1\r\nCortex-M3 120MHz class\r\ntick 0 LED=ON\r\n"
+PASS stm32u575zi fault=none out="\r\nM33 blinky boot\r\ntick 0 LED=ON\r\n"
+PASS stm32u585ai fault=none out="\r\nM33 blinky boot\r\ntick 0 LED=ON\r\n"
+PASS stm32h563zi fault=none out="\r\nM33 blinky boot\r\ntick 0 LED=ON\r\n"
+PASS stm32h573 fault=none out="\r\nM33 blinky boot\r\ntick 0 LED=ON\r\n"
+PASS stm32l552ze fault=none out="\r\nM33 blinky boot\r\ntick 0 LED=ON\r\n"
+PASS stm32l562 fault=none out="\r\nM33 blinky boot\r\ntick 0 LED=ON\r\n"
+PASS stm32l476 fault=none out="=== Blinky L476 ===\r\nLED: GPIOA PA5 (Nucleo-64 L476RG LD2)\r\nUART: USART2 115200 8N1 (PA2/PA3, ST-Link VCP)\r\ntick 0 LED=ON\r\n"
+PASS stm32f303 fault=none out="=== Blinky F303 ===\r\nLED: GPIOA PA5 (Nucleo-F303RE LED_BUILTIN)\r\nUART2: 115200 8N1 (PA2/PA3, ST-Link VCP)\r\ntick 0 LED=ON\r\n"
+PASS stm32f469i fault=none out="=== Blinky F469 ===\r\nNo ethernet required\r\ntick 0 LED=ON\r\n"
+PASS stm32f769i fault=none out="=== Blinky F769 ===\r\nNo ethernet required\r\ntick 0 LED=ON\r\n"
+PASS stm32h742ii fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32h750vb fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32g491re fault=none out="=== Blinky G491 ===\r\nLED: GPIOA PA5 (Nucleo G474RE)\r\nUART2: 115200 8N1 (PA2/PA3, ST-Link VCP)\r\ntick 0 LED=ON\r\n"
+PASS stm32f767zi fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f765ii fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f413zh fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32l432kc fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32g431kb fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f405rg fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f405vg fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f415og fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32f756zg fault=none out="=== Arduino Board Test ===\r\ntick 0 LED=ON\r\ntick 0 LED=OFF\r\ntick 1 LED=ON\r\ntick 1 LED=OFF\r\ntick 2 LED=ON\r\ntick 2 LED=OFF\r\nArduino done\r\n"
+PASS stm32n657x0 fault=none out="\r\nN657 blinky boot\r\ntick 0 LED=ON\r\n"
+FEBOARDS SMOKE: 38/38 PASS
+
+ ✓ tests/unit/worker/stm32f4-feboards-smoke.test.mjs  (1 test) 19805ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  15:44:54
+   Duration  20.71s (transform 265ms, setup 1ms, collect 319ms, tests 19.80s, environment 188ms, prepare 46ms)
+

@@ -1,0 +1,130 @@
+
+Running 1 test using 1 worker
+
+[RSSCURVE] i2c2 rssMB=104
+[RSSCURVE] i2c2 rssMB=104
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=121
+[RSSCURVE] i2c2 rssMB=245
+[RSSCURVE] i2c2 rssMB=507
+[RSSCURVE] i2c2 rssMB=545
+[RSSCURVE] i2c2 rssMB=545
+[RSSCURVE] i2c2 rssMB=567
+[RSSCURVE] i2c2 rssMB=595
+F4COMP i2c2 setup={"ok":true,"components":5,"wires":16,"codeLen":1802}
+F4COMP i2c2 CONSOLE[info]: [Compile] releaseCompilerWorker: no active worker.
+[RSSCURVE] i2c2 rssMB=620
+[RSSCURVE] i2c2 rssMB=879
+F4COMP i2c2 CONSOLE[warning]: [Compile] cold in-browser compile failed (E_BROWSER_COMPILE): clang exited 1
+In file included from <built-in>:479:
+<command line>:1:9: warning: '__INT32_TYPE__' macro redefined [-Wmacro-redefined]
+    1 | #define __INT32_TYPE__ long int
+      |         ^
+<built- — retrying once before backend fallba
+[RSSCURVE] i2c2 rssMB=1023
+F4COMP i2c2 CONSOLE[warning]: [Compile] in-browser unavailable (E_BROWSER_COMPILE): clang exited 1 | f41.ino:13:80: error: call to member function 'requestFrom' is ambiguous
+F4COMP i2c2 CONSOLE[error]: Failed to load resource: net::ERR_FAILED
+[RSSCURVE] i2c2 rssMB=861
+[RSSCURVE] i2c2 rssMB=873
+[RSSCURVE] i2c2 rssMB=900
+[RSSCURVE] i2c2 rssMB=923
+[RSSCURVE] i2c2 rssMB=883
+[RSSCURVE] i2c2 rssMB=884
+[RSSCURVE] i2c2 rssMB=886
+[RSSCURVE] i2c2 rssMB=887
+[RSSCURVE] i2c2 rssMB=878
+[RSSCURVE] i2c2 rssMB=886
+[RSSCURVE] i2c2 rssMB=833
+[RSSCURVE] i2c2 rssMB=837
+[RSSCURVE] i2c2 rssMB=832
+[RSSCURVE] i2c2 rssMB=810
+[RSSCURVE] i2c2 rssMB=800
+[RSSCURVE] i2c2 rssMB=800
+[RSSCURVE] i2c2 rssMB=799
+[RSSCURVE] i2c2 rssMB=791
+[RSSCURVE] i2c2 rssMB=778
+[RSSCURVE] i2c2 rssMB=779
+[RSSCURVE] i2c2 rssMB=726
+[RSSCURVE] i2c2 rssMB=678
+[RSSCURVE] i2c2 rssMB=733
+[RSSCURVE] i2c2 rssMB=734
+[RSSCURVE] i2c2 rssMB=735
+[RSSCURVE] i2c2 rssMB=684
+[RSSCURVE] i2c2 rssMB=638
+[RSSCURVE] i2c2 rssMB=659
+[RSSCURVE] i2c2 rssMB=608
+[RSSCURVE] i2c2 rssMB=610
+[RSSCURVE] i2c2 rssMB=610
+[RSSCURVE] i2c2 rssMB=611
+[RSSCURVE] i2c2 rssMB=611
+[RSSCURVE] i2c2 rssMB=621
+[RSSCURVE] i2c2 rssMB=651
+[RSSCURVE] i2c2 rssMB=658
+[RSSCURVE] i2c2 rssMB=659
+[RSSCURVE] i2c2 rssMB=660
+[RSSCURVE] i2c2 rssMB=660
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=656
+[RSSCURVE] i2c2 rssMB=656
+[RSSCURVE] i2c2 rssMB=657
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=656
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=657
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=655
+[RSSCURVE] i2c2 rssMB=656
+[RSSCURVE] i2c2 rssMB=716
+[RSSCURVE] i2c2 rssMB=717
+[RSSCURVE] i2c2 rssMB=717
+[RSSCURVE] i2c2 rssMB=718
+[RSSCURVE] i2c2 rssMB=720
+[RSSCURVE] i2c2 rssMB=705
+[RSSCURVE] i2c2 rssMB=662
+[RSSCURVE] i2c2 rssMB=663
+[RSSCURVE] i2c2 rssMB=661
+[RSSCURVE] i2c2 rssMB=662
+[RSSCURVE] i2c2 rssMB=664
+[RSSCURVE] i2c2 rssMB=665
+[RSSCURVE] i2c2 rssMB=666
+[RSSCURVE] i2c2 rssMB=665
+[RSSCURVE] i2c2 rssMB=668
+[RSSCURVE] i2c2 rssMB=669
+F4COMP i2c2 pass=false reasons=["serial missing needle: I2C2_DONE","no serial output captured"] compile=failed/STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG backendCompiles=1 fallback=
+F4COMP i2c2 compileDetail={"success":false,"fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG","boardId":"f41","compileSource":"failed","compilerFallback":null,"browserError":null,"errorCode":"ERR_NETWORK","error":"Network Error","diagnostics":null,"browserCompile":null,"finishedAt":1797139735288}
+F4COMP i2c2 serial=""
+F4COMP i2c2 state[lcd]={} custom={}
+F4COMP i2c2 state[rtc]={} custom={}
+F4COMP i2c2 state[pca]={} custom={}
+F4COMP i2c2 state[tch]={} custom={}
+F4COMP i2c2 telemetryIds=[] liveOopIds=[]
+F4COMP i2c2 renderer heapMB=106 rssMB=670
+  ✘  1 [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP i2c2 (2.7m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP i2c2 ────────────────────────
+
+    Error: ["serial missing needle: I2C2_DONE","no serial output captured"]
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      118 |   console.log(`F4COMP ${b.name} telemetryIds=${JSON.stringify((verdict.telemetry || []).map((t) => t.id))} liveOopIds=${JSON.stringify(Object.keys(verdict.liveOop || {}))}`);
+      119 |   expect(verdict.ok).toBe(true);
+    > 120 |   expect(verdict.pass, JSON.stringify(verdict.reasons)).toBe(true);
+          |                                                         ^
+      121 |   if (browserMode && b.browserCompile !== false) {
+      122 |     expect(compile?.compileSource, `compileSource fallback=${compile?.compilerFallback?.code}`).toBe('browser');
+      123 |     expect(backendCompiles).toBe(0);
+        at runBatch (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:120:57)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:1181:9
+
+    Error Context: test-results/stm32f4-components-F4COMP-i2c2-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP i2c2 ─────────────────────────

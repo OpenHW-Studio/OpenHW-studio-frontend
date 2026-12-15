@@ -1,0 +1,19 @@
+diff --git a/src/worker/runners/stm32f4-runner.ts b/src/worker/runners/stm32f4-runner.ts
+index a276ca66..e0edc2cb 100644
+--- a/src/worker/runners/stm32f4-runner.ts
++++ b/src/worker/runners/stm32f4-runner.ts
+@@ -505,7 +610,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
+     protected override cyclesPerMicrosecond(): number {
+         try {
+             const c = String((this as any).chip || '').toLowerCase();
+-            if (c.includes('429')) return 180;
++            // DISCO_F429ZI Arduino default clock is 72MHz, NOT the 180MHz
++            // silicon max: variant SystemClock_Config uses HSE (8MHz
++            // HSE_VALUE default) PLLM=4 PLLN=72 PLLP=2 -> SYSCLK 72MHz
++            // (guest SystemCoreClock probe = 72000000, delay(1) = ~72K
++            // inst). At 180 every us-scaled one-wire model (DHT22 wake
++            // threshold, HC-SR04 echo, DS18B20 slots) was 2.5x off.
++            if (c.includes('429')) return 72;
+             if (c.includes('401')) return 84;
+             if (c.includes('411')) return 100;
+             return 168;

@@ -18,15 +18,15 @@ and carry translated-block execution plus the fused stack-counter loop.
 The runner passes `tb: true, tbMinRun: 600` unless the board has attr
 `tb: 'off'`.
 
-## Provenance (measured 2026-11-27)
+## Provenance (measured 2026-12-15, vendor v280)
 
 | file | md5 | role | repo copy | npm copy |
 |---|---|---|---|---|
-| `site/vendor/stm32_periph_wasm.js` | `5df75c9a6e57312b0b815a897a5d8d0a` | wasm-bindgen glue | here + `src/engines/` | older (`19a96301`) |
-| `stm32_periph_wasm_bg.wasm` | `eaa153aa9765f09a7c486b6136b27da3` | engine wasm (CPU + peripherals) | `public/wasm/` + here + `src/engines/` | older (`7ef32e3f`) |
-| `site/emulator.js` | `3dcca2e2523f0360c47db1ed1aae88ed` | wasm bindings facade (`tb`, gate 600) | here + `src/engines/` | older (`9631b8db`) |
-| `site/stm32f4.js` | `1f36d0ed0514a08f9f99e483da40c85d` | board facade (STM32F4 class) | here + `src/engines/` | same |
-| `site/loaders.js` | `abd3334f23021ceeaff7a17213910d36` | firmware/SVD loader | here + `src/engines/` | same |
+| `site/vendor/stm32_periph_wasm.js` | `1c7eb7999bbfec1fcb07c0ab1b74c03b` | wasm-bindgen glue | here + `src/engines/` | older (`19a96301`) |
+| `stm32_periph_wasm_bg.wasm` | `ad3aa71537ee0025fb1fab36931e650d` | engine wasm (CPU + peripherals) | `public/wasm/` + here + `src/engines/` | older (`7ef32e3f`) |
+| `site/emulator.js` | `d295dc750e11edf384947029b607ad21` | wasm bindings facade (`tb`, gate 600) | here + `src/engines/` | older (`9631b8db`) |
+| `site/stm32f4.js` | `caaf405b266f9766d886186e4bc6379a` | board facade (STM32F4 class) | here + `src/engines/` | same |
+| `site/loaders.js` | `06f67370a8505aa5d72467d5ed4bd931` | firmware/SVD loader | here + `src/engines/` | same |
 
 **Glue + wasm + facade must come from ONE build.** The glue resolves its wasm
 relative to itself and the facade calls wasm exports by name; a mismatched

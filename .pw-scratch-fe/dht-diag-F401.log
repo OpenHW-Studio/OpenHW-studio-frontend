@@ -1,0 +1,18 @@
+
+Running 1 test using 1 worker
+
+DHTLOG: [DHT22] [dht] Constructed. T=24 H=50
+DHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=IDLE cycles=0
+DHTLOG: [DHT22] [dht]   → IDLE→WAKE_WAIT (LOW detected at cycles=0)
+DHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=WAKE_WAIT cycles=0
+DHTLOG: [DHT22] [dht]   → WAKE_WAIT got HIGH. wakeUs=0.0us (need ≥500us)
+DHTLOG: [DHT22] [dht]   → Wake too short (0.0us < 500us) — ignored
+DHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=false state=IDLE cycles=0
+DHTLOG: [DHT22] [dht]   → IDLE→WAKE_WAIT (LOW detected at cycles=0)
+DHTLOG: [DHT22] [dht] onPinStateChange pin="DATA" isHigh=true state=WAKE_WAIT cycles=26627
+DHTLOG: [DHT22] [dht]   → WAKE_WAIT got HIGH. wakeUs=317.0us (need ≥500us)
+DHTLOG: [DHT22] [dht]   → Wake too short (317.0us < 500us) — ignored
+DIAG F401 pass=true serial="VT_RDY\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TI"
+  ✓  1 [chromium] › tests/e2e/stm32f4-dhtdiag.spec.js:27:1 › F401 dht diag (2.0m)
+
+  1 passed (2.0m)

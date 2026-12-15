@@ -1,0 +1,13 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711)
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    Error: browserContext.newPage: Target page, context or browser has been closed
+
+    Error Context: test-results/stm32f4-variant-F411-bus-s-5c634--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+
+[1A[2K  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F411 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

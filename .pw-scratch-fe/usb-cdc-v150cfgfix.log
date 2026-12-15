@@ -1,0 +1,85 @@
+
+Running 1 test using 1 worker
+
+USBDBG-WORKER: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-CONSOLE: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-WORKER: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-CONSOLE: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-WORKER: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-CONSOLE: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-WORKER: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#5 phase=setupLang GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#5 phase=setupLang GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#6 phase=takeLang GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#6 phase=takeLang GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#7 phase=setupStall GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#7 phase=setupStall GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#8 phase=waitStall GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#8 phase=waitStall GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#9 phase=takeAddr GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#9 phase=takeAddr GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#10 phase=takeCfg1 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#10 phase=takeCfg1 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#11 phase=takeLine GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#11 phase=takeLine GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#12 phase=takeLineData GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#12 phase=takeLineData GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#13 phase=takeEcho1 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#13 phase=takeEcho1 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#14 phase=takeEcho2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#14 phase=takeEcho2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#15 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#15 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#16 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#16 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#17 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#17 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#18 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#18 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#19 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#19 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#20 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#20 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#21 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#21 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#22 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#22 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#23 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#23 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#24 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#24 phase=done GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#25 phase=done GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#25 phase=done GINTSTS=0x80038
+USB reasons: [] lines: [33m22[39m
+USB serial head: === USB CDC Test ===
+USB_HOST:reset
+USB init done
+USBRST
+ENUMDNE
+REQ 0680
+REQ 0680
+REQ 0680
+REQ 0680
+USB stall set
+USB stall clear
+REQ 0500
+REQ 0900
+USB enum done
+REQ 2221
+REQ 2021
+USB echo 1
+USB_ECHO:PASS HelloUSB World!!!
+USB_HOST:PASS
+USB echo 2
+USB echo OK
+USB done
+
+USB liveOop: {"enumState":"enumerated","rxCount":16,"lastEcho":"HelloUSB World!!!","pins":{},"pinToggles":{},"analogVoltages":{"VCC":5,"GND":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0}
+  ✓  1 [chromium] › tests/e2e/stm32f4-usb.spec.js:25:3 › F4 USB (OTG_FS CDC echo, runner-hosted) › enumeration + CDC bulk echo round-trip (2.9m)
+
+  1 passed (2.9m)

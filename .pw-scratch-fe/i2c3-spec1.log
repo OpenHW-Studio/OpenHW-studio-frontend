@@ -1,0 +1,8 @@
+
+Running 1 test using 1 worker
+
+I2C3 reasons: [] lines: [33m65[39m
+I2C3 serial: "I3_RDY\r\nRTC:12:34:56 D1/1/2024\r\nI3_DONE\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK\r\nI3_TICK"
+  ✓  1 [chromium] › tests/e2e/stm32f4-i2c3-default.spec.js:23:3 › STM32F429 default Wire (I2C3) DS1307 › default Wire pins PA8/PC9 reach RTC on I2C3 (1.6m)
+
+  1 passed (1.6m)

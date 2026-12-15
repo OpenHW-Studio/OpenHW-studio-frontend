@@ -1,0 +1,23 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [chromium] › tests/e2e/stm32f4-nrf24.spec.js:42:1 › F407VG NRF24L01 register read/write + TX FIFO (SPI1 regfile) (22.7s)
+
+
+  1) [chromium] › tests/e2e/stm32f4-nrf24.spec.js:42:1 › F407VG NRF24L01 register read/write + TX FIFO (SPI1 regfile) 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      63 |   });
+      64 |   expect(setup.ok, JSON.stringify(setup)).toBe(true);
+    > 65 |   const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+         |                              ^
+      66 |     forMs: 120000, serialNeedle: 'NRF_DONE', selectTelemetry: ['nrf24'], telemetryMode: 'detail',
+      67 |   }));
+      68 |   const compile = await page.evaluate(() => window.__openhwLastCompileResult || null).catch(() => null);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-nrf24.spec.js:65:30
+
+    Error Context: test-results/stm32f4-nrf24-F407VG-NRF24-7503e-write-TX-FIFO-SPI1-regfile--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-nrf24.spec.js:42:1 › F407VG NRF24L01 register read/write + TX FIFO (SPI1 regfile) 

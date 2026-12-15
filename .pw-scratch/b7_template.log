@@ -1,0 +1,22 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:213:3 › F411 template (Serial+ADC+PWM+loopback+UART echo)
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:213:3 › F411 template (Serial+ADC+PWM+loopback+UART echo) 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      222 |       { from: B('PA1'), to: B('PB0') },
+      223 |     ], TEMPLATE_CODE, {});
+    > 224 |     const runP = page.evaluate(() => window.OpenHWE2E.run({
+          |                       ^
+      225 |       forMs: 75000, serialNeedle: 'VT_RDY', selectTelemetry: ['pot1', 'led1'], telemetryMode: 'detail',
+      226 |     }));
+      227 |     await page.waitForFunction(() => String(window.OpenHWE2E.snapshot()?.serialText || '').includes('VT_RDY'), null, { timeout: 180000 }).catch(() => {});
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:224:23
+
+    Error Context: test-results/stm32f4-variant-F411-templ-7e9d4-ADC-PWM-loopback-UART-echo--chromium/error-context.md
+
+
+[1A[2K  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:213:3 › F411 template (Serial+ADC+PWM+loopback+UART echo) 

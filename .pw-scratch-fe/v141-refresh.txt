@@ -1,0 +1,20 @@
+9ec4658b7dbda865650b17aa84b5203eb4292d31433ef6d67998aeb1cd07de9a  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm.js
+cffc48c8729375ab541a4f7922cdf893b6bc8bf5564b605fcfd83f057d64e08a  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm.js
+3e17fb7167eeefd7b512c2f2c914afb1595398f46ecf422b83c245aa019476ce  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm.d.ts
+38b5748001c5aca20cace06732c085781549f65ec28f4a0686b194e9f6b62ac8  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm.d.ts
+fb9ffb2ad5b2319c82ab12ec3ad88ace5938272179326ce58db1d78acbb8de3b  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm_bg.wasm.d.ts
+bb225023be9ec2a85de7d7f84612dd2c6b36910ea7fbf4599f2e7e59f12993a7  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm_bg.wasm.d.ts
+6863a1342d1b623980303f394a77a661493f24d09630c60b3ee872b04842b00a  /home/danish1075/Documents/stm32 F4/site/vendor/package.json
+6863a1342d1b623980303f394a77a661493f24d09630c60b3ee872b04842b00a  public/vendor/board-engines/stm32f4-emu/site/vendor/package.json
+=== after ===
+a93f2f95466418b545e24ba428202c7546527cfa0f68feac8fa1ce17e65dafc3  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm_bg.wasm
+a93f2f95466418b545e24ba428202c7546527cfa0f68feac8fa1ce17e65dafc3  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm_bg.wasm
+a93f2f95466418b545e24ba428202c7546527cfa0f68feac8fa1ce17e65dafc3  src/engines/stm32f4-emu/vendor/stm32_periph_wasm_bg.wasm
+a93f2f95466418b545e24ba428202c7546527cfa0f68feac8fa1ce17e65dafc3  public/wasm/stm32_periph_wasm_bg.wasm
+fec2b7fc65d5ee952004dba6fa03acf8858b97dbe6a8f46d25f57764121cf068  /home/danish1075/Documents/stm32 F4/site/emulator.js
+fec2b7fc65d5ee952004dba6fa03acf8858b97dbe6a8f46d25f57764121cf068  public/vendor/board-engines/stm32f4-emu/site/emulator.js
+fec2b7fc65d5ee952004dba6fa03acf8858b97dbe6a8f46d25f57764121cf068  src/engines/stm32f4-emu/emulator.js
+9ec4658b7dbda865650b17aa84b5203eb4292d31433ef6d67998aeb1cd07de9a  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm.js
+9ec4658b7dbda865650b17aa84b5203eb4292d31433ef6d67998aeb1cd07de9a  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm.js
+9ec4658b7dbda865650b17aa84b5203eb4292d31433ef6d67998aeb1cd07de9a  src/engines/stm32f4-emu/vendor/stm32_periph_wasm.js
+9ec4658b7dbda865650b17aa84b5203eb4292d31433ef6d67998aeb1cd07de9a  public/wasm/stm32_periph_wasm.js

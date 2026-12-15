@@ -1,0 +1,83 @@
+{
+  "version": "0.1.0",
+  "buildTime": 1797188901514
+}
+b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8  /home/danish1075/Documents/stm32 F4/site/stm32f4.js
+b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8  public/vendor/board-engines/stm32f4-emu/site/stm32f4.js
+b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8  src/engines/stm32f4-emu/stm32f4.js
+2c4b7559bdd12e15ab7b622ca9b11bd984e3484b11adfc377eb11dfe7aa0fa87  /home/danish1075/Documents/stm32 F4/site/loaders.js
+2c4b7559bdd12e15ab7b622ca9b11bd984e3484b11adfc377eb11dfe7aa0fa87  public/vendor/board-engines/stm32f4-emu/site/loaders.js
+2c4b7559bdd12e15ab7b622ca9b11bd984e3484b11adfc377eb11dfe7aa0fa87  src/engines/stm32f4-emu/loaders.js
+total 29628
+-rw-r--r--. 1 danish1075 danish1075     317 Dec 14 01:21 package.json
+-rw-r--r--. 1 danish1075 danish1075 1118533 Dec 14 01:21 stm32f103cb.svd
+-rw-r--r--. 1 danish1075 danish1075 1858697 Dec 14 01:21 stm32f207.svd
+-rw-r--r--. 1 danish1075 danish1075 1315003 Dec 14 01:21 stm32f303.svd
+-rw-r--r--. 1 danish1075 danish1075  855377 Dec 14 01:21 stm32f401.svd
+-rw-r--r--. 1 danish1075 danish1075 1834893 Dec 14 01:21 stm32f407.svd
+-rw-r--r--. 1 danish1075 danish1075  856482 Dec 14 01:21 stm32f411.svd
+-rw-r--r--. 1 danish1075 danish1075 2118587 Dec 14 01:21 stm32f429.svd
+-rw-r--r--. 1 danish1075 danish1075 2737836 Dec 14 01:21 stm32f746.svd
+-rw-r--r--. 1 danish1075 danish1075 3515484 Dec 14 01:21 stm32g474.svd
+-rw-r--r--. 1 danish1075 danish1075 4029890 Dec 14 01:21 stm32h743.svd
+-rw-r--r--. 1 danish1075 danish1075 3985269 Dec 14 01:21 stm32h745.svd
+-rw-r--r--. 1 danish1075 danish1075 2326251 Dec 14 01:21 stm32l476.svd
+-rw-r--r--. 1 danish1075 danish1075 2251280 Dec 14 01:21 stm32_periph_wasm_bg.wasm
+-rw-r--r--. 1 danish1075 danish1075   21250 Dec 14 01:21 stm32_periph_wasm_bg.wasm.d.ts
+-rw-r--r--. 1 danish1075 danish1075   83772 Dec 14 01:21 stm32_periph_wasm.d.ts
+-rw-r--r--. 1 danish1075 danish1075  134092 Dec 14 01:21 stm32_periph_wasm.js
+-rw-r--r--. 1 danish1075 danish1075 1259359 Dec 14 01:21 stm32wb55xx.svd
+--- FE public vendor ---
+total 29440
+-rw-r--r--. 1 danish1075 danish1075     317 Dec 14 00:28 package.json
+-rw-r--r--. 1 danish1075 danish1075 1118533 Dec 14 00:28 stm32f103cb.svd
+-rw-r--r--. 1 danish1075 danish1075 1858697 Dec 14 00:28 stm32f207.svd
+-rw-r--r--. 1 danish1075 danish1075 1315003 Dec 14 00:28 stm32f303.svd
+-rw-r--r--. 1 danish1075 danish1075  855377 Dec 14 00:28 stm32f401.svd
+-rw-r--r--. 1 danish1075 danish1075 1834893 Dec 14 00:28 stm32f407.svd
+-rw-r--r--. 1 danish1075 danish1075  856482 Dec 14 00:28 stm32f411.svd
+-rw-r--r--. 1 danish1075 danish1075 2118587 Dec 14 00:28 stm32f429.svd
+-rw-r--r--. 1 danish1075 danish1075 2737836 Dec 14 00:28 stm32f746.svd
+-rw-r--r--. 1 danish1075 danish1075 3515484 Dec 14 00:28 stm32g474.svd
+-rw-r--r--. 1 danish1075 danish1075 4029890 Dec 14 00:28 stm32h743.svd
+-rw-r--r--. 1 danish1075 danish1075 3985269 Dec 14 00:28 stm32h745.svd
+-rw-r--r--. 1 danish1075 danish1075 2326251 Dec 14 00:28 stm32l476.svd
+-rw-r--r--. 1 danish1075 danish1075 2058556 Dec 14 00:28 stm32_periph_wasm_bg.wasm
+-rw-r--r--. 1 danish1075 danish1075   21250 Dec 14 00:28 stm32_periph_wasm_bg.wasm.d.ts
+-rw-r--r--. 1 danish1075 danish1075   83772 Dec 14 00:28 stm32_periph_wasm.d.ts
+-rw-r--r--. 1 danish1075 danish1075  134092 Dec 14 00:28 stm32_periph_wasm.js
+-rw-r--r--. 1 danish1075 danish1075 1259359 Dec 14 00:28 stm32wb55xx.svd
+--- FE src vendor ---
+total 29440
+-rw-r--r--. 1 danish1075 danish1075     317 Dec 14 00:28 package.json
+-rw-r--r--. 1 danish1075 danish1075 1118533 Dec 14 00:28 stm32f103cb.svd
+-rw-r--r--. 1 danish1075 danish1075 1858697 Dec 14 00:28 stm32f207.svd
+-rw-r--r--. 1 danish1075 danish1075 1315003 Dec 14 00:28 stm32f303.svd
+-rw-r--r--. 1 danish1075 danish1075  855377 Dec 14 00:28 stm32f401.svd
+-rw-r--r--. 1 danish1075 danish1075 1834893 Dec 14 00:28 stm32f407.svd
+-rw-r--r--. 1 danish1075 danish1075  856482 Dec 14 00:28 stm32f411.svd
+-rw-r--r--. 1 danish1075 danish1075 2118587 Dec 14 00:28 stm32f429.svd
+-rw-r--r--. 1 danish1075 danish1075 2737836 Dec 14 00:28 stm32f746.svd
+-rw-r--r--. 1 danish1075 danish1075 3515484 Dec 14 00:28 stm32g474.svd
+-rw-r--r--. 1 danish1075 danish1075 4029890 Dec 14 00:28 stm32h743.svd
+-rw-r--r--. 1 danish1075 danish1075 3985269 Dec 14 00:28 stm32h745.svd
+-rw-r--r--. 1 danish1075 danish1075 2326251 Dec 14 00:28 stm32l476.svd
+-rw-r--r--. 1 danish1075 danish1075 2058556 Dec 14 00:28 stm32_periph_wasm_bg.wasm
+-rw-r--r--. 1 danish1075 danish1075   21250 Dec 14 00:28 stm32_periph_wasm_bg.wasm.d.ts
+-rw-r--r--. 1 danish1075 danish1075   83772 Dec 14 00:28 stm32_periph_wasm.d.ts
+-rw-r--r--. 1 danish1075 danish1075  134092 Dec 14 00:28 stm32_periph_wasm.js
+-rw-r--r--. 1 danish1075 danish1075 1259359 Dec 14 00:28 stm32wb55xx.svd
+--- diff emulator sizes ---
+193929 /home/danish1075/Documents/stm32 F4/site/emulator.js
+193691 public/vendor/board-engines/stm32f4-emu/site/emulator.js
+387620 total
+--- public/vendor/board-engines/stm32f4-emu/site/emulator.js	2026-12-14 00:28:50.400867167 +0530
++++ "/home/danish1075/Documents/stm32 F4/site/emulator.js"	2026-12-14 00:40:56.049558248 +0530
+@@ -1601,6 +1601,7 @@
+                 const dir = pending[0], stream = pending[1], src = pending[2], dst = pending[3], size = pending[4];
+                 const peri_addr = pending[5] || 0;
+                 const peripheral = pending[6] || 0;
++                if (globalThis.__PX4_DMA_LOG__ && peri_addr === 0x40012c80) console.log(`[SDIO-DMA] dir=${dir} stream=${stream} src=0x${src.toString(16)} dst=0x${dst.toString(16)} size=${size} pc=0x${(cpu.get_pc() >>> 0).toString(16)}`);
+                 try {
+                     if (dir === 2 || !peripheral || !wIsPeriph(peri_addr)) {
+                         wuc.mem_write(BigInt(dst), wuc.mem_read(BigInt(src), size));

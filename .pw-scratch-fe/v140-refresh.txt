@@ -1,0 +1,43 @@
+cffc48c8729375ab541a4f7922cdf893b6bc8bf5564b605fcfd83f057d64e08a  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm.js
+cffc48c8729375ab541a4f7922cdf893b6bc8bf5564b605fcfd83f057d64e08a  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm.js
+cffc48c8729375ab541a4f7922cdf893b6bc8bf5564b605fcfd83f057d64e08a  src/engines/stm32f4-emu/vendor/stm32_periph_wasm.js
+38b5748001c5aca20cace06732c085781549f65ec28f4a0686b194e9f6b62ac8  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm.d.ts
+38b5748001c5aca20cace06732c085781549f65ec28f4a0686b194e9f6b62ac8  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm.d.ts
+38b5748001c5aca20cace06732c085781549f65ec28f4a0686b194e9f6b62ac8  src/engines/stm32f4-emu/vendor/stm32_periph_wasm.d.ts
+bb225023be9ec2a85de7d7f84612dd2c6b36910ea7fbf4599f2e7e59f12993a7  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm_bg.wasm.d.ts
+bb225023be9ec2a85de7d7f84612dd2c6b36910ea7fbf4599f2e7e59f12993a7  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm_bg.wasm.d.ts
+bb225023be9ec2a85de7d7f84612dd2c6b36910ea7fbf4599f2e7e59f12993a7  src/engines/stm32f4-emu/vendor/stm32_periph_wasm_bg.wasm.d.ts
+67c5839491f9bb8011a8f9badcf1e5c0ed8d203c427de3360e31ebbc01850b76  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm_bg.wasm
+e8e1f5b3bf4281ab8d71c7c595370480f8c55ea9db5cc3b756d8c68fc6bac954  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm_bg.wasm
+e8e1f5b3bf4281ab8d71c7c595370480f8c55ea9db5cc3b756d8c68fc6bac954  src/engines/stm32f4-emu/vendor/stm32_periph_wasm_bg.wasm
+6863a1342d1b623980303f394a77a661493f24d09630c60b3ee872b04842b00a  /home/danish1075/Documents/stm32 F4/site/vendor/package.json
+6863a1342d1b623980303f394a77a661493f24d09630c60b3ee872b04842b00a  public/vendor/board-engines/stm32f4-emu/site/vendor/package.json
+6863a1342d1b623980303f394a77a661493f24d09630c60b3ee872b04842b00a  src/engines/stm32f4-emu/vendor/package.json
+--- copy v140 ---
+67c5839491f9bb8011a8f9badcf1e5c0ed8d203c427de3360e31ebbc01850b76  /home/danish1075/Documents/stm32 F4/site/vendor/stm32_periph_wasm_bg.wasm
+67c5839491f9bb8011a8f9badcf1e5c0ed8d203c427de3360e31ebbc01850b76  public/vendor/board-engines/stm32f4-emu/site/vendor/stm32_periph_wasm_bg.wasm
+67c5839491f9bb8011a8f9badcf1e5c0ed8d203c427de3360e31ebbc01850b76  src/engines/stm32f4-emu/vendor/stm32_periph_wasm_bg.wasm
+67c5839491f9bb8011a8f9badcf1e5c0ed8d203c427de3360e31ebbc01850b76  public/wasm/stm32_periph_wasm_bg.wasm
+632ab949ee106afa9e29c655f8d2439d25976634468677d42c4140374fb8871d  /home/danish1075/Documents/stm32 F4/site/emulator.js
+632ab949ee106afa9e29c655f8d2439d25976634468677d42c4140374fb8871d  public/vendor/board-engines/stm32f4-emu/site/emulator.js
+632ab949ee106afa9e29c655f8d2439d25976634468677d42c4140374fb8871d  src/engines/stm32f4-emu/emulator.js
+b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8  /home/danish1075/Documents/stm32 F4/site/stm32f4.js
+b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8  public/vendor/board-engines/stm32f4-emu/site/stm32f4.js
+b4636ef0a7ac94f29ce10882f5275ad4e25678b489f1aa023a897d5dd381ceb8  src/engines/stm32f4-emu/stm32f4.js
+--- usb_cdc firmware ---
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test/usb_cdc_test.elf
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test/usb_cdc_test.bin
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test/usb_cdc_test_f401.elf
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test/usb_cdc_test_f401.bin
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test/usb_cdc_test_f429.elf
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_test/usb_cdc_test_f429.bin
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_live
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_live/usb_cdc_live.elf
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_live/usb_cdc_live.bin
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_h7
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_h7/usb_cdc_h7.elf
+/home/danish1075/Documents/stm32 F4/firmware/usb_cdc_h7/usb_cdc_h7.bin
+-rwxr-xr-x. 1 danish1075 danish1075 3003 Dec 14 00:30 public/firmware/f4/usb_cdc_test.bin
+1d69dbf6fdc71ffb73d1cf4a24eefbb233c58b004940c2d2532b44b5dbb3464b  public/firmware/f4/usb_cdc_test.bin
+public/firmware/f4/usb_cdc_test.bin

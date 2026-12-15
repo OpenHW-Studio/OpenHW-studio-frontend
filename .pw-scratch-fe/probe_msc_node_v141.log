@@ -1,0 +1,8 @@
+---UART---
+=== USB MSC Test ===
+USB init done
+USBRST
+ENUMDNE
+USB FAIL rx
+
+USB-MSC FAIL: no "USB msc done"

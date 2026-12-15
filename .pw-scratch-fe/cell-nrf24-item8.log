@@ -1,0 +1,225 @@
+
+Running 1 test using 1 worker
+
+[RSSCURVE] spi3-readback rssMB=146
+[RSSCURVE] spi3-readback rssMB=179
+F4COMP spi3-readback CONSOLE[error]: Failed to fetch installed libraries AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=97775c93:1881:19)
+    at Axios.request (http://localhost:5219/node_modules/.vite/deps/axios.js?v=97775c93:2670:41)
+    at async fetchInstalledLibr
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: [SimulatorPage] Failed to fetch permanently installed components: AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=97775c93:1881:19)
+F4COMP spi3-readback CONSOLE[error]: [SimulatorPage] Failed to fetch permanently installed components: AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=97775c93:1881:19)
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to fetch installed libraries AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=97775c93:1881:19)
+    at Axios.request (http://localhost:5219/node_modules/.vite/deps/axios.js?v=97775c93:2670:41)
+    at async fetchInstalledLibr
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=286
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=365
+[RSSCURVE] spi3-readback rssMB=391
+[RSSCURVE] spi3-readback rssMB=415
+[RSSCURVE] spi3-readback rssMB=412
+F4COMP spi3-readback setup={"ok":true,"components":6,"wires":34,"codeLen":2050}
+[RSSCURVE] spi3-readback rssMB=454
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+F4COMP spi3-readback CONSOLE[info]: [Compile] releaseCompilerWorker: no active worker.
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=511
+[RSSCURVE] spi3-readback rssMB=932
+F4COMP spi3-readback CONSOLE[info]: [Compile] Step 1/3: Terminating idle compiler worker...
+F4COMP spi3-readback CONSOLE[info]: [Compile] Step 2/3: Waiting 200ms for browser to reclaim compiler worker heap...
+F4COMP spi3-readback CONSOLE[info]: [Compile] Step 3/3: Compiler worker unloaded (active=false).
+[RSSCURVE] spi3-readback rssMB=671
+[RSSCURVE] spi3-readback rssMB=768
+F4COMP spi3-readback RECOVER: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=676
+F4COMP spi3-readback CONSOLE[error]: Failed to fetch installed libraries AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=29e15bc9:1881:19)
+    at Axios.request (http://localhost:5219/node_modules/.vite/deps/axios.js?v=29e15bc9:2670:41)
+    at async fetchInstalledLibr
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: [SimulatorPage] Failed to fetch permanently installed components: AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=29e15bc9:1881:19)
+F4COMP spi3-readback CONSOLE[error]: [SimulatorPage] Failed to fetch permanently installed components: AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=29e15bc9:1881:19)
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to fetch installed libraries AxiosError: Network Error
+    at XMLHttpRequest.handleError (http://localhost:5219/node_modules/.vite/deps/axios.js?v=29e15bc9:1881:19)
+    at Axios.request (http://localhost:5219/node_modules/.vite/deps/axios.js?v=29e15bc9:2670:41)
+    at async fetchInstalledLibr
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=668
+[RSSCURVE] spi3-readback rssMB=725
+[RSSCURVE] spi3-readback rssMB=726
+[RSSCURVE] spi3-readback rssMB=752
+F4COMP spi3-readback setup={"ok":true,"components":6,"wires":34,"codeLen":2050}
+F4COMP spi3-readback CONSOLE[info]: [Compile] releaseCompilerWorker: no active worker.
+[RSSCURVE] spi3-readback rssMB=738
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=762
+[RSSCURVE] spi3-readback rssMB=880
+[RSSCURVE] spi3-readback rssMB=876
+[RSSCURVE] spi3-readback rssMB=879
+[RSSCURVE] spi3-readback rssMB=883
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=884
+[RSSCURVE] spi3-readback rssMB=883
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=884
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=885
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=884
+[RSSCURVE] spi3-readback rssMB=881
+[RSSCURVE] spi3-readback rssMB=879
+[RSSCURVE] spi3-readback rssMB=877
+[RSSCURVE] spi3-readback rssMB=878
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=872
+[RSSCURVE] spi3-readback rssMB=874
+[RSSCURVE] spi3-readback rssMB=877
+[RSSCURVE] spi3-readback rssMB=875
+[RSSCURVE] spi3-readback rssMB=876
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=876
+[RSSCURVE] spi3-readback rssMB=876
+[RSSCURVE] spi3-readback rssMB=877
+[RSSCURVE] spi3-readback rssMB=878
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=883
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=882
+[RSSCURVE] spi3-readback rssMB=882
+[RSSCURVE] spi3-readback rssMB=884
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=884
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=886
+[RSSCURVE] spi3-readback rssMB=884
+[RSSCURVE] spi3-readback rssMB=885
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=890
+[RSSCURVE] spi3-readback rssMB=889
+[RSSCURVE] spi3-readback rssMB=890
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=896
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=902
+[RSSCURVE] spi3-readback rssMB=902
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=900
+[RSSCURVE] spi3-readback rssMB=905
+[RSSCURVE] spi3-readback rssMB=906
+[RSSCURVE] spi3-readback rssMB=906
+[RSSCURVE] spi3-readback rssMB=906
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=906
+[RSSCURVE] spi3-readback rssMB=900
+[RSSCURVE] spi3-readback rssMB=901
+[RSSCURVE] spi3-readback rssMB=900
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+[RSSCURVE] spi3-readback rssMB=901
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: net::ERR_CONNECTION_REFUSED
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=889
+[RSSCURVE] spi3-readback rssMB=880
+[RSSCURVE] spi3-readback rssMB=879
+[RSSCURVE] spi3-readback rssMB=881
+[RSSCURVE] spi3-readback rssMB=879
+F4COMP spi3-readback CONSOLE[error]: Failed to load resource: the server responded with a status of 500 (Internal Server Error)
+[RSSCURVE] spi3-readback rssMB=880
+[RSSCURVE] spi3-readback rssMB=883
+[RSSCURVE] spi3-readback rssMB=883
+[RSSCURVE] spi3-readback rssMB=880
+[RSSCURVE] spi3-readback rssMB=880
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=886
+[RSSCURVE] spi3-readback rssMB=885
+[RSSCURVE] spi3-readback rssMB=891
+[RSSCURVE] spi3-readback rssMB=892
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=895
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=896
+[RSSCURVE] spi3-readback rssMB=887
+[RSSCURVE] spi3-readback rssMB=887
+F4COMP spi3-readback pass=true reasons=[] compile=browser/STMicroelectronics:stm32:Disco:pnum=DISCO_F407VG backendCompiles=0 fallback=
+F4COMP spi3-readback serial="SPI3_RDY\r\nMFRC_VER:0\r\nNRF_STATUS:FF\r\nCC_VER:FF\r\nMCP3008:1023\r\nSD_R0:1\r\nSD_R41:0\r\nSD_R17:0\r\nSD_TOK:FE SD_SIG0:0\r\nSPI3_DONE\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\nSPI3_TICK\r\n"
+F4COMP spi3-readback state[mf]={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"powered":true,"cardPresent":false,"cardUID":"DE AD BE EF","pins":{},"pinToggles":{},"analogVoltages":{"3V3":3.3,"RST":0,"GND":0,"IRQ":0,"MISO":0,"MOSI":0,"SCK":0,"SDA":3.3},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0} custom={"powered":true,"cardPresent":false,"cardUID":"DE AD BE EF"}
+F4COMP spi3-readback state[nrf]={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"core":"js","pins":{},"pinToggles":{},"analogVoltages":{"VCC":3.3,"GND":0,"CE":0,"CSN":3.3,"SCK":0,"MOSI":0,"MISO":0,"IRQ":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0} custom={"core":"js","power":"OFF","mode":"TX","frequency":"2402 MHz","rxQueueSize":0,"txQueueSize":0,"statusReg":"0x0e"}
+F4COMP spi3-readback state[cc]={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"core":"js","pins":{},"pinToggles":{},"analogVoltages":{"VCC":3.3,"GND":0,"MOSI":0,"SCK":0,"MISO":0,"GDO2":0,"GDO0":0,"CSN":3.3},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0} custom={"core":"js","state":"IDLE","frequency":"433.00 MHz","modulation":"2-FSK","rxQueueSize":0,"txFifoSize":0,"interruptPin":"LOW"}
+F4COMP spi3-readback state[sd]={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":"--","lastFrame":[],"lastResponse":[],"fileCount":1,"usedBytes":23,"mounted":true,"powered":true,"selected":false,"activity":false,"backend":"memory","fsReady":false,"bytesIn":0,"bytesOut":0,"capacityKB":32768,"blockSize":512,"blockCount":65536,"lastPath":"--","lastOp":"idle","lastReadPreview":"","pins":{},"pinToggles":{},"analogVoltages":{"CD":0,"MISO":0,"GND":0,"SCK":0,"VCC":3.3,"MOSI":0,"CS":3.3},"i2cTraffic":[],"spiTraffic":[],"se custom={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":"--","lastFrame":[],"lastResponse":[],"fileCount":1,"usedBytes":23,"mounted":true,"powered":true,"selected":false,"activity":false}
+F4COMP spi3-readback state[m3k]={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"pins":{},"pinToggles":{},"analogVoltages":{"VDD":3.3,"VREF":3.3,"GND":0,"CLK":0,"DIN":0,"DOUT":0,"CS":3.3,"CH0":0,"CH1":0,"CH2":0,"CH3":0,"CH4":0,"CH5":0,"CH6":0,"CH7":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0} custom={"channel":0,"code":0,"voltage":0}
+F4COMP spi3-readback telemetryIds=["mf","nrf","cc","sd","m3k"] liveOopIds=["mf","nrf","cc","sd","m3k"]
+F4COMP spi3-readback CHECKFAIL mfrc522: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+Expected: [32mtrue[39m
+Received: [31mfalse[39m
+F4COMP spi3-readback CHECKFAIL nrf24: [2mexpect([22m[31mreceived[39m[2m).[22mtoMatch[2m([22m[32mexpected[39m[2m)[22m
+
+Expected pattern: [32m/NRF_STATUS:0E/i[39m
+Received string:  [31m"SPI3_RDY·[39m
+[31mMFRC_VER:0·[39m
+[
+F4COMP spi3-readback CHECKFAIL cc1101: [2mexpect([22m[31mreceived[39m[2m).[22mtoMatch[2m([22m[32mexpected[39m[2m)[22m
+
+Expected pattern: [32m/CC_VER:14/i[39m
+Received string:  [31m"SPI3_RDY·[39m
+[31mMFRC_VER:0·[39m
+[31mN
+F4COMP spi3-readback CHECKPASS mcp3008
+F4COMP spi3-readback CHECKPASS sd-card
+F4COMP spi3-readback renderer heapMB=122 rssMB=888
+  ✘  1 [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP spi3-readback (3.2m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP spi3-readback ───────────────
+
+    Error: failed checks: mfrc522,nrf24,cc1101
+
+    [2mexpect([22m[31mreceived[39m[2m).[22mtoEqual[2m([22m[32mexpected[39m[2m) // deep equality[22m
+
+    [32m- Expected  - 1[39m
+    [31m+ Received  + 5[39m
+
+    [32m- Array [][39m
+    [31m+ Array [[39m
+    [31m+   "mfrc522",[39m
+    [31m+   "nrf24",[39m
+    [31m+   "cc1101",[39m
+    [31m+ ][39m
+
+      127 |     try { fn(verdict); console.log(`F4COMP ${b.name} CHECKPASS ${label}`); } catch (e) { failedChecks.push(label); console.log(`F4COMP ${b.name} CHECKFAIL ${label}: ${String(e.message).slice(0, 200)}`); }
+      128 |   }
+    > 129 |   expect(failedChecks, `failed checks: ${failedChecks.join(',')}`).toEqual([]);
+          |                                                                    ^
+      130 |   await page.evaluate(() => window.OpenHWE2E.stop());
+      131 |   await page.waitForTimeout(1500);
+      132 | }
+        at runBatch (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:129:68)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-components.spec.js:1181:9
+
+    Error Context: test-results/stm32f4-components-F4COMP-spi3-readback-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-components.spec.js:1152:3 › F4COMP spi3-readback ────────────────
+CELL_EXIT=1 22:33:29

@@ -36,7 +36,7 @@ void loop(){delay(1000);}
 `, [B411], []));
   test('sd-only stages', async ({ page }) => cell(page, 'sd',
     `#include <SPI.h>
-void setup(){Serial.begin(9600);Serial.println("S0");SPI.begin();Serial.println("S1");pinMode(PC6,OUTPUT);digitalWrite(PC6,HIGH);for(int i=0;i<10;i++)SPI.transfer(0xFF);Serial.println("S2");Serial.println("STAGE_DONE");}
+void setup(){Serial.begin(9600);Serial.println("S0");SPI.begin();Serial.println("S1");pinMode(PC_6,OUTPUT);digitalWrite(PC_6,HIGH);for(int i=0;i<10;i++)SPI.transfer(0xFF);Serial.println("S2");Serial.println("STAGE_DONE");}
 void loop(){delay(1000);}
 `, [B411, { id: 'sd1', type: 'openhw-sd-card', attrs: {}, x: 450, y: 300 }],
     [{ from: 'f411:PA7', to: 'sd1:MOSI' }, { from: 'f411:PA6', to: 'sd1:MISO' }, { from: 'f411:PA5', to: 'sd1:SCK' }, { from: 'f411:PC6', to: 'sd1:CS' }, { from: 'f411:3V3', to: 'sd1:VCC' }, { from: 'f411:GND.1', to: 'sd1:GND' }, { from: 'f411:GND.2', to: 'sd1:CD' }]));

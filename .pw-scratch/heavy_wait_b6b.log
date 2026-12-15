@@ -1,0 +1,9 @@
+Run #16 waits behind dht429 repro (#8)
+Run #16 waits behind sdverify-ctrl (#9)
+Run #16 waits behind D-ram-r6 (#10)
+Run #16 waits behind renesas-pruned-smoke (#11)
+Run #16 waits behind s3-gdma-adc-build (#12)
+Run #16 waits behind i80-check (#13)
+Run #16 waits behind c3sleep-lib (#15)
+Run #16 waits for c3sleep-lib (#15)
+Slot ready. Start within 2 minutes: openchamber-heavy claim e936257e-0115-436c-9b25-c1e6d5672fe0 -- COMMAND [ARGS]

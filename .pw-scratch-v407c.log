@@ -1,0 +1,23 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637)
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      255 |       { from: B('PB12'), to: 'ds1:DQ' }, { from: B('3V3'), to: 'ds1:VCC' }, { from: B('GND.1'), to: 'ds1:GND' },
+      256 |     ], TIMING_CODE, { librariesTxt: 'DHT sensor library\n' });
+    > 257 |     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+          |                                ^
+      258 |       forMs: 150000, serialNeedle: 'TM_DONE', selectTelemetry: ['sr4', 'tm1', 'dht', 'ds1'], telemetryMode: 'detail',
+      259 |     }));
+      260 |     const sr = vals(verdict, /SR:(\d+)/g);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:257:32
+
+    Error Context: test-results/stm32f4-variant-V407-timin-6d501-T22-HC-SR04-DS18B20-TM1637--chromium/error-context.md
+
+
+[1A[2K  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+v407 rc=1

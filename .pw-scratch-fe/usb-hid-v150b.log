@@ -1,0 +1,37 @@
+
+Running 1 test using 1 worker
+
+USBDBG-WORKER: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-CONSOLE: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-WORKER: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-CONSOLE: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-WORKER: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-CONSOLE: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-WORKER: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#5 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#5 phase=dead GINTSTS=0x80038
+  ✘  1 [chromium] › tests/e2e/stm32f4-usb-hid.spec.js:27:3 › F4 USB HID (runner-hosted) › HID enumeration + class requests + reports (14.7s)
+
+
+  1) [chromium] › tests/e2e/stm32f4-usb-hid.spec.js:27:3 › F4 USB HID (runner-hosted) › HID enumeration + class requests + reports 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      42 |     }), CODE);
+      43 |     expect(setup.ok).toBe(true);
+    > 44 |     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+         |                                ^
+      45 |       forMs: 90000, selectTelemetry: ['usb1'], serialNeedle: 'USB hid done', telemetryMode: 'detail',
+      46 |     }));
+      47 |     expect(verdict.ok).toBe(true);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-usb-hid.spec.js:44:32
+
+    Error Context: test-results/stm32f4-usb-hid-F4-USB-HID-3b1e0-tion-class-requests-reports-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-usb-hid.spec.js:27:3 › F4 USB HID (runner-hosted) › HID enumeration + class requests + reports 

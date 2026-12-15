@@ -1,0 +1,90 @@
+
+Running 4 tests using 1 worker
+
+VAR F401 timing pass=true sr=[1] dhtOk=false ds=false tmDigits=[0,0,0,0] serial="VT_RDY\r\nTM_DONE\r\nSR:1\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nTEMP:0.00\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TI"
+  ✘  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F401 timing subset (DHT22/HC-SR04/DS18B20/TM1637) (3.0m)
+VAR F411 timing pass=true sr=[1] dhtOk=false ds=false tmDigits=[0,0,0,0] serial="VT_RDY\r\nTM_DONE\r\nSR:1\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nTEMP:-1.00\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_T"
+  ✘  2 [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F411 timing subset (DHT22/HC-SR04/DS18B20/TM1637) (3.0m)
+VAR V407 timing pass=false sr=[] dhtOk=false ds=false tmDigits=undefined serial=""
+  ✘  3 [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) (3.0m)
+VAR F429 timing pass=false sr=[] dhtOk=false ds=false tmDigits=undefined serial=""
+  ✘  4 [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F429 timing subset (DHT22/HC-SR04/DS18B20/TM1637) (3.0m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F401 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      263 |     expect(verdict.ok).toBe(true);
+      264 |     expect(verdict.pass).toBe(true);
+    > 265 |     expect(dhtOk).toBe(true);
+          |                   ^
+      266 |     await page.evaluate(() => window.OpenHWE2E.stop());
+      267 |     await page.waitForTimeout(1500);
+      268 |   });
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:265:19
+
+    Error Context: test-results/stm32f4-variant-F401-timin-7d48b-T22-HC-SR04-DS18B20-TM1637--chromium/error-context.md
+
+  2) [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F411 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      263 |     expect(verdict.ok).toBe(true);
+      264 |     expect(verdict.pass).toBe(true);
+    > 265 |     expect(dhtOk).toBe(true);
+          |                   ^
+      266 |     await page.evaluate(() => window.OpenHWE2E.stop());
+      267 |     await page.waitForTimeout(1500);
+      268 |   });
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:265:19
+
+    Error Context: test-results/stm32f4-variant-F411-timin-d3f98-T22-HC-SR04-DS18B20-TM1637--chromium/error-context.md
+
+  3) [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      262 |     console.log(`VAR ${V.tag} timing pass=${verdict.pass} sr=${JSON.stringify(sr)} dhtOk=${dhtOk} ds=${String(verdict.serial || '').includes('TEMP:25.00')} tmDigits=${JSON.stringify(st(verdict, 'tm1').digits)} serial=${JSON.stringify(String(verdict.serial || '').slice(0, 300))}`);
+      263 |     expect(verdict.ok).toBe(true);
+    > 264 |     expect(verdict.pass).toBe(true);
+          |                          ^
+      265 |     expect(dhtOk).toBe(true);
+      266 |     await page.evaluate(() => window.OpenHWE2E.stop());
+      267 |     await page.waitForTimeout(1500);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:264:26
+
+    Error Context: test-results/stm32f4-variant-V407-timin-6d501-T22-HC-SR04-DS18B20-TM1637--chromium/error-context.md
+
+  4) [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F429 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      262 |     console.log(`VAR ${V.tag} timing pass=${verdict.pass} sr=${JSON.stringify(sr)} dhtOk=${dhtOk} ds=${String(verdict.serial || '').includes('TEMP:25.00')} tmDigits=${JSON.stringify(st(verdict, 'tm1').digits)} serial=${JSON.stringify(String(verdict.serial || '').slice(0, 300))}`);
+      263 |     expect(verdict.ok).toBe(true);
+    > 264 |     expect(verdict.pass).toBe(true);
+          |                          ^
+      265 |     expect(dhtOk).toBe(true);
+      266 |     await page.evaluate(() => window.OpenHWE2E.stop());
+      267 |     await page.waitForTimeout(1500);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:264:26
+
+    Error Context: test-results/stm32f4-variant-F429-timin-dfed1-T22-HC-SR04-DS18B20-TM1637--chromium/error-context.md
+
+  4 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F401 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F411 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › V407 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:243:3 › F429 timing subset (DHT22/HC-SR04/DS18B20/TM1637) 

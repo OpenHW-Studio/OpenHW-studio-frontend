@@ -1,0 +1,13 @@
+availMB=3636 start=2026-12-13T22:05:11+05:30
+62:    if (c.includes('429')) return { bank: 'G', pin: 13 };
+72:    if (t.includes('429')) return 'stm32f429';
+85:    if (c.includes('429')) return 'stm32f429.svd';
+REVERTED 72->180 for BEFORE run
+62:    if (c.includes('429')) return { bank: 'G', pin: 13 };
+72:    if (t.includes('429')) return 'stm32f429';
+85:    if (c.includes('429')) return 'stm32f429.svd';
+vite pid=541411
+vite ready iter=2
+PLAYWRIGHT rc=1
+  1 failed
+vite killed, fix restored

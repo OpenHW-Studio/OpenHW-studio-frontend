@@ -1,0 +1,7 @@
+---UART---
+=== USB HID Test ===
+USB init done
+USBRST
+ENUMDNE
+
+USB-HID FAIL: no "USB hid done"

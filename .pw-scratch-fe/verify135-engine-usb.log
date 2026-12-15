@@ -1,0 +1,18 @@
+USB FAIL: timeout waiting for IN data on EP0
+--- uart ---
+=== USB CDC Test ===
+USB init done
+USBRST
+ENUMDNE
+REQ 0680
+REQ 0680
+REQ 0680
+REQ 0680
+USB stall set
+USB stall clear
+REQ 0500
+REQ 0900
+USB enum done
+REQ 2221
+REQ 2021
+

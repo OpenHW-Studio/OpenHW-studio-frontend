@@ -1,0 +1,25 @@
+
+Running 1 test using 1 worker
+
+DHTLOG: [DHT22] BUSDIAG addrs=104 rtcAddrs=104 ftAddrs= sinks=104 specs= | type=openhw-ds1307-rtc addr=104 start=function wrReg=function getAddr=function ; type=openhw-max7219 addr=-1 start=undefined wrReg=undefined getAddr=undefined ; type=openhw-sd-card addr=-1 start=undefined wrReg=undefined getAddr=undefined ; type=openhw-hx711_5 addr=-1 start=undefined wrReg=undefined getAddr=undefined
+DHTLOG: [DHT22] RTCREGS 86,52,18,1,1,1,36
+  ✘  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:276:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) (2.5m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:276:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    Error: page.evaluate: Execution context was destroyed, most likely because of a navigation.
+
+      288 |       { from: B('PA0'), to: 'hx1:DT' }, { from: B('PA1'), to: 'hx1:SCK' }, { from: B('3V3'), to: 'hx1:VCC' }, { from: B('GND.1'), to: 'hx1:GND' },
+      289 |     ], BUS_CODE, {});
+    > 290 |     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+          |                                ^
+      291 |       forMs: 150000, serialNeedle: 'VB_DONE', selectTelemetry: ['rtc1', 'mx1', 'sd1', 'hx1'], telemetryMode: 'detail',
+      292 |     }));
+      293 |     const hx = vals(verdict, /HX:(\d+)/g);
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:290:32
+
+    Error Context: test-results/stm32f4-variant-V407-bus-s-1544a--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:276:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

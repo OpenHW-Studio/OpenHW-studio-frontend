@@ -1,0 +1,24 @@
+
+Running 1 test using 1 worker
+
+  ✘  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:273:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) (1.5m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:273:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    TimeoutError: page.waitForFunction: Timeout 90000ms exceeded.
+
+      29 |   page.on('console', (m) => { const t = m.text(); if (t.includes('[DHT22]')) console.log('DHTLOG:', t); }); // TEMP round6 diag — revert
+      30 |   await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    > 31 |   await page.waitForFunction(() => !!window.OpenHWE2E?.setupCircuit, null, { timeout: 90000 });
+         |              ^
+      32 |   await page.waitForTimeout(10000);
+      33 | }
+      34 |
+        at openSim (/home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:31:14)
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:275:5
+
+    Error Context: test-results/stm32f4-variant-V407-bus-s-1544a--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:273:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

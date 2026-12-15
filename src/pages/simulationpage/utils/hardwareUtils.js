@@ -23,6 +23,48 @@ export function normalizeBoardKind(source) {
   // Pico W before bare pico ('pico-w' contains 'pico'; 'rpipicow' too).
   if (s.includes('pico-2-w') || s.includes('pico2w') || s.includes('rpipico2w')) return 'pico_2_w';
   if (s.includes('pico-w') || s.includes('picow') || s.includes('rpipicow')) return 'pico_w';
+  // Late-chip STM32 shells (stm32BoardShells.jsx / STM32_BOARD_SHELLS
+  // kinds): specific tokens BEFORE the stm32f4 catch-all and the F1
+  // 'nucleo' fallback below (an openhw-nucleo-f767zi type must not land
+  // on the F1 Nucleo kind). Token order mirrors STM32F4_EMU_CHIPS.
+  if (s.includes('f446re') || s.includes('f446')) return 'stm32f446re';
+  if (s.includes('f412ce') || s.includes('f412')) return 'stm32f412ce';
+  if (s.includes('f417ig') || s.includes('f417')) return 'stm32f417ig';
+  if (s.includes('f746')) return 'stm32f746';
+  if (s.includes('wb55')) return 'stm32wb55';
+  if (s.includes('f042')) return 'stm32f042';
+  if (s.includes('f072')) return 'stm32f072';
+  if (s.includes('g071')) return 'stm32g071';
+  if (s.includes('wb09ke') || s.includes('wb09')) return 'stm32wb09ke';
+  if (s.includes('wb05kz') || s.includes('wb05')) return 'stm32wb05kz';
+  if (s.includes('f030')) return 'stm32f030';
+  if (s.includes('g474re') || s.includes('g474')) return 'stm32g474re';
+  if (s.includes('h743zi') || s.includes('h743')) return 'stm32h743zi';
+  if (s.includes('h745zi') || s.includes('h745')) return 'stm32h745zi';
+  if (s.includes('f207')) return 'stm32f207';
+  if (s.includes('u575zi') || s.includes('u575')) return 'stm32u575zi';
+  if (s.includes('u585ai') || s.includes('u585')) return 'stm32u585ai';
+  if (s.includes('h563zi') || s.includes('h563')) return 'stm32h563zi';
+  if (s.includes('h573')) return 'stm32h573';
+  if (s.includes('l552ze') || s.includes('l552')) return 'stm32l552ze';
+  if (s.includes('l562')) return 'stm32l562';
+  if (s.includes('l476')) return 'stm32l476';
+  if (s.includes('f303')) return 'stm32f303';
+  if (s.includes('f469i') || s.includes('f469')) return 'stm32f469i';
+  if (s.includes('f769i') || s.includes('f769')) return 'stm32f769i';
+  if (s.includes('h742ii') || s.includes('h742')) return 'stm32h742ii';
+  if (s.includes('h750vb') || s.includes('h750')) return 'stm32h750vb';
+  if (s.includes('g491re') || s.includes('g491')) return 'stm32g491re';
+  if (s.includes('f767zi') || s.includes('f767')) return 'stm32f767zi';
+  if (s.includes('f765ii') || s.includes('f765')) return 'stm32f765ii';
+  if (s.includes('f413zh') || s.includes('f413')) return 'stm32f413zh';
+  if (s.includes('l432kc') || s.includes('l432')) return 'stm32l432kc';
+  if (s.includes('g431kb') || s.includes('g431')) return 'stm32g431kb';
+  if (s.includes('f405rg')) return 'stm32f405rg';
+  if (s.includes('f405vg')) return 'stm32f405vg';
+  if (s.includes('f415og') || s.includes('f415')) return 'stm32f415og';
+  if (s.includes('f756zg') || s.includes('f756')) return 'stm32f756zg';
+  if (s.includes('n657x0') || s.includes('n657')) return 'stm32n657x0';
   // STM32F4 variants before the F4 catch-all.
   if (s.includes('429') || s.includes('f429')) return 'stm32f429';
   if (s.includes('407ve') || s.includes('407ze') || s.includes('f407ve')) return 'stm32f407ve';

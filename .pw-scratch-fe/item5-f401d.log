@@ -1,0 +1,10 @@
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F401 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711)
+[1A[2K[chromium] › tests/e2e/stm32f4-variant.spec.js:270:3 › F401 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711)
+VAR F401 busCompile={"success":true,"fqbn":"STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CE","boardId":"f401","compileSource":"backend","compilerFallback":null,"artifactType":"bin","cache":"hit","totalMs":null,"browserCompile":null,"diagnostics":{"ok":true,"stage":"compile","builder":"arduino-cli","fqbn":"STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CE","category":"clean","warningCount":0,"highlights":[]},"
+
+[1A[2KVAR F401 bus pass=true rtc=true sd=true/true hx=[0] mxState={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"matrix":[0,0,0,0,0,0,0,0],"active":false,"intensity":8,"shutdown":true,"decodeMode":0,"pins":{"CS":true,"CS_OUT":true}, serial="VB_RDY\r\nRTC:12:34:56 D1/1/2024\r\nMX_DRAWN\r\nSD_R0:1\r\nSD_R41:0\r\nHX:0\r\nVB_DONE\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r"
+
+[1A[2K  1 passed (2.9m)

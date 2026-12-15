@@ -1,0 +1,182 @@
+[1A[2K[2m[WebServer] [22mBrowserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+[2m[WebServer] [22m  npx update-browserslist-db@latest
+[2m[WebServer] [22m  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+
+
+Running 1 test using 1 worker
+
+[1A[2K[1/1] [chromium] › tests/e2e/stm32f4-busdiag2.spec.js:43:3 › F411 combo diag › combo sketch diag
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-ads1115" in object literal[33m
+[2m[WebServer] [22m690|      'wokwi-raindrop-pad': [{ id: 'AOUT' }, { id: 'GND' }], // ORPHAN: no manifest — hand-checked
+[2m[WebServer] [22m691|      // Deterministic peripherals (pins from emulator manifests).
+[2m[WebServer] [22m692|      'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m693|      'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
+[2m[WebServer] [22m694|      'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-sht31" in object literal[33m
+[2m[WebServer] [22m691|      // Deterministic peripherals (pins from emulator manifests).
+[2m[WebServer] [22m692|      'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+[2m[WebServer] [22m693|      'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m694|      'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+[2m[WebServer] [22m695|      'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-bh1750" in object literal[33m
+[2m[WebServer] [22m692|      'openhw-ads1115': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }, { id: 'AIN0', type: 'analog' }, { id: 'AIN1', type: 'analog' }, { id: 'AIN2', type: 'analog' }, { id: 'AIN3', type: 'analog' }],
+[2m[WebServer] [22m693|      'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
+[2m[WebServer] [22m694|      'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m695|      'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+[2m[WebServer] [22m696|      'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-ina219" in object literal[33m
+[2m[WebServer] [22m693|      'openhw-sht31': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }, { id: 'ALERT', type: 'output' }],
+[2m[WebServer] [22m694|      'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+[2m[WebServer] [22m695|      'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m696|      'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+[2m[WebServer] [22m697|      'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-ds3231" in object literal[33m
+[2m[WebServer] [22m694|      'openhw-bh1750': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'ADDR', type: 'input' }],
+[2m[WebServer] [22m695|      'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+[2m[WebServer] [22m696|      'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m697|      'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+[2m[WebServer] [22m698|      'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-mcp3008" in object literal[33m
+[2m[WebServer] [22m695|      'openhw-ina219': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'VIN+', type: 'analog' }, { id: 'VIN-', type: 'analog' }],
+[2m[WebServer] [22m696|      'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+[2m[WebServer] [22m697|      'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m698|      'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+[2m[WebServer] [22m699|      'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-mcp23017" in object literal[33m
+[2m[WebServer] [22m696|      'openhw-ds3231': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'SQW', type: 'output' }, { id: '32K', type: 'output' }, { id: 'RST', type: 'input' }],
+[2m[WebServer] [22m697|      'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+[2m[WebServer] [22m698|      'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m699|      'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+[2m[WebServer] [22m700|      'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-pcf8574" in object literal[33m
+[2m[WebServer] [22m697|      'openhw-mcp3008': [{ id: 'VDD', type: 'power' }, { id: 'VREF', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CLK', type: 'input' }, { id: 'DIN', type: 'input' }, { id: 'DOUT', type: 'output' }, { id: 'CS', type: 'input' }, { id: 'CH0', type: 'analog' }, { id: 'CH1', type: 'analog' }, { id: 'CH2', type: 'analog' }, { id: 'CH3', type: 'analog' }, { id: 'CH4', type: 'analog' }, { id: 'CH5', type: 'analog' }, { id: 'CH6', type: 'analog' }, { id: 'CH7', type: 'analog' }],
+[2m[WebServer] [22m698|      'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+[2m[WebServer] [22m699|      'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m700|      'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
+[2m[WebServer] [22m701|      'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-uln2003" in object literal[33m
+[2m[WebServer] [22m698|      'openhw-mcp23017': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'INTA', type: 'output' }, { id: 'GPIOA0', type: 'bidirectional' }, { id: 'GPIOA1', type: 'bidirectional' }, { id: 'GPIOA2', type: 'bidirectional' }, { id: 'GPIOA3', type: 'bidirectional' }, { id: 'GPIOA4', type: 'bidirectional' }, { id: 'GPIOA5', type: 'bidirectional' }, { id: 'GPIOA6', type: 'bidirectional' }, { id: 'GPIOA7', type: 'bidirectional' }, { id: 'GPIOB0', type: 'bidirectional' }, { id: 'GPIOB1', type: 'bidirectional' }, { id: 'GPIOB2', type: 'bidirectional' }, { id: 'GPIOB3', type: 'bidirectional' }, { id: 'GPIOB4', type: 'bidirectional' }, { id: 'GPIOB5', type: 'bidirectional' }, { id: 'GPIOB6', type: 'bidirectional' }, { id: 'GPIOB7', type: 'bidirectional' }],
+[2m[WebServer] [22m699|      'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+[2m[WebServer] [22m700|      'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m701|      'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+[2m[WebServer] [22m702|      'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-tb6612fng" in object literal[33m
+[2m[WebServer] [22m699|      'openhw-pcf8574': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'SCL', type: 'input' }, { id: 'SDA', type: 'bidirectional' }, { id: 'A0', type: 'input' }, { id: 'A1', type: 'input' }, { id: 'A2', type: 'input' }, { id: 'INT', type: 'output' }, { id: 'P0', type: 'bidirectional' }, { id: 'P1', type: 'bidirectional' }, { id: 'P2', type: 'bidirectional' }, { id: 'P3', type: 'bidirectional' }, { id: 'P4', type: 'bidirectional' }, { id: 'P5', type: 'bidirectional' }, { id: 'P6', type: 'bidirectional' }, { id: 'P7', type: 'bidirectional' }],
+[2m[WebServer] [22m700|      'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
+[2m[WebServer] [22m701|      'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m702|      'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+[2m[WebServer] [22m703|      'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-ttp223" in object literal[33m
+[2m[WebServer] [22m700|      'openhw-uln2003': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'IN1', type: 'input' }, { id: 'IN2', type: 'input' }, { id: 'IN3', type: 'input' }, { id: 'IN4', type: 'input' }, { id: 'COM', type: 'power' }],
+[2m[WebServer] [22m701|      'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+[2m[WebServer] [22m702|      'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m703|      'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
+[2m[WebServer] [22m704|      'openhw-st7735': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CS', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'DC', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'SCK', type: 'input' }, { id: 'LED', type: 'power' }],
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-74hc138" in object literal[33m
+[2m[WebServer] [22m701|      'openhw-tb6612fng': [{ id: 'VM', type: 'power' }, { id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'STBY', type: 'input' }, { id: 'PWMA', type: 'pwm' }, { id: 'AIN1', type: 'input' }, { id: 'AIN2', type: 'input' }, { id: 'PWMB', type: 'pwm' }, { id: 'BIN1', type: 'input' }, { id: 'BIN2', type: 'input' }, { id: 'AO1', type: 'output' }, { id: 'AO2', type: 'output' }, { id: 'BO1', type: 'output' }, { id: 'BO2', type: 'output' }],
+[2m[WebServer] [22m702|      'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+[2m[WebServer] [22m703|      'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m704|      'openhw-st7735': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CS', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'DC', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'SCK', type: 'input' }, { id: 'LED', type: 'power' }],
+[2m[WebServer] [22m705|  };
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:07 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate key "openhw-st7735" in object literal[33m
+[2m[WebServer] [22m702|      'openhw-ttp223': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'OUT', type: 'output' }],
+[2m[WebServer] [22m703|      'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
+[2m[WebServer] [22m704|      'openhw-st7735': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CS', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'DC', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'SCK', type: 'input' }, { id: 'LED', type: 'power' }],
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m705|  };
+[2m[WebServer] [22m706|  
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/wt-stm32f4/src/worker/registries/component-registry.ts[39m
+
+[1A[2K[2m[WebServer] [22m[2m8:58:08 AM[22m [33m[1m[vite][22m[39m [33m[2m(client)[22m[39m [33mwarning: [33mDuplicate member "update" in class body[33m
+[2m[WebServer] [22m44 |      }
+[2m[WebServer] [22m45 |  
+[2m[WebServer] [22m46 |      update(): void {
+[2m[WebServer] [22m   |      ^
+[2m[WebServer] [22m47 |          // Level-sensitive parallel load (datasheet): while PL is held low
+[2m[WebServer] [22m48 |          // the register continuously follows the parallel inputs. The
+[2m[WebServer] [22m[39m
+[2m[WebServer] [22m  Plugin: [35mvite:esbuild[39m
+[2m[WebServer] [22m  File: [36m/home/danish1075/Documents/simulator/openhw-studio-emulator/src/components/openhw-74hc165/logic.ts[39m
+
+[1A[2K  1) [chromium] › tests/e2e/stm32f4-busdiag2.spec.js:43:3 › F411 combo diag › combo sketch diag ────
+
+    [31mTest timeout of 420000ms exceeded.[39m
+
+    Error: page.evaluate: Test timeout of 420000ms exceeded.
+
+      59 |     await page.waitForTimeout(10000);
+      60 |     const B = (pin) => `f411:${pin}`;
+    > 61 |     const setup = await page.evaluate((a) => window.OpenHWE2E.setupCircuit(a), {
+         |                              ^
+      62 |       components: [
+      63 |         { id: 'f411', type: 'openhw-stm32f411', attrs: {}, x: 100, y: 100 },
+      64 |         { id: 'rtc1', type: 'openhw-ds1307-rtc', attrs: {}, x: 450, y: 120 },
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-busdiag2.spec.js:61:30
+
+    Error Context: test-results/stm32f4-busdiag2-F411-combo-diag-combo-sketch-diag-chromium/error-context.md
+
+
+[1A[2K  Slow test file: [chromium] › tests/e2e/stm32f4-busdiag2.spec.js (7.0m)
+  Consider running tests from slow files in parallel. See: https://playwright.dev/docs/test-parallel
+  1 failed
+    [chromium] › tests/e2e/stm32f4-busdiag2.spec.js:43:3 › F411 combo diag › combo sketch diag ─────

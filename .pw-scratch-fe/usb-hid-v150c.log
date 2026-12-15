@@ -1,0 +1,92 @@
+
+Running 1 test using 1 worker
+
+USBDBG-WORKER: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-CONSOLE: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-WORKER: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-CONSOLE: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-WORKER: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-CONSOLE: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-WORKER: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#5 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#5 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#6 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#6 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#7 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#7 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#8 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#8 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#9 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#9 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#10 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#10 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#11 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#11 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#12 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#12 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#13 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#13 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#14 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#14 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#15 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#15 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#16 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#16 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#17 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#17 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#18 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#18 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#19 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#19 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#20 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#20 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#21 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#21 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#22 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#22 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#23 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#23 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#24 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#24 phase=dead GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#25 phase=dead GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#25 phase=dead GINTSTS=0x80038
+USB-HID reasons: ["serial missing needle: USB hid done"] lines: [33m9[39m
+USB-HID serial head: === USB HID Test ===
+USB_HOST:reset
+USB init done
+USBRST
+ENUMDNE
+REQ 0680
+USB_HOST:FAIL bad config desc
+REQ 0680
+USB FAIL ep0stat
+
+USB-HID liveOop: {"enumState":"reset","rxCount":0,"lastEcho":"","pins":{},"pinToggles":{},"analogVoltages":{"VCC":5,"GND":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0}
+  ✘  1 [chromium] › tests/e2e/stm32f4-usb-hid.spec.js:27:3 › F4 USB HID (runner-hosted) › HID enumeration + class requests + reports (1.8m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-usb-hid.spec.js:27:3 › F4 USB HID (runner-hosted) › HID enumeration + class requests + reports 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32mtrue[39m
+    Received: [31mfalse[39m
+
+      49 |     console.log('USB-HID serial head:', (verdict.serial || '').slice(0, 500));
+      50 |     console.log('USB-HID liveOop:', JSON.stringify(verdict.liveOop && verdict.liveOop.usb1));
+    > 51 |     expect(verdict.pass).toBe(true);
+         |                          ^
+      52 |     expect(verdict.serial || '').toContain('USB enum done');
+      53 |     expect(verdict.serial || '').toContain('USB hid done');
+      54 |     expect(verdict.serial || '').toContain('USB_HOST:PASS');
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-usb-hid.spec.js:51:26
+
+    Error Context: test-results/stm32f4-usb-hid-F4-USB-HID-3b1e0-tion-class-requests-reports-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-usb-hid.spec.js:27:3 › F4 USB HID (runner-hosted) › HID enumeration + class requests + reports 

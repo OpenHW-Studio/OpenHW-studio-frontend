@@ -1,0 +1,21 @@
+
+Running 1 test using 1 worker
+
+HEAP t=0s mainMB=124.9 workerMB=0.0 cdpMB=71.0
+HEAP t=10s mainMB=124.9 workerMB=0.0 cdpMB=107.8
+HEAP t=20s mainMB=124.9 workerMB=0.0 cdpMB=108.1
+HEAP t=30s mainMB=124.9 workerMB=0.0 cdpMB=142.2
+HEAP t=40s mainMB=124.9 workerMB=0.0 cdpMB=245.8
+HEAP t=50s mainMB=124.9 workerMB=0.0 cdpMB=155.7
+HEAP t=61s mainMB=124.9 workerMB=0.0 cdpMB=232.2
+HEAP t=71s mainMB=124.9 workerMB=0.0 cdpMB=138.7
+HEAP t=81s mainMB=124.9 workerMB=0.0 cdpMB=222.4
+HEAP t=91s mainMB=124.9 workerMB=0.0 cdpMB=121.2
+HEAP t=101s mainMB=124.9 workerMB=0.0 cdpMB=213.5
+HEAP t=111s mainMB=124.9 workerMB=0.0 cdpMB=284.2
+HEAP t=121s mainMB=124.9 workerMB=0.0 cdpMB=179.8
+HEAP verdict pass= [33mtrue[39m lines= [33m371[39m
+HEAPSUMMARY maxMainMB=124.9 maxWorkerMB=0.0 maxCdpMB=284.2 mainDeltaMB=0.0
+  ✓  1 [chromium] › tests/e2e/stm32f4-heap.spec.js:37:3 › STM32F4 in-app heap growth (F429 long session) › F429 heap stays within budgets over 120s session (2.7m)
+
+  1 passed (2.7m)

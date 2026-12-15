@@ -209,7 +209,7 @@ import { HC138Logic } from '@openhw/emulator/src/components/openhw-74hc138/logic
 import { ST7735Logic } from '@openhw/emulator/src/components/openhw-st7735/logic';
 
 import { UNO_ANALOG_PINS, UNO_BOARD_PINS, UNO_DIGITAL_PINS } from '../board-profiles';
-import { MICROBIT_EDGE_PINS } from '../board-profiles';
+import { MICROBIT_EDGE_PINS, STM32_BOARD_SHELLS, stm32ShellPinIds } from '../board-profiles';
 
 
 import { KeypadLogic } from '../protocol-handlers/keypad';
@@ -703,6 +703,20 @@ export const COMPONENT_PINS: Record<string, Array<{ id: string; type?: string }>
     'openhw-74hc138': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'A', type: 'input' }, { id: 'B', type: 'input' }, { id: 'C', type: 'input' }, { id: 'G1', type: 'input' }, { id: 'G2A', type: 'input' }, { id: 'G2B', type: 'input' }, { id: 'Y0', type: 'output' }, { id: 'Y1', type: 'output' }, { id: 'Y2', type: 'output' }, { id: 'Y3', type: 'output' }, { id: 'Y4', type: 'output' }, { id: 'Y5', type: 'output' }, { id: 'Y6', type: 'output' }, { id: 'Y7', type: 'output' }],
     'openhw-st7735': [{ id: 'VCC', type: 'power' }, { id: 'GND', type: 'power' }, { id: 'CS', type: 'input' }, { id: 'RESET', type: 'input' }, { id: 'DC', type: 'input' }, { id: 'MOSI', type: 'input' }, { id: 'SCK', type: 'input' }, { id: 'LED', type: 'power' }],
 };
+
+// Late-chip STM32 canvas shells (feboards follow-up): pin ids mirror the
+// FE-local page manifests built from the same STM32_BOARD_SHELLS table
+// (src/pages/simulationpage/constants/stm32BoardShells.jsx). Generated
+// here so worker wiring and canvas pins cannot drift.
+for (const shell of STM32_BOARD_SHELLS) {
+    if (!COMPONENT_PINS[shell.type]) {
+        COMPONENT_PINS[shell.type] = stm32ShellPinIds(shell);
+    }
+    const legacyId = shell.type.replace('openhw-', 'wokwi-');
+    if (!COMPONENT_PINS[legacyId]) {
+        COMPONENT_PINS[legacyId] = COMPONENT_PINS[shell.type];
+    }
+}
 
 export type RP2040ExecutableRangeInput =
     | [number | string, number | string]

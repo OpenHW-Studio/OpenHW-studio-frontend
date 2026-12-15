@@ -1,0 +1,14 @@
+
+Running 1 test using 1 worker
+
+DIAG5 F401 pass=true serial="VB_RDY\r\nRTC:12:34:56 D1/1/2024\r\nMX_DRAWN\r\nSD_R0:1\r\nSD_R41:0\r\nHX:0\r\nVB_DONE\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_T"
+DIAG5 F401 rtc1={"i2cAddress":104,"i2cRxBytes":0,"i2cTxBytes":0,"lastRegister":null,"lastWriteData":[],"lastReadData":[],"powered":true,"datetime":"2024-01-01T07:05:25.000Z","display":"2024-01-01 12:35:25","running":true,"pins":{"SCL":false},"pinToggles":{"SCL":27},"analogVoltages":{"SQ_2":0,"DS_2":0,"SCL_2":0,"SDA_2":0,"VCC_2":0,"GND_2":0,"BAT_2":0,"DS":0,"SCL":0,"SDA":0,"VCC":3.3,"GND":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0}
+DIAG5 F401 sd1={"spiRxBytes":0,"spiTxBytes":0,"csActive":true,"lastCommand":"--","lastFrame":[],"lastResponse":[],"fileCount":1,"usedBytes":23,"mounted":true,"powered":true,"selected":false,"activity":false,"backend":"memory","fsReady":false,"bytesIn":0,"bytesOut":0,"capacityKB":32768,"blockSize":512,"blockCount":65536,"lastPath":"--","lastOp":"idle","lastReadPreview":"","pins":{},"pinToggles":{},"analogVoltages
+DIAG5 F401 hx1={"load":2.5,"rawValue":1050,"ready":true,"pins":{"DT":false,"SCK":false},"pinToggles":{"SCK":3},"analogVoltages":{"GND":0,"DT":0,"SCK":0,"VCC":3.3},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0}
+DIAG5 F401 logs=console.error: Warning: Each child in a list should have a unique "key" prop.%s%s See https://reactjs.org/link/warning-keys for more information.%s 
+
+Check the render method of `CanvasSceneLayerBase`.  
+    at http: | console.log: 🔍 Checking I2C pull-up requirements... | console.log: 🔍 Checking for I2C devices without MCU... | console.log: 🔍 Checking for duplicate I2C addresses...
+  ✓  1 [chromium] › tests/e2e/stm32f4-item5-diag.spec.js:47:3 › item5 diag F401 combo (2.9m)
+
+  1 passed (2.9m)

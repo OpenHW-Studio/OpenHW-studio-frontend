@@ -1,0 +1,6 @@
+vite pid=1687222 tag=cell-f429-v134b spec=tests/e2e/stm32f4-variant.spec.js grep=F429 bus subset
+vite_up=1 after=2x2s
+pw_exit=0
+VAR F429 busCompile={"success":true,"fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI","boardId":"f429","compileSource":"backend","compilerFallback":null,"artifactType":"bin","cache":"hit","totalMs":null,"browserCompile":null,"diagnostics":{"ok":true,"stage":"compile","builder":"arduino-cli","fqbn":"STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI","category":"clean","warningCount":0,"highlights":[]},"finished
+VAR F429 bus pass=true rtc=true sd=false/false hx=[0] mxState={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"matrix":[0,0,0,0,0,0,0,0],"active":false,"intensity":8,"shutdown":true,"decodeMode":0,"pins":{},"pinToggles":{},"analog serial="VB_RDY\r\nRTC:12:34:56 D1/1/2024\r\nMX_DRAWN\r\nSD_R0:FF\r\nSD_R41:FF\r\nHX:0\r\nVB_DONE\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TIC"
+  1 passed (2.9m)

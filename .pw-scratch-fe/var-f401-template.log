@@ -1,0 +1,27 @@
+
+Running 1 test using 1 worker
+
+VAR F401 template pass=true compile=backend/STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F401CE adcTail=[2048,2048,2048] lbTail=[0,0,0] echo=true ledBright=128 serial="VT_RDY\r\nLB:0\r\nADC:3590\r\nECHO:Z\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:2048\r\nLB:0\r\nADC:20"
+  ✘  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:212:3 › F401 template (Serial+ADC+PWM+loopback+UART echo) (1.7m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:212:3 › F401 template (Serial+ADC+PWM+loopback+UART echo) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoBe[2m([22m[32mexpected[39m[2m) // Object.is equality[22m
+
+    Expected: [32m1[39m
+    Received: [31m0[39m
+
+      234 |     expect(verdict.pass).toBe(true);
+      235 |     expect(String(verdict.serial || '')).toContain('ECHO:Z');
+    > 236 |     expect(lbs[lbs.length - 1]).toBe(1);
+          |                                 ^
+      237 |     expect(adc.some((x) => Math.abs(x - 2048) < 600)).toBe(true);
+      238 |     expect(Number(st(verdict, 'led1').brightness) > 0 || st(verdict, 'led1').illuminated === true).toBe(true);
+      239 |     await page.evaluate(() => window.OpenHWE2E.stop());
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:236:33
+
+    Error Context: test-results/stm32f4-variant-F401-templ-80cb7-ADC-PWM-loopback-UART-echo--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:212:3 › F401 template (Serial+ADC+PWM+loopback+UART echo) 

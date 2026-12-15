@@ -1,0 +1,12 @@
+availMB=5640 start=2026-12-13T23:37:56+05:30 tag=F401 logicShaBefore=b27d2eb795e9813ba8c617efc7b49b25f44e7d1fcc49ce4984579b5fa14806d9
+DHT_LOG enabled (temp)
+vite pid=1251313
+vite ready iter=2
+WARMUP DONE
+PLAYWRIGHT rc=0
+DHTLOG: [DHT22] [dht]   → WAKE_WAIT got HIGH. wakeUs=0.0us (need ≥500us)
+DHTLOG: [DHT22] [dht]   → WAKE_WAIT got HIGH. wakeUs=317.0us (need ≥500us)
+DIAG F401 pass=true serial="VT_RDY\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDHT_READ DHT_T:nan DHT_H:nan\r\nDS_DONE\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TICK\r\nVT_TI"
+  1 passed (2.0m)
+vite killed
+logicShaAfter=b27d2eb795e9813ba8c617efc7b49b25f44e7d1fcc49ce4984579b5fa14806d9 match=YES

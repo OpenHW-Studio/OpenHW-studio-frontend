@@ -1,0 +1,83 @@
+
+Running 1 test using 1 worker
+
+DHTLOG: [DHT22] BUSDIAG addrs=104 rtcAddrs=104 ftAddrs= sinks=104 specs= | type=openhw-ds1307-rtc addr=104 start=function wrReg=function getAddr=function ; type=openhw-max7219 addr=-1 start=undefined wrReg=undefined getAddr=undefined ; type=openhw-sd-card addr=-1 start=undefined wrReg=undefined getAddr=undefined ; type=openhw-hx711_5 addr=-1 start=undefined wrReg=undefined getAddr=undefined
+DHTLOG: [DHT22] RTCREGS 86,52,18,1,1,1,36
+VAR V407 busCompile={"success":true,"fqbn":"STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE","boardId":"fv47","compileSource":"backend","compilerFallback":null,"artifactType":"bin","cache":"hit","totalMs":null,"browserCompile":null,"diagnostics":{"ok":true,"stage":"compile","builder":"arduino-cli","fqbn":"STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE","category":"clean","warningCount":0,"highlights":[]},"finished
+VAR V407 bus pass=true rtc=false sd=true/true hx=[0] mxState={"spiRxBytes":0,"spiTxBytes":0,"csActive":false,"lastCommand":null,"lastFrame":[],"lastResponse":[],"matrix":[0,0,0,0,0,0,0,0],"active":false,"intensity":8,"shutdown":true,"decodeMode":0,"pins":{},"pinToggles":{},"analog serial="VB_RDY\r\nRTC:165:165:165 D165/165/20165\r\nMX_DRAWN\r\nSD_R0:1\r\nSD_R41:0\r\nHX:0\r\nVB_DONE\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\nVB_TICK\r\n"
+  ✘  1 [chromium] › tests/e2e/stm32f4-variant.spec.js:276:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) (2.8m)
+
+
+  1) [chromium] › tests/e2e/stm32f4-variant.spec.js:276:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 
+
+    Error: [2mexpect([22m[31mreceived[39m[2m).[22mtoMatch[2m([22m[32mexpected[39m[2m)[22m
+
+    Expected pattern: [32m/RTC:12:34:56 D1\/1\/2024/[39m
+    Received string:  [31m"VB_RDY·[39m
+    [31mRTC:165:165:165 D165/165/20165·[39m
+    [31mMX_DRAWN·[39m
+    [31mSD_R0:1·[39m
+    [31mSD_R41:0·[39m
+    [31mHX:0·[39m
+    [31mVB_DONE·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31mVB_TICK·[39m
+    [31m"[39m
+
+      296 |     expect(verdict.ok).toBe(true);
+      297 |     expect(verdict.pass).toBe(true);
+    > 298 |     expect(String(verdict.serial || '')).toMatch(/RTC:12:34:56 D1\/1\/2024/);
+          |                                          ^
+      299 |     await page.evaluate(() => window.OpenHWE2E.stop());
+      300 |     await page.waitForTimeout(1500);
+      301 |   });
+        at /home/danish1075/Documents/simulator/wt-stm32f4/tests/e2e/stm32f4-variant.spec.js:298:42
+
+    Error Context: test-results/stm32f4-variant-V407-bus-s-1544a--MAX7219-SPI-SD-init-HX711--chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/stm32f4-variant.spec.js:276:3 › V407 bus subset (DS1307 I2C + MAX7219 SPI + SD init + HX711) 

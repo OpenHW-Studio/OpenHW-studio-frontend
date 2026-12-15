@@ -1,0 +1,3 @@
+stm32f429: SRpre=0x3 SRpost=0x80 handlerEvents=[12] rawTap=[]
+stm32f411: SRpre=0x3 SRpost=0x80 handlerEvents=[12] rawTap=[]
+done

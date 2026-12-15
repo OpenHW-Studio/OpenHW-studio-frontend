@@ -1,0 +1,84 @@
+
+Running 1 test using 1 worker
+
+USBDBG-WORKER: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-CONSOLE: [USBDBG] phase=init waits=1 init marker seen -> usbReset called
+USBDBG-WORKER: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-CONSOLE: [USBDBG] phase=waitRst waits=1 USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x2020
+USBDBG-WORKER: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-CONSOLE: [USBDBG] rdback#1 phase=waitEnum GINTSTS=0x28
+USBDBG-WORKER: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#2 phase=takeDev GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#3 phase=setupCfg GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#4 phase=takeCfg GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#5 phase=setupLang GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#5 phase=setupLang GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#6 phase=takeLang GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#6 phase=takeLang GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#7 phase=setupStr2 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#7 phase=setupStr2 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#8 phase=takeStr2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#8 phase=takeStr2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#9 phase=setupAddr GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#9 phase=setupAddr GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#10 phase=takeAddr GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#10 phase=takeAddr GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#11 phase=takeCfg1 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#11 phase=takeCfg1 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#12 phase=mscMaxLunTake GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#12 phase=mscMaxLunTake GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#13 phase=mscTurOut GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#13 phase=mscTurOut GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#14 phase=mscTurTake GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#14 phase=mscTurTake GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#15 phase=mscInqTake1 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#15 phase=mscInqTake1 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#16 phase=mscInqTake2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#16 phase=mscInqTake2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#17 phase=mscInqTake2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#17 phase=mscInqTake2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#18 phase=mscInqTake2 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#18 phase=mscInqTake2 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#19 phase=mscSenseTake1 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#19 phase=mscSenseTake1 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#20 phase=mscSenseTake2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#20 phase=mscSenseTake2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#21 phase=mscSenseTake2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#21 phase=mscSenseTake2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#22 phase=mscSenseTake2 GINTSTS=0x80028
+USBDBG-CONSOLE: [USBDBG] rdback#22 phase=mscSenseTake2 GINTSTS=0x80028
+USBDBG-WORKER: [USBDBG] rdback#23 phase=mscCapTake1 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#23 phase=mscCapTake1 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#24 phase=mscCapTake2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#24 phase=mscCapTake2 GINTSTS=0x80038
+USBDBG-WORKER: [USBDBG] rdback#25 phase=mscCapTake2 GINTSTS=0x80038
+USBDBG-CONSOLE: [USBDBG] rdback#25 phase=mscCapTake2 GINTSTS=0x80038
+USB-MSC reasons: [] lines: [33m21[39m
+USB-MSC serial head: === USB MSC Test ===
+USB_HOST:reset
+USB init done
+USBRST
+ENUMDNE
+REQ 0680
+REQ 0680
+REQ 0680
+REQ 0680
+REQ 0500
+REQ 0900
+USB enum done
+REQ FEA1
+CBW 00
+CBW 12
+CBW 03
+CBW 25
+CBW 28
+USB_HOST:PASS
+USB msc read done
+USB msc done
+
+USB-MSC liveOop: {"enumState":"enumerated","rxCount":1151,"lastEcho":"MSC BOT","pins":{},"pinToggles":{},"analogVoltages":{"VCC":5,"GND":0},"i2cTraffic":[],"spiTraffic":[],"serialBytes":0,"pwmTraffic":0,"oneWireTraffic":0,"pioTraffic":0,"i2sTraffic":0}
+  ✓  1 [chromium] › tests/e2e/stm32f4-usb-msc.spec.js:26:3 › F4 USB MSC (runner-hosted) › MSC enumeration + BOT rounds (1.9m)
+
+  1 passed (1.9m)
