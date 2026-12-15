@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   component-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout frontend code
         uses: actions/checkout@v4
@@ -131,7 +131,7 @@ jobs:
 
 
   e2e-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout frontend code
         uses: actions/checkout@v4
