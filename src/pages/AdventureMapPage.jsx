@@ -2043,7 +2043,7 @@ export default function AdventureMapPage() {
                     title={arduinoCertStats.isComplete ? "View Official Certificate" : "View all certifications"}
                   >
                     <Award size={11} color={arduinoCertStats.isComplete ? '#ffffff' : '#d97706'} fill={arduinoCertStats.isComplete ? '#ffffff' : 'none'} />
-                    <span style={{ fontSize: 9, fontWeight: 800 }}>{arduinoCertStats.isComplete ? 'CERT 🏅' : `${arduinoCertStats.completedCount}/22`}</span>
+                    <span style={{ fontSize: 9, fontWeight: 800 }}>{arduinoCertStats.isComplete ? 'CERT 🏅' : `${arduinoCertStats.completedCount}/${arduinoCertStats.total || 22}`}</span>
                   </div>
                 )}
               </div>
@@ -2281,7 +2281,7 @@ export default function AdventureMapPage() {
                   <span style={{ fontSize: 12, fontWeight: 800 }}>
                     {arduinoCertStats.isComplete
                       ? 'CERTIFIED 🏅'
-                      : `CERT: ${arduinoCertStats.completedCount}/22`}
+                      : `CERT: ${arduinoCertStats.completedCount}/${arduinoCertStats.total || 22}`}
                   </span>
                 </button>
               )}
