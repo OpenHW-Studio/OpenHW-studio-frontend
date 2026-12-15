@@ -15,7 +15,7 @@ permissions:
 jobs:
   page-validation:
     name: Validate Page Runtime & Console Errors
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     
     # 1. Spin up MongoDB as a background service
     services:

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { getAdventureReturnUrl, getRoleDashboardPath } from '../utils/navigationUtils';
+import { fetchAdventureMapById } from '../services/adventureMapService';
 import {
   Award,
   ShieldCheck,
@@ -116,10 +117,54 @@ export default function CertificationsPage() {
     return () => observer.disconnect();
   }, []);
 
-  const arduinoProgress = useMemo(
-    () => getArduinoCertificationProgress(completedProjects),
-    [completedProjects]
-  );
+  const [customMapData, setCustomMapData] = useState(null);
+
+  const targetMapId = useMemo(() => {
+    const directMapId = searchParams.get('mapId');
+    if (directMapId) return directMapId;
+    const returnTo = searchParams.get('returnTo') || '';
+    const qIdx = returnTo.indexOf('?');
+    if (qIdx === -1) return null;
+    return new URLSearchParams(returnTo.slice(qIdx + 1)).get('mapId');
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (!targetMapId) {
+      setCustomMapData(null);
+      return;
+    }
+    let cancelled = false;
+    fetchAdventureMapById(targetMapId)
+      .then((res) => {
+        if (!cancelled && res?.map) setCustomMapData(res.map);
+      })
+      .catch(() => {
+        if (!cancelled) setCustomMapData(null);
+      });
+    return () => { cancelled = true; };
+  }, [targetMapId]);
+
+  const arduinoProgress = useMemo(() => {
+    if (customMapData) {
+      const worldSlugs = Array.isArray(customMapData.worlds)
+        ? customMapData.worlds.flatMap((w) => Array.isArray(w.slugs) ? w.slugs : [])
+        : [];
+      const projectSlugs = Array.isArray(customMapData.projects)
+        ? customMapData.projects.map((p) => p.slug).filter(Boolean)
+        : [];
+      const allSlugs = Array.from(new Set(worldSlugs.length > 0 ? worldSlugs : projectSlugs));
+      const completedCount = allSlugs.filter((s) => completedProjects.includes(s)).length;
+      const total = allSlugs.length;
+      return {
+        total,
+        completedCount,
+        remainingCount: Math.max(0, total - completedCount),
+        percentage: total > 0 ? Math.round((completedCount / total) * 100) : 0,
+        isComplete: total > 0 && completedCount === total,
+      };
+    }
+    return getArduinoCertificationProgress(completedProjects);
+  }, [completedProjects, customMapData]);
   const esp32Progress = useMemo(
     () => getEsp32CertificationProgress(completedProjects),
     [completedProjects]
@@ -855,7 +900,7 @@ export default function CertificationsPage() {
               <div className="cert-metric-label">Arduino Lab Progress</div>
               <div className="cert-metric-val">
                 <span style={{ color: 'var(--c-accent-blue)' }}>{arduinoProgress.completedCount}</span>
-                <span style={{ fontSize: 13, color: 'var(--c-text-muted)', fontWeight: 600 }}>/ 22 Islands ({arduinoProgress.percentage}%)</span>
+                <span style={{ fontSize: 13, color: 'var(--c-text-muted)', fontWeight: 600 }}>/ {arduinoProgress.total} Islands ({arduinoProgress.percentage}%)</span>
               </div>
             </div>
 

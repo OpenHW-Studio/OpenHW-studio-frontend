@@ -13,6 +13,8 @@ import {
   buildLinkedInCertUrl
 } from '../../services/certification/certificateService';
 import { getToken } from '../../services/authService';
+import { claimAdventureCertificate } from '../../services/adventureMapService';
+import { renderCustomCertificateSvg, buildVerificationUrl } from '../../utils/certificateSvgUtils';
 import SvgCertificate from './SvgCertificate';
 
 export default function CertificateModal({
@@ -22,15 +24,47 @@ export default function CertificateModal({
   track = 'arduino',
   trackTitle = 'Certified Embedded Systems Specialist — Arduino Architecture',
   completedProjects = [],
-  issueDate = new Date()
+  totalLabs: totalLabsProp,
+  issueDate = new Date(),
+  customSvg = '',
+  issuerName = '',
+  description = '',
+  accentColor = '#6366f1',
+  adventureMapId = null,
+  certIdOverride = ''
 }) {
   const svgRef = useRef(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
   const [downloadingSvg, setDownloadingSvg] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [claimedCertId, setClaimedCertId] = useState('');
+  const [claimedIssuedAt, setClaimedIssuedAt] = useState(null);
 
   useEffect(() => {
     if (!isOpen || !user) return;
+
+    if (certIdOverride) {
+      setClaimedCertId(certIdOverride);
+      return;
+    }
+
+    if (adventureMapId) {
+      let cancelled = false;
+      claimAdventureCertificate(adventureMapId)
+        .then(data => {
+          if (!cancelled && data?.certificate?.certId) {
+            setClaimedCertId(data.certificate.certId);
+            if (data.certificate.issuedAt) {
+              setClaimedIssuedAt(data.certificate.issuedAt);
+            }
+          }
+        })
+        .catch(err => {
+          console.warn('Adventure certificate claim note:', err.message);
+        });
+      return () => { cancelled = true; };
+    }
+
     const token = getToken();
     const API_BASE = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:5001/api' : '/api');
     fetch(`${API_BASE}/certificates/claim`, {
@@ -50,19 +84,18 @@ export default function CertificateModal({
       .catch(err => {
         console.error('Failed to register certificate in public ledger:', err);
       });
-  }, [isOpen, user, track]);
+  }, [isOpen, user, track, adventureMapId, certIdOverride]);
 
   if (!isOpen) return null;
 
   const recipientName = (user?.name || user?.username || 'OpenHW Studio Engineer').trim();
   const recipientSchool = (user?.school || '').trim();
   const trackCode = track === 'esp32' ? 'ESP' : 'ARD';
-  const certId = generateCertificateId(user?._id || user?.id, user?.email, trackCode);
-  const totalLabs = track === 'esp32' ? 12 : 22;
+  const certId = certIdOverride || claimedCertId || generateCertificateId(user?._id || user?.id, user?.email, trackCode);
+  const effectiveIssueDate = claimedIssuedAt ? new Date(claimedIssuedAt) : issueDate;
+  const totalLabs = totalLabsProp || (adventureMapId && completedProjects.length > 0 ? completedProjects.length : (track === 'esp32' ? 12 : 22));
 
-  const verificationUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/verify/${certId}`
-    : `https://openhw-studio.fossee.in/verify/${certId}`;
+  const verificationUrl = buildVerificationUrl(certId);
 
   // ── Download as High-Resolution 300 DPI PNG ──────────────────────────────
   const handleDownloadPng = async () => {
@@ -70,7 +103,13 @@ export default function CertificateModal({
     setDownloadingPng(true);
 
     try {
-      const svgElement = svgRef.current;
+      const svgElement = svgRef.current?.tagName?.toLowerCase() === 'svg'
+        ? svgRef.current
+        : svgRef.current?.querySelector('svg');
+      if (!svgElement) {
+        setDownloadingPng(false);
+        return;
+      }
       const svgString = new XMLSerializer().serializeToString(svgElement);
       const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
       const URL = window.URL || window.webkitURL || window;
@@ -78,10 +117,12 @@ export default function CertificateModal({
 
       const image = new Image();
       image.onload = () => {
-        // High-resolution canvas: 2000 x 1500 (standard 300 DPI equivalent)
+        // High-resolution canvas preserving the SVG's natural aspect ratio
+        const vb = svgElement.viewBox?.baseVal;
+        const aspect = vb && vb.width > 0 && vb.height > 0 ? vb.height / vb.width : 0.75;
         const canvas = document.createElement('canvas');
         canvas.width = 2000;
-        canvas.height = 1500;
+        canvas.height = Math.round(2000 * aspect);
         const ctx = canvas.getContext('2d');
 
         // Fill crisp white background
@@ -118,7 +159,13 @@ export default function CertificateModal({
     setDownloadingSvg(true);
 
     try {
-      const svgElement = svgRef.current;
+      const svgElement = svgRef.current?.tagName?.toLowerCase() === 'svg'
+        ? svgRef.current
+        : svgRef.current?.querySelector('svg');
+      if (!svgElement) {
+        setDownloadingPng(false);
+        return;
+      }
       const svgString = new XMLSerializer().serializeToString(svgElement);
       const svgBlob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
       const URL = window.URL || window.webkitURL || window;
@@ -142,7 +189,7 @@ export default function CertificateModal({
     setTimeout(() => setCopied(false), 2500);
   };
 
-  const dateObj = issueDate instanceof Date ? issueDate : new Date(issueDate);
+  const dateObj = effectiveIssueDate instanceof Date ? effectiveIssueDate : new Date(effectiveIssueDate);
   const linkedInUrl = buildLinkedInCertUrl({
     certName: trackTitle || "Certified Embedded Systems Specialist - Arduino Architecture",
     certId: certId,
@@ -346,17 +393,37 @@ export default function CertificateModal({
             background: '#ffffff'
           }}
         >
-          <SvgCertificate
-            ref={svgRef}
-            recipientName={recipientName}
-            recipientSchool={recipientSchool}
-            certId={certId}
-            track={track}
-            trackTitle={trackTitle}
-            issueDate={issueDate}
-            verificationUrl={verificationUrl}
-            totalLabs={totalLabs}
-          />
+          {customSvg ? (
+            <div
+              ref={svgRef}
+              style={{ width: '100%', height: 'auto', display: 'block' }}
+              dangerouslySetInnerHTML={{
+                __html: renderCustomCertificateSvg(customSvg, {
+                  studentName: recipientName,
+                  schoolName: recipientSchool,
+                  certTitle: trackTitle,
+                  issuerName: issuerName || 'OpenHW Community Studio',
+                  description: description || 'Awarded for exceptional mastery and successful completion of all world missions.',
+                  accentColor: accentColor || '#6366f1',
+                  date: new Date(effectiveIssueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                  serialNo: certId,
+                  verificationUrl
+                })
+              }}
+            />
+          ) : (
+            <SvgCertificate
+              ref={svgRef}
+              recipientName={recipientName}
+              recipientSchool={recipientSchool}
+              certId={certId}
+              track={track}
+              trackTitle={trackTitle}
+              issueDate={effectiveIssueDate}
+              verificationUrl={verificationUrl}
+              totalLabs={totalLabs}
+            />
+          )}
         </div>
       </div>
     </div>

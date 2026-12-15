@@ -2043,7 +2043,7 @@ export default function AdventureMapPage() {
                     title={arduinoCertStats.isComplete ? "View Official Certificate" : "View all certifications"}
                   >
                     <Award size={11} color={arduinoCertStats.isComplete ? '#ffffff' : '#d97706'} fill={arduinoCertStats.isComplete ? '#ffffff' : 'none'} />
-                    <span style={{ fontSize: 9, fontWeight: 800 }}>{arduinoCertStats.isComplete ? 'CERT 🏅' : `${arduinoCertStats.completedCount}/22`}</span>
+                    <span style={{ fontSize: 9, fontWeight: 800 }}>{arduinoCertStats.isComplete ? 'CERT 🏅' : `${arduinoCertStats.completedCount}/${arduinoCertStats.total || 22}`}</span>
                   </div>
                 )}
               </div>
@@ -2281,7 +2281,7 @@ export default function AdventureMapPage() {
                   <span style={{ fontSize: 12, fontWeight: 800 }}>
                     {arduinoCertStats.isComplete
                       ? 'CERTIFIED 🏅'
-                      : `CERT: ${arduinoCertStats.completedCount}/22`}
+                      : `CERT: ${arduinoCertStats.completedCount}/${arduinoCertStats.total || 22}`}
                   </span>
                 </button>
               )}
@@ -2591,8 +2591,14 @@ export default function AdventureMapPage() {
         onClose={() => setShowCertModal(false)}
         user={user}
         track={customMapData ? 'arduino' : (journeyParam === 'esp32' ? 'esp32' : 'arduino')}
-        trackTitle={customMapData?.certification?.title || (journeyParam === 'esp32' ? 'Certified IoT Systems Architect — ESP32 & FreeRTOS' : 'Certified Embedded Systems Specialist — Arduino Architecture')}
+        trackTitle={customMapData?.certification?.title || customMapData?.title || (journeyParam === 'esp32' ? 'Certified IoT Systems Architect — ESP32 & FreeRTOS' : 'Certified Embedded Systems Specialist — Arduino Architecture')}
         completedProjects={completedProjects}
+        totalLabs={customMapData ? resolvedProjects.length : undefined}
+        customSvg={customMapData?.certification?.customSvg}
+        issuerName={customMapData?.certification?.issuerName}
+        description={customMapData?.certification?.description}
+        accentColor={customMapData?.certification?.accentColor}
+        adventureMapId={customMapData?._id}
       />
     </div>
   )

@@ -640,6 +640,11 @@ export default function CertificateVerifyPage() {
           track={certData.track}
           trackTitle={certData.trackTitle}
           issueDate={certData.issuedAt ? new Date(certData.issuedAt) : new Date()}
+          certIdOverride={certData.certId}
+          customSvg={certData.customSvg}
+          issuerName={certData.issuerName}
+          description={certData.description}
+          accentColor={certData.accentColor}
         />
       )}
     </div>
