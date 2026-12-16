@@ -20,6 +20,7 @@ export const COMPONENT_TELEMETRY_PARAMS = {
   'openhw-motor-driver': ['active'],
   'openhw-l293d': ['active'],
   'openhw-ssd1306-oled': ['vram', 'invert', 'allOn', 'displayOn', 'displayStartLine', 'segmentRemap', 'comScanDir', 'displayOffset', 'vramDirty', 'updateCount', 'powerStatus', 'displayMode', 'contrast', 'vramFillPercentage', 'addressingMode'],
+  'openhw-st7565': ['displayOn', 'vramFillPercent', 'inverted', 'allPixelsOn', 'backlight', 'vram'],
   'openhw-max7219': ['intensity', 'scanLimit', 'shutdown', 'decodeMode', 'updateCount'],
   'openhw-lcd1602': ['cursorX', 'cursorY', 'backlight', 'lines', 'illuminated'],
   'openhw-lcd1602-i2c': ['lines', 'illuminated', 'backlight'],

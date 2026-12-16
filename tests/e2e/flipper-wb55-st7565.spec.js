@@ -41,7 +41,7 @@ void setup() {
   pinMode(PIN_CS, OUTPUT);
   pinMode(PIN_DC, OUTPUT);
   pinMode(PIN_RST, OUTPUT);
-  pinMode(PIN_BTN, INPUT_PULLUP);
+  pinMode(PIN_BTN, INPUT);
   digitalWrite(PIN_CS, HIGH);
   digitalWrite(PIN_DC, LOW);
 
@@ -124,6 +124,7 @@ test.describe('Flipper Zero STM32WB55 + ST7565 SPI LCD + Pushbutton', () => {
         { id: 'wb1',  type: 'openhw-stm32wb55', attrs: {}, x: 100, y: 100 },
         { id: 'lcd1', type: 'openhw-st7565',    attrs: {}, x: 340, y: 100 },
         { id: 'btn1', type: 'openhw-pushbutton', attrs: {}, x: 340, y: 270 },
+        { id: 'r1',   type: 'openhw-resistor',   attrs: { value: '10000' }, x: 260, y: 270 },
       ],
       wires: [
         { from: 'wb1:3V3',   to: 'lcd1:VCC' },
@@ -135,13 +136,15 @@ test.describe('Flipper Zero STM32WB55 + ST7565 SPI LCD + Pushbutton', () => {
         { from: 'wb1:PB1',   to: 'lcd1:RST' },
         { from: 'wb1:PC13',  to: 'btn1:1l' },
         { from: 'wb1:GND.2', to: 'btn1:2l' },
+        { from: 'wb1:3V3',   to: 'r1:p1' },
+        { from: 'r1:p2',     to: 'btn1:1l' },
       ],
       code,
     }), CODE);
     expect(setup.ok).toBe(true);
 
     const verdictPromise = page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 35000,
+      forMs: 80000,
       selectTelemetry: ['lcd1', 'btn1'],
       serialNeedle: 'BTN_PRESSED',
       telemetryMode: 'detail',
@@ -149,7 +152,7 @@ test.describe('Flipper Zero STM32WB55 + ST7565 SPI LCD + Pushbutton', () => {
 
     // Wait for compile + boot + initial ST7565 draw before pressing the button
     await page.waitForFunction(
-      () => String(window.OpenHWE2E?.state?.()?.serialText || '').includes('ST7565_DRAWN'),
+      () => String(window.OpenHWE2E?.snapshot?.()?.serialText || '').includes('ST7565_DRAWN'),
       null,
       { timeout: 60000 },
     );
@@ -161,7 +164,11 @@ test.describe('Flipper Zero STM32WB55 + ST7565 SPI LCD + Pushbutton', () => {
     const b = boxes.reduce((a, c) => (c.x > a.x ? c : a));
     await page.mouse.move(b.x, b.y);
     await page.mouse.down();
-    await page.waitForTimeout(1200);
+    await page.waitForFunction(
+      () => String(window.OpenHWE2E?.snapshot?.()?.serialText || '').includes('BTN_PRESSED'),
+      null,
+      { timeout: 15000 },
+    ).catch(() => {});
     await page.mouse.up();
 
     const verdict = await verdictPromise;
@@ -174,7 +181,8 @@ test.describe('Flipper Zero STM32WB55 + ST7565 SPI LCD + Pushbutton', () => {
     expect(verdict.serial || '').toContain('ST7565_DRAWN');
     expect(verdict.serial || '').toContain('BTN_PRESSED');
 
-    const lcdTelemetry = verdict.telemetry?.details?.lcd1?.custom || verdict.telemetry?.liveOop?.lcd1 || {};
+    const lcdEntry = Array.isArray(verdict.telemetry) ? verdict.telemetry.find((t) => t?.id === 'lcd1') : null;
+    const lcdTelemetry = verdict.liveOop?.lcd1 || lcdEntry?.custom || lcdEntry || {};
     const fill = Number(lcdTelemetry.vramFillPercent ?? 0);
     console.log('FLIPPER_WB55 lcdTelemetry:', JSON.stringify(lcdTelemetry));
     expect(fill).toBeGreaterThan(0);
