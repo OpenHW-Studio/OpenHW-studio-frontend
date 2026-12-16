@@ -210,7 +210,9 @@ export function generateBoardAutocode({
     variant,
     pins: resolved,
     snippet,
-    libraries: Array.isArray(autocoding.libraries) ? [...autocoding.libraries] : [],
+    libraries: Array.isArray(manifest?.libraries)
+      ? [...manifest.libraries]
+      : (Array.isArray(autocoding.libraries) ? [...autocoding.libraries] : []),
     // Pico env: still not bridged on esp32sim (see boards-registry limits).
     micropythonEnv: isMicroPythonEnv(boardComp),
   };

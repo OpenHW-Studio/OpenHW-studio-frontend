@@ -978,6 +978,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
                     (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(cDef.id, componentPin);
                 }
                 this.instances.set(cDef.id, inst);
+                try { (inst as any).init?.(adapter.contextFor(cDef.id)); } catch { /* init never breaks boot */ }
                 if (typeof (inst as any).stamp === 'function') {
                     if (!this.analogSolver) this.analogSolver = new AnalogSolver();
                     try { (inst as any).stamp(this.analogSolver); } catch { /* stamp never breaks init */ }

@@ -264,9 +264,10 @@ self.onmessage = async (e) => {
           throw new Error(plan);
         }
 
-        // Forward library dependencies from manifest
-        if (manifest?.autocoding?.libraries) {
-            plan.libraries = manifest.autocoding.libraries;
+        // Forward library dependencies from manifest (v1 top-level `libraries`, fallback legacy `autocoding.libraries`)
+        const libs = manifest?.libraries ?? manifest?.autocoding?.libraries;
+        if (libs) {
+            plan.libraries = libs;
         }
 
         // Post-process: replace placeholders the WASM engine left unresolved
@@ -321,8 +322,9 @@ self.onmessage = async (e) => {
         }
         
         let plan: any = { code_snippet: snippet };
-        if (manifest?.autocoding?.libraries) {
-            plan.libraries = manifest.autocoding.libraries;
+        const libs = manifest?.libraries ?? manifest?.autocoding?.libraries;
+        if (libs) {
+            plan.libraries = libs;
         }
 
         console.log('[AutowiringWorker] Generated Code Snippet:', snippet);

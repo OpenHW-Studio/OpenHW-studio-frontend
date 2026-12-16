@@ -1024,6 +1024,9 @@ export class AVRRunner {
             if (!(inst as any)._boardNetOf) {
                 (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(compId, componentPin);
             }
+            if (!(inst as any)._v1Initialized && typeof (inst as any).init === 'function') {
+                (inst as any).init(adapter.contextFor(compId));
+            }
         } catch { /* provider install never breaks sim */ }
     }
 

@@ -131,7 +131,24 @@ export function useHardwareFlashing({
     setIsUploadingHardware(true);
     try {
       setHardwareStatus('Resolving HEX for selected board...');
-      const hexText = await resolveBoardHex(boardComp);
+      // Phase 4/5 FirmwareTarget adoption: prefer board.firmwareArtifacts() when
+      // a non-empty hex artifact is provided; fall back to resolveBoardHex().
+      let hexText = null;
+      const fwProvider = typeof boardComp?.firmwareArtifacts === 'function'
+        ? boardComp
+        : (typeof boardComp?.logic?.firmwareArtifacts === 'function' ? boardComp.logic : null);
+      if (fwProvider) {
+        try {
+          const artifact = fwProvider.firmwareArtifacts();
+          if (artifact?.format === 'hex' && artifact.bytes instanceof Uint8Array && artifact.bytes.length > 0) {
+            const decoded = new TextDecoder().decode(artifact.bytes).trim();
+            if (decoded) hexText = decoded;
+          }
+        } catch { /* fall back to resolveBoardHex */ }
+      }
+      if (!hexText) {
+        hexText = await resolveBoardHex(boardComp);
+      }
 
       let flashResult = null;
       if (isArduino) {
