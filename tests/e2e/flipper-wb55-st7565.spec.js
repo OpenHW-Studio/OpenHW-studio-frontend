@@ -6,6 +6,10 @@ import { test, expect } from '@playwright/test';
 const CODE = `#include <Arduino.h>
 #include <SPI.h>
 
+// Override P_NUCLEO_WB55RG's weak SystemClock_Config() which switches SYSCLK
+// to HSE (WB55 CFGR.SWS bits differ from F4 and time out in stm32_periph_wasm).
+extern "C" void SystemClock_Config(void) {}
+
 static const int PIN_CS  = PA4;
 static const int PIN_DC  = PB0;
 static const int PIN_RST = PB1;
@@ -46,6 +50,7 @@ void setup() {
   digitalWrite(PIN_RST, HIGH);
   delay(10);
 
+  SPI.setMISO(PA6);
   SPI.setSCLK(PA5);
   SPI.setMOSI(PA7);
   SPI.begin();
