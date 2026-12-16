@@ -36,6 +36,7 @@ let board = null;  // UnoR4Minima (or WasmCpu fallback shape)
 let executed = 0;  // cumulative executed instructions (virtual clock)
 let busyMs = 0;
 let faulted = false;
+let runError = null; // latched first runUntil/init failure (wedged worker)
 let usbOutPipe = 1; // discovered by enumerateUsb (bulk OUT pipe)
 let inboxSerial = []; // user serial bytes awaiting injection (usb path)
 let inboxModem = [];  // modem reply bytes awaiting SCI1 injection
@@ -146,6 +147,54 @@ function runUntil(target) {
   };
 }
 
+function currentFaultPc() {
+  try {
+    if (board && typeof board.fault_pc === 'function') {
+      const f = board.fault_pc();
+      if (f !== null && f !== undefined && f !== 0xFFFFFFFF && f !== -1) return f;
+    }
+  } catch { /* wedged board: fall through to the sentinel */ }
+  return -1;
+}
+
+function errorSlice(t0) {
+  return {
+    type: 'slice',
+    executed,
+    instr: executed,
+    busyMs: Math.round(busyMs * 10) / 10,
+    wallMs: nowMs() - t0,
+    serialUsb: [],
+    sci: {},
+    modemTx: [],
+    fault: currentFaultPc()
+  };
+}
+
+/** runUntil with wedge-proofing. A stale/mismatched pkg (e.g. one
+ *  lacking sci_take_tx) used to throw inside runUntil: the outer
+ *  catch posted only a log, so no slice ever returned, the host's
+ *  _raInFlight never cleared, and the session hung silently at
+ *  instr=0. Now any throw posts a log AND a slice reply (fault =
+ *  live fault pc, or -1 when there is none) so the host clears
+ *  in-flight and can report faultPc. The first failure latches:
+ *  later runUntil calls reply the same error slice immediately,
+ *  without re-throwing or re-logging on every host pace tick
+ *  (a wedged guest cannot recover; only a fresh init clears it).
+ *  Success path is runUntil() unchanged. */
+function runUntilGuarded(target) {
+  const t0 = nowMs();
+  if (runError) return errorSlice(t0);
+  try {
+    return runUntil(target);
+  } catch (e) {
+    runError = String((e && e.stack) || e);
+    faulted = true;
+    send({ type: 'log', text: 'ra-worker runUntil failed: ' + runError });
+    return errorSlice(t0);
+  }
+}
+
 /* ---- USB-CDC virtual-host enumeration, replicated from the engine
  * demo (demo/app.js enumEchoBase): attach/reset/descriptors/config/
  * line-coding/DTR, then discover bulk pipes from PIPECFG. ---- */
@@ -218,15 +267,18 @@ async function init(msg) {
                          : board.load_firmware(fw, msg.appBase ?? 0x4000);
   board.reset_cpu(sp, pc);
   board.set_deliver_irqs(true);
-  executed = 0; busyMs = 0; faulted = false;
+  executed = 0; busyMs = 0; faulted = false; runError = null;
   send({ type: 'ready', boardInfo: G.board_info ? G.board_info() : null });
 }
 
 onPortMessage = (m) => {
   try {
     switch (m.type) {
-      case 'init': init(m).catch((e) => send({ type: 'log', text: 'init failed: ' + (e.stack || e) })); break;
-      case 'runUntil': send(runUntil(m.target)); break;
+      // Init failure posts the log (as before) and latches runError,
+      // so a following runUntil replies an error slice (fault -1)
+      // instead of throwing on the null board and wedging the host.
+      case 'init': init(m).catch((e) => { runError = String((e && e.stack) || e); send({ type: 'log', text: 'init failed: ' + ((e && e.stack) || e) }); }); break;
+      case 'runUntil': send(runUntilGuarded(m.target)); break;
       // A Uint8Array arriving here is already a worker-owned copy
       // (structured clone / V8 serializer at postMessage time), so
       // re-wrapping it would only copy the bytes a second time.
@@ -245,7 +297,7 @@ onPortMessage = (m) => {
         send({ type: 'buttonResult', r });
         break;
       }
-      case 'enumerateUsb': enumerateUsb(); send(runUntil(executed)); break;
+      case 'enumerateUsb': enumerateUsb(); send(runUntilGuarded(executed)); break;
       case 'poll': {
         const pins = [];
         for (let p = 0; p < 20; p++) pins.push(G.gpio_read_pin(p));
