@@ -8,6 +8,7 @@
  */
 import { createEngine } from 'arduino-compiler-wasm';
 import { assetUrl } from './assets.js';
+import { extractAngleIncludes } from './libraryAutofill.js';
 import { fetchAndCacheBackendLibraryZip } from './zipLibraries.js';
 
 export const BROWSER_COMPILE_FQBNS = Object.freeze([
@@ -245,6 +246,67 @@ async function resolvePackedLibraries(board, payload, engine) {
     }
     const version = String(row.pack.version ?? '');
     selectedKeys.push(version ? `${row.name}@${version}` : row.name);
+  }
+
+  // Sketch-TU header seeding (catalog header-mount blocker, FEATURES #17):
+  // the sketch TU compiles on the main worker, where espBuild derives its
+  // -I dirs only from the packs/zips this resolve returns (full-worker.js
+  // runAttempt mounts cfg.libs, espBuild adds /include/<lib> dirs). When the
+  // backend lib-index autofill is unreachable (backend down / static
+  // deployment), nothing seeded BLE/WiFi/etc., cfg.libs came back empty and
+  // the sketch died at line 1 ('BLEDevice.h' file not found) even though the
+  // packed extension is served locally by compile-assets. Seed from the
+  // sketch's own #includes against the board manifest we already loaded:
+  // pack.header is the library's main header and is unique across packed
+  // rows (verified per board), so <BLEDevice.h> -> BLE, <WiFi.h> -> WiFi.
+  // Fallback only: names already requested (libraries_txt/autofill, incl.
+  // user @pins) or shadowed by an uploaded ZIP keep their existing path —
+  // when the backend ZIP was fetched it still shadows the pack in
+  // engine.resolve, exactly as before.
+  {
+    const tabs = payloadTabsForResolve(payload);
+    const tabBases = new Set(tabs.map((t) => String(t.name || '').split('/').pop().toLowerCase()));
+    const requestedNames = new Set(requested.map((e) => normalizeLibName(e.name)));
+    const packedRows = rows.filter((r) => r.status === 'packed' && r.pack);
+    const seenBases = new Set();
+    for (const tab of tabs) {
+      for (const inc of extractAngleIncludes(String(tab.source ?? ''))) {
+        const base = String(inc).split('/').pop().toLowerCase();
+        if (!base || seenBases.has(base) || tabBases.has(base)) continue;
+        seenBases.add(base);
+        let candidates = packedRows.filter(
+          (r) => String(r.pack.header || '').split('/').pop().toLowerCase() === base,
+        );
+        if (!candidates.length) {
+          // Secondary header of a library (e.g. <BLEServer.h> from the BLE
+          // pack): a sourceFile at include/<row-name>/<header> whose dir
+          // normalizes to the row name. Unique-dir matches only, so a
+          // same-basename header in another library (ArduinoBLE's
+          // BLEDevice.h) cannot hijack a pack.header match above.
+          const dirMatches = packedRows.filter((r) => {
+            const dir = String(r.name || '');
+            return Object.keys(r.pack.sourceFiles || {}).some((p) => {
+              const parts = p.split('/');
+              return parts.length === 3 && parts[0] === 'include'
+                && parts[2].toLowerCase() === base
+                && normalizeLibName(parts[1]) === normalizeLibName(dir);
+            });
+          });
+          if (dirMatches.length === 1) candidates = dirMatches;
+        }
+        if (!candidates.length) continue;
+        // Prefer a family extension row (core-bundled packs) on any tie.
+        candidates.sort((a, b) => Number(b.extension === true) - Number(a.extension === true));
+        const row = candidates[0];
+        if (requestedNames.has(normalizeLibName(row.name))) continue;
+        if (uploadByName.has(String(row.name).toLowerCase())) continue;
+        const repoRel = row.pack.repoPath || row.pack.path;
+        if (!repoRel || row.pack.bytes == null || !row.pack.sha256) continue;
+        const version = String(row.pack.version ?? '');
+        const key = version ? `${row.name}@${version}` : row.name;
+        if (!selectedKeys.includes(key)) selectedKeys.push(key);
+      }
+    }
   }
 
   // Use wasm-compiler's createEngine().resolve() to auto-add built-in core

@@ -140,6 +140,12 @@ export async function compileGenericBoard(args, ctx) {
                 }
                 compiled = await compileCode(compilePayload, {
                   forceBackend: boardBuilder === 'pico-sdk' || boardBuilder === 'esp-idf',
+                  // ESP32 Xtensa links that overflow IRAM0 under ld.lld retry
+                  // with GNU ld.bfd (Bluedroid-class sketches, FEATURES #17):
+                  // that retry alone runs >80 s in wasm, so the whole compile
+                  // legitimately exceeds the 180 s worker timeout and was
+                  // terminated mid-link. Give esp32-family compiles room.
+                  timeoutMs: String(targetFqbn || '').startsWith('esp32:') ? 600000 : undefined,
                   onProgress: (event) => {
                     if (!event) return;
                     const formatted = formatCompileProgress(event);

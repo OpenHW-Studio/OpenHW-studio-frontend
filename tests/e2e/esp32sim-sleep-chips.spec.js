@@ -90,7 +90,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 const ONLY = (process.env.SLEEPCHIPS_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const onlyOk = (key) => !ONLY.length || ONLY.includes(key);
 
-const PINNED_WASM_SHA256 = '5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50';
+const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26';
 
 const SLEEP_CHIPS = [
   { key: 's3', type: 'openhw-esp32s3' },

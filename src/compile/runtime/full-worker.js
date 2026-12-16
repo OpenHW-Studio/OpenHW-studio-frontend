@@ -1870,6 +1870,14 @@ function normalizeXtensaElfRela(buf, off, len) {
 }
 
 function normalizeXtensaInputs(files, linkArgv) {
+  // Returns Map<path, pristineBytes> for every file mutated, so a later
+  // GNU ld.bfd retry can restore the pre-normalize inputs: the promoted
+  // explicit addends are lld-shaped (Espressif GAS encodes R_XTENSA_32
+  // addends implicitly in the section word). GNU ld expects the pristine
+  // implicit encoding — feeding it normalized inputs fails relaxation
+  // ("could not decode instruction") / DWARF parsing. lld attempts keep
+  // running on the normalized copies exactly as before.
+  const pristine = new Map();
   const seen = new Set();
   for (const tok of linkArgv) {
     if (!tok || tok.startsWith('-') || seen.has(tok)) continue;
@@ -1892,8 +1900,9 @@ function normalizeXtensaInputs(files, linkArgv) {
     } else {
       changed = normalizeXtensaElfRela(copy, 0, copy.length);
     }
-    if (changed) files.set(tok, copy);
+    if (changed) { pristine.set(tok, orig); files.set(tok, copy); }
   }
+  return pristine;
 }
 
 /** Defined global/weak symbol names of an ELF object (for ar index rebuild). */
@@ -2081,6 +2090,28 @@ function stripEntrypointMember(state, paths, symbol) {
     const stripped = stripArchiveMembers(orig, (name, data, syms) => syms.has(symbol));
     if (stripped !== orig) state.files.set(p, stripped);
   }
+}
+
+// Retain clang-style global constructors in the __init_array bracket.
+// The harvested IDF sections.ld KEEPs only `.ctors` (gcc-style entries);
+// clang.wasm emits ctor pointers into `.init_array` (optionally
+// `.init_array.<priority>`), which --gc-sections otherwise collects
+// together with the constructor function itself — the function is
+// referenced ONLY by that section entry, never by a symbol reference.
+// This is Limitation #17: zip-compiled BLEDevice.cpp lost
+// _setBleLibraryInUse, initArduino() released BLE memory, and
+// BLEDevice::createServer() returned nullptr. Upgrade an existing plain
+// `.init_array` KEEP to the SORT form; if the script has none (the core
+// IDF script used by the ld.bfd retry), insert the SORT KEEP right after
+// the `.ctors` KEEP, inside the same bracket. Idempotent.
+function withInitArrayKeep(text) {
+  const sorted = 'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array SORT(.init_array.*)))';
+  if (text.includes(sorted)) return text;
+  const plain = 'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array))';
+  if (text.includes(plain)) return text.replace(plain, sorted);
+  const ctors = 'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .ctors SORT(.ctors.*)))';
+  if (text.includes(ctors)) return text.replace(ctors, ctors + '\n    ' + sorted);
+  return text;
 }
 
 /** ESP32 S3/C6: same plan-driven path as classic/C3, with cfg-supplied packs. */
@@ -2317,7 +2348,7 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
       // then fails R_XTENSA_SLOT0_OP (forward literal refs from vectors),
       // and dropping the pad alone leaves _vector_table unaligned to the
       // VECBASE 1 KiB grain. The pad stays; see the ICF retry below.
-      const patched = secText.replace(
+      const patchedRaw = secText.replace(
         /(\.vector_literals\s*:\s*\{)([\s\S]*?)(\.iram0\.vectors\s*:\s*\{[\s\S]*?\}\s*>\s*iram0_0_seg)/,
         (_, litOpen, litBody, vecBlock) => {
           const newLit = litOpen + '\n    _iram_start = ABSOLUTE(.);' + litBody;
@@ -2326,20 +2357,19 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
             .replace(/\b_iram_start\b/g, '_vector_table');
           return newLit + newVec;
         }
-      ).replace(
-        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array))',
-        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array SORT(.init_array.*)))',
       );
-      if (patched !== secText) {
-        state.files.set('/lnk/sections.ld', new TextEncoder().encode(patched));
+      const patchedFinal = withInitArrayKeep(patchedRaw);
+      if (patchedFinal !== secText) {
+        state.files.set('/lnk/sections.ld', new TextEncoder().encode(patchedFinal));
       }
       const finiDiscard = new TextEncoder().encode('SECTIONS { /DISCARD/ : { *(.fini_array .fini_array.*) } }\n');
       state.files.set('/lnk/classic-fini-discard.ld', finiDiscard);
       linkArgv.push('-T', '/lnk/classic-fini-discard.ld');
     }
   }
+  let pristineInputs = null;
   if (cfg.arch === 'xtensa-esp-elf') {
-    normalizeXtensaInputs(state.files, linkArgv);
+    pristineInputs = normalizeXtensaInputs(state.files, linkArgv);
   }
   await step(ctx, state, 'ld.lld (ESP32 plan) → app.elf', 'ld.lld', linkArgv, ELF, true);
   // IRAM-fit retry (classic/S3 Xtensa only): the pinned ld.lld lacks GNU
@@ -2380,17 +2410,31 @@ async function espBuild(ctx, state, cfg, corePacks, libPacks = [], auxResultsPro
       state.steps.push({ name: 'ld.bfd IRAM0 fit retry (GNU ld relaxation)', tool: 'js', exit: 0, trapped: false,
         stderr: `lld+ICF overflowed IRAM0 (${String(firstFailure.message || '').slice(0, 120)}); retrying with GNU ld.bfd + real IDF sections.ld`,
         bytes: null, ms: 0, fatal: false });
-      const secText = new TextDecoder().decode(realSec).replace(
-        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array))',
-        'KEEP (*(EXCLUDE_FILE (*crtend.* *crtbegin.*) .init_array SORT(.init_array.*)))');
+      const secText = withInitArrayKeep(new TextDecoder().decode(realSec));
       state.files.set('/lnk/sections.ld', new TextEncoder().encode(secText));
+      // Restore pristine (pre-normalize) link inputs: normalized explicit
+      // addends are for lld only; GNU ld relaxation/DWARF parsing expects
+      // Espressif's implicit-addend encoding (see normalizeXtensaInputs).
+      if (pristineInputs?.size) {
+        for (const [p, bytes] of pristineInputs) state.files.set(p, bytes);
+      }
+      // GNU ld is single-pass over archives (lld rescans implicitly): the
+      // plan expansion puts /obj/core.a BEFORE the library objects, whose
+      // undefined refs (i2cWrite, spiAttachSS, random, ...) core.a provides.
+      // Wrap the whole archive span (core.a .. last /lnk lib) in one group
+      // so archives rescan until no new undefineds appear; explicit .o
+      // files inside the span are still included exactly once. Wrapping
+      // only the /lnk libs left core.a outside the rescan and produced
+      // undefined references from Wire/SPI/BLE pack objects.
+      const isArchiveTok = (t) => t === '/obj/core.a' || /^\/lnk\/lib[^/]+\.a$/.test(t || '');
+      let firstArch = linkArgv.findIndex(isArchiveTok);
+      let lastArch = -1;
+      for (let i = linkArgv.length - 1; i >= 0; i--) { if (isArchiveTok(linkArgv[i])) { lastArch = i; break; } }
       const bfdArgv = [];
-      let inGroup = false;
       for (let i = 0; i < linkArgv.length; i++) {
-        const tok = linkArgv[i];
-        if (!inGroup && /^\/lnk\/lib[^/]+\.a$/.test(tok)) { bfdArgv.push('--start-group'); inGroup = true; }
-        bfdArgv.push(tok);
-        if (inGroup && !/^\/lnk\/lib[^/]+\.a$/.test(linkArgv[i + 1] || '')) { bfdArgv.push('--end-group'); inGroup = false; }
+        if (i === firstArch) bfdArgv.push('--start-group');
+        bfdArgv.push(linkArgv[i]);
+        if (i === lastArch) bfdArgv.push('--end-group');
       }
       const tool = cfg.board === 's3' ? 'xtensa-esp32s3-elf-ld.bfd'
         : cfg.board === 's2' ? 'xtensa-esp32s2-elf-ld.bfd' : 'xtensa-esp32-elf-ld.bfd';

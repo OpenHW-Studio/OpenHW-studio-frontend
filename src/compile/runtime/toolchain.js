@@ -298,7 +298,14 @@ let gnuLdPromise = null;
 export function getGnuLdModule(onProgress = () => {}) {
   if (gnuLdPromise) return gnuLdPromise;
   gnuLdPromise = (async () => {
-    for (const url of [TOOLCHAIN.base + GNU_LD.wasm, TOOLCHAIN.fallbackBase + GNU_LD.wasm]) {
+    // The shipped ld-bfd.wasm sits in public/toolchain/clang-v3/ (served at
+    // the origin root in dev and copied to dist/ in prod builds). Both
+    // TOOLCHAIN.base and fallbackBase resolve through assetUrl() to the
+    // compile-assets/mirror base, whose dev plugin allowlist serves only
+    // clang.wasm/include.tgz — so without the origin-local candidate every
+    // URL 404s and the ld.bfd retry in espBuild silently never runs.
+    const localLdUrl = '/toolchain/clang-v3/' + GNU_LD.wasm;
+    for (const url of [TOOLCHAIN.base + GNU_LD.wasm, TOOLCHAIN.fallbackBase + GNU_LD.wasm, localLdUrl]) {
       try {
         const resp = await fetch(url);
         if (!resp.ok) continue;

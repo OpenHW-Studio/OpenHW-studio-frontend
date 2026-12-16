@@ -1,0 +1,13 @@
+ESP32-C61 SDIO-slave packet-echo IDF guest fixture (merged flash image)
+Provenance: engine repo tools/c61-sdio/, build tools/build-c61-sdio.sh,
+IDF v5.5.4 (examples/peripherals/sdio/slave port, packet mode queue 11 recv 128),
+evidence docs/evidence/c61-sdio-fixture/README.md (engine repo).
+Offsets: bootloader@0x0, ptable@0x8000, app@0x10000.
+
+esp32c61-sdio-fixture.bin 92c78eb24697736f8fa8f4cc0edc7e0517dad3c7e420a0216b2ebc4eed655b20 (merged 248320 B; app 9c2fad1c...)
+
+Guest prints SDIO_SLAVE_READY, then loops: SDIO_SLAVE_RX len=<n> (+INFO hexdump)
+and SDIO_SLAVE_ECHO_SENT len=<n> (echoes host packet back). Native CLI ceiling
+(no host attach in CLI): READY + RX-wait, 0 exceptions. Host transfer proof is
+the FE cell (esp32-sdio-slave.spec.js shape: startSdioHost packet
+OPENHW-SDIO-PING, board openhw-esp32c61; wasm SLC C61 arm in pin bb8199dd).

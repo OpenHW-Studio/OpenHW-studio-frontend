@@ -45,14 +45,14 @@ boundary, cleared on every firmware load), PSRAM via
 
 | file | md5 | sha256 | role |
 |---|---|---|---|
-| `picoemu.wasm.js` | `ff25d74672db241155c5de493b0344d3` | `dcffb776f77f8292447b2b2b64f9a6fb2bbf12fcaa92c72960814bb6cefbe09d` | emscripten glue (imports the wasm) |
-| `picoemu.wasm.wasm` | `462c7d992d26c31027c2d2e1b8a6222a` | `ae3271a3ab1dbc9ef3a5bc0d338edad3a5b7e1b0bed852c999001e2be4951bb4` | engine wasm (796817 B, CPU + peripherals) |
+| `picoemu.wasm.js` | `57525a6c5ef498fb8bbf23ec7f334662` | `c2d3e620296c03d4657a41c6fbf9680fd46fa93c86d78ba6405a402c2330d641` | emscripten glue (imports the wasm) |
+| `picoemu.wasm.wasm` | `438d75625ab8cfef1f5f27e679cb0f1e` | `a078261af89eeb0568689c4fc10e202d2feb227acc09df012f7aec196e33238d` | engine wasm (818937 B, CPU + peripherals) |
 
 Previous refresh 2026-11-28 (`b83786f` + the RP2350 SIO GPIO map fix): RV32
 `gpio_put(HIGH)` / `OE_SET` land on the engine's RP2040 slots, so the Hazard3
 core can drive pins. All repo mirrors (`src/engines/pico-emu/`,
 `public/vendor/board-engines/pico-emu/`, `public/wasm/picoemu.wasm.wasm`) are
-byte-identical to this pair (verified 2026-12-14 with `cmp` + sha256sum). Threads pair `picoemu.wasm.threads.js/.wasm` in `public/vendor/board-engines/pico-emu/` + `public/wasm/`: js md5 `ed0b44e0150e4b30462a33a564632c70` sha256 `dabd42fa40d88399d6cf41a75460447104d5f5477a9d3cb3a8100379555fb61a`, wasm md5 `52050b1b2506288c83c4a4ca6dab838f` sha256 `44fffa6690e017c2351a7fbbb8bb7fc22ba20b4ed681a1718f94f0816640bea8`.
+byte-identical to this pair (verified 2026-12-14 with `cmp` + sha256sum). Threads pair `picoemu.wasm.threads.js/.wasm` in `public/vendor/board-engines/pico-emu/` + `public/wasm/`: js md5 `2d177e65f2c72ebdc6b4434ef2a74507` sha256 `794e84d446891f7dafe0b3054559c626513808cfdd9c8760de99fc38a100e387`, wasm md5 `8bb80469e51b967ff150651e562282ce` sha256 `cb3a2fa59fd077e9d0308178def3a10a2acd6542995b243d8c5a17a07e1b8f6c`.
 The 2026-12-14 refresh adds the GDB monitor harness (vtime/run-for/
 power-cycle/flash-cut), bootrom re-entry stage, expect-bkpt/capstone
 (interpreter), and secure-element SDDs (ATECC608 personalization +

@@ -257,29 +257,66 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     limits: NO_LIMITS,
   },
   {
+    family: 'esp32mosaico',
+    // ESP-Mosaico: the ESP32-S31 board PRESET (engine
+    // BoardInputs::mosaico_gd25q128 — GD25Q128E 16 MiB flash + 16 MiB
+    // in-package PSRAM) as its own board type (openhw-esp32mosaico), so a
+    // circuit gets the preset by TYPE with no per-circuit s31Board attr:
+    // the runner's loadFirmware preset branch keys on the mosaico type
+    // (attrs s31Board:'mosaico' on the bare openhw-esp32s31 board keeps
+    // working for the fixtures7/s31-wifi cells). Ordering: the type
+    // contains 'esp32' but NOT 'esp32s31'/'esp32s3', so its only hazard is
+    // the generic esp32 row below — this row sits above it and 'mosaico'
+    // is in that row's exclude list. Distinct family string, deliberately
+    // NOT a second 'esp32s31' row: registry-coverage.test.mjs forbids
+    // duplicate family keys, and the esp32_cam precedent gives same-silicon
+    // board presets their own family. The CHIP is still esp32s31 (runner
+    // resolveChip maps 'mosaico' -> esp32s31 @320 MHz; pinned bridge
+    // allowlist esp32s31/s31/mosaico). No arduino-esp32 board exists for
+    // S31 (see the esp32s31 row below), so firmware is FIXEDBIN merged
+    // flash only; mosaico-built guests are sized 16 MiB flash (the runner
+    // pads/truncates the image to the preset flashMb=16), unlike the bare
+    // module's 2 MiB hello layout. Proven by esp32sim-mosaico.spec.js
+    // (camcap2 FIXEDBIN on this type with NO s31Board attr: 16384K PSRAM
+    // pool + CAM_BUF_PSRAM ext_ram=1 + CAM_FRAME cksum=588180c5).
+    match: ['mosaico'],
+    railVoltage: 3.3,
+    engine: 'esp32sim',
+    runner: 'runners/esp32sc-runner.ts',
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['fixed-bin'],
+    limits: [
+      { code: 'no-arduino-compile', detail: 'No esp32s31 board in arduino-esp32 core 3.3.10 (backend compile unavailable); boot via board firmware attr FIXEDBIN merged flash image only (bootloader@0x2000 + ptable@0x8000 + app@0x10000), sized to the mosaico preset 16 MiB flash (GD25Q128) + 16 MiB in-package PSRAM (engine mosaico_gd25q128, bridge arg flashMb=16/psramMb=16).' },
+      { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
+      { code: 'no-camera-board-model', detail: 'No OV2640 camera board model in this preset; the camcap2 cell passes via the engine DVP synthetic source on the mosaico PSRAM preset (esp32sim-mosaico.spec.js), not a sensor model.' },
+    ],
+  },
+  {
     family: 'esp32s31',
-    // FIRST of the esp32* rows: 'esp32s31' contains 'esp32s3', so this row
+    // FIRST bare-chip esp32* row: 'esp32s31' contains 'esp32s3', so this row
     // must win over the S3 row below (first full-match wins). Bare-module
     // board arg 'esp32s31' on the esp32sim runner with its own mask ROM
-    // (esp32s31_rev0_rom.elf) and 320 MHz chip clock. Engine gap: the
-    // pinned bridge's esp32sim_new_bridge refuses S31 boards (allowlist is
-    // S3/C3/C6/C5/classic), so the runner creates this chip with plain
-    // esp32sim_new — guest serial boots, but no GPIO/I2C/SPI/PWM/ADC host
-    // bridge cells. No arduino-esp32 board exists for S31 (core 3.3.10
-    // boards.txt has no esp32s31), so firmware is FIXEDBIN merged flash
-    // only (hello layout: bootloader@0x2000 + ptable@0x8000 + app@0x10000).
+    // (esp32s31_rev0_rom.elf) and 320 MHz chip clock. The pinned bridge
+    // (b63954ad, repin-23) constructs S31 via esp32sim_new_bridge; FIXEDBIN
+    // host-component cells pass on md (esp32sim-chips.spec.js S31 GPIO/I2C,
+    // esp32sim-s31-fixtures4.spec.js temp/ADC, fixtures5 RMT/PCNT/MCPWM,
+    // fixtures6 I2S, esp32sim-s31-ble.spec.js BLE,
+    // esp32sim-ethernet-s31.spec.js Ethernet via gateway relay). No
+    // arduino-esp32 board exists for S31 (core 3.3.10 boards.txt has zero
+    // esp32s31 entries, re-probed locally), so firmware is FIXEDBIN merged
+    // flash only (hello layout: bootloader@0x2000 + ptable@0x8000 +
+    // app@0x10000).
     match: ['esp32s31'],
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',
-    capabilities: ['uart'],
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['fixed-bin'],
     limits: [
-      { code: 'no-host-bridge', detail: 'esp32sim_new_bridge refuses esp32s31/s31 boards in the pinned bridge WASM (857960dc); the runner falls back to esp32sim_new. Guest UART/USB console boots, but GPIO/I2C/SPI/PWM/ADC host component cells are not bridged. Do not claim component-truth cells for this chip.' },
       { code: 'no-arduino-compile', detail: 'No esp32s31 board in arduino-esp32 core 3.3.10 (backend compile unavailable); boot via board firmware attr FIXEDBIN merged flash image only (bootloader@0x2000 + ptable@0x8000 + app@0x10000, 2 MiB).' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
-      { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
+      { code: 'gateway-ethernet-only', detail: 'Unified-gateway relay is proven for Ethernet on this chip (esp32sim-ethernet-s31.spec.js: GMAC Link Up + DHCP IP via relay, pin b63954ad/repin-23). That Ethernet cell does not by itself prove a frontend Wi-Fi gateway STA/AP cell; the Wi-Fi station stimulus cell is FIXEDBIN against the engine internal AP (esp32sim-s31-fixtures.spec.js, no relay).' },
     ],
   },
   {
@@ -290,15 +327,14 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     // esp32p4/src/periph.rs:19). 'esp32p4' contains none of the
     // esp32s31/esp32s3/esp32c3/esp32c6/esp32c5 tokens, so the only ordering
     // hazard is the generic 'esp32' row below (this row sits above it and
-    // 'esp32p4' is in that row's exclude list). PINNED-BRIDGE GAP (probed
-    // 2026-12-14, Node, pinned wasm a4f5f315): esp32sim_new_bridge refuses
-    // every P4 name — the pin predates engine 56ad4bd8 ("make ESP32-P4 a
-    // bridge-factory chip", source-only, no binary rebuilt) — while the
-    // plain esp32sim_new('esp32p4') constructs at 360 MHz and boots the
-    // committed hello image to 'Hello world!'. The runner therefore falls
-    // back to esp32sim_new for this chip only (see esp32sc-runner
-    // loadFirmware); guest serial boots, but no GPIO/I2C/SPI/PWM/ADC host
-    // bridge cells. No emulator-package UI shell exists yet (same
+    // 'esp32p4' is in that row's exclude list). The pinned bridge
+    // (b63954ad, repin-23; past engine 56ad4bd8) constructs P4 via
+    // esp32sim_new_bridge at 360 MHz (rev < 3 default; p4Board:'rev3'
+    // opt-in with the rev300 ROM below): esp32sim-chips.spec.js P4 cells
+    // pass for wired GPIO, I2C DS3231 (Wire0/Wire1), SPI MCP3008 and ADC
+    // host stimulus, and esp32sim-ethernet-chips.spec.js passes Ethernet
+    // GMAC via the gateway relay on the rev3 preset. No
+    // emulator-package UI shell exists yet (same
     // registration-only shape as esp32s31/esp32c5); family routing alone
     // boots it. Two firmware load modes share the one registered
     // flashMb=2 machine sizing: the committed FIXEDBIN merged flash
@@ -315,13 +351,12 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',
-    capabilities: ['uart'],
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch', 'fixed-bin'],
     limits: [
-      { code: 'no-host-bridge', detail: 'Pinned bridge a4f5f315 esp32sim_new_bridge refuses esp32p4/p4 (allowlist predates engine 56ad4bd8); the runner falls back to esp32sim_new for esp32p4 only. Guest UART/USB console boots both the FIXEDBIN hello and backend-compiled Arduino sketches, but GPIO/I2C/SPI/PWM/ADC host component cells are not bridged (probed on the plain machine: bridge_gpio_get=-1, bridge_i2c_set rc=1). Do not claim component-truth cells for this chip. Revisit when the bridge is repinned past 56ad4bd8.' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
-      { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
+      { code: 'no-wifi-silicon', detail: 'ESP32-P4 silicon has no Wi-Fi radio (esp32sim-ethernet-chips.spec.js header: "P4 has no radio: wifi rc=1 expected"); no Wi-Fi gateway capability is claimed. Ethernet (GMAC) via the unified-gateway relay IS proven on the rev3 preset (esp32sim-ethernet-chips.spec.js: Link Up + DHCP IP, pin b63954ad/repin-23).' },
     ],
   },
   {
@@ -398,21 +433,22 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     // CPU_HZ = 160_000_000, engine source 288992b5). Registration-only shape
     // (no emulator-package UI shell, like C5/S31 at their registration):
     // family routing + the runner CHIP_CONFIG row are the whole surface.
-    // PIN GATE: construct needs a bridge repin whose wasm factory has a
-    // C61 arm. Repin-15 (3887ce52, engine 3746b05c factory arms) has one:
-    // Node-probed 2026-12-15, esp32sim_new_bridge/new construct esp32c61
-    // @160MHz. (Repin-14 58194aba did not — 288992b5 touched no wasm/
-    // files, both factories null there.)
+    // The bridge factory gate is met: repin-15 (3887ce52, engine 3746b05c
+    // factory arms) constructs esp32c61 @160MHz, and the current pin
+    // (b63954ad, repin-23) still does — esp32sim-c61-boot.spec.js ROM-banner
+    // boot (SPI_FAST_FLASH_BOOT since the repin-20 strap fix, engine
+    // f7561a04) and esp32sim-c61-chips.spec.js bridge probe + GPIO-seam
+    // cells pass. Guest app cells stay compile-gated on the unpublished
+    // esp32c61-libs (below), so capabilities stay uart-only for now.
     match: ['esp32c61'],
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',
     capabilities: ['uart'],
-    firmware: [],
+    firmware: ['fixed-bin'],
     limits: [
-      { code: 'usb-boot-strap-stop', detail: 'Strap fixed on repin-20 (engine f7561a04: GPIO_STRAP seeded 0xf from pad levels): rev100 ROM now prints `rst:0x1 (POWERON),boot:0xf (SPI_FAST_FLASH_BOOT)` (was boot:0x0 USB_BOOT + `wait usb download` pre-fix). App boot is still blocked upstream: no valid C61 bootloader flash exists (esp32c61-libs unpublished thru 4.0.0), so the ROM loops in SPI_init without one; no flash/app boot is claimed for C61 yet. (Limit code kept stable for consumers.)' },
-      { code: 'no-arduino-compile', detail: 'boards.txt in arduino-esp32 core 3.3.10 DOES carry esp32c61 (:991-992, hide=true; re-probed 2026-12-15, backend job 1e32f705-... failed 400), but no esp32c61-libs tool package ships in 3.3.10 — nor in the 3.3.11/3.3.12/3.3.13/4.0.0 stable+dev indexes (no esp32c61-libs tool/deps; upstream README: C2/C61 need Arduino-as-IDF-component or rebuilt static libs) — so {runtime.tools.esp32c61-libs.path}/bin/bootloader_qio_80m.elf does not exist and merged-bin compile is unavailable. simulatorConstants intentionally carries NO BOARD_FQBN.esp32c61 entry (S31 precedent); resolveBoardFqbnForComponent returns an explicit unsupported sentinel instead of Uno. Boot is ROM-only via the runner until a core ships esp32c61-libs or a FIXEDBIN flash image exists.' },
-      { code: 'pinned-bridge-gate', detail: 'Requires a bridge repin whose wasm factory constructs esp32c61. Met on repin-15 pin 3887ce52 (engine 3746b05c factory arms): esp32sim_new_bridge/new construct esp32c61/c61 @160MHz (Node-probed 2026-12-15). Was null on repin-14 58194aba (engine 288992b5 touched no wasm/ files; both factories null, runner emuBlocked chip=esp32c61) — boot cells must not run on pre-factory pins.' },
+      { code: 'usb-boot-strap-stop', detail: 'Strap fixed on repin-20 (engine f7561a04: GPIO_STRAP seeded 0xf from pad levels): rev100 ROM now prints `rst:0x1 (POWERON),boot:0xf (SPI_FAST_FLASH_BOOT)` (was boot:0x0 USB_BOOT + `wait usb download` pre-fix). Arduino app boot is still blocked upstream, not by the strap: no valid C61 bootloader flash exists for the Arduino path (esp32c61-libs unpublished thru 4.0.0), so the ROM loops in SPI_init without one; no Arduino flash/app boot is claimed for C61 yet. (Limit code kept stable for consumers.)' },
+      { code: 'no-arduino-compile', detail: 'boards.txt in arduino-esp32 core 3.3.10 DOES carry esp32c61 (:991-992, hide=true; re-probed 2026-12-15, backend job 1e32f705-... failed 400), but no esp32c61-libs tool package ships in 3.3.10 — nor in the 3.3.11/3.3.12/3.3.13/4.0.0 stable+dev indexes (no esp32c61-libs tool/deps; upstream README: C2/C61 need Arduino-as-IDF-component or rebuilt static libs) — so {runtime.tools.esp32c61-libs.path}/bin/bootloader_qio_80m.elf does not exist and merged-bin compile is unavailable. simulatorConstants intentionally carries NO BOARD_FQBN.esp32c61 entry (S31 precedent); resolveBoardFqbnForComponent returns an explicit unsupported sentinel instead of Uno. Boot is ROM-only via the runner until a core ships esp32c61-libs or a FIXEDBIN app-boot cell passes.' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
       { code: 'no-wifi-gateway', detail: 'No frontend gateway cell is proven for this chip yet.' },
@@ -446,21 +482,21 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     // is contained in them, but it DOES contain the generic 'esp32' token —
     // so this explicit row (and its 'esp32h2' entry in the generic row's
     // exclude list below) keeps it out of the esp32c6/generic-esp32 buckets.
-    // ENGINE GAP: the esp32h2 engine crate (agent/esp32h2-crate) is not
-    // merged yet and the pinned bridge WASM predates the H2 factory, so
-    // construct/boot are test.skip until the crate lands and the bridge is
-    // repinned. Registration-only shape (no emulator-package UI shell, like
-    // C5/S31); family routing alone resolves it.
+    // The esp32h2 engine crate has landed and the pinned bridge
+    // (b63954ad, repin-23) constructs H2 via esp32sim_new_bridge at
+    // 96 MHz: esp32sim-chips.spec.js H2 cells pass (Arduino compile boot,
+    // wired GPIO, I2C DS3231, SPI MCP3008) and esp32sim-h2-ble.spec.js
+    // passes the BLE GATT virtual-controller cell. Registration-only
+    // shape (no emulator-package UI shell, like C5/S31); family routing
+    // alone resolves it.
     match: ['esp32h2'],
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',
-    capabilities: ['uart'],
+    capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['fixed-bin', 'arduino-sketch'],
     limits: [
-      { code: 'no-engine-crate', detail: 'Engine esp32h2 crate (agent/esp32h2-crate) unmerged at registration time (2026-12-14) and the pinned bridge WASM predates the H2 factory (no esp32h2/h2 board arg), so esp32sim_new_bridge cannot construct this chip yet. Construct/boot cells stay test.skip until the crate merges and the bridge is repinned; no flash image exists for H2 yet (no hello parts) — do not fabricate one from a C6 binary.' },
       { code: 'no-wifi-silicon', detail: 'ESP32-H2 silicon has BLE + IEEE 802.15.4 and NO Wi-Fi radio (IDF v5.5.4 esp32h2 soc_caps.h: SOC_BLE_SUPPORTED, SOC_IEEE802154_SUPPORTED; no SOC_WIFI caps). No wifi-gateway/esp-now capability is claimed for this family; the runner Wi-Fi relay stays off (and is C6-gated in the runner thread/wifi paths).' },
-      { code: 'no-radio-bridge', detail: 'BLE/802.15.4 radio host cells are not proven in this frontend for this chip yet (engine crate unmerged); radio-transport claims wait for the engine crate + repinned bridge.' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
       { code: 'no-camera-bridge', detail: 'No camera board model in this family preset.' },
     ],
@@ -524,7 +560,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     // circuits and e2e fixtures still resolve, but boots on esp32sim
     // exactly like openhw-esp32sc. The old esp32-emu engine is retired.
     match: ['esp32'],
-    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6', 'esp32c61', 'esp32c5', 'esp32s31', 'esp32p4', 'esp32h2'],
+    exclude: ['-cam', 'esp32sc', 'esp32s3', 'esp32c3', 'esp32c6', 'esp32c61', 'esp32c5', 'esp32s31', 'esp32p4', 'esp32h2', 'mosaico'],
     railVoltage: 3.3,
     engine: 'esp32sim',
     runner: 'runners/esp32sc-runner.ts',

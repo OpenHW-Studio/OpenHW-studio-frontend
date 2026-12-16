@@ -39,7 +39,7 @@ import crypto from 'node:crypto';
 // the esp32sim-chips.spec.js rev0 P4 hello cell.
 
 const ONLY = process.env.ETH_ONLY || '';
-const PINNED_WASM_SHA256 = '5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50'; // == esp32sim-chips.spec.js PINNED (repin-21)
+const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26'; // == esp32sim-chips.spec.js PINNED (repin-21)
 const CLASSIC_FIXTURE_SHA = 'ada122f513d7143cde88e751c214203901b5d197e1f157db5bc53d50cc1fca33';
 const P4_FIXTURE_SHA = '480b9cd5fcd157d91a0df17c335593577e90e491a852d547a7906a4bab31ac77';
 const P4_REV300_SHA = '90e723f71fe4701adee7e40bfab6971d8ecf5e356f4d5a81e77743248abc3a97';

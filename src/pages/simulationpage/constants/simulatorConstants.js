@@ -13,6 +13,7 @@ export const BOARD_BAUD_PRESETS = {
   esp32c61: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32c5: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32s31: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  esp32mosaico: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32p4: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   esp32h2: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   stm32f1: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
@@ -40,6 +41,7 @@ export const BOARD_DEFAULT_BAUD = {
   esp32c61: '115200',
   esp32c5: '115200',
   esp32s31: '115200',
+  esp32mosaico: '115200',
   esp32p4: '115200',
   esp32h2: '115200',
   stm32f1: '115200',
@@ -113,6 +115,10 @@ export const BOARD_FQBN = {
   // esp32s31: intentionally NO BOARD_FQBN entry — arduino-esp32 core
   // 3.3.10 has no esp32s31 board (backend compile unavailable). Boot is
   // FIXEDBIN merged flash only (board `firmware` attr); see boards-registry.
+  // esp32mosaico: same S31 silicon, intentionally NO BOARD_FQBN entry
+  // either (FIXEDBIN only, sized to the 16 MiB GD25Q128 preset flash);
+  // resolveBoardFqbnForComponent returns an explicit unsupported sentinel
+  // for this kind (hardwareUtils). See boards-registry esp32mosaico.
   // esp32p4: arduino-esp32 core 3.3.10 ships esp32p4 (boards.txt:380
   // `esp32p4.name=ESP32P4 Dev Module`, :413 default flash_size=4MB,
   // :538-545 FlashSize menu incl. 2M) — but FlashSize=2M ALONE is not
@@ -131,7 +137,11 @@ export const BOARD_FQBN = {
   // both load modes, no per-mode split.
   esp32p4: 'esp32:esp32:esp32p4:FlashSize=2M,PartitionScheme=minimal',
   // esp32h2: board EXISTS in arduino-esp32 core 3.3.10 (boards.txt:586
-  // FQBN is registered. NOTE: the esp32h2 engine crate is unmerged and the
+  // esp32h2.name=ESP32H2 Dev Module), so the FQBN is registered. The
+  // esp32h2 engine crate has landed and the pinned bridge (b63954ad,
+  // repin-23) constructs H2 @96 MHz; Arduino boot + GPIO/I2C/SPI + BLE
+  // cells pass (esp32sim-chips.spec.js H2 section,
+  // esp32sim-h2-ble.spec.js). H2 silicon has no Wi-Fi radio.
   esp32h2: 'esp32:esp32:esp32h2',
   stm32f1: 'STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8',
   // STM32F1 variants (GenF1 pnum menu — probed via arduino-cli board details).
@@ -184,6 +194,7 @@ export const BOARD_DISPLAY_NAME = {
   esp32c61: 'ESP32-C61 (esp32sim)',
   esp32c5: 'ESP32-C5 (esp32sim)',
   esp32s31: 'ESP32-S31 (esp32sim)',
+  esp32mosaico: 'ESP32-Mosaico (esp32sim)',
   esp32p4: 'ESP32-P4 (esp32sim)',
   esp32h2: 'ESP32-H2 (esp32sim)',
   stm32f1: 'STM32F1 Blue Pill',

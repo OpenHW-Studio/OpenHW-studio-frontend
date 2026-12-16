@@ -162,7 +162,7 @@ const onlyOk = (g) => !ONLY || ONLY === g;
 // BLOCKED-pin; the main lane bumps PINNED_WASM_SHA256 when mirroring
 // repin-22 (bridge from engine >= cce5ffa5) and the gate clears —
 // same convention as esp32sim-ethernet-s31.spec.js.
-const PINNED_WASM_SHA256 = '5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50';
+const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26';
 const KNOWN_PRE_FIX_PIN_PREFIXES = ['3887ce52', '34d06c9c', 'e31297db', '2096f870', 'b2bf0d9f', 'fa57dfae'];
 const pinPreFix = KNOWN_PRE_FIX_PIN_PREFIXES.includes(PINNED_WASM_SHA256.slice(0, 8));
 const BLOCKED_PIN_REASON =

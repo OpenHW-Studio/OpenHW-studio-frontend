@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'url';
+import { dirname, join } from 'path';
 
 // ESP32-S31 FIXEDBIN stimulus fixtures #7 (engine
 // docs/evidence/s31-fixtures7/README.md; IDF v6.1 guests, merged images
@@ -8,11 +10,21 @@ import { readFileSync, readdirSync } from 'node:fs';
 // shas verified on copy):
 //   esp32s31-usj-fixture.bin     151c0b810c4e49a75805308c22d8fd0afb591ff7e5e67b9b28cc315b20454e75
 //   esp32s31-usbcdc-fixture.bin  a3e80a152ff4f00ec8e61b5caec8fdab7607362fa9557a30780e95870e1ffd66
-//   esp32s31-camcap2-fixture.bin bdf66dce95744cd84afc4aca7a413fecad51b55f6127ef9f652920643d22866b
+//   esp32s31-camcap2-fixture.bin e3fca7969859ee64e303b8b958c87734e2c1d327cbbedd2c460541601a1bc0f1
+//     (rebuilt guest at FE md 465e6b59: on_trans_finished semaphore
+//     wait instead of esp_cam_ctlr_receive; native frame completes.
+//     Supersedes the bdf66dce… bin of md 2a00cc35 below.)
 //
-// Pin: FE md 2a00cc35, bridge wasm 5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50
-// (repin-22; fixtures are pin-agnostic FIXEDBIN loads, engine USJ/DWC2
-// seams already in pin). Recipes per the evidence README "FE-cell
+// Pin: e8f0efc5fc129864a6fbaf04abf5d4743e16e75ba47efcfc67e5b94d4d643acd
+// (repin-24 at prep time; fixtures are pin-agnostic FIXEDBIN loads,
+// engine USJ/DWC2 seams already in pin). CAMCAP2 REPIN-25 GATE: the
+// camcap2 FRAME asserts below need engine 97fe875a (HP_SYS CAM clock
+// routing + synthetic DVP source) in the pin. PINNED is parsed LIVE
+// from esp32sim-chips.spec.js (c61-boot pattern) — while its prefix
+// is in CAMCAP2_DENYLIST_PREFIXES the camcap2 cell test.skips
+// BLOCKED-pin; the main lane's repin-25 mirror bumps the chips const
+// and the gate clears with no other spec change. Recipes per the
+// evidence README "FE-cell
 // recipes" section; asserts are the guests' own marker lines verbatim
 // vs the native boots — no loosening. Per-cell notes:
 //  - USJ: register-TX guest mirroring esp32sim-usbserial.spec.js's
@@ -40,13 +52,18 @@ import { readFileSync, readdirSync } from 'node:fs';
 //    branch — with no PSRAM preset the guest panics in its PSRAM
 //    probe, native negative control in the evidence README). Asserts
 //    CAM_START err=0x0 (the pinpoint the old fixtures#3 camcap cell
-//    could not reach) and the following CAM_RECV err=0x106 as the
-//    DOCUMENTED guest-API shape, identical on silicon: the DVP driver
-//    never installs base.receive, so esp_cam_ctlr_receive returns
-//    ESP_ERR_NOT_SUPPORTED by design (evidence README filing).
-//    Frame/EOF capture is NOT asserted: it needs a DVP signal source
-//    (SCCB-modeled sensor) that does not exist yet — the Camera
-//    FEATURES row stays yellow regardless of this cell.
+//    could not reach). REBUILT guest (md 465e6b59): no longer calls
+//    esp_cam_ctlr_receive (unsupported on silicon too) — waits on the
+//    on_trans_finished semaphore; with engine 97fe875a's synthetic
+//    DVP source the frame completes natively:
+//    CAM_FRAME count=1 recv_size=153600 cksum=588180c5 new_trans=2.
+//    Frame asserts below are LIVE-GATED to repin-25+ pins (see gate
+//    above). HISTORY (pre-repin-25 runs, kept verbatim): the old
+//    guest asserted CAM_RECV err=0x106 recv_size=0 new_trans=1 as the
+//    documented guest-API shape (DVP driver never installs
+//    base.receive) and frame capture was not asserted — Camera
+//    FEATURES row stayed yellow. A browser cksum differing from
+//    588180c5 must be captured verbatim and reported, NOT loosened.
 //
 // Cross-refs (left untouched; main lane dedupes): the S31 skip cells in
 // esp32sim-usbserial.spec.js (USJ) and esp32sc-usb.spec.js (TinyUSB
@@ -68,10 +85,58 @@ import { readFileSync, readdirSync } from 'node:fs';
 //  - Camcap2: mosaico preset (bridge has no coreboard1 branch);
 //    ptr=0x50000d80/handle=0x50000a1c identical to the native boot.
 //
+// CAMCAP2 REPIN-25 PREP 2026-12-15 (FE md 465e6b59, pin STILL
+// e8f0efc5 = repin-24 — repin-25 not yet mirrored): camcap2 cell
+// re-prepped per above (FRAME asserts replace RECV 0x106 asserts,
+// kept in history comments; live-PINNED gate). Live run pending
+// repin-25 mirror (engine 97fe875a). USJ/USBCDC cells unchanged.
+//
+// CAMCAP2 LIVE RUN 2026-12-16 (FE md 71dce4b9, pin 1b9ae4e5 =
+// repin-25 from engine fe928495 inc 97fe875a DVP source; gate
+// auto-cleared — live-parsed PINNED 1b9ae4e5 not in denylist;
+// fresh build 61s, own preview :5568 strictPort served-sha verified
+// wasm 1b9ae4e5 + fixture e3fca796 both; serial S31F7_ONLY=camcap2
+// --workers=1 (2 env-skipped, 1 passed 2.4m); gates build
+// MemAvailable 8036/8036 MiB load1 21.7 PSI-full-avg10 0.00, run
+// 7946/7946 load1 19.2 PSI 1.35 — sibling-storm load reported,
+// RAM+PSI within launch rule):
+//   PASS camcap2 (mosaico preset). Verbatim browser serial:
+//   CAM_DVP_INIT err=0x0, CAM_NEW err=0x0 handle=0x50000a1c,
+//   CAM_BUF_PSRAM ptr=0x50000d80 ext_ram=1 ok=1, CAM_START err=0x0
+//   new_trans=1, CAM_FRAME count=1 recv_size=153600
+//   cksum=588180c5 new_trans=2, CAM_STOP err=0x0, CAMCAP2_DONE.
+//   Browser cksum == native cksum EXACT (deterministic synthetic
+//   frame reproduced in-browser). RSS 229 MB. USJ/USBCDC not re-run.
+//
 // Env: S31F7_ONLY=usj|cdc|camcap2
 
 const ONLY = process.env.S31F7_ONLY || '';
 const onlyOk = (g) => !ONLY || ONLY === g;
+
+// CAMCAP2 pin gate (c61-boot pattern): PINNED parsed live from
+// esp32sim-chips.spec.js so the repin-25 mirror (main lane bumps the
+// chips const) clears the gate with no edit here. Denylist = every
+// known pre-97fe875a pin prefix (e8f0efc5 = repin-24 at prep time).
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PINNED_WASM_SHA256 = (() => {
+  try {
+    const src = readFileSync(join(HERE, 'esp32sim-chips.spec.js'), 'utf8');
+    const m = /PINNED_WASM_SHA256\s*=\s*'([0-9a-f]{64})'/.exec(src);
+    return m ? m[1] : '';
+  } catch { return ''; }
+})();
+const CAMCAP2_DENYLIST_PREFIXES = [
+  '3887ce52', '34d06c9c', 'e31297db', '2096f870', 'b2bf0d9f',
+  'fa57dfae', '5bf4cf95', 'e8f0efc5',
+];
+const CAMCAP2_PIN_PREFIX8 = PINNED_WASM_SHA256.slice(0, 8);
+const CAMCAP2_PIN_BLOCKED = CAMCAP2_DENYLIST_PREFIXES.includes(CAMCAP2_PIN_PREFIX8);
+const CAMCAP2_BLOCKED_REASON =
+  `BLOCKED-pin: PINNED ${CAMCAP2_PIN_PREFIX8 || '(unparsed)'} predates engine 97fe875a `
+  + '(HP_SYS CAM clock routing + synthetic DVP source + guest semaphore wait) — '
+  + 'repin-25 mirror required (main lane bumps PINNED_WASM_SHA256 in '
+  + 'esp32sim-chips.spec.js, which clears this gate); pre-fix pins publish no '
+  + 'DVP frame, so CAM_FRAME recv_size=153600 cksum=588180c5 cannot occur';
 
 function dumpSerial(name, serial) {
   try {
@@ -233,8 +298,9 @@ test.describe('ESP32-S31 FIXEDBIN fixtures #7 (USJ register-TX / TinyUSB CDC dev
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 
-  test('Camcap2 S31: PSRAM buffer + CAM_START err=0x0, CAM_RECV 0x106 documented (mosaico preset)', async ({ page }) => {
+  test('Camcap2 S31: PSRAM buffer + CAM_START err=0x0 + CAM_FRAME cksum=588180c5 (mosaico preset, repin-25+)', async ({ page }) => {
     test.skip(!onlyOk('camcap2'), 'S31F7_ONLY filter');
+    test.skip(CAMCAP2_PIN_BLOCKED, CAMCAP2_BLOCKED_REASON);
     // Board preset: s31Board:'mosaico' — 16 MiB in-package PSRAM (the
     // wasm bridge's PSRAM-carrying S31 preset; sweepd3 PSRAM cell).
     // Without a PSRAM preset the guest panics in its PSRAM probe
@@ -273,12 +339,19 @@ test.describe('ESP32-S31 FIXEDBIN fixtures #7 (USJ register-TX / TinyUSB CDC dev
     // The corrected pinpoint: START now succeeds (old fixtures#3 guest
     // pinned CAM_START err=0x106 here).
     expect(serial).toContain('CAM_START err=0x0 new_trans=1');
-    // Documented guest-API shape, identical on silicon (NOT loosened,
-    // NOT a frame assert): the DVP driver never installs
-    // base.receive, so esp_cam_ctlr_receive returns
-    // ESP_ERR_NOT_SUPPORTED (0x106). Frame completion needs a DVP
-    // source model — Camera FEATURES row stays yellow.
-    expect(serial).toContain('CAM_RECV err=0x106 recv_size=0 new_trans=1');
+    // Rebuilt guest (md 465e6b59) + engine 97fe875a synthetic DVP
+    // source: frame completes via on_trans_finished semaphore.
+    // Native verbatim: CAM_FRAME count=1 recv_size=153600
+    // cksum=588180c5 new_trans=2 (deterministic synthetic frame —
+    // cksum asserted EXACT; a browser mismatch is captured verbatim
+    // below and reported, never loosened silently). HISTORY: this
+    // slot previously asserted CAM_RECV err=0x106 recv_size=0
+    // new_trans=1 (documented guest-API shape, pre-repin-25 pins).
+    const frameLines = serial.split('\n').filter((l) => l.includes('CAM_FRAME') || l.includes('CAM_RECV'));
+    console.log('S31F7_CAMCAP2_FRAME_LINES', JSON.stringify(frameLines));
+    const frameM = /CAM_FRAME count=(\d+) recv_size=153600 cksum=588180c5 new_trans=2/.exec(serial);
+    expect(frameM).not.toBeNull();
+    expect(Number(frameM[1])).toBeGreaterThanOrEqual(1);
     expect(serial).toContain('CAM_STOP err=0x0');
     expect(serial).toContain('CAMCAP_DONE');
     expect(serial).toContain('CAMCAP2_DONE');

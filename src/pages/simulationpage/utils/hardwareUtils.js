@@ -45,6 +45,7 @@ export function normalizeBoardKind(source) {
   if (s.includes('stm32f1') || s.includes('bluepill') || s.includes('blue-pill') || s.includes('103') || s.includes('stm32')) return 'stm32f1';
   // esp32sim chip boards before the generic esp32/esp32-emu fallback: their
   // FQBNs and merged-bin boot args differ from the classic DevKit.
+  if (s.includes('mosaico')) return 'esp32mosaico'; // ESP-Mosaico preset board (esp32s31 chip); before generic esp32
   if (s.includes('esp32s31')) return 'esp32s31'; // before esp32s3: 'esp32s31' contains it
   if (s.includes('esp32s3')) return 'esp32s3';
   if (s.includes('esp32c5')) return 'esp32c5'; // before esp32c3/c6: C-family order hygiene
@@ -120,6 +121,12 @@ export function resolveBoardFqbnForComponent(boardComp, boardKind) {
   // silently falling back to Arduino Uno firmware for the wrong silicon.
   if (typeKey === 'esp32c61' || normalizeBoardKind(boardKind || '') === 'esp32c61') {
     return 'unsupported:esp32c61:no-arduino-compile';
+  }
+  // ESP-Mosaico: FIXEDBIN-only like esp32s31 (no arduino-esp32 board for
+  // the S31 silicon; see simulatorConstants esp32mosaico note). Explicit
+  // unsupported sentinel instead of the Uno fallback (C61 precedent).
+  if (typeKey === 'esp32mosaico' || normalizeBoardKind(boardKind || '') === 'esp32mosaico') {
+    return 'unsupported:esp32mosaico:no-arduino-compile';
   }
   const baseFqbn = BOARD_FQBN[typeKey] || BOARD_FQBN[boardKind] || BOARD_FQBN.arduino_uno;
   // Opt-in FQBN menu suffix (board attr fqbnOpts, e.g. 'PSRAM=opi' on

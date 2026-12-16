@@ -205,19 +205,19 @@ export const COMPONENT_STATUS_CONFIG = {
 
   'openhw-esp32c61': {
     status: 'beta',
-    summary: 'ESP32-C61 (RISC-V @ 160 MHz) on esp32sim (registration + ROM-banner boot on repin-20 pin b2bf0d9f: factory arms + SPI strap fix)',
-    working: ['Mask-ROM banner boot to `boot:0xf (SPI_FAST_FLASH_BOOT)` (ESP-ROM:esp32c61-eco3-20250228, rev100 ROM) on repin-20+ pins (engine f7561a04 strap fix; factory arms since repin-15)'],
-    inProgress: ['App boot past SPI_init (blocked upstream: no valid C61 bootloader flash — esp32c61-libs unpublished thru 4.0.0)', 'Arduino compile (esp32c61 board is hidden in core 3.3.10 and esp32c61-libs is unpublished in every published core thru 4.0.0 — no BOARD_FQBN entry)'],
-    limitations: ['ROM takes SPI_FAST_FLASH_BOOT then loops in SPI_init without a valid bootloader flash; no guest app runs yet', 'No one-wire/RMT, camera or MicroPython bridge', 'Construct requires repin-15+ (3887ce52, C61 factory arms); pre-factory pins (58194aba and earlier) return null at both factories'],
+    summary: 'ESP32-C61 (RISC-V @ 160 MHz) on esp32sim (host-bridge construct + ROM-banner boot on current pin b63954ad/repin-23: factory arms since repin-15, SPI strap fix since repin-20)',
+    working: ['Mask-ROM banner boot to `boot:0xf (SPI_FAST_FLASH_BOOT)` (ESP-ROM:esp32c61-eco3-20250228, rev100 ROM) on repin-20+ pins (engine f7561a04 strap fix; factory arms since repin-15)', 'Bridge construct @160 MHz + probe/GPIO host-seam cells (esp32sim-c61-boot.spec.js, esp32sim-c61-chips.spec.js; guest app cells stay compile-gated)'],
+    inProgress: ['App boot past SPI_init (blocked upstream: no valid C61 bootloader flash for the Arduino path — esp32c61-libs unpublished thru 4.0.0)', 'Arduino compile (esp32c61 board is hidden in core 3.3.10 and esp32c61-libs is unpublished in every published core thru 4.0.0 — no BOARD_FQBN entry)'],
+    limitations: ['ROM takes SPI_FAST_FLASH_BOOT then loops in SPI_init without a valid bootloader flash; no guest app runs yet', 'No one-wire/RMT, camera or MicroPython bridge', 'Construct requires repin-15+ (3887ce52, C61 factory arms; current pin b63954ad/repin-23 constructs); pre-factory pins (58194aba and earlier) return null at both factories'],
     notes: "Board arg 'esp32c61'; own mask ROM esp32c61_rev100_rom.elf (sha256 c4ee94d3...); 4 MiB flash, 160 MHz, no PSRAM (mirrors C6 sizing in the runner CHIP_CONFIG)."
   },
 
   'openhw-esp32h2': {
     status: 'beta',
-    summary: 'ESP32-H2 (RISC-V @ 96 MHz, BLE + IEEE 802.15.4, no Wi-Fi) on esp32sim (registration-only until the esp32h2 engine crate merges)',
-    working: ['Family registration only: openhw-esp32h2 routes to the esp32sim runner (boards-registry esp32h2, rail 3.3 V)'],
-    inProgress: ['Engine esp32h2 crate + bridge repin (pinned WASM predates the H2 factory; construct/boot are test.skip)', 'BLE/802.15.4 radio host cells (silicon present, frontend-unproven)'],
-    limitations: ['No Wi-Fi radio in H2 silicon (no wifi-gateway/esp-now claim)', 'App never runs yet: esp32h2 engine crate unmerged, pinned bridge has no H2 factory', 'No one-wire/RMT, camera or MicroPython bridge'],
+    summary: 'ESP32-H2 (RISC-V @ 96 MHz, BLE + IEEE 802.15.4, no Wi-Fi) on the esp32sim host-bridge engine (bridge constructs @96 MHz on pin b63954ad/repin-23)',
+    working: ['Arduino compile boot to serial (FQBN esp32:esp32:esp32h2)', 'GPIO LED, I2C DS3231 and SPI MCP3008 host cells (esp32sim-chips.spec.js H2 section)', 'BLE GATT server + virtual peer connects (esp32sim-h2-ble.spec.js)'],
+    inProgress: ['IEEE 802.15.4/Thread frontend relay cells beyond the BLE virtual-controller cell (silicon present)'],
+    limitations: ['No Wi-Fi radio in H2 silicon (no wifi-gateway/esp-now claim)', 'No one-wire/RMT host decode, camera or MicroPython bridge'],
     notes: "Board arg 'esp32h2'; own mask ROM esp32h2_rev0_rom.elf (esp-rom-elfs 20241011); 4 MiB flash, 96 MHz, no PSRAM."
   },
 
@@ -232,20 +232,29 @@ export const COMPONENT_STATUS_CONFIG = {
 
   'openhw-esp32s31': {
     status: 'beta',
-    summary: 'ESP32-S31 (RISC-V RV32IMAFC dual-core @ 320 MHz) on esp32sim (plain machine, no host bridge)',
-    working: ['Mask-ROM boot with the committed hello flash image (FIXEDBIN) to UART/USB console'],
-    inProgress: ['Host GPIO/I2C/SPI/PWM/ADC cells (pinned esp32sim_new_bridge refuses S31 boards; engine gap)'],
-    limitations: ['No Arduino compile (no esp32s31 board in arduino-esp32 core)', 'No host-bridge component cells, one-wire/RMT, camera or MicroPython'],
+    summary: 'ESP32-S31 (RISC-V RV32IMAFC dual-core @ 320 MHz) on the esp32sim host-bridge engine (bridge constructs @320 MHz on pin b63954ad/repin-23)',
+    working: ['Mask-ROM boot with the committed hello flash image (FIXEDBIN) to UART/USB console', 'FIXEDBIN host cells: GPIO/I2C (esp32sim-chips.spec.js), temp/ADC (esp32sim-s31-fixtures4.spec.js), RMT/PCNT/MCPWM (fixtures5), I2S (fixtures6)', 'BLE GATT virtual peer (esp32sim-s31-ble.spec.js) + Ethernet GMAC via gateway relay (esp32sim-ethernet-s31.spec.js)'],
+    inProgress: ['Camera frame capture (CAM_RECV blocked-engine in esp32sim-s31-fixtures7.spec.js; no camera board model in this preset)'],
+    limitations: ['No Arduino compile (no esp32s31 board in arduino-esp32 core)', 'No one-wire host decode or MicroPython bridge'],
     notes: "Board arg 'esp32s31'; hello flash layout bootloader@0x2000 + ptable@0x8000 + app@0x10000 (2 MiB)."
+  },
+
+  'openhw-esp32mosaico': {
+    status: 'beta',
+    summary: 'ESP-Mosaico (ESP32-S31 preset: GD25Q128E 16 MiB flash + 16 MiB in-package PSRAM, engine BoardInputs::mosaico_gd25q128) on the esp32sim host-bridge engine',
+    working: ['FIXEDBIN boot on the mosaico preset applied by board TYPE (no s31Board attr needed): camcap2 PSRAM-pool + DVP frame cell (esp32sim-mosaico.spec.js)', 'Bare openhw-esp32s31 + attrs s31Board:mosaico keeps the same preset (esp32sim-s31-fixtures7.spec.js camcap2)'],
+    inProgress: ['Wired host-component cells on this board type (same bridge/chip as openhw-esp32s31; not yet re-proven under the new type)'],
+    limitations: ['No Arduino compile (no esp32s31 board in arduino-esp32 core)', 'No OV2640 camera board model (camcap2 frame is the engine DVP synthetic source)', 'No one-wire host decode or MicroPython bridge'],
+    notes: "Board type 'openhw-esp32mosaico' -> chip esp32s31 @320 MHz; engine board arg 'mosaico' (16 MiB flash + 16 MiB PSRAM) selected by type in the runner; FIXEDBIN merged flash only (bootloader@0x2000 + ptable@0x8000 + app@0x10000)."
   },
 
   'openhw-esp32p4': {
     status: 'beta',
-    summary: 'ESP32-P4 (RISC-V @ 360 MHz) on esp32sim (plain machine on the pinned bridge)',
-    working: ['Mask-ROM boot with the committed hello flash image (FIXEDBIN) to UART/USB console (ESP-ROM:esp32p4-20230811, Hello world!)', 'Backend Arduino compile + boot (FQBN esp32:esp32:esp32p4:FlashSize=2M,PartitionScheme=minimal, core 3.3.10; exactly-2 MiB merged.bin on the flashMb=2 machine)'],
-    inProgress: ['Host GPIO/I2C/SPI/PWM/ADC cells (pinned a4f5f315 esp32sim_new_bridge refuses P4 names; engine 56ad4bd8 is source-only, not in the pin)'],
-    limitations: ['No host-bridge component cells, one-wire/RMT, camera or MicroPython'],
-    notes: "Board arg 'esp32p4'; runner falls back to esp32sim_new on the pinned bridge; hello flash layout bootloader@0x2000 + ptable@0x8000 + app@0x10000 (2 MiB), rev0 ROM needs no eh_frame skip."
+    summary: 'ESP32-P4 (RISC-V @ 360 MHz, no Wi-Fi silicon) on the esp32sim host-bridge engine (bridge constructs @360 MHz on pin b63954ad/repin-23; rev3 preset opt-in)',
+    working: ['Mask-ROM boot with the committed hello flash image (FIXEDBIN) to UART/USB console (ESP-ROM:esp32p4-20230811, Hello world!)', 'Backend Arduino compile + boot (FQBN esp32:esp32:esp32p4:FlashSize=2M,PartitionScheme=minimal, core 3.3.10; exactly-2 MiB merged.bin on the flashMb=2 machine)', 'Host cells: wired GPIO, I2C DS3231, SPI MCP3008, ADC stimulus (esp32sim-chips.spec.js P4 section)', 'Ethernet GMAC via gateway relay on the rev3 preset (esp32sim-ethernet-chips.spec.js, p4Board:rev3 + rev300 ROM)'],
+    inProgress: ['USB host enumeration vs virtual CDC gadget (BLOCKED in-engine DWC2 stall, esp32sim-chips.spec.js P4 test.skip)'],
+    limitations: ['No Wi-Fi radio in P4 silicon (Ethernet-via-gateway proven; no Wi-Fi gateway claim)', 'No one-wire/RMT host decode, camera board model or MicroPython in this preset'],
+    notes: "Board arg 'esp32p4' (rev < 3 default; p4Board:'rev3' opt-in); hello flash layout bootloader@0x2000 + ptable@0x8000 + app@0x10000 (2 MiB), rev0 ROM needs no eh_frame skip."
   },
 
   // DEPRECATED palette entry. `openhw-esp32` (esp32-emu DevKit shell) is

@@ -65,7 +65,7 @@ import fs from 'node:fs';
 // first and run serially before eth when both are selected).
 
 const ONLY = process.env.ETHS31_ONLY || '';
-const PINNED_WASM_SHA256 = '5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50';
+const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26';
 const KNOWN_PRE_FIX_PIN_PREFIXES = ['3887ce52', '34d06c9c', 'e31297db', '2096f870', 'b2bf0d9f'];
 const S31_FIXTURE_SHA = '61457b3078f9c09eea367a38ccf8e1cf0ad78a6a007033830fbb59754eeff08f';
 const FIXTURE_URL = '/firmware/esp32-eth-s31-fixture.bin';

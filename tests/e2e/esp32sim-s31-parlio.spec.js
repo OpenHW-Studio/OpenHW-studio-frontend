@@ -40,6 +40,36 @@ import { dirname, join } from 'path';
 //   PARLIO6_DISABLE err=0x0 / PARLIO6_DEL err=0x0
 //   PARLIO_DONE / PARLIO6_DONE
 //
+// LIVE PASS 2026-12-15 (pin b63954adce84e5567828b5f97c0126ceae97545b2a37aa9b47d1889690963a12
+// = repin-23, FE md a1bc40ff mirror of engine 61a30737; own preview
+// :5589 strictPort, served wasm sha verified b63954ad over HTTP,
+// fresh rm -rf dist build green in 1m23s with dist wasm sha
+// verified + version.json reverted, software-GL env (mesa lvp ICD
+// + 50_mesa verified), TMPDIR=<wt>/.tmp-vitest, serial
+// S31PARLIO_ONLY=probe then =tx --workers=1; gates: build
+// MemAvailable 7047/7284 MiB load1 9.15/8.74 PSI-full-avg10 0.00;
+// browser launches MemAvailable 4726–5731 MiB across four readings
+// (tx launch 5107 MiB) PSI-full-avg10 0.00, but load1 plateaued
+// 25–27 under a parallel STM32 sweep — single-cell ≥3 GiB rule
+// applied, probe passed clean in the same conditions):
+//   Gate auto-cleared: probe log pinBlockedForTx=false,
+//        digest b63954ad shaOk=true, bridge non-null
+//        cpuHz=320000000, all 9 exports present, fixtureDigest
+//        6e0a4167…b92b3cf9 (285648 bytes).
+//   PASS probe (12.4s; tx skipped by S31PARLIO_ONLY filter).
+//   PASS tx (2.3m wall under load; verdict ok=true pass=true
+//        reasons=[], boot rc=0 chip=esp32s31, RSS 132252 kB):
+//        PARLIO_START, PARLIO6_BOOT, PARLIO_NEW:0,
+//        PARLIO6_NEW err=0x0, PARLIO6_CB_REG err=0x0, PARLIO_EN:0,
+//        PARLIO6_ENABLE err=0x0, PARLIO_TX:0,
+//        PARLIO6_TX err=0x0 bytes=4 bits=32 data=a53cff00,
+//        PARLIO6_TX_OK, PARLIO_WAIT:0,
+//        PARLIO6_WAIT err=0x0 cb=1, PARLIO6_DISABLE err=0x0,
+//        PARLIO6_DEL err=0x0, PARLIO_DONE, PARLIO6_DONE
+//        (serial captured snapshot+verdict, so each line logs
+//        twice in S31PARLIO_LINES — one boot, concatenated twice).
+//        No pre-fix stall at PARLIO6_ENABLE.
+//
 // Env: S31PARLIO_ONLY=probe|tx
 
 const HERE = dirname(fileURLToPath(import.meta.url));

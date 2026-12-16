@@ -16,12 +16,35 @@ import * as fs from 'fs';
 //   onewire-dht (DS18B20 reads 0x00, DHT22 RMT RX timeout),
 //   ir-receiver (NEC edges not replayed to guest), hc-sr04 (echo width
 //   unmeasurable, SR:1), i2s-audio (I2S TX tap sees no frames from either
-//   driver API), spi-c (SPI MISO exchange replies dropped),
-//   iso-ili9341 (guest stalls in fill loop), iso-st7735 (DC attribution),
-//   sd-spi (block-phase SD_BAD lag), lib-ble (browser-compile Preferences
-//   sibling ineffective), lib-wifi-scan (needs unified gateway :5030),
-//   epaper-tm1637 TM1637 portion (bitbang data bytes lost in browser AND
-//   backend modes currently), neopixel-rmt (RMT TX one-symbol limit).
+//   driver API), iso-st7735 (DC attribution),
+//   lib-wifi-scan
+//   (needs unified gateway :5030),
+//   neopixel-rmt (RMT TX one-symbol limit). (epaper-tm1637 + iso-ili9341
+//   + lib-ble removed from this list 2026-12-16: LIVE PASS — see below.)
+//
+// Browser LIVE PASS (2026-12-16, pin 1b9ae4e5 repin-25, FEATURES.md
+// limitations #3/#4/#5/#7/#8, ESP32_SWEEP_ONLY=spi-c|sd-spi|sd-cap
+// serially on vite dev :5197 no-HMR, compileSource=browser
+// backendCompile=0 each): spi-c serial MFRC_VER1:92 / MFRC_VER:92 /
+// NRF_STATUS:E CFG:8 / NRF_CFG2:8 / CC_MARC1:1 / CC_MARC:1 / SPIC_DONE;
+// sd-spi serial R0:1 R8:1 R41:0 R58:0 R24:0 DR:5 R17:0 TOK:FE SD_BAD:0
+// SD_DONE; sd-cap serial DR:5 SD_BAD:0 SDCAP_OK SDCAP_DONE (wild-sector
+// CMD24 0xFFFFFFFF rejected, host alive, normal sector 1 round-trip).
+//
+// Browser LIVE PASS (2026-12-16, FE md 45d055ee + agent/libble-zip-ctor,
+// Limitation #17 CLOSED, ESP32_SWEEP_ONLY=lib-ble on vite dev :5182 no-HMR
+// strictPort, compileSource=browser backendCompile=0, lib-zip via vite
+// proxy 200 verified): serial BLE_START / BLE_ADV_OK:1 / BLE_DONE;
+// [Esp32ScRunner] BLE virtual {"rc":0,"bytes":10214124,"via":"firmwareElf",
+// "logs":[]}; packs ["esp32:esp32:esp32","SPI","Wire","x32-sysroot",
+// "classic-overlay","esp32-ledc-overlay"] (BLE pack EXCLUDED — zip path
+// genuinely exercised). Root cause: zip12.o (BLEDevice.cpp.o, sha256
+// 23cff5ec…, byte-identical pre/post) always contained
+// _ZL19_setBleLibraryInUsev + .init_array, but the ld.bfd retry script
+// (core IDF sections.ld) KEEPs only .ctors — the plain-.init_array SORT
+// patch no-opped there, so --gc-sections collected the ctor (elf
+// 10,213,692 B panic PC 0x400dc899 pre-fix → 10,214,124 B post-fix).
+// Fix: withInitArrayKeep() in full-worker.js at both link sites.
 
 const ONLY = String(process.env.ESP32_SWEEP_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 let stats = { compile: 0 };
@@ -197,12 +220,22 @@ async function runCase(page, spec) {
   const compile = await page.evaluate(() => window.__openhwLastCompileResult || null).catch(() => null);
   const ctx = { verdict, samples, serial: String(verdict.serial || ''), compile, backendCompile: stats.compile };
   console.log(`SWEEP ${spec.name} pass=${verdict.pass} reasons=${JSON.stringify(verdict.reasons || [])} compileSource=${compile?.compileSource} fallback=${JSON.stringify(compile?.compilerFallback || null)} backendCompile=${stats.compile} samples=${samples.length}`);
-  if (compile?.compileSource !== 'browser') {
+  if (compile?.compileSource !== 'browser' || spec.name === 'lib-ble') {
     console.log(`SWEEP ${spec.name} compileDetail=${JSON.stringify(compile).slice(0, 900)}`);
-    const lines = (page.__sweepConsole || []).filter((l) => /\[Compile\]|clang|E_BROWSER|in-browser|library-zip/i.test(l) && !/key prop/i.test(l));
+    const lines = (page.__sweepConsole || []).filter((l) => /\[Compile\]|clang|E_BROWSER|in-browser|library-zip|Esp32ScRunner|BLE ELF|\[emu\] ble/i.test(l) && !/key prop/i.test(l));
     for (const l of lines.slice(-8)) console.log(`SWEEP ${spec.name} console: ${l.slice(0, 500)}`);
   }
   console.log(`SWEEP ${spec.name} serial=${JSON.stringify(ctx.serial.slice(0, 900))}`);
+  if (spec.name === 'lib-ble') {
+    // Pre-expect host truth (check() runs after verdict.pass expect): the
+    // runner publishes ble:{enabled,elfRc,...} on board state.
+    const bleStates = [];
+    for (const t of ctx.verdict?.telemetry || []) {
+      const b = t?.details?.state?.ble || t?.details?.metrics?.state?.ble || t?.details?.custom?.ble;
+      if (b) bleStates.push({ id: t.id, ble: b });
+    }
+    console.log('SWEEP lib-ble bleStatePre=', JSON.stringify(bleStates.slice(-3)).slice(0, 900));
+  }
   for (const id of ids) {
     console.log(`SWEEP ${spec.name} state[${id}]=${JSON.stringify(stOf(ctx, id)).slice(0, 320)} custom=${JSON.stringify(customOf(ctx, id)).slice(0, 320)}`);
   }
@@ -1189,6 +1222,17 @@ for (const [name, type] of [['lcd1602-parallel', 'openhw-lcd1602'], ['lcd2004-pa
 }
 
 // ── T20: ePaper + TM1637 ─────────────────────────────────────────────────
+// LIVE PASS 2026-12-16 (FE branch agent/limitation9-epaper, pin
+// 1b9ae4e5164de7889588e271905d11eaca74f9e41f06d96f4d6444d0c3f008a5,
+// served-wasm sha256 verified; serial --workers=1, software-GL env):
+// combined cell green at FULL strength — EPD custom
+// {"powerStatus":"On","resolution":"296x128","ramPointer":4736,
+// "refreshCount":0} and TM1637 digits [63,6,91,79] (0x3f,0x06,0x5b,0x4f),
+// serial EPD_READY/TM_DONE/EPD_DRAWN. This closes FEATURES #9's remaining
+// assert (ramPointer expected 4736 got 0, synth-CS-deassert mid-transfer
+// gating): runner guard 156f7b5a (synth CS deassert for DC-mapped slaves
+// only on a real CS rise this slice) was already on md, and on pin
+// 1b9ae4e5 the re-proof passes with NO runner change (spec-header only).
 define('epaper-tm1637', {
   forMs: 60000, needle: 'EPD_DRAWN', sample: true,
   comps: [
@@ -1660,6 +1704,39 @@ define('iso-ili9341', {
   },
 });
 
+// Tight variant of iso-ili9341 (Known Limitation #1 proof): identical
+// comps/wires/check/needle/probe lines, only the inter-transaction
+// delay()s in cmd()/dat4() and the fill prologue/epilogue removed, so
+// DC/CS/SPI.transfer edges land back-to-back within one engine tick
+// slice. This is the sketch shape that stalled pre-59bedd98 when DC
+// stamps were never registered (bare-w ReferenceError in
+// wireBusBridges); the loose cell above masks that by spacing edges
+// across ticks. Derived by stripping delays from iso-ili9341 only.
+define('iso-ili9341-tight', {
+  forMs: 60000, needle: 'ISOILI_DRAWN',
+  comps: [{ id: 'ili1', type: 'openhw-ili9341' }],
+  wires: [
+    { from: 'esp1:23', to: 'ili1:MOSI' }, { from: 'esp1:18', to: 'ili1:SCK' }, { from: 'esp1:21', to: 'ili1:CS' },
+    { from: 'esp1:22', to: 'ili1:DC' }, { from: 'esp1:15', to: 'ili1:RESET' },
+    { from: 'esp1:3V3', to: 'ili1:VCC' }, { from: 'esp1:GND', to: 'ili1:GND' },
+  ],
+  code: [
+    '#include <SPI.h>',
+    'void cmd(uint8_t c){digitalWrite(22,LOW);digitalWrite(21,LOW);SPI.transfer(c);digitalWrite(21,HIGH);}',
+    'void dat4(uint8_t a,uint8_t b,uint8_t c,uint8_t d){digitalWrite(22,HIGH);digitalWrite(21,LOW);SPI.transfer(a);SPI.transfer(b);SPI.transfer(c);SPI.transfer(d);digitalWrite(21,HIGH);}',
+    'void setup(){ Serial.begin(115200); Serial.println("ISOILI_RDY"); pinMode(21,OUTPUT); pinMode(22,OUTPUT); pinMode(15,OUTPUT);',
+    ' digitalWrite(21,HIGH); digitalWrite(22,HIGH); SPI.begin(18,19,23,5); SPI.beginTransaction(SPISettings(1000000,MSBFIRST,SPI_MODE0)); delay(20);',
+    ' cmd(0x2A); Serial.println("PH2A"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2A_DAT"); cmd(0x2B); Serial.println("PH2B"); dat4(0x00,0x00,0x00,0x0F); Serial.println("PH2B_DAT"); cmd(0x2C); Serial.println("PH2C");',
+    ' digitalWrite(22,HIGH); digitalWrite(21,LOW); for(int i=0;i<256;i++){SPI.transfer(0xF8);SPI.transfer(0x00);} digitalWrite(21,HIGH);',
+    ' Serial.println("ISOILI_DRAWN"); }',
+    'void loop(){ Serial.println("ISOILI_TICK"); delay(1000); }',
+  ].join('\n'),
+  check: (ctx) => {
+    console.log('SWEEP iso-ili9341-tight custom=', JSON.stringify(customOf(ctx, 'ili1')), 'state=', JSON.stringify(stOf(ctx, 'ili1')).slice(0, 240));
+    expect(Number(customOf(ctx, 'ili1').writeCount || stOf(ctx, 'ili1').writeCount || 0)).toBeGreaterThan(200);
+  },
+});
+
 define('iso-st7735', {
   forMs: 30000, needle: 'ISOST_DRAWN',
   comps: [{ id: 'st1', type: 'openhw-st7735' }],
@@ -1734,8 +1811,9 @@ define('iso-mcp3008', {
   ].join('\n'),
   check: (ctx) => {
     // Model-side verdict: the MCP3008 model must convert CH2 (2.0V on a
-    // 3.3V VREF -> ~620). Guest-side bytes are documented FF (SPI MISO
-    // exchange replies are dropped by the ESP32 bridge — see spi-c).
+    // 3.3V VREF -> ~620). Guest-side bytes were historically FF when SPI
+    // MISO replies were dropped (spi-c now PASS 2026-12-16, see the
+    // evidence header above); this cell's verdict stays model-side.
     const st = stOf(ctx, 'mcp3');
     console.log('SWEEP iso-mcp3008 state=', JSON.stringify(st), 'serial=', JSON.stringify(ctx.serial.slice(0, 300)));
     expect(Number(st.channel)).toBe(2);
@@ -1870,6 +1948,18 @@ define('lib-ble', {
     'void loop(){ delay(1000); }',
   ].join('\n'),
   check: (ctx) => {
+    // Host truth: runner publishes ble:{enabled,elfRc,...} on board state
+    // (esp32sc-runner.ts publishBleState) — surface it whether or not the
+    // guest reached BLE_ADV_OK, so a stall names the elfRc fork directly.
+    const bleStates = [];
+    for (const t of ctx.verdict?.telemetry || []) {
+      const b = t?.details?.state?.ble || t?.details?.metrics?.state?.ble || t?.details?.custom?.ble;
+      if (b) bleStates.push({ id: t.id, ble: b });
+    }
+    for (const s of ctx.samples || []) for (const [id, rec] of Object.entries(s || {})) {
+      if (rec?.state?.ble) bleStates.push({ id, ble: rec.state.ble });
+    }
+    console.log('SWEEP lib-ble bleState=', JSON.stringify(bleStates.slice(-3)).slice(0, 900));
     expect(ctx.serial).toContain('BLE_ADV_OK:1');
   },
-});
+}, 900000);

@@ -49,7 +49,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 //
 // Pin: PINNED_WASM_SHA256 (esp32sim-chips.spec.js) 1b3a5525...; each cell
 // re-verifies the sha of the served bridge.
-const PINNED_WASM_SHA256 = '5bf4cf9576ceaf65f9e9583266d1faed510b22f6e9a99eaa209387e4ba6b7b50';
+const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26';
 const GW_URL = 'ws://127.0.0.1:5030/api/network-gateway';
 
 // Env: WIRECHIPS_ONLY=c5wifi|c3espnow|c5espnow

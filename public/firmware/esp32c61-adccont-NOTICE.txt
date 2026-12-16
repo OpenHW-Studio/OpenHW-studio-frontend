@@ -1,0 +1,13 @@
+ESP32-C61 ADC continuous-mode (DIGI/DMA) IDF guest fixture (merged flash image)
+Provenance: engine repo tools/c61-adccont/, build tools/build-c61-adccont.sh,
+IDF v5.5.4, evidence docs/evidence/c61-adccont-fixture/README.md (engine repo).
+Offsets: bootloader@0x0, ptable@0x8000, app@0x10000.
+
+esp32c61-adccont-fixture.bin f170d19560144a0ebfd3bb2eb433dd5140532e68ff5355be76db4c8dbbd7621c (merged 276256 B; app 5c74d82d...)
+
+Guest: ADC1_CH0/GPIO1, DB_12 attenuation, 12-bit, continuous 1-pattern 20kHz,
+256B frames. Native seeded proof (--adc-raw 1=1234 equivalent):
+C61_ADC_DIGI_STATS samples=64 valid=64 min=1234 max=1234 sum=78976 eof=1,
+C61_ADC_DONE, 0 exceptions. FE cell recipe (deterministic seed tier +
+pot invariant tier) in the engine evidence README, mirroring
+esp32sim-s31-fixtures4.spec.js ADC-cont cell shapes.
