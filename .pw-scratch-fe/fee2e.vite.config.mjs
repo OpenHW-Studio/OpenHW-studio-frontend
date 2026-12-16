@@ -8,7 +8,7 @@ import base from '../vite.config.js';
 export default async (env) => {
   const cfg = typeof base === 'function' ? await base(env) : base;
   const ignored = [...(cfg.server?.watch?.ignored || [])];
-  for (const p of ['**/site/vendor/**', '**/stm32-periph-wasm/**', '**/*.md', '**/vendor/**']) {
+  for (const p of ['**/site/**', '**/stm32-periph-wasm/**', '**/*.md', '**/vendor/**']) {
     if (!ignored.includes(p)) ignored.push(p);
   }
   return {
