@@ -21,6 +21,7 @@
  * never touch the SAB directly (only this base does).
  */
 import { BaseComponent } from '@openhw/emulator';
+import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
 import {
     BoardRunner,
     AVRRunnerOptions,
@@ -164,6 +165,165 @@ export interface ArmEngineHooks {    /** Load firmware (hexData string per board
     i2sPcm?(port: number, frames: Uint8Array): number;
 }
 
+// Phase 2 EngineAdapter (UNIFIED-API-PLAN.md §5): the former per-instance
+// handle closures in instantiateComponents, formalized as a typed adapter.
+// Legacy handles are installed FROM this adapter (bound fields, one
+// allocation per runner) with identical calls/order/guards. The adapter
+// holds NO engine reference: subclasses assign `engine` after super(), so
+// every host callback resolves runner/engine state at call time.
+// Fixed default seed: deterministic rng() until setSeed() is called.
+const DEFAULT_ENGINE_SEED = 0xC0FFEE;
+
+/** Runner-owned state the adapter reads lazily (call time, never cached). */
+export interface ArmEngineAdapterHost {
+    drive(pin: string, high: boolean): void;
+    cyclesNow(): number;
+    cyclesPerUs(): number;
+    timeMs(): number;
+    enqueue(delayCycles: number, cb: () => void): void;
+    pinToNet(): Map<string, number>;
+    solveNetOf(): Map<string, number>;
+    boardId(): string;
+    boardPinFor(compId: string, pin: string): string | null;
+    peers(): IComponent[];
+    stepQuantumMs(simMs: number): void;
+}
+
+export class ArmEngineAdapter implements EngineAdapter {
+    private rngState: number;
+
+    constructor(
+        private readonly host: ArmEngineAdapterHost,
+        seed: number = DEFAULT_ENGINE_SEED,
+    ) {
+        this.rngState = seed >>> 0;
+    }
+
+    capabilities(): string[] {
+        // gpio: engine.setGpioInput injection + sample/publish poll.
+        // i2c/spi: this base's bit-bang decoders (dispatchBitBangI2C/SPI)
+        // genuinely decode guest pin traffic into component callbacks
+        // (plus any hardware peripherals a subclass engine adds).
+        // pwm: dispatchOptionalProtocols PWM edge dispatch.
+        // No 'persistence': the base exposes no fs() backing-store seam —
+        // not claimed for subclasses that may add one (do not invent).
+        // No 'quantum-sync': stepQuantum below is lockstep pacing, not the
+        // dual-core/WASM sync the flag denotes in the contract.
+        return ['gpio', 'i2c', 'spi', 'pwm'];
+    }
+
+    drivePin = (boardPin: string, high: boolean): void => {
+        try { this.host.drive(String(boardPin), !!high); } catch { /* ignore */ }
+    };
+
+    // No readPin: engine sampleGpioOut returns {level, driving}, not volts,
+    // and probing it from here could consume the poll's edge dedup —
+    // pollGpioBidirectional owns sampling; no clean mapping exists.
+
+    nowCycles = (): number => this.host.cyclesNow();
+
+    // Same simCycleCount domain as nowCycles, scaled by the runner's
+    // cycles/µs (subclass override honored via the host callback).
+    nowUs = (): number => this.nowCycles() / (Number(this.host.cyclesPerUs()) || 16);
+
+    schedule = (delayCycles: number, cb: () => void): void => {
+        try {
+            const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+            this.host.enqueue(d, cb);
+        } catch { /* ignore */ }
+    };
+
+    // Runner stepQuantum takes sim MILLISECONDS (lockstep scheduler);
+    // the adapter contract takes cycles — convert at this boundary.
+    stepQuantum = (cycles: number): void => {
+        const c = Number(cycles);
+        if (!(c > 0) || !Number.isFinite(c)) return;
+        const cpus = Number(this.host.cyclesPerUs()) || 16;
+        this.host.stepQuantumMs(c / (cpus * 1000));
+    };
+
+    rng = (): number => {
+        // mulberry32 — seeded PRNG, the only sanctioned randomness source.
+        let t = (this.rngState = (this.rngState + 0x6D2B79F5) >>> 0);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    setSeed = (seed: number): void => {
+        this.rngState = seed >>> 0;
+    };
+
+    // @deprecated legacy _scheduleBoardCycles argument order (cb, delay).
+    legacyScheduleBoardCycles = (cb: () => void, delayCycles: number): void => {
+        this.schedule(delayCycles, cb);
+    };
+
+    // @deprecated legacy _boardTimeMs (floored ms; host owns the formula —
+    // nowUs() differs: µs float in the schedCursor-inclusive domain).
+    legacyBoardTimeMs = (): number => {
+        try { return this.host.timeMs(); } catch { return 0; }
+    };
+
+    // @deprecated legacy _boardCyclesPerUs → hidden behind nowUs().
+    legacyBoardCyclesPerUs = (): number => this.host.cyclesPerUs();
+
+    /** Board-side pin label sharing a pinToNet net (was _boardPinOf). */
+    boardPinOf(compId: string, componentPin: string): string | null {
+        try {
+            const pinToNet = this.host.pinToNet();
+            const net = pinToNet.get(`${compId}:${componentPin}`);
+            if (net === undefined) return null;
+            for (const [node, netId] of pinToNet) {
+                if (netId !== net) continue;
+                const sep = node.indexOf(':');
+                if (sep < 0 || node.slice(0, sep) !== this.host.boardId()) continue;
+                return node.slice(sep + 1);
+            }
+        } catch { /* ignore */ }
+        return null;
+    }
+
+    /** pinToNet board-pin lookup via the runner (was _boardPinFor). */
+    boardPinFor(compId: string, componentPin: string): string | null {
+        try { return this.host.boardPinFor(compId, String(componentPin)); } catch { return null; }
+    }
+
+    /** Board-side pin label on the component pin's solve net (was _boardNetOf). */
+    boardNetOf(compId: string, componentPin: string): string | null {
+        try {
+            // Wire-only solve map (see legacy install note): pinToNet would
+            // merge pulled-up columns into the rail net.
+            const solveNetOf = this.host.solveNetOf();
+            const net = solveNetOf.get(`${compId}:${componentPin}`);
+            if (net === undefined) return null;
+            for (const [node, netId] of solveNetOf) {
+                if (netId !== net) continue;
+                const sep = node.indexOf(':');
+                if (sep < 0) continue;
+                if (node.slice(0, sep) !== this.host.boardId()) continue;
+                return node.slice(sep + 1);
+            }
+            return null;
+        } catch { return null; }
+    }
+
+    /**
+     * ComponentContext factory (Phase 3 init seam). No existing call sites
+     * in this base — components receive legacy handles today; this is
+     * construction-time only, never built on the tick path.
+     */
+    contextFor(compId: string): ComponentContext {
+        return {
+            engine: this,
+            netOf: (pinId: string): string | null => this.boardNetOf(compId, pinId),
+            peers: (): IComponent[] => this.host.peers(),
+            rng: this.rng,
+            setSeed: this.setSeed,
+        };
+    }
+}
+
 export abstract class ArmRunnerBase implements BoardRunner {
     cpu: any = null;
     boardId: string;
@@ -246,6 +406,13 @@ export abstract class ArmRunnerBase implements BoardRunner {
      * completes. Null when SAB is absent (message fallback needs no writer).
      */
     protected transport: SimTransport | null = null;
+    // Phase 2: typed EngineAdapter owning the bus services installed in
+    // instantiateComponents; created lazily on first use (the subclass
+    // engine does not exist yet during the base constructor). Named
+    // distinctly: several subclasses declare their own `engineAdapter`
+    // field (their adapter overwrites legacy handles after super()).
+    private baseEngineAdapter: ArmEngineAdapter | null = null;
+    private engineSeed: number | undefined = undefined;
 
     constructor(
         protected hexData: string,
@@ -260,6 +427,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         this.speed = options.speed ?? 1.0;
         this.boardId = options.boardId || (componentsDef || [])[0]?.id || 'board_0';
         this.setSerialBaudRate(options.serialBaudRate ?? 9600);
+        this.engineSeed = (options as any)?.seed;
         this.attachSab(options);
         this.instantiateComponents(componentsDef || []);
         this.buildNetlist();
@@ -684,6 +852,38 @@ export abstract class ArmRunnerBase implements BoardRunner {
         } catch { /* writers stay null → postMessage paths */ }
     }
 
+    /** Lazily create the Phase 2 EngineAdapter. Host callbacks read live
+     *  runner/engine state at call time (subclass `engine` field does not
+     *  exist during the base constructor); seed defaults to the fixed
+     *  test seed unless options.seed was supplied. */
+    protected getEngineAdapter(): ArmEngineAdapter {
+        if (!this.baseEngineAdapter) {
+            this.baseEngineAdapter = new ArmEngineAdapter({
+                drive: (pin: string, high: boolean) => { this.engine.setGpioInput?.(pin, high); },
+                cyclesNow: () => this.simCycleCount + this.schedCursor,
+                cyclesPerUs: () => this.cyclesPerMicrosecond(),
+                timeMs: () => {
+                    try { return this.getSimulatedTimeMs(); } catch { return 0; }
+                },
+                enqueue: (delayCycles: number, cb: () => void) => {
+                    this.schedQueue.push({ target: this.simCycleCount + this.schedCursor + delayCycles, cb });
+                },
+                pinToNet: () => this.pinToNet,
+                solveNetOf: () => this.inputSolveNetOf,
+                boardId: () => this.boardId,
+                boardPinFor: (compId: string, pin: string) => this.boardPinForComponentPin(compId, pin),
+                peers: () => Array.from(this.instances.values()) as unknown as IComponent[],
+                stepQuantumMs: (simMs: number) => this.stepQuantum(simMs),
+            }, this.engineSeed);
+        }
+        return this.baseEngineAdapter;
+    }
+
+    /** Seed the adapter PRNG (ComponentContext.rng determinism seam). */
+    setSeed(seed: number): void {
+        try { this.getEngineAdapter().setSeed(seed); } catch { /* seed never breaks sim */ }
+    }
+
     private instantiateComponents(componentsDef: any[]): void {
         for (const cDef of componentsDef) {
             const LogicClass = (LOGIC_REGISTRY as any)[cDef.type];
@@ -694,9 +894,11 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 const slot = this.sabOffsets[cDef.id];
                 inst.sabSlot = Number.isFinite(Number(slot)) ? Number(slot) : -1;
                 if (cDef.attrs) inst.state = { ...inst.state, ...cDef.attrs };
-                // Runner-agnostic board-drive service (plan §5.3): component
-                // → engine input injection without board-type branches.
-                // Engines without input injection simply ignore the call.
+                // Phase 2: legacy handles installed FROM ArmEngineAdapter
+                // (same calls/order/only-if-missing guards as the former
+                // closures). Engines without input injection simply ignore
+                // the drive call (adapter host optional-chains the hook).
+                const adapter = this.getEngineAdapter();
                 // Board clock (monotonic simulated milliseconds). Component
                 // animations (servo travel) need a time base; cycles are
                 // NOT milliseconds on non-AVR engines (ESP32 executes far
@@ -704,59 +906,43 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 // core implies), so 400 deg/s at 16 MHz steps moves ~36x
                 // too slowly there. AVR reports cycles/16 MHz, i.e. the
                 // exact same number as before — no AVR change.
+                // @deprecated _boardTimeMs → nowUs()/1000 via EngineAdapter
                 if (!(inst as any)._boardTimeMs) {
-                    (inst as any)._boardTimeMs = () => {
-                        try { return this.getSimulatedTimeMs(); } catch { return 0; }
-                    };
+                    (inst as any)._boardTimeMs = adapter.legacyBoardTimeMs;
                 }
+                // @deprecated _driveBoardPin → EngineAdapter.drivePin
                 if (!(inst as any)._driveBoardPin) {
-                    (inst as any)._driveBoardPin = (boardPin: string, isHigh: boolean) => {
-                        try { this.engine.setGpioInput?.(String(boardPin), !!isHigh); } catch { /* ignore */ }
-                    };
+                    (inst as any)._driveBoardPin = adapter.drivePin;
                 }
                 // Runner-agnostic clock + net services (plan §5.3).
+                // @deprecated _scheduleBoardCycles → EngineAdapter.schedule(delayCycles, cb)
                 if (!(inst as any)._scheduleBoardCycles) {
-                    (inst as any)._scheduleBoardCycles = (cb: () => void, delayCycles: number) => {
-                        try {
-                            const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
-                            this.schedQueue.push({ target: this.simCycleCount + this.schedCursor + d, cb });
-                        } catch { /* ignore */ }
-                    };
+                    (inst as any)._scheduleBoardCycles = adapter.legacyScheduleBoardCycles;
                 }
+                // @deprecated _boardCyclesNow → EngineAdapter.nowCycles()
                 if (!(inst as any)._boardCyclesNow) {
-                    (inst as any)._boardCyclesNow = () => this.simCycleCount + this.schedCursor;
+                    (inst as any)._boardCyclesNow = adapter.nowCycles;
                 }
+                // @deprecated _boardCyclesPerUs → hidden behind EngineAdapter.nowUs()
                 if (!(inst as any)._boardCyclesPerUs) {
-                    (inst as any)._boardCyclesPerUs = () => this.cyclesPerMicrosecond();
+                    (inst as any)._boardCyclesPerUs = adapter.legacyBoardCyclesPerUs;
                 }
                 // Full-netlist board pin lookup (pinToNet): _boardNetOf only
                 // claims passive-only nets, so protocol parts on active nets
                 // (DS18B20 DQ, DHT DATA) resolved to null and their drives
                 // never reached the engine pin. This is the drive-side twin.
+                // @deprecated _boardPinOf → ComponentContext.netOf (pinToNet flavour)
                 if (!(inst as any)._boardPinOf) {
-                    (inst as any)._boardPinOf = (componentPin: string): string | null => {
-                        try {
-                            const net = this.pinToNet.get(`${cDef.id}:${componentPin}`);
-                            if (net === undefined) return null;
-                            for (const [node, netId] of this.pinToNet) {
-                                if (netId !== net) continue;
-                                const sep = node.indexOf(':');
-                                if (sep < 0 || node.slice(0, sep) !== this.boardId) continue;
-                                return node.slice(sep + 1);
-                            }
-                        } catch { /* ignore */ }
-                        return null;
-                    };
+                    (inst as any)._boardPinOf = (componentPin: string): string | null => adapter.boardPinOf(cDef.id, componentPin);
                 }
+                // @deprecated _boardPinFor → ComponentContext.netOf (pinToNet flavour)
                 if (!(inst as any)._boardPinFor) {
                     // pinToNet-based board-pin lookup (wire+bridge netlist):
                     // unlike _boardNetOf (solve map, wire-only nets), this
                     // resolves pins on active-component nets too — models
                     // driving outputs (74HC165 Q7) need their MCU pin even
                     // when the net isn't solve-owned.
-                    (inst as any)._boardPinFor = (componentPin: string): string | null => {
-                        try { return this.boardPinForComponentPin(cDef.id, String(componentPin)); } catch { return null; }
-                    };
+                    (inst as any)._boardPinFor = (componentPin: string): string | null => adapter.boardPinFor(cDef.id, componentPin);
                 }
                 // NeoPixelProtocol freq detection defaults non-Pico/ESP32
                 // boards to 16MHz (bit threshold 9 cycles) — preset the
@@ -770,28 +956,16 @@ export abstract class ArmRunnerBase implements BoardRunner {
                         (inst as any).freqDetected = true;
                     } catch { /* preset never breaks boot */ }
                 }
+                // @deprecated _boardNetOf → ComponentContext.netOf (solve-map flavour)
                 if (!(inst as any)._boardNetOf) {
-                    (inst as any)._boardNetOf = (componentPin: string): string | null => {
-                        try {
-                            // Wire-only map: pinToNet bridges resistor bodies
-                            // on purpose (output fan-out), which merges every
-                            // pulled-up keypad column into the rail net — the
-                            // handler then drove the WRONG column (or a rail
-                            // pin). The solve map keeps wires ideal and parts
-                            // separate, which is what a component pin's own
-                            // net means.
-                            const net = this.inputSolveNetOf.get(`${cDef.id}:${componentPin}`);
-                            if (net === undefined) return null;
-                            for (const [node, netId] of this.inputSolveNetOf) {
-                                if (netId !== net) continue;
-                                const sep = node.indexOf(':');
-                                if (sep < 0) continue;
-                                if (node.slice(0, sep) !== this.boardId) continue;
-                                return node.slice(sep + 1);
-                            }
-                            return null;
-                        } catch { return null; }
-                    };
+                    // Wire-only map: pinToNet bridges resistor bodies
+                    // on purpose (output fan-out), which merges every
+                    // pulled-up keypad column into the rail net — the
+                    // handler then drove the WRONG column (or a rail
+                    // pin). The solve map keeps wires ideal and parts
+                    // separate, which is what a component pin's own
+                    // net means. (Adapter.boardNetOf — same body.)
+                    (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(cDef.id, componentPin);
                 }
                 this.instances.set(cDef.id, inst);
             } catch { /* skip bad component */ }

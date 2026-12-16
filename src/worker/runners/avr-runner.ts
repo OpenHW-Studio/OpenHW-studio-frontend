@@ -1,6 +1,7 @@
 import { CPU, timer0Config, timer1Config, timer2Config, AVRTimer, ATtinyTimer1, attinyTimer1Config, avrInstruction, AVRADC, adcConfig, AVRUSART, usart0Config, AVRTWI, twiConfig, AVRSPI, spiConfig, AVRIOPort, portAConfig, portBConfig, portCConfig, portDConfig, portEConfig, portFConfig, portGConfig, portHConfig, portJConfig, portKConfig, portLConfig, PinState, AVREEPROM, EEPROMMemoryBackend, AVRWatchdog, watchdogConfig, AVRClock } from 'avr8js';
 import { megaTimer0Config, megaTimer1Config, megaTimer2Config, megaTimer3Config, megaTimer4Config, megaTimer5Config, megaUsart0Config, megaAdcConfig, megaTwiConfig, megaSpiConfig, megaPortDConfig, megaPortEConfig } from './mega-timers.ts';
 import { BaseComponent } from '@openhw/emulator';
+import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
 import { UNO_DIGITAL_PINS, UNO_ANALOG_PINS, MEGA_DIGITAL_PINS, MEGA_ANALOG_PINS } from '../board-profiles.ts';
 import { parse } from '../fs/fs-builders.ts';
 import { SabStateWriter, SabCommandReader, SabEventWriter, SabPinWriter, SabDebugWriter, SabSerialRing, SabDisplayWriter, SabProtocolWriter, sabKindForType } from '../sab/layout.ts';
@@ -55,6 +56,117 @@ const MEGA_PORT_TABLES: Record<string, string[]> = {
 // Mega hardware SPI pins (Uno: 11/12/13 MOSI/MISO/SCK).
 const MEGA_SPI_PINS = { mosi: '51', miso: '50', sck: '52' };
 const UNO_SPI_PINS = { mosi: '11', miso: '12', sck: '13' };
+
+// Phase 2 EngineAdapter (UNIFIED-API-PLAN.md §5): the former
+// provideBusServices closures, formalized as a typed adapter. Legacy
+// per-instance handles are now installed FROM this adapter (bound fields,
+// one allocation per runner) with identical calls/order/guards.
+// Fixed default seed: deterministic rng() until setSeed() is called.
+const DEFAULT_ENGINE_SEED = 0xC0FFEE;
+
+/** Runner-owned state the adapter reads lazily (call time, never cached). */
+export interface AvrEngineAdapterHost {
+    drive(boardPin: string, high: boolean): void;
+    cyclesNow(): number;
+    schedule(delayCycles: number, cb: () => void): void;
+    pinToNet(): Map<string, number>;
+    boardId(): string;
+    peers(): IComponent[];
+    stepQuantumMs(simMs: number): void;
+}
+
+export class AvrEngineAdapter implements EngineAdapter {
+    private rngState: number;
+
+    constructor(
+        private readonly host: AvrEngineAdapterHost,
+        seed: number = DEFAULT_ENGINE_SEED,
+    ) {
+        this.rngState = seed >>> 0;
+    }
+
+    capabilities(): string[] {
+        // gpio: driveInput/port injection. i2c: AVRTWI (TWIAdapter) bridge.
+        // spi: AVRSPI onByte bridge. pwm: dispatchOptionalPwm edge dispatch.
+        // No 'persistence': guest EEPROM exists internally, but this runner
+        // exposes no fs() backing store seam — not claimed (do not invent).
+        // No 'quantum-sync': stepQuantum below is lockstep pacing, not the
+        // dual-core/WASM sync the flag denotes in the contract.
+        return ['gpio', 'i2c', 'spi', 'pwm'];
+    }
+
+    drivePin = (boardPin: string, high: boolean): void => {
+        try { this.host.drive(boardPin, high); } catch { /* ignore */ }
+    };
+
+    // No readPin: sampleOutput() returns CPU port {level, driving}, not a
+    // board-pin voltage — mapping it would invent volts (wrong for analog).
+    nowCycles = (): number => this.host.cyclesNow();
+
+    // Same absolute cpu.cycles domain as nowCycles (16 cycles/µs @16MHz);
+    // legacy callers divide _boardCyclesNow by 16 themselves.
+    nowUs = (): number => this.host.cyclesNow() / 16;
+
+    schedule = (delayCycles: number, cb: () => void): void => {
+        try { this.host.schedule(delayCycles, cb); } catch { /* ignore */ }
+    };
+
+    // Runner stepQuantum takes sim MILLISECONDS (lockstep scheduler);
+    // the adapter contract takes cycles — convert at this boundary.
+    stepQuantum = (cycles: number): void => {
+        const c = Number(cycles);
+        if (!(c > 0) || !Number.isFinite(c)) return;
+        this.host.stepQuantumMs(c / 16000);
+    };
+
+    rng = (): number => {
+        // mulberry32 — seeded PRNG, the only sanctioned randomness source.
+        let t = (this.rngState = (this.rngState + 0x6D2B79F5) >>> 0);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    setSeed = (seed: number): void => {
+        this.rngState = seed >>> 0;
+    };
+
+    // @deprecated legacy _scheduleBoardCycles argument order (cb, delay).
+    legacyScheduleBoardCycles = (cb: () => void, delayCycles: number): void => {
+        this.schedule(delayCycles, cb);
+    };
+
+    /** Board-side pin label sharing a net with compId:componentPin (was _boardNetOf). */
+    boardNetOf(compId: string, componentPin: string): string | null {
+        try {
+            const pinToNet = this.host.pinToNet();
+            const net = pinToNet.get(`${compId}:${componentPin}`);
+            if (net === undefined) return null;
+            for (const [node, netId] of pinToNet) {
+                if (netId !== net) continue;
+                const [bId, bPin] = node.split(':');
+                if (bId !== this.host.boardId() || !bPin) continue;
+                return /^D\d+$/i.test(bPin) ? bPin.substring(1) : bPin;
+            }
+            return null;
+        } catch { return null; }
+    }
+
+    /**
+     * ComponentContext factory (Phase 3 init seam). No existing call sites
+     * in this runner — components receive legacy handles today; this is
+     * construction-time only, never built on the tick path.
+     */
+    contextFor(compId: string): ComponentContext {
+        return {
+            engine: this,
+            netOf: (pinId: string): string | null => this.boardNetOf(compId, pinId),
+            peers: (): IComponent[] => this.host.peers(),
+            rng: this.rng,
+            setSeed: this.setSeed,
+        };
+    }
+}
 
 export class AVRRunner {
     cpu: CPU | null = null;
@@ -162,6 +274,10 @@ export class AVRRunner {
     private evtWriter: SabEventWriter | null = null;
     /** Worker-owned debug service (public for DEBUG_STEP fallback queueing). */
     public debugService: DebugService | null = null;
+    // Phase 2: typed EngineAdapter owning the bus services below; created
+    // lazily on first use (host callbacks read runner state at call time).
+    private engineAdapter: AvrEngineAdapter | null = null;
+    private engineSeed: number | undefined = undefined;
 
     constructor(
         hexData: string,
@@ -180,6 +296,7 @@ export class AVRRunner {
         this.boardId = options.boardId || fallbackBoard?.id || 'openhw-arduino-uno_0';
         this.boardType = String((options as any)?.boardType || (componentsDef || []).find((c: any) => String(c?.id) === String(this.boardId))?.type || '');
         this.setSerialBaudRate(options.serialBaudRate ?? 9600);
+        this.engineSeed = (options as any)?.seed;
 
         const isMega = this.boardId.toLowerCase().includes('mega');
         // Native ATtiny85 path (avr8js generic CPU + PORTB + tiny timers).
@@ -851,38 +968,53 @@ export class AVRRunner {
         return compPin === targetPin || compPin === `D${targetPin}` || compPin === `A${targetPin}`;
     }
 
+    /** Lazily create the Phase 2 EngineAdapter (host callbacks read live
+     *  runner state at call time; seed defaults to the fixed test seed). */
+    private getEngineAdapter(): AvrEngineAdapter {
+        if (!this.engineAdapter) {
+            this.engineAdapter = new AvrEngineAdapter({
+                drive: (boardPin: string, high: boolean) => this.driveInput(boardPin, high),
+                cyclesNow: () => this.cpu?.cycles ?? 0,
+                schedule: (delayCycles: number, cb: () => void) => {
+                    (this.cpu as any)?.addClockEvent?.(cb, delayCycles);
+                },
+                pinToNet: () => this.pinToNet,
+                boardId: () => this.boardId,
+                peers: () => Array.from(this.instances.values()) as unknown as IComponent[],
+                stepQuantumMs: (simMs: number) => this.stepQuantum(simMs),
+            }, this.engineSeed);
+        }
+        return this.engineAdapter;
+    }
+
+    /** Seed the adapter PRNG (ComponentContext.rng determinism seam). */
+    setSeed(seed: number): void {
+        try { this.getEngineAdapter().setSeed(seed); } catch { /* seed never breaks sim */ }
+    }
+
     /** Provide runner-agnostic bus services to one instance (plan §5.3).
      * Fills only missing handles; legacy AVR handles stay installed by the
-     * surrounding code as fallback. Safe to call every tick (idempotent). */
+     * surrounding code as fallback. Safe to call every tick (idempotent).
+     * Phase 2: handles are installed FROM AvrEngineAdapter (same calls,
+     * same order, same only-if-missing guards as the former closures). */
     private provideBusServices(inst: BaseComponent, compId: string): void {
         try {
+            const adapter = this.getEngineAdapter();
+            // @deprecated _driveBoardPin → use EngineAdapter.drivePin
             if (!(inst as any)._driveBoardPin) {
-                (inst as any)._driveBoardPin = (boardPin: string, isHigh: boolean) => {
-                    try { this.driveInput(boardPin, isHigh); } catch { /* ignore */ }
-                };
+                (inst as any)._driveBoardPin = adapter.drivePin;
             }
+            // @deprecated _scheduleBoardCycles → use EngineAdapter.schedule(delayCycles, cb)
             if (!(inst as any)._scheduleBoardCycles) {
-                (inst as any)._scheduleBoardCycles = (cb: () => void, delayCycles: number) => {
-                    try { (this.cpu as any)?.addClockEvent?.(cb, delayCycles); } catch { /* ignore */ }
-                };
+                (inst as any)._scheduleBoardCycles = adapter.legacyScheduleBoardCycles;
             }
+            // @deprecated _boardCyclesNow → use EngineAdapter.nowCycles()
             if (!(inst as any)._boardCyclesNow) {
-                (inst as any)._boardCyclesNow = () => this.cpu?.cycles ?? 0;
+                (inst as any)._boardCyclesNow = adapter.nowCycles;
             }
+            // @deprecated _boardNetOf → use ComponentContext.netOf (adapter.contextFor)
             if (!(inst as any)._boardNetOf) {
-                (inst as any)._boardNetOf = (componentPin: string): string | null => {
-                    try {
-                        const net = this.pinToNet.get(`${compId}:${componentPin}`);
-                        if (net === undefined) return null;
-                        for (const [node, netId] of this.pinToNet) {
-                            if (netId !== net) continue;
-                            const [bId, bPin] = node.split(':');
-                            if (bId !== this.boardId || !bPin) continue;
-                            return /^D\d+$/i.test(bPin) ? bPin.substring(1) : bPin;
-                        }
-                        return null;
-                    } catch { return null; }
-                };
+                (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(compId, componentPin);
             }
         } catch { /* provider install never breaks sim */ }
     }
