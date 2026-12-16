@@ -35,6 +35,7 @@ import {
   type SPIBridge,
 } from '../bus-bridge.ts';
 import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
+import f4WasmUrl from 'stm32f4-emu/wasm?url';
 
 // F4 UART map (package docs/boards/*.md + site/test_arduino_boards.mjs):
 // Arduino `Serial` follows the core variant files per board —
@@ -1210,7 +1211,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 try {
                     const [svdRes, wasmRes] = await Promise.all([
                         fetch(`/vendor/board-engines/stm32f4-emu/site/vendor/${svdName}`).catch(() => null),
-                        fetch('/wasm/stm32_periph_wasm_bg.wasm').catch(() => null),
+                        fetch(f4WasmUrl || '/wasm/stm32_periph_wasm_bg.wasm').catch(() => null),
                     ]);
                     let res = svdRes && svdRes.ok ? svdRes : null;
                     if (!res) {

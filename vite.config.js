@@ -278,6 +278,7 @@ export default defineConfig(({ mode }) => {
         { find: /^stm32f4-emu$/, replacement: path.join(f4EngineDir, 'stm32f4.js') },
         { find: /^stm32f4-emu\/stm32f4$/, replacement: path.join(f4EngineDir, 'stm32f4.js') },
         { find: /^stm32f4-emu\/vendor$/, replacement: path.join(f4EngineDir, 'vendor/stm32_periph_wasm.js') },
+        { find: /^stm32f4-emu\/wasm(\?.*)?$/, replacement: path.join(f4EngineDir, 'vendor/stm32_periph_wasm_bg.wasm') + '$1' },
         // node:crypto has no browser build. The only in-repo consumer is
         // esp32-emu's partition-table MD5 (custom CSV path, never hit on
         // merged-bin boot) — stub it so the worker-entry transform loads.
