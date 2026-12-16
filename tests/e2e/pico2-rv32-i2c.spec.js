@@ -17,6 +17,8 @@ static void sendCmd(uint8_t c) {
 void setup() {
   Serial1.begin(115200);
   Serial1.println("RV32_I2C_START");
+  Serial1.flush();
+  delay(50);
   Wire.setSDA(4);
   Wire.setSCL(5);
   Wire.begin();
@@ -42,6 +44,7 @@ void setup() {
 }
 
 void loop() {
+  Serial1.println("RV32_I2C_TICK");
   delay(500);
 }
 `;

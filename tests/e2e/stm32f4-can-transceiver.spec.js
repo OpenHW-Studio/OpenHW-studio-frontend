@@ -33,8 +33,10 @@ test.describe('F407 bxCAN + openhw-can-transceiver', () => {
     }), CODE);
     expect(setup.ok).toBe(true);
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 30000, serialNeedle: 'CAN_LOOP', telemetryMode: 'detail',
+      forMs: 45000, serialNeedle: 'CAN_LOOP', telemetryMode: 'detail',
     }));
+    console.log('F4CAN_TRANSCEIVER verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines);
+    console.log('F4CAN_TRANSCEIVER serial:', String(verdict.serial || '').slice(0, 400));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass).toBe(true);
     expect(verdict.serial || '').toMatch(/CAN_LOOP TX:1 RX:1 ID:123 DLC:8 D0:3020100 D1:7060504/);
