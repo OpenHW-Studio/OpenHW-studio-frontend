@@ -19,6 +19,8 @@ export function normalizeBoardKind(source) {
   if (s.includes('uno-r4') || s.includes('unor4') || s.includes('ra4m1')) return 'uno_r4_minima';
   // W5500-EVB-Pico carriers before bare pico (type contains 'pico' too).
   if (s.includes('pico-2-eth') || s.includes('pico2-eth') || s.includes('5500_evb_pico2') || s.includes('pico2eth')) return 'pico_2_eth';
+  if (s.includes('pico-2-w6300') || s.includes('pico2-w6300') || s.includes('6300_evb_pico2')) return 'pico_w6300_2';
+  if (s.includes('pico-w6300') || s.includes('6300_evb_pico') || s.includes('w6300')) return 'pico_w6300';
   if (s.includes('pico-eth') || s.includes('picoeth') || s.includes('5500_evb_pico') || s.includes('w5500')) return 'pico_eth';
   // RP2354B (Clintech Pico class) before Pico 2 / bare pico.
   if (s.includes('2354b') || s.includes('clintech') || s.includes('pico-2354')) return 'rp2354b';

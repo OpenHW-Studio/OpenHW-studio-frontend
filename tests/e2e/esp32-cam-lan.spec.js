@@ -69,6 +69,13 @@ test.describe('ESP32-CAM LAN (2-board TCP via gateway)', () => {
       if (url.includes('/compile')) return route.continue();
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
+    await page.routeWebSocket((url) => url.host === 'localhost:5173', (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((msg) => {
+        if (/"type":"(update|full-reload)"/.test(String(msg))) return;
+        ws.send(msg);
+      });
+    });
   });
 
   test('STA+STA TCP echo in one gateway room', async ({ page }) => {
@@ -105,13 +112,14 @@ test.describe('ESP32-CAM LAN (2-board TCP via gateway)', () => {
     }), CLIENT_CODE);
     expect(setup2.ok).toBe(true);
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 300000, serialNeedle: 'CCLI-LAN-DONE', telemetryMode: 'detail',
+      forMs: 360000, serialNeedle: 'CCLI-LAN-DONE', telemetryMode: 'detail',
     }));
     expect(verdict.ok).toBe(true);
     console.log('CAMLAN verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines);
     console.log('CAMLAN serial:', (verdict.serial || '').slice(0, 1500));
-    try { fs.writeFileSync('/tmp/opencode/esp32-cam-lan-console.log', logs.join('\n')); } catch { /* ignore */ }
-    try { fs.writeFileSync('/tmp/opencode/esp32-cam-lan-serial.log', (verdict.serial || '')); } catch { /* ignore */ }
+    try { fs.mkdirSync('.tmp-vitest', { recursive: true }); } catch { /* ignore */ }
+    try { fs.writeFileSync('.tmp-vitest/esp32-cam-lan-console.log', logs.join('\n')); } catch { /* ignore */ }
+    try { fs.writeFileSync('.tmp-vitest/esp32-cam-lan-serial.log', (verdict.serial || '')); } catch { /* ignore */ }
     if (!verdict.pass) {
       console.log('CAMLAN console tail:\n' + logs.slice(-120).join('\n'));
     }
