@@ -169,6 +169,7 @@ import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses, spiBusForSck } from '../bus-bridge.ts';
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
+import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
 
 const WASM_URL = '/wasm/esp32sim-bridge.wasm';
 const MICROPYTHON_BASE_URL = '/firmware/micropython_esp32.bin';
@@ -648,6 +649,103 @@ function createJitHost() {
     };
 }
 
+// ── Phase 2 EngineAdapter (frozen v1 types, @openhw/emulator core) ──
+// Typed wrapper over the handle installation ArmRunnerBase performs in
+// instantiateComponents (arm-runner-base.ts, Phase 2 parallel work):
+// _driveBoardPin → drivePin, _boardCyclesNow → nowCycles, _boardCyclesPerUs
+// hides behind nowUs, _scheduleBoardCycles → schedule (adapter arg order
+// normalized to (delayCycles, cb) per the frozen contract). Those legacy
+// handles are @deprecated: ArmRunnerBase installs them from its own
+// adapter; this runner adapter delegates to the SAME underlying
+// ops (engine.setGpioInput hook, base sched queue, simCycleCount domain),
+// so behavior is identical either way. No component consumes ctx yet
+// (Phase 3 init(ctx)); rng/setSeed are wired here for that seam.
+interface Esp32ScAdapterHost {
+    drivePin(boardPin: string, high: boolean): void;
+    pinLevel(boardPin: string): boolean | undefined;
+    readAnalog?(boardPin: string): number;
+    nowCycles(): number;
+    cyclesPerUs(): number;
+    schedule(delayCycles: number, cb: () => void): void;
+    stepQuantumMs?(simMs: number): void;
+    quantumSync?(): boolean;
+    diag?(): Record<string, any>;
+    /** Canonical seeded-PRNG state lives on the base adapter (options.seed
+     *  honored there); this adapter delegates so every ctx shares one state. */
+    drawRng(): number;
+    reseedRng(seed: number): void;
+}
+
+export class Esp32ScEngineAdapter implements EngineAdapter {
+    constructor(private readonly host: Esp32ScAdapterHost) {}
+    capabilities(): string[] {
+        // Verified code paths in this runner: gpio (bridge gpio set/get),
+        // uart (esp32sim_in_text + TX drain), i2c/spi (wireBusBridges host
+        // bridges), pwm (LEDC snapshot → onPWM/onPWMSignal), i2s (PCM RX
+        // feed + TX snapshot), sd (engine SPI-slave kind=5 seeded from the
+        // JS SD model's storage). quantum-sync only on dual-core chips
+        // (classic LX6, S3, S31, CAM, P4 register a paired-core engine;
+        // single-core C3/C5/C6/C61/H2 omit it). NOT claimed: neopixel/1wire
+        // (no RMT/one-wire transaction export — header GAP), persistence
+        // (no fs() seam in this runner), diag (diag()/JIT census is exposed
+        // via diag() below but no in-src consumer branches on a capability).
+        const caps = ['gpio', 'uart', 'i2c', 'spi', 'pwm', 'i2s', 'sd'];
+        try { if (this.host.quantumSync?.()) caps.push('quantum-sync'); } catch { /* flag read never breaks */ }
+        return caps;
+    }
+    drivePin(boardPin: string, high: boolean): void {
+        try { this.host.drivePin(String(boardPin), !!high); } catch { /* drive never breaks tick */ }
+    }
+    readPin(boardPin: string): number | null {
+        try {
+            const v = this.host.readAnalog?.(String(boardPin));
+            if (typeof v === 'number' && Number.isFinite(v)) return v;
+        } catch { /* fall through to digital level */ }
+        try {
+            const lvl = this.host.pinLevel(String(boardPin));
+            if (lvl === undefined) return null;
+            return lvl ? 3.3 : 0;
+        } catch { return null; }
+    }
+    nowCycles(): number { try { return Math.floor(Number(this.host.nowCycles()) || 0); } catch { return 0; } }
+    nowUs(): number {
+        try {
+            const perUs = Number(this.host.cyclesPerUs()) || 0;
+            return perUs > 0 ? Math.floor(this.host.nowCycles() / perUs) : 0;
+        } catch { return 0; }
+    }
+    schedule(delayCycles: number, cb: () => void): void {
+        try { this.host.schedule(delayCycles, cb); } catch { /* schedule never breaks tick */ }
+    }
+    /** Advance by a cycle quantum via the inherited lockstep
+     *  stepQuantum(simMs) (ArmRunnerBase Phase-A API); ms derived in the
+     *  simCycleCount domain (cycles ÷ cyclesPerUs), the same scale nowUs
+     *  uses. Paired-core sync itself happens inside the engine's own run. */
+    stepQuantum(cycles: number): void {
+        try {
+            const c = Math.floor(Number(cycles) || 0);
+            if (c <= 0 || typeof this.host.stepQuantumMs !== 'function') return;
+            const perUs = Number(this.host.cyclesPerUs()) || 0;
+            if (!(perUs > 0)) return;
+            this.host.stepQuantumMs(c / (perUs * 1000));
+        } catch { /* quantum never breaks stepping */ }
+    }
+    /** Seeded PRNG [0,1) (mulberry32 on the base adapter) — the ctx.rng()
+     *  source (catalog §9.7). Fixed default seed until setSeed/options.seed. */
+    rng(): number {
+        try { return this.host.drawRng(); } catch { return 0; }
+    }
+    /** Reseed the canonical (base adapter) PRNG shared by every ctx. */
+    setSeed(seed: number): void {
+        try { this.host.reseedRng(Math.floor(Number(seed) || 0)); } catch { /* seed never breaks sim */ }
+    }
+    /** Passthrough to Esp32ScRunner.diag() (boot + JIT census). Not a declared
+     *  capability: no in-src consumer branches on 'diag' today. */
+    diag(): Record<string, any> {
+        try { return this.host.diag?.() || {}; } catch { return {}; }
+    }
+}
+
 export class Esp32ScRunner extends ArmRunnerBase {
     protected uartTxPins = ['1', 'D1', 'TX', 'TX0', 'GPIO1'];
     protected uartRxPins = ['3', 'D3', 'RX', 'RX0', 'GPIO3'];
@@ -709,6 +807,33 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
     protected engine = this.makeEngine();
 
+    /** Phase 2 EngineAdapter over the base-installed legacy handles (same
+     *  underlying ops; see Esp32ScEngineAdapter). Declared after `engine` so
+     *  host closures defer to it at call time. */
+    readonly engineAdapter = new Esp32ScEngineAdapter({
+        drivePin: (boardPin, high) => { try { this.engine.setGpioInput?.(boardPin, high); } catch { /* ignore */ } },
+        pinLevel: (boardPin) => { try { return (this.pinStates as any)?.[boardPin]; } catch { return undefined; } },
+        readAnalog: (boardPin) => { try { return this.engine.readAnalog?.(boardPin) ?? NaN; } catch { return NaN; } },
+        nowCycles: () => this.simCycleCount + this.schedCursor,
+        cyclesPerUs: () => this.cyclesPerMicrosecond(),
+        schedule: (delayCycles, cb) => {
+            // Identical target math + queue as the base _scheduleBoardCycles
+            // install (schedQueue is private to ArmRunnerBase).
+            try {
+                const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+                const q = (this as any).schedQueue;
+                if (Array.isArray(q)) q.push({ target: this.simCycleCount + this.schedCursor + d, cb });
+            } catch { /* ignore */ }
+        },
+        stepQuantumMs: (simMs) => { try { this.stepQuantum(simMs); } catch { /* ignore */ } },
+        // Dual-core silicon in CHIP_CONFIG: classic LX6 (esp32/esp32cam),
+        // S3, S31 (RV32IMAFC dual-core, per its config comment) and P4.
+        quantumSync: () => ['esp32', 'esp32s3', 'esp32s31', 'esp32cam', 'esp32p4'].includes(this.chip),
+        diag: () => this.diag(),
+        drawRng: () => { try { return this.getEngineAdapter().rng(); } catch { return 0; } },
+        reseedRng: (seed) => { try { this.getEngineAdapter().setSeed(seed); } catch { /* ignore */ } },
+    });
+
     private get cfg(): Esp32ChipConfig { return CHIP_CONFIG[this.chip] || CHIP_CONFIG.esp32; }
 
     constructor(
@@ -766,6 +891,43 @@ export class Esp32ScRunner extends ArmRunnerBase {
         } catch { /* attrs snapshot never breaks construction */ }
         void this.boot(this.cfg.family);
     }
+
+    /** Phase 2 glue: ComponentContext over this runner's EngineAdapter.
+     *  Not handed to components yet (Phase 3 init(ctx)); legacy handles
+     *  remain base-installed meanwhile. peers() casts the live instance
+     *  map (BaseComponent becomes the IComponent reference impl in Phase 3). */
+    public componentContextFor(compId: string): ComponentContext {
+        const adapter = this.engineAdapter;
+        const id = String(compId || '');
+        try {
+            // Glue (netOf/peers/rng/setSeed) from the base adapter's factory —
+            // identical semantics to every other ARM runner — with this
+            // runner's adapter swapped in as the engine surface.
+            const baseCtx = this.getEngineAdapter().contextFor(id);
+            return {
+                engine: adapter,
+                netOf: baseCtx.netOf,
+                peers: baseCtx.peers,
+                rng: baseCtx.rng,
+                setSeed: (seed: number) => adapter.setSeed(seed),
+            };
+        } catch {
+            return {
+                engine: adapter,
+                netOf: (pinId: string): string | null => {
+                    try { return this.boardPinForComponentPin(id, String(pinId)); } catch { return null; }
+                },
+                peers: () => Array.from(this.instances.values()) as unknown as IComponent[],
+                rng: () => adapter.rng(),
+                setSeed: (seed: number) => adapter.setSeed(seed),
+            };
+        }
+    }
+
+    /** Phase 2 determinism seam: reseed this runner's adapter PRNG (§9.7). */
+    public setSeed(seed: number): void { this.engineAdapter.setSeed(seed); }
+    /** Next seeded-PRNG draw in [0,1) from this runner's adapter. */
+    public rng(): number { return this.engineAdapter.rng(); }
 
     /** Board GPIOs wired to a host I2C SDA/SCL line. I2C is open-drain: an
      *  unaddressed slave model reports 0 V on SDA, which must NOT be injected

@@ -28,6 +28,7 @@ import {
   type I2CBridge,
   type SPIBridge,
 } from '../bus-bridge.ts';
+import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
 
 // Blue Pill USART1: TX=PA9, RX=PA10.
 // Board LED map (matches emulator shells + package chip table):
@@ -79,10 +80,128 @@ function portPinFor(pinId: string): [string, number] | [null, -1] {
     return [null, -1];
 }
 
+// ── Phase 2 EngineAdapter (frozen v1 types, @openhw/emulator core) ──
+// Typed wrapper over the handle installation ArmRunnerBase performs in
+// instantiateComponents (arm-runner-base.ts, Phase 2 parallel work):
+// _driveBoardPin → drivePin, _boardCyclesNow → nowCycles, _boardCyclesPerUs
+// hides behind nowUs, _scheduleBoardCycles → schedule (adapter arg order
+// normalized to (delayCycles, cb) per the frozen contract). Those legacy
+// handles are @deprecated: ArmRunnerBase installs them from its own
+// adapter; this runner adapter delegates to the SAME underlying
+// ops (engine.setGpioInput hook, base sched queue, simCycleCount domain),
+// so behavior is identical either way. The one runner-local legacy handle
+// (_boardEdgeCycle, exact engine edge stamps) IS installed from this
+// adapter (edgeCycleFor below). No component consumes ctx yet (Phase 3
+// init(ctx)); rng/setSeed delegate to the base adapter's seeded PRNG.
+// stepQuantum(cycles) is exposed like the base adapter's (lockstep pacing
+// conversion) but 'quantum-sync' is NOT claimed: F1 is single-core.
+interface Stm32f1AdapterHost {
+    drivePin(boardPin: string, high: boolean): void;
+    pinLevel(boardPin: string): boolean | undefined;
+    nowCycles(): number;
+    cyclesPerUs(): number;
+    schedule(delayCycles: number, cb: () => void): void;
+    stepQuantumMs?(simMs: number): void;
+    edgeCycle?(compId: string, pinId: string): number;
+    /** Canonical seeded-PRNG state lives on the base adapter (options.seed
+     *  honored there); this adapter delegates so every ctx shares one state. */
+    drawRng(): number;
+    reseedRng(seed: number): void;
+}
+
+export class Stm32f1EngineAdapter implements EngineAdapter {
+    constructor(private readonly host: Stm32f1AdapterHost) {}
+    capabilities(): string[] {
+        // Verified code paths in this runner: gpio (engine gpio hooks +
+        // setGpioInput), uart (usart1/usart2 onData + send), i2c (I2C1
+        // bridge via wireBusBridges), spi (SPI1 bridge + injectMiso), pwm
+        // (TIM endpoints → onPWMSignal), 1wire (DHT/OneWire fine stepping:
+        // dhtFineEngaged/stepDhtFine + presence caches), neopixel (exact
+        // _boardEdgeCycle edge stamps for µs pulse decode). NOT claimed:
+        // quantum-sync (single-core), sd/persistence (no runner-attached
+        // SD device or fs() seam in this runner; SD rides generic SPI
+        // bridge models).
+        return ['gpio', 'uart', 'i2c', 'spi', 'pwm', '1wire', 'neopixel'];
+    }
+    drivePin(boardPin: string, high: boolean): void {
+        try { this.host.drivePin(String(boardPin), !!high); } catch { /* drive never breaks tick */ }
+    }
+    readPin(boardPin: string): number | null {
+        // No analog read path on this facade (readAnalog returns NaN), so
+        // the digital published level is the honest sample; null = unknown pin.
+        try {
+            const lvl = this.host.pinLevel(String(boardPin));
+            if (lvl === undefined) return null;
+            return lvl ? 3.3 : 0;
+        } catch { return null; }
+    }
+    nowCycles(): number { try { return Math.floor(Number(this.host.nowCycles()) || 0); } catch { return 0; } }
+    nowUs(): number {
+        try {
+            const perUs = Number(this.host.cyclesPerUs()) || 0;
+            return perUs > 0 ? Math.floor(this.host.nowCycles() / perUs) : 0;
+        } catch { return 0; }
+    }
+    schedule(delayCycles: number, cb: () => void): void {
+        try { this.host.schedule(delayCycles, cb); } catch { /* schedule never breaks tick */ }
+    }
+    /** Advance by a cycle quantum via the inherited lockstep
+     *  stepQuantum(simMs) (ArmRunnerBase Phase-A API); ms derived in the
+     *  simCycleCount domain (cycles ÷ cyclesPerUs), the same scale nowUs
+     *  uses. Lockstep pacing only — not claimed as 'quantum-sync'. */
+    stepQuantum(cycles: number): void {
+        try {
+            const c = Math.floor(Number(cycles) || 0);
+            if (c <= 0 || typeof this.host.stepQuantumMs !== 'function') return;
+            const perUs = Number(this.host.cyclesPerUs()) || 0;
+            if (!(perUs > 0)) return;
+            this.host.stepQuantumMs(c / (perUs * 1000));
+        } catch { /* quantum never breaks stepping */ }
+    }
+    /** Seeded PRNG [0,1) (mulberry32 on the base adapter) — the ctx.rng()
+     *  source (catalog §9.7). Fixed default seed until setSeed/options.seed. */
+    rng(): number {
+        try { return this.host.drawRng(); } catch { return 0; }
+    }
+    /** Reseed the canonical (base adapter) PRNG shared by every ctx. */
+    setSeed(seed: number): void {
+        try { this.host.reseedRng(Math.floor(Number(seed) || 0)); } catch { /* seed never breaks sim */ }
+    }
+    /** @deprecated Backs the legacy `_boardEdgeCycle` handle (installed from
+     *  this adapter in buildAdcCache): exact engine edge stamp for one
+     *  component pin, or NaN when never stamped. */
+    edgeCycleFor(compId: string, pinId: string): number {
+        try { return this.host.edgeCycle?.(String(compId), String(pinId)) ?? NaN; } catch { return NaN; }
+    }
+}
+
 export class Stm32f1Runner extends ArmRunnerBase {
     protected uartTxPins = [...F1_UART_TX, ...F1_UART2_TX];
     protected uartRxPins = [...F1_UART_RX, ...F1_UART2_RX];
     protected engine = this.makeEngine();
+
+    /** Phase 2 EngineAdapter over the base-installed legacy handles (same
+     *  underlying ops; see Stm32f1EngineAdapter). Declared after `engine` so
+     *  host closures defer to it at call time. */
+    readonly engineAdapter = new Stm32f1EngineAdapter({
+        drivePin: (boardPin, high) => { try { this.engine.setGpioInput?.(boardPin, high); } catch { /* ignore */ } },
+        pinLevel: (boardPin) => { try { return (this.pinStates as any)?.[boardPin]; } catch { return undefined; } },
+        nowCycles: () => this.simCycleCount + this.schedCursor,
+        cyclesPerUs: () => this.cyclesPerMicrosecond(),
+        schedule: (delayCycles, cb) => {
+            // Identical target math + queue as the base _scheduleBoardCycles
+            // install (schedQueue is private to ArmRunnerBase).
+            try {
+                const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+                const q = (this as any).schedQueue;
+                if (Array.isArray(q)) q.push({ target: this.simCycleCount + this.schedCursor + d, cb });
+            } catch { /* ignore */ }
+        },
+        stepQuantumMs: (simMs) => { try { this.stepQuantum(simMs); } catch { /* ignore */ } },
+        edgeCycle: (compId, pinId) => { try { return this.f1EdgeTcounts.get(`${compId}:${pinId}`) ?? NaN; } catch { return NaN; } },
+        drawRng: () => { try { return this.getEngineAdapter().rng(); } catch { return 0; } },
+        reseedRng: (seed) => { try { this.getEngineAdapter().setSeed(seed); } catch { /* ignore */ } },
+    });
     private mcu: any = null;
     private chip: string;
 
@@ -113,6 +232,43 @@ export class Stm32f1Runner extends ArmRunnerBase {
         } catch { /* snapshot never breaks construction */ }
         void this.boot('openhw-stm32-bluepill');
     }
+
+    /** Phase 2 glue: ComponentContext over this runner's EngineAdapter.
+     *  Not handed to components yet (Phase 3 init(ctx)); legacy handles
+     *  remain base-installed meanwhile. peers() casts the live instance
+     *  map (BaseComponent becomes the IComponent reference impl in Phase 3). */
+    public componentContextFor(compId: string): ComponentContext {
+        const adapter = this.engineAdapter;
+        const id = String(compId || '');
+        try {
+            // Glue (netOf/peers/rng/setSeed) from the base adapter's factory —
+            // identical semantics to every other ARM runner — with this
+            // runner's adapter swapped in as the engine surface.
+            const baseCtx = this.getEngineAdapter().contextFor(id);
+            return {
+                engine: adapter,
+                netOf: baseCtx.netOf,
+                peers: baseCtx.peers,
+                rng: baseCtx.rng,
+                setSeed: (seed: number) => adapter.setSeed(seed),
+            };
+        } catch {
+            return {
+                engine: adapter,
+                netOf: (pinId: string): string | null => {
+                    try { return this.boardPinForComponentPin(id, String(pinId)); } catch { return null; }
+                },
+                peers: () => Array.from(this.instances.values()) as unknown as IComponent[],
+                rng: () => adapter.rng(),
+                setSeed: (seed: number) => adapter.setSeed(seed),
+            };
+        }
+    }
+
+    /** Phase 2 determinism seam: reseed this runner's adapter PRNG (§9.7). */
+    public setSeed(seed: number): void { this.engineAdapter.setSeed(seed); }
+    /** Next seeded-PRNG draw in [0,1) from this runner's adapter. */
+    public rng(): number { return this.engineAdapter.rng(); }
 
     private compAttrById: Map<string, any> = new Map();
     private i2cBridge: I2CBridge | null = null;
@@ -2560,12 +2716,14 @@ export class Stm32f1Runner extends ArmRunnerBase {
             // Exact edge-stamp service for µs decoders (NeoPixel):
             // models opt in by reading _boardEdgeCycle(pinId) instead of
             // the tick-quantized fan-out stamp.
+            // Phase 2: the @deprecated legacy handle is now installed FROM
+            // the EngineAdapter (edgeCycleFor — same f1EdgeTcounts lookup).
             try {
                 this.f1EdgeTcounts.clear();
                 for (const inst of this.instances.values()) {
                     try {
                         const iid = String((inst as any)?.id || '');
-                        (inst as any)._boardEdgeCycle = (pinId: string) => this.f1EdgeTcounts.get(`${iid}:${pinId}`) ?? NaN;
+                        (inst as any)._boardEdgeCycle = (pinId: string) => this.engineAdapter.edgeCycleFor(iid, pinId);
                     } catch { /* ignore */ }
                 }
             } catch { /* service wiring never breaks the cache */ }
