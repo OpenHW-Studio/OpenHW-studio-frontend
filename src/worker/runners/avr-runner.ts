@@ -1008,22 +1008,6 @@ export class AVRRunner {
     private provideBusServices(inst: BaseComponent, compId: string): void {
         try {
             const adapter = this.getEngineAdapter();
-            // @deprecated _driveBoardPin → use EngineAdapter.drivePin
-            if (!(inst as any)._driveBoardPin) {
-                (inst as any)._driveBoardPin = adapter.drivePin;
-            }
-            // @deprecated _scheduleBoardCycles → use EngineAdapter.schedule(delayCycles, cb)
-            if (!(inst as any)._scheduleBoardCycles) {
-                (inst as any)._scheduleBoardCycles = adapter.legacyScheduleBoardCycles;
-            }
-            // @deprecated _boardCyclesNow → use EngineAdapter.nowCycles()
-            if (!(inst as any)._boardCyclesNow) {
-                (inst as any)._boardCyclesNow = adapter.nowCycles;
-            }
-            // @deprecated _boardNetOf → use ComponentContext.netOf (adapter.contextFor)
-            if (!(inst as any)._boardNetOf) {
-                (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(compId, componentPin);
-            }
             if (!(inst as any)._v1Initialized && typeof (inst as any).init === 'function') {
                 (inst as any).init(adapter.contextFor(compId));
             }
@@ -2210,32 +2194,12 @@ export class AVRRunner {
                 const componentStart = performance.now();
                 let anyStateChanged = false;
                 for (const [compId, inst] of instArray) {
-                    if (!(inst as any)._simCpu) {
-                        (inst as any)._simCpu = this.cpu;
-                        (inst as any)._simUpdatePhysics = this.repropagateAllVoltages;
-                        if (this.cpu && typeof (this.cpu as any).addClockEvent !== 'function') {
-                            (this.cpu as any).addClockEvent = (cb: () => void, delayCycles: number) => {
-                                this.clockEvents.push({ targetCycle: this.cpu!.cycles + delayCycles, callback: cb });
-                            };
-                        }
-                    }
-                    if (this.cpu) {
-                        (this.cpu as any)._avrRunner = this;
-                    }
-                    if (!(inst as any)._setAvrPinDirect) {
-                        (inst as any)._setAvrPinDirect = (boardPin: string, isHigh: boolean) => {
-                            let cleanPin = boardPin.replace(/^D/i, '');
-                            this.pinStates[cleanPin] = isHigh;
-                            this.pinStates[`D${cleanPin}`] = isHigh;
-                            const r = this.resolveAvrPortBit(boardPin);
-                            if (r && r.port && r.bit >= 0) r.port.setPin(r.bit, isHigh);
+                    if (this.cpu && typeof (this.cpu as any).addClockEvent !== 'function') {
+                        (this.cpu as any).addClockEvent = (cb: () => void, delayCycles: number) => {
+                            this.clockEvents.push({ targetCycle: this.cpu!.cycles + delayCycles, callback: cb });
                         };
                     }
-                    if ((inst as any)._simCpu && !(inst as any)._simCpu._avrRunner) {
-                        (inst as any)._simCpu._avrRunner = this;
-                    }
-                    // Runner-agnostic bus services (plan §5.3); legacy handles
-                    // above remain as fallback.
+                    // ComponentContext init (v1); legacy _board*/_sim* handles removed.
                     this.provideBusServices(inst, compId);
                     inst.update(this.cpu!.cycles, this.currentWires, this.instances as any);
                     if (typeof (inst as any).step === 'function' && (!inst.update || inst.update === BaseComponent.prototype.update)) {

@@ -918,78 +918,16 @@ export abstract class ArmRunnerBase implements BoardRunner {
                 const slot = this.sabOffsets[cDef.id];
                 inst.sabSlot = Number.isFinite(Number(slot)) ? Number(slot) : -1;
                 if (cDef.attrs) inst.state = { ...inst.state, ...cDef.attrs };
-                // Phase 2: legacy handles installed FROM ArmEngineAdapter
-                // (same calls/order/only-if-missing guards as the former
-                // closures). Engines without input injection simply ignore
-                // the drive call (adapter host optional-chains the hook).
                 const adapter = this.getEngineAdapter();
-                // Board clock (monotonic simulated milliseconds). Component
-                // animations (servo travel) need a time base; cycles are
-                // NOT milliseconds on non-AVR engines (ESP32 executes far
-                // fewer steps per emulated microsecond than its 240 MHz
-                // core implies), so 400 deg/s at 16 MHz steps moves ~36x
-                // too slowly there. AVR reports cycles/16 MHz, i.e. the
-                // exact same number as before — no AVR change.
-                // @deprecated _boardTimeMs → nowUs()/1000 via EngineAdapter
-                if (!(inst as any)._boardTimeMs) {
-                    (inst as any)._boardTimeMs = adapter.legacyBoardTimeMs;
-                }
-                // @deprecated _driveBoardPin → EngineAdapter.drivePin
-                if (!(inst as any)._driveBoardPin) {
-                    (inst as any)._driveBoardPin = adapter.drivePin;
-                }
-                // Runner-agnostic clock + net services (plan §5.3).
-                // @deprecated _scheduleBoardCycles → EngineAdapter.schedule(delayCycles, cb)
-                if (!(inst as any)._scheduleBoardCycles) {
-                    (inst as any)._scheduleBoardCycles = adapter.legacyScheduleBoardCycles;
-                }
-                // @deprecated _boardCyclesNow → EngineAdapter.nowCycles()
-                if (!(inst as any)._boardCyclesNow) {
-                    (inst as any)._boardCyclesNow = adapter.nowCycles;
-                }
-                // @deprecated _boardCyclesPerUs → hidden behind EngineAdapter.nowUs()
-                if (!(inst as any)._boardCyclesPerUs) {
-                    (inst as any)._boardCyclesPerUs = adapter.legacyBoardCyclesPerUs;
-                }
-                // Full-netlist board pin lookup (pinToNet): _boardNetOf only
-                // claims passive-only nets, so protocol parts on active nets
-                // (DS18B20 DQ, DHT DATA) resolved to null and their drives
-                // never reached the engine pin. This is the drive-side twin.
-                // @deprecated _boardPinOf → ComponentContext.netOf (pinToNet flavour)
-                if (!(inst as any)._boardPinOf) {
-                    (inst as any)._boardPinOf = (componentPin: string): string | null => adapter.boardPinOf(cDef.id, componentPin);
-                }
-                // @deprecated _boardPinFor → ComponentContext.netOf (pinToNet flavour)
-                if (!(inst as any)._boardPinFor) {
-                    // pinToNet-based board-pin lookup (wire+bridge netlist):
-                    // unlike _boardNetOf (solve map, wire-only nets), this
-                    // resolves pins on active-component nets too — models
-                    // driving outputs (74HC165 Q7) need their MCU pin even
-                    // when the net isn't solve-owned.
-                    (inst as any)._boardPinFor = (componentPin: string): string | null => adapter.boardPinFor(cDef.id, componentPin);
-                }
                 // NeoPixelProtocol freq detection defaults non-Pico/ESP32
                 // boards to 16MHz (bit threshold 9 cycles) — preset the
                 // runner's real cycles/us so WS2812 decode thresholds
                 // match the stamp domain on STM32F1/F4 (72/84-180MHz).
-                // (Emulator-package detection now prefers the service too;
-                // this keeps older bundles correct via freqDetected.)
                 if (typeof (inst as any)?.onNeoPixelFrame === 'function' && !(inst as any)?.freqDetected) {
                     try {
                         (inst as any).cpuFreqMHz = this.cyclesPerMicrosecond();
                         (inst as any).freqDetected = true;
                     } catch { /* preset never breaks boot */ }
-                }
-                // @deprecated _boardNetOf → ComponentContext.netOf (solve-map flavour)
-                if (!(inst as any)._boardNetOf) {
-                    // Wire-only map: pinToNet bridges resistor bodies
-                    // on purpose (output fan-out), which merges every
-                    // pulled-up keypad column into the rail net — the
-                    // handler then drove the WRONG column (or a rail
-                    // pin). The solve map keeps wires ideal and parts
-                    // separate, which is what a component pin's own
-                    // net means. (Adapter.boardNetOf — same body.)
-                    (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(cDef.id, componentPin);
                 }
                 this.instances.set(cDef.id, inst);
                 try { (inst as any).init?.(adapter.contextFor(cDef.id)); } catch { /* init never breaks boot */ }

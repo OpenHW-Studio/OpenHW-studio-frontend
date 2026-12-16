@@ -46,7 +46,10 @@ async function run(page, name, runArgs) {
   return { verdict, compile };
 }
 
-const num = (s, re) => Number(new RegExp(re).exec(s)?.[1] ?? NaN);
+const num = (s, re) => {
+  const matches = [...String(s || '').matchAll(new RegExp(re, 'g'))];
+  return Number(matches.at(-1)?.[1] ?? NaN);
+};
 const UNO = { id: 'uno1', type: 'openhw-arduino-uno', attrs: {}, x: 100, y: 100 };
 
 test.describe('Uno Phase-B AVR features', () => {
