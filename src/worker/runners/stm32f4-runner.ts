@@ -73,7 +73,7 @@ function f4LedFor(chip: string): { bank: string; pin: number } {
 // Matches the 4 new emulator shells + legacy openhw-stm32f4 (F407 default).
 function f4ChipForType(boardType: string): string {
     const t = String(boardType || '').toLowerCase();
-    if (t.includes('wb55')) return 'stm32wb55';
+    if (t.includes('wb55') || t.includes('flipper')) return 'stm32wb55';
     if (t.includes('429')) return 'stm32f429';
     if (t.includes('407ve') || t.includes('407ze') || t.includes('f407ve')) return 'stm32f407ve';
     if (t.includes('401')) return 'stm32f401';
@@ -2301,7 +2301,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     try {
                         const emu = (self.mcu as any)?._emu;
                         if (emu && typeof emu.periphRead === 'function' && typeof emu.periphWrite === 'function') {
-                            const idrAddr = 0x40020010 + (m[1].charCodeAt(0) - 65) * 0x400;
+                            const gpioBase = self.chip.includes('wb55') ? 0x48000010 : 0x40020010;
+                            const idrAddr = gpioBase + (m[1].charCodeAt(0) - 65) * 0x400;
                             const n = Number(m[2]);
                             const cur = emu.periphRead(idrAddr, 4) >>> 0;
                             const mask = (1 << n) >>> 0;

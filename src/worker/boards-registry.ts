@@ -637,7 +637,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
   },
   {
     family: 'stm32wb55',
-    match: ['stm32wb55', 'wb55'],
+    match: ['stm32wb55', 'wb55', 'flipper-zero', 'flipper'],
     railVoltage: 3.3,
     engine: 'stm32f4-emu',
     runner: 'runners/stm32f4-runner.ts',

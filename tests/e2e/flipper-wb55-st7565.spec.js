@@ -149,10 +149,10 @@ test.describe('Flipper Zero STM32WB55 + ST7565 SPI LCD + Pushbutton', () => {
 
     // Wait for compile + boot + initial ST7565 draw before pressing the button
     await page.waitForFunction(
-      () => String(window.OpenHWE2E?.getSerial?.() || '').includes('ST7565_DRAWN'),
+      () => String(window.OpenHWE2E?.state?.()?.serialText || '').includes('ST7565_DRAWN'),
       null,
       { timeout: 60000 },
-    ).catch(() => {});
+    );
 
     await page.locator('#comp-master-btn1').scrollIntoViewIfNeeded().catch(() => {});
     const boxes = await page.locator('#comp-master-btn1 .btn-wrapper').evaluateAll((els) =>
