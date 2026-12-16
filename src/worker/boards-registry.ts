@@ -636,6 +636,16 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     limits: NO_LIMITS,
   },
   {
+    family: 'stm32wb55',
+    match: ['stm32wb55', 'wb55'],
+    railVoltage: 3.3,
+    engine: 'stm32f4-emu',
+    runner: 'runners/stm32f4-runner.ts',
+    capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
+    firmware: ['arduino-sketch'],
+    limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
+  },
+  {
     family: 'stm32f429',
     match: ['429', 'f429'],
     railVoltage: 3.3,

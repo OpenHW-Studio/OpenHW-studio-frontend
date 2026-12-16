@@ -18,6 +18,7 @@ export const BOARD_BAUD_PRESETS = {
   esp32h2: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   stm32f1: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   stm32f4: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
+  stm32wb55: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   uno_r4_minima: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   uno_r4_wifi: ['9600', '19200', '38400', '57600', '115200', '230400', '460800', '921600'],
   retro_8086: ['9600', '19200', '38400', '57600', '115200'],
@@ -46,6 +47,7 @@ export const BOARD_DEFAULT_BAUD = {
   esp32h2: '115200',
   stm32f1: '115200',
   stm32f4: '115200',
+  stm32wb55: '115200',
   uno_r4_minima: '115200',
   uno_r4_wifi: '115200',
   retro_8086: '9600',
@@ -161,6 +163,8 @@ export const BOARD_FQBN = {
   stm32f411: 'STMicroelectronics:stm32:GenF4:pnum=BLACKPILL_F411CE',
   stm32f407ve: 'STMicroelectronics:stm32:GenF4:pnum=BLACK_F407VE',
   stm32f429: 'STMicroelectronics:stm32:Disco:pnum=DISCO_F429ZI',
+  // STM32WB55RG (Flipper Zero MCU — P_NUCLEO_WB55RG uses USART1 on PB6/PB7).
+  stm32wb55: 'STMicroelectronics:stm32:Nucleo_64:pnum=P_NUCLEO_WB55RG',
   // Retro 8/16-bit boards (8086emu, in-WASM assembler — no arduino FQBN;
   // the runner assembles .asm source locally; backend `asm` passthrough).
   retro_8086: 'retro:8086',
@@ -210,6 +214,7 @@ export const BOARD_DISPLAY_NAME = {
   stm32f411: 'STM32F411 BlackPill',
   stm32f407ve: 'STM32F407VE Black Board',
   stm32f429: 'STM32F429 Discovery',
+  stm32wb55: 'STM32WB55RG (Flipper Zero)',
   retro_8086: 'Intel 8086 (16-bit)',
   retro_8085: 'Intel 8085 (8-bit)',
   retro_8051: 'Intel 8051 (MCS-51)',

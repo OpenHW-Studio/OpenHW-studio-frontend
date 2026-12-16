@@ -36,6 +36,7 @@ import {
 } from '../bus-bridge.ts';
 import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
 import f4WasmUrl from 'stm32f4-emu/wasm?url';
+import wb55SvdUrl from 'stm32f4-emu/svd/stm32wb55xx.svd?url';
 
 // F4 UART map (package docs/boards/*.md + site/test_arduino_boards.mjs):
 // Arduino `Serial` follows the core variant files per board —
@@ -61,6 +62,7 @@ function f4SerialUsart(chip: string): 1 | 2 {
 
 function f4LedFor(chip: string): { bank: string; pin: number } {
     const c = String(chip || '').toLowerCase();
+    if (c.includes('wb55')) return { bank: 'B', pin: 5 };
     if (c.includes('429')) return { bank: 'G', pin: 13 };
     if (c.includes('407ve') || c.includes('407ze')) return { bank: 'A', pin: 6 };
     if (c.includes('401') || c.includes('411')) return { bank: 'C', pin: 13 };
@@ -71,6 +73,7 @@ function f4LedFor(chip: string): { bank: string; pin: number } {
 // Matches the 4 new emulator shells + legacy openhw-stm32f4 (F407 default).
 function f4ChipForType(boardType: string): string {
     const t = String(boardType || '').toLowerCase();
+    if (t.includes('wb55')) return 'stm32wb55';
     if (t.includes('429')) return 'stm32f429';
     if (t.includes('407ve') || t.includes('407ze') || t.includes('f407ve')) return 'stm32f407ve';
     if (t.includes('401')) return 'stm32f401';
@@ -82,6 +85,7 @@ function f4ChipForType(boardType: string): string {
 // Package SVD asset per chip (vendored under public/vendor + public root).
 function f4SvdFor(chip: string): string {
     const c = String(chip || '').toLowerCase();
+    if (c.includes('wb55')) return 'stm32wb55xx.svd';
     if (c.includes('401')) return 'stm32f401.svd';
     if (c.includes('411')) return 'stm32f411.svd';
     if (c.includes('429')) return 'stm32f429.svd';
@@ -1208,9 +1212,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 let svdXml: string | undefined;
                 let wasmBytes: Uint8Array | undefined;
                 const svdName = f4SvdFor(self.chip);
+                const svdUrl = svdName === 'stm32wb55xx.svd' && wb55SvdUrl
+                    ? wb55SvdUrl
+                    : `/vendor/board-engines/stm32f4-emu/site/vendor/${svdName}`;
                 try {
                     const [svdRes, wasmRes] = await Promise.all([
-                        fetch(`/vendor/board-engines/stm32f4-emu/site/vendor/${svdName}`).catch(() => null),
+                        fetch(svdUrl).catch(() => null),
                         fetch(f4WasmUrl || '/wasm/stm32_periph_wasm_bg.wasm').catch(() => null),
                     ]);
                     let res = svdRes && svdRes.ok ? svdRes : null;

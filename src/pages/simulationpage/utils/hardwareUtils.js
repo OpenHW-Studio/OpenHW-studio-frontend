@@ -27,6 +27,8 @@ export function normalizeBoardKind(source) {
   // Pico W before bare pico ('pico-w' contains 'pico'; 'rpipicow' too).
   if (s.includes('pico-2-w') || s.includes('pico2w') || s.includes('rpipico2w')) return 'pico_2_w';
   if (s.includes('pico-w') || s.includes('picow') || s.includes('rpipicow')) return 'pico_w';
+  // STM32WB55 before F4/F1 catch-alls.
+  if (s.includes('wb55') || s.includes('stm32wb55')) return 'stm32wb55';
   // STM32F4 variants before the F4 catch-all.
   if (s.includes('429') || s.includes('f429')) return 'stm32f429';
   if (s.includes('407ve') || s.includes('407ze') || s.includes('f407ve')) return 'stm32f407ve';
