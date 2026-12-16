@@ -10,3 +10,11 @@ BTC_CTRL_INIT/ENABLE err=0x0, BTC_SPP_STARTED, BTC_TXPWR err=0x0 min=-24 max=18,
 all 21 Classic HCI commands status 0 (incl. 0x0C3A/0x0C1E validate-and-ack).
 TX power values come from the closed bt-lib table (guest-side), not engine-modelled.
 Engine VHCI session is LE-origin shared mount; classic commands answered by peer.rs.
+
+Symbols: esp32s31-btc-symbols.elf 2b0534463047cb1404fac83f2433a9b045803a8649c82650af6b4f1e535f7bfb
+(672 B, 10 symbols) via engine tools/make-ble-symbols-elf.py from the same build's app ELF
+(s31-btc.elf, lane rebuild byte-identical merged bin a3d9ad5b... verified by cmp);
+addresses incl. esp_bt_controller_init 0x40011388, _enable 0x40011652,
+esp_vhci_host_* 0x400130de/0x40013108/0x40013138, _bt_controller_bss 0x2f01e138..0x2f01e164,
+xTaskCreatePinnedToCore 0x400a3362, vTaskDelay 0x400a2958. Required by the browser runner's
+startBle() bleElfUrl install (bin alone boots the guest unhooked in-browser).
