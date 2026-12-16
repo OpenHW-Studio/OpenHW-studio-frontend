@@ -85,6 +85,13 @@ describe.skipIf(!emuPresent)('autowiring engine wiring (bundled wasm)', () => {
     ['openhw-esp32s3', 'openhw-dht22'],
     ['openhw-esp32c3', 'openhw-dht22'],
     ['openhw-esp32c6', 'openhw-dht22'],
+    // New board shells (unified component API v1): each must wire only to
+    // pins present on its own manifest.
+    ['openhw-esp32c61', 'openhw-dht22'],
+    ['openhw-esp32h2', 'openhw-dht22'],
+    ['openhw-esp32s31', 'openhw-dht22'],
+    ['openhw-esp32p4', 'openhw-dht22'],
+    ['openhw-esp32mosaico', 'openhw-dht22'],
     ['openhw-pi3', 'openhw-dht22'],
     ['openhw-rp4a', 'openhw-dht22'],
     ['openhw-rp4b', 'openhw-dht22'],

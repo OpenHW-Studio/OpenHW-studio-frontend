@@ -5,6 +5,12 @@ const BleTabContent = lazy(() => import('./BleConfigOverlay'));
 
 const hasWifiOrEth = (type) => {
   const t = String(type || '').toLowerCase();
+  // ESP32-P4 and ESP32-H2 silicon has no Wi-Fi radio (no SOC_WIFI caps);
+  // their registry rows carry no-wifi-silicon and the runner Wi-Fi relay
+  // stays off. Never offer a Wi-Fi gateway tab for them.
+  if (t.includes('esp32p4') || t.includes('esp32-p4') || t.includes('esp32h2') || t.includes('esp32-h2')) {
+    return false;
+  }
   return (
     t.includes('esp32') ||
     t.includes('pico-w') ||
@@ -24,6 +30,11 @@ const hasBle = (type) => {
     t.includes('esp32s3') ||
     t.includes('esp32c3') ||
     t.includes('esp32c6') ||
+    // BLE is proven in-browser on H2 (esp32sim-h2-ble.spec.js) and
+    // S31 (esp32sim-s31-ble.spec.js); P4 has no radio and C61 has no BLE
+    // cell yet.
+    t.includes('esp32h2') ||
+    t.includes('esp32s31') ||
     t.includes('pico-w') ||
     t.includes('pico-2-w') ||
     t.includes('pico2-w') ||

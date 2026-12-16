@@ -78,9 +78,19 @@ const FAMILY_RULES = [
   // ESP32 pin defaults (I2C 21/22, SPI 18/23/19). Their manifests declare
   // I2C 6/7, SPI 12/13/14/15, LEDC 16, button 4 and LED 5, so they must
   // land in their own families before the generic /esp32/ rule below.
+  // ESP-Mosaico is its own shell/preset (ESP32-S31 board type). Before
+  // every esp32 rule: its manifest pin set differs from both S31 and the
+  // classic DevKit.
+  [/esp32mosaico|mosaico/i, 'esp32mosaico'],
+  // S31/C61 before S3/C6: 'esp32s31' contains 'esp32s3' and 'esp32c61'
+  // contains 'esp32c6'. H2/P4 before the generic esp32 rule.
+  [/esp32s31/i, 'esp32s31'],
   [/esp32s3/i, 'esp32s3'],
+  [/esp32c61/i, 'esp32c61'],
   [/esp32c3/i, 'esp32c3'],
   [/esp32c6/i, 'esp32c6'],
+  [/esp32h2/i, 'esp32h2'],
+  [/esp32p4/i, 'esp32p4'],
   [/esp32/i, 'esp32'],
   [/attiny|tiny85/i, 'attiny85'],
   [/arduino-nano|\bnano\b/i, 'nano'],

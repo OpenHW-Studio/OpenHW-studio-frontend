@@ -19,6 +19,8 @@ export const STARTING_COMPONENTS = [
   'esp32',           'wokwi-esp32-devkit-v1', 'openhw-esp32',
   'openhw-esp32sc',  // classic ESP32 on esp32sim (A/B board)
   'openhw-esp32s3',  'openhw-esp32c3', 'openhw-esp32c6', // esp32sim chip boards
+  'openhw-esp32c61', 'openhw-esp32h2', 'openhw-esp32s31', 'openhw-esp32p4',
+  'openhw-esp32mosaico', // embARC / ESP-Mosaico board shells
   'esp32-cam',       'wokwi-esp32-cam',        'openhw-esp32-cam',
   'esp32-devkit-v1', 'esp32-wroom-32',
 ];

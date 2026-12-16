@@ -2,9 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 
 function detectBoardFamily(type = '') {
   const t = String(type || '').toLowerCase();
+  // Substring hazards: 'openhw-esp32mosaico' contains 'esp32',
+  // 'openhw-esp32s31' contains 'esp32s3', 'openhw-esp32c61' contains
+  // 'esp32c6'. Most specific tokens must win before the generic family.
+  if (t.includes('esp32mosaico') || t.includes('mosaico')) return 'esp32mosaico';
+  if (t.includes('esp32s31') || t.includes('esp32-s31')) return 'esp32s31';
   if (t.includes('esp32s3') || t.includes('esp32-s3')) return 'esp32s3';
+  if (t.includes('esp32c61') || t.includes('esp32-c61')) return 'esp32c61';
   if (t.includes('esp32c3') || t.includes('esp32-c3')) return 'esp32c3';
   if (t.includes('esp32c6') || t.includes('esp32-c6')) return 'esp32c6';
+  if (t.includes('esp32h2') || t.includes('esp32-h2')) return 'esp32h2';
+  if (t.includes('esp32p4') || t.includes('esp32-p4')) return 'esp32p4';
   if (t.includes('esp32')) return 'esp32';
   if (t.includes('2354') || t.includes('clintech')) return 'rp2354b';
   if (t.includes('pico-2') || t.includes('pico2') || t.includes('rp2350')) return 'rp2350';
@@ -21,17 +29,38 @@ function defaultOptionsForFamily(family, attrs = {}) {
   const usbCdc = String(attrs?.usbCdc || '').toLowerCase();
   const isUsbCdc = usbCdc === '1' || usbCdc === 'true' || usbCdc === 'on';
   if (family.startsWith('esp32')) {
+    // Per-family defaults follow CHIP_CONFIG in esp32sc-runner.ts and the
+    // esp32sim board presets (s31Board:'mosaico', p4Board:'rev3').
+    const s31Mosaico = family === 'esp32mosaico'
+      || (family === 'esp32s31' && String(attrs?.s31Board || '').trim() === 'mosaico');
+    let cpuFreq = '240MHz';
+    if (family === 'esp32c3' || family === 'esp32c6' || family === 'esp32c61') cpuFreq = '160MHz';
+    else if (family === 'esp32h2') cpuFreq = '96MHz';
+    else if (family === 'esp32s31' || family === 'esp32mosaico') cpuFreq = '320MHz';
+    else if (family === 'esp32p4') cpuFreq = '360MHz';
+    let flashSize = '4MB';
+    let psram = 'disabled';
+    if (s31Mosaico) {
+      flashSize = '16MB';
+      psram = 'enabled';
+    } else if (family === 'esp32s31' || family === 'esp32p4') {
+      flashSize = '2MB';
+    }
     return {
       partitionScheme: 'huge_app',
-      flashSize: '4MB',
-      cpuFreq: family === 'esp32c3' || family === 'esp32c6' ? '160MHz' : '240MHz',
+      flashSize,
+      cpuFreq,
       flashFreq: '80MHz',
       flashMode: 'DIO',
-      psram: 'disabled',
+      psram,
       debugLevel: 'none',
       eventsCore: '1',
       arduinoCore: '1',
       eraseFlash: false,
+      // Direct-attrs mirror for reopening the modal:
+      // s31Board ('mosaico' | '') and p4Board ('rev3' | '').
+      s31Preset: s31Mosaico ? 'mosaico' : 'bare',
+      p4Rev: String(attrs?.p4Board || '').trim() === 'rev3' ? 'rev3' : 'rev0',
     };
   }
   if (family === 'rp2040' || family === 'rp2350' || family === 'rp2354b') {
@@ -90,7 +119,10 @@ export function BoardConfigModal({
 }) {
   const family = useMemo(() => detectBoardFamily(comp?.type), [comp?.type]);
   const isEsp32 = family.startsWith('esp32');
-  const isDualCoreEsp = family === 'esp32' || family === 'esp32s3';
+  const isDualCoreEsp = family === 'esp32' || family === 'esp32s3'
+    || family === 'esp32s31' || family === 'esp32mosaico';
+  const isMosaicoMcu = family === 'esp32s31' || family === 'esp32mosaico';
+  const hasEspPsram = family !== 'esp32c61' && family !== 'esp32h2' && family !== 'esp32p4';
   const isPico = family === 'rp2040' || family === 'rp2350' || family === 'rp2354b';
   const isStm32 = family.startsWith('stm32');
 
@@ -121,6 +153,17 @@ export function BoardConfigModal({
   const handleApply = () => {
     updateComponentAttr?.(comp.id, 'boardOptions', JSON.stringify(options));
     updateComponentAttr?.(comp.id, 'eraseFlashOnRun', options.eraseFlash ? 'true' : 'false');
+    if (isMosaicoMcu) {
+      // Direct attr the esp32sc runner reads for the ESP-Mosaico preset
+      // (mosaico preset by TYPE stays default for openhw-esp32mosaico;
+      // the bare S31 board opts in through s31Board:'mosaico').
+      const mosaico = family === 'esp32mosaico' || options.s31Preset === 'mosaico';
+      updateComponentAttr?.(comp.id, 's31Board', mosaico ? 'mosaico' : '');
+    }
+    if (family === 'esp32p4') {
+      // P4 rev >= 3 model + rev300 ECO5 ROM opt-in (default rev < 3).
+      updateComponentAttr?.(comp.id, 'p4Board', options.p4Rev === 'rev3' ? 'rev3' : '');
+    }
     if (isPico) {
       updateComponentAttr?.(comp.id, 'usbCdc', options.usbSerial === 'usb' ? 'true' : 'false');
       // RP2354B QSPI PSRAM (MB) + RP2350-family secure boot: direct board
@@ -424,6 +467,44 @@ export function BoardConfigModal({
               {isEsp32 && (
                 <>
                   <div style={{ ...sectionHeaderStyle, marginTop: 0 }}>Memory</div>
+                  {isMosaicoMcu && family === 'esp32s31' && (
+                    <div style={rowStyle}>
+                      <span style={labelStyle}>Board Preset</span>
+                      <select
+                        style={selectStyle}
+                        value={options.s31Preset || 'bare'}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setOptions((prev) => ({
+                            ...prev,
+                            s31Preset: v,
+                            flashSize: v === 'mosaico' ? '16MB' : '2MB',
+                            psram: v === 'mosaico' ? 'enabled' : 'disabled',
+                          }));
+                        }}
+                      >
+                        <option value="bare">Bare ESP32-S31 module (2MB flash)</option>
+                        <option value="mosaico">ESP-Mosaico (16MB flash + 16MB PSRAM)</option>
+                      </select>
+                    </div>
+                  )}
+                  {family === 'esp32mosaico' && (
+                    <div style={rowStyle}>
+                      <span style={labelStyle}>Board Preset</span>
+                      <span style={{ ...labelStyle, color: 'var(--text)' }}>
+                        ESP-Mosaico (16MB flash + 16MB PSRAM)
+                      </span>
+                    </div>
+                  )}
+                  {family === 'esp32p4' && (
+                    <div style={rowStyle}>
+                      <span style={labelStyle}>Board Revision</span>
+                      <select style={selectStyle} value={options.p4Rev || 'rev0'} onChange={(e) => setOpt('p4Rev', e.target.value)}>
+                        <option value="rev0">rev &lt; 3 (ECO0 mask ROM, default)</option>
+                        <option value="rev3">rev &ge; 3 (ECO5 rev300 ROM)</option>
+                      </select>
+                    </div>
+                  )}
                   <div style={rowStyle}>
                     <span style={labelStyle}>Partition Scheme</span>
                     <select style={selectStyle} value={options.partitionScheme} onChange={(e) => setOpt('partitionScheme', e.target.value)}>
@@ -436,6 +517,7 @@ export function BoardConfigModal({
                   <div style={rowStyle}>
                     <span style={labelStyle}>Flash Size</span>
                     <select style={selectStyle} value={options.flashSize} onChange={(e) => setOpt('flashSize', e.target.value)}>
+                      <option value="2MB">2MB (16Mb)</option>
                       <option value="4MB">4MB (32Mb)</option>
                       <option value="8MB">8MB (64Mb)</option>
                       <option value="16MB">16MB (128Mb)</option>
@@ -446,11 +528,17 @@ export function BoardConfigModal({
                   <div style={rowStyle}>
                     <span style={labelStyle}>CPU Frequency</span>
                     <select style={selectStyle} value={options.cpuFreq} onChange={(e) => setOpt('cpuFreq', e.target.value)}>
-                      {(family === 'esp32c3' || family === 'esp32c6') ? (
+                      {(family === 'esp32c3' || family === 'esp32c6' || family === 'esp32c61') ? (
                         <>
-                          <option value="160MHz">160MHz (WiFi)</option>
-                          <option value="80MHz">80MHz (WiFi)</option>
+                          <option value="160MHz">160MHz (Default)</option>
+                          <option value="80MHz">80MHz</option>
                         </>
+                      ) : family === 'esp32h2' ? (
+                        <option value="96MHz">96MHz (H2 Default)</option>
+                      ) : family === 'esp32s31' || family === 'esp32mosaico' ? (
+                        <option value="320MHz">320MHz (S31)</option>
+                      ) : family === 'esp32p4' ? (
+                        <option value="360MHz">360MHz (P4)</option>
                       ) : (
                         <>
                           <option value="240MHz">240MHz (WiFi/BT)</option>
@@ -479,15 +567,21 @@ export function BoardConfigModal({
                     </select>
                   </div>
 
-                  <div style={sectionHeaderStyle}>PSRAM</div>
-                  <div style={rowStyle}>
-                    <span style={labelStyle}>External PSRAM</span>
-                    <select style={selectStyle} value={options.psram} onChange={(e) => setOpt('psram', e.target.value)}>
-                      <option value="disabled">Disabled</option>
-                      <option value="enabled">Enabled (QSPI)</option>
-                      {family === 'esp32s3' && <option value="opi">OPI PSRAM</option>}
-                    </select>
-                  </div>
+                  {hasEspPsram && (
+                    <>
+                      <div style={sectionHeaderStyle}>PSRAM</div>
+                      <div style={rowStyle}>
+                        <span style={labelStyle}>External PSRAM</span>
+                        <select style={selectStyle} value={options.psram} onChange={(e) => setOpt('psram', e.target.value)}>
+                          <option value="disabled">Disabled</option>
+                          <option value="enabled">
+                            {isMosaicoMcu ? 'Enabled (16MB in-package, mosaico preset)' : 'Enabled (QSPI)'}
+                          </option>
+                          {family === 'esp32s3' && <option value="opi">OPI PSRAM</option>}
+                        </select>
+                      </div>
+                    </>
+                  )}
 
                   <div style={sectionHeaderStyle}>Debug</div>
                   <div style={rowStyle}>
