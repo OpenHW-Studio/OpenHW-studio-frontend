@@ -1835,3 +1835,17 @@ export function collectComponentTelemetry(inst: any, optionsMode?: string, cpu?:
     out.schemaVersion = TELEMETRY_SCHEMA_VERSION;
     return out;
 }
+
+/**
+ * Forward SET_ATTR numeric events to AnalogDevice.onParamsChanged() when
+ * implemented (Phase 3B/4 runner wiring).
+ */
+export function notifyComponentParamsChanged(inst: any, event: any): void {
+    if (!inst || typeof inst.onParamsChanged !== 'function') return;
+    if (event?.type === 'SET_ATTR' && typeof event.key === 'string') {
+        const num = Number(event.value);
+        if (Number.isFinite(num)) {
+            try { inst.onParamsChanged({ [event.key]: num }); } catch { /* never break tick */ }
+        }
+    }
+}

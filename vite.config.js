@@ -210,6 +210,9 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: [
         ...(resolvedEmulatorPath ? [{
+          find: /^@openhw\/emulator\/schema$/,
+          replacement: path.join(resolvedEmulatorPath, 'src/components/component-schema.js'),
+        }, {
           find: '@openhw/emulator',
           replacement: resolvedEmulatorPath,
         }] : []),
@@ -224,8 +227,12 @@ export default defineConfig(({ mode }) => {
         // peripheral model (bridge/peripherals/analog). The Pyodide runtime
         // itself is a CDN ESM module resolved in importEngine(); the Python
         // shims are fetched from the public vendor mirror at boot.
+        { find: /^pyodide\/bridge$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/bridge.js') },
+        { find: /^pyodide\/analog$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/analog.js') },
         { find: /^pyodide\/src\/(.*)$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src') + '/$1' },
         { find: /^pyodide$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/runtime.js') },
+        { find: /^microbit-emu\/lsm303$/, replacement: path.resolve(__dirname, 'src/engines/microbit/lsm303.ts') },
+        { find: /^unkernel\/assets$/, replacement: path.resolve(__dirname, 'src/engines/unkernel/index.ts') },
         { find: 'pico-emu/picoemu.wasm.js', replacement: path.join(picoEngineDir, 'picoemu.wasm.js') },
         { find: /^pico-emu\/picoemu\.wasm\.wasm(\?.*)?$/, replacement: path.join(picoEngineDir, 'picoemu.wasm.wasm') + '$1' },
         // (esp32-emu SAB proxy alias removed: engine retired.)

@@ -1,4 +1,4 @@
-import { BaseComponent } from '@openhw/emulator/src/components/BaseComponent.ts';
+import { BaseComponent } from '@openhw/emulator';
 
 function samePin(pinId: string, expected: string) {
     return String(pinId || '').toUpperCase() === expected;

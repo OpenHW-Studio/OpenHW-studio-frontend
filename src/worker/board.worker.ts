@@ -49,6 +49,7 @@
  */
 import { createRunnerForBoard } from './execute';
 import type { BoardRunner } from './registries/component-registry.ts';
+import { notifyComponentParamsChanged } from './registries/component-registry.ts';
 import { avrInstruction } from 'avr8js';
 import { BARRIER_STEP_IDX, barrierTryStep } from './lockstep-barrier.ts';
 import {
@@ -387,6 +388,7 @@ self.onmessage = async (e: MessageEvent) => {
             const inst = r?.instances?.get?.(data.compId);
             if (inst) {
                 inst.onEvent(data.event);
+                notifyComponentParamsChanged(inst, data.event);
                 try {
                     if (typeof r?.repropagateAllVoltages === 'function') r.repropagateAllVoltages();
                     if (typeof r?.pollADCChannels === 'function') r.pollADCChannels();

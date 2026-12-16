@@ -22,7 +22,7 @@
  */
 import { ArmRunnerBase, ArmEngineHooks, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
-import { UNKERNEL_ASSETS } from '../../engines/unkernel/index.ts';
+import { UNKERNEL_ASSETS } from 'unkernel/assets';
 
 const RAM_MIB = 512;
 /** Immutable, repo-pinned template bytes — reuse across boots in one worker. */

@@ -20,7 +20,7 @@
 import { ArmRunnerBase, ArmEngineHooks, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
-import bridge, { getPeripherals } from 'pyodide/src/bridge.js';
+import bridge, { getPeripherals } from 'pyodide/bridge';
 
 const PYODIDE_VERSION = '314.0.8';
 const PYODIDE_BASE = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;

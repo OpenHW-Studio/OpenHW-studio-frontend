@@ -419,7 +419,7 @@ export function createAgentBackend(ctx) {
     'agent.reloadComponents': async (args) => {
       try {
         const { validateComponentManifest } = await import(
-          '@openhw/emulator/src/components/component-schema.js'
+          '@openhw/emulator/schema'
         );
         const ns = await ensureEmulatorRegistry();
         const out = [];
@@ -892,7 +892,7 @@ export function createAgentBackend(ctx) {
       try { manifest = JSON.parse(manifestStr); }
       catch (err) { return { ok: false, type: folder, errors: [`manifest.json parse: ${err?.message || err}`] }; }
       try {
-        const { validateComponentManifest } = await import('@openhw/emulator/src/components/component-schema.js');
+        const { validateComponentManifest } = await import('@openhw/emulator/schema');
         const v = validateComponentManifest(manifest);
         for (const e of (v?.errors || [])) errors.push(String(e));
         if (!v?.valid) return { ok: false, type: manifest.type || folder, errors };

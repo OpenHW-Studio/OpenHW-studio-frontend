@@ -18,7 +18,8 @@ import { BoardRunner, createRunnerForBoard, LOGIC_REGISTRY, COMPONENT_PINS, buil
 import { avrInstruction } from 'avr8js';
 import { BaseComponent } from '@openhw/emulator';
 import {
-    setRealMetrics
+    setRealMetrics,
+    notifyComponentParamsChanged
 } from './registries/component-registry';
 import {
     isProgrammableBoardType,
@@ -2483,6 +2484,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             const inst = runner.instances.get(data.compId);
             if (inst) {
                 inst.onEvent(data.event);
+                notifyComponentParamsChanged(inst, data.event);
                 runQuickBurst(runner);
             } else {
                 console.warn(`[Worker] INTERACT target not found in single runner: ${data.compId}`);
@@ -2493,6 +2495,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 const inst = boardRunner.instances.get(data.compId);
                 if (inst) {
                     inst.onEvent(data.event);
+                    notifyComponentParamsChanged(inst, data.event);
                     delivered = true;
                     runQuickBurst(boardRunner);
                 }

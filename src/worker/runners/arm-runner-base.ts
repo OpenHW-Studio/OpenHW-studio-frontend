@@ -22,6 +22,7 @@
  */
 import { BaseComponent } from '@openhw/emulator';
 import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
+import { AnalogSolver } from 'pyodide/analog';
 import {
     BoardRunner,
     AVRRunnerOptions,
@@ -347,6 +348,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
     protected schedCursor = 0;
     protected timer: any = null;
     protected pinStates: Record<string, boolean> = {};
+    protected analogSolver: AnalogSolver | null = null;
     protected statusIntervalEmitCount = 0;
     protected abstract engine: ArmEngineHooks;
     protected abstract uartTxPins: string[];
@@ -563,8 +565,16 @@ export abstract class ArmRunnerBase implements BoardRunner {
             // (NOT 0): components derive duty cycles / PWM windows from
             // cpuCycle deltas (e.g. LED getSyncState duty = illum/total).
             // A constant 0 freezes every duty tracker at illuminated:false.
+            const dtUs = Math.max(1, deltaMs * 1000 * this.speed);
             for (const inst of this.instances.values()) {
                 try { inst.update(this.simCycleCount, this.currentWires, this.instances as any); } catch { /* never break tick */ }
+                if (typeof (inst as any).step === 'function' && (!inst.update || inst.update === BaseComponent.prototype.update)) {
+                    try {
+                        (inst as any).step(dtUs, {
+                            voltage: (pinId: string) => Number((inst as any).getPinVoltage?.(pinId)) || 0,
+                        });
+                    } catch { /* never break tick */ }
+                }
             }
             try { this.engine.tickEnd?.(); } catch { /* engine tick-end never breaks tick */ }
         } catch (e) {
@@ -968,6 +978,10 @@ export abstract class ArmRunnerBase implements BoardRunner {
                     (inst as any)._boardNetOf = (componentPin: string): string | null => adapter.boardNetOf(cDef.id, componentPin);
                 }
                 this.instances.set(cDef.id, inst);
+                if (typeof (inst as any).stamp === 'function') {
+                    if (!this.analogSolver) this.analogSolver = new AnalogSolver();
+                    try { (inst as any).stamp(this.analogSolver); } catch { /* stamp never breaks init */ }
+                }
             } catch { /* skip bad component */ }
         }
     }

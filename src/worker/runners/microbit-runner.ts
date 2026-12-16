@@ -30,7 +30,7 @@ import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
 // Owner's TWIM1 parts model (LSM303 + KL27) — host-side device models, not
 // engine bytes. MicroPython's CODAL boot probes these before the REPL comes
 // up; with no answers the guest spins forever (measured, 2026-11-28).
-import { LSM303 } from '../../engines/microbit/lsm303.ts';
+import { LSM303 } from 'microbit-emu/lsm303';
 
 /** MicroPython v1.18 micro:bit v2.1.2 image (owner bench build). Intel HEX,
  * parsed at boot: 512 KiB flash + UICR words. The runner does not execute a

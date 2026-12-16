@@ -2,6 +2,7 @@ import { CPU, timer0Config, timer1Config, timer2Config, AVRTimer, ATtinyTimer1, 
 import { megaTimer0Config, megaTimer1Config, megaTimer2Config, megaTimer3Config, megaTimer4Config, megaTimer5Config, megaUsart0Config, megaAdcConfig, megaTwiConfig, megaSpiConfig, megaPortDConfig, megaPortEConfig } from './mega-timers.ts';
 import { BaseComponent } from '@openhw/emulator';
 import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
+import { AnalogSolver } from 'pyodide/analog';
 import { UNO_DIGITAL_PINS, UNO_ANALOG_PINS, MEGA_DIGITAL_PINS, MEGA_ANALOG_PINS } from '../board-profiles.ts';
 import { parse } from '../fs/fs-builders.ts';
 import { SabStateWriter, SabCommandReader, SabEventWriter, SabPinWriter, SabDebugWriter, SabSerialRing, SabDisplayWriter, SabProtocolWriter, sabKindForType } from '../sab/layout.ts';
@@ -27,7 +28,8 @@ import {
     getUnifiedComponentSyncState,
     collectComponentTelemetry,
     collectNeopixelShutdownStates,
-    invokeOptional
+    invokeOptional,
+    notifyComponentParamsChanged
 } from '../registries/component-registry.ts';
 import {
     normalizeEndpointPin,
@@ -177,6 +179,8 @@ export class AVRRunner {
     eeprom: AVREEPROM | null = null;
     wdt: AVRWatchdog | null = null;
     private avrClock: AVRClock | null = null;
+    private analogSolver: AnalogSolver | null = null;
+    private lastPhysicsStepCycle = 0;
     portA: AVRIOPort | null = null;
     portB: AVRIOPort | null = null;
     portC: AVRIOPort | null = null;
@@ -505,6 +509,10 @@ export class AVRRunner {
                     });
                 };
                 this.instances.set(cDef.id, inst);
+                if (typeof (inst as any).stamp === 'function') {
+                    if (!this.analogSolver) this.analogSolver = new AnalogSolver();
+                    try { (inst as any).stamp(this.analogSolver); } catch { /* stamp never breaks init */ }
+                }
                 // WASM components (§12.4): lazy async core load, never in tick.
                 // Falls back to JS reference on failure — fire-and-forget.
                 try {
@@ -2227,6 +2235,14 @@ export class AVRRunner {
                     // above remain as fallback.
                     this.provideBusServices(inst, compId);
                     inst.update(this.cpu!.cycles, this.currentWires, this.instances as any);
+                    if (typeof (inst as any).step === 'function' && (!inst.update || inst.update === BaseComponent.prototype.update)) {
+                        const dtUs = Math.max(1, (this.cpu!.cycles - this.lastPhysicsStepCycle) / 16);
+                        try {
+                            (inst as any).step(dtUs, {
+                                voltage: (pinId: string) => Number((inst as any).getPinVoltage?.(pinId)) || 0,
+                            });
+                        } catch { /* never break tick */ }
+                    }
                     if (inst.stateChanged) {
                         anyStateChanged = true;
                         (inst as any).pendingVisualStateEmit = true;
@@ -2236,6 +2252,7 @@ export class AVRRunner {
                 if (anyStateChanged && typeof this.repropagateAllVoltages === 'function') {
                     this.repropagateAllVoltages();
                 }
+                this.lastPhysicsStepCycle = this.cpu!.cycles;
                 // ADC freshness at chunk cadence (2ms guest), not just
                 // per outer tick (up to 100ms guest): a guest chunk that
                 // selects a mux channel and analogReads within one tick
@@ -2555,6 +2572,7 @@ export class AVRRunner {
                     const inst = this.slotToInstance(c.target);
                     if (inst && c.event) {
                         try { (inst as any).onEvent(c.event); } catch { /* never break tick */ }
+                        notifyComponentParamsChanged(inst, c.event);
                     }
                 } else if (c.op === 2) { // SERIAL (str = bytes)
                     if (c.str) this.serialRx(c.str);
