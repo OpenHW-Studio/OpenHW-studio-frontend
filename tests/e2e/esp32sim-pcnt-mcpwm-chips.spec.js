@@ -128,7 +128,7 @@ if (process.env.MCPWM_ONLY) ONLY.push('mcpwm');
 const wanted = (id, kind) => !ONLY.length || ONLY.includes(id) || ONLY.includes(kind);
 
 // Truth: PINNED_WASM_SHA256 in esp32sim-chips.spec.js (line 18).
-const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26';
+const PINNED_WASM_SHA256 = '3dd85acb1ae5145d77abeb0e4d129276227fa7910db34220a0a9149fd3fe0b6f';
 
 // PCNT sketch: verbatim from esp32-virt-twai-pcnt.spec.js PCNT_CODE
 // (also sweepb2:318-330), out/in pins parameterised.

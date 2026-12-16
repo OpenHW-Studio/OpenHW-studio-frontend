@@ -73,7 +73,7 @@ import { test, expect } from '@playwright/test';
 const ONLY = (process.env.I2SCHIPS_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const wanted = (id) => !ONLY.length || ONLY.includes(id);
 
-const PINNED_WASM_SHA256 = 'bb8199dd0d06c25435845216e0ad30440a4cbb178ec92d30b8523b41779e6a26';
+const PINNED_WASM_SHA256 = '3dd85acb1ae5145d77abeb0e4d129276227fa7910db34220a0a9149fd3fe0b6f';
 const PATTERN = '4660,-2345,22136,4369,-30000,30000,-1,1'; // mic models' idle frames
 
 // i2s_std TX sketch (shape from esp32sc-i2s.spec.js, proven on S3).
