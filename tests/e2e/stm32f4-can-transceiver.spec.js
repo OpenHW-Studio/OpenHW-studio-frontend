@@ -27,7 +27,7 @@ test.describe('F407 bxCAN + openhw-can-transceiver', () => {
       ],
       wires: [
         { from: 'f41:5V', to: 'can1:VCC' },
-        { from: 'f41:GND', to: 'can1:GND' },
+        { from: 'f41:GND.1', to: 'can1:GND' },
       ],
       code,
     }), CODE);

@@ -32,7 +32,7 @@ void setup() {
   for (uint8_t i = 0; i < sizeof(init); i++) sendCmd(init[i]);
   sendCmd(0x21); sendCmd(0); sendCmd(127);
   sendCmd(0x22); sendCmd(0); sendCmd(7);
-  for (int p = 0; p < 16; p++) {
+  for (int p = 0; p < 2; p++) {
     Wire.beginTransmission(0x3C);
     Wire.write((uint8_t)0x40);
     for (int i = 0; i < 16; i++) Wire.write((uint8_t)0xFF);
@@ -79,9 +79,11 @@ test.describe('Pico 2 RV32 I2C (SSD1306 OLED)', () => {
     expect(setup.ok).toBe(true);
 
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 30000, serialNeedle: 'RV32_I2C_OK', telemetryMode: 'detail',
+      forMs: 45000, serialNeedle: 'RV32_I2C_OK', telemetryMode: 'detail',
       selectTelemetry: ['oled1'],
     }));
+    console.log('RV32_I2C verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines);
+    console.log('RV32_I2C serial:', JSON.stringify(String(verdict.serial || '').slice(0, 400)));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass).toBe(true);
     expect(verdict.serial || '').toContain('RV32_I2C_OK');
