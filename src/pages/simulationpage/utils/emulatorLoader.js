@@ -111,6 +111,31 @@ export function collectRawComponentSources() {
   return out;
 }
 
+// Manifest-driven auto-discovery: any component folder dropped into
+// openhw-studio-emulator/src/components/<name>/ with index.ts + manifest.json
+// is picked up automatically without manual edits to central registry files.
+export function collectAutoDiscoveredComponents() {
+  try {
+    const modules = import.meta.glob('../../../../../openhw-studio-emulator/src/components/*/index.ts', { eager: true });
+    const discovered = {};
+    Object.entries(modules).forEach(([filePath, mod]) => {
+      const candidate = mod && (mod.default || mod);
+      if (candidate && candidate.manifest && candidate.manifest.type) {
+        discovered[candidate.manifest.type] = candidate;
+      } else if (mod && typeof mod === 'object') {
+        for (const [k, v] of Object.entries(mod)) {
+          if (v && typeof v === 'object' && v.manifest && v.manifest.type) {
+            discovered[v.manifest.type || k] = v;
+          }
+        }
+      }
+    });
+    return discovered;
+  } catch {
+    return {};
+  }
+}
+
 // Registry builder parameterized by the emulator namespace (was inline in
 // componentRegistry.js closing over the static `import *`). Logic identical.
 export function buildRegistryInto(EmulatorComponents, rawSources, slots, groupMapping) {
@@ -122,7 +147,12 @@ export function buildRegistryInto(EmulatorComponents, rawSources, slots, groupMa
   // live registry so the schematic generator reads the same source of truth.
   const schematics = EmulatorComponents.SCHEMATICS || {};
 
-  Object.entries(EmulatorComponents).forEach(([key, module]) => {
+  const mergedComponents = {
+    ...collectAutoDiscoveredComponents(),
+    ...EmulatorComponents,
+  };
+
+  Object.entries(mergedComponents).forEach(([key, module]) => {
     if (key === 'BaseComponent') return;
 
     if (module && module.manifest) {
@@ -194,7 +224,7 @@ export function buildRegistryInto(EmulatorComponents, rawSources, slots, groupMa
     });
   }
 
-  Object.values(EmulatorComponents)
+  Object.values(mergedComponents)
     .filter((m) => m && m.manifest)
     .map((m) => m.manifest.type || m.manifest.id)
     .filter(Boolean)

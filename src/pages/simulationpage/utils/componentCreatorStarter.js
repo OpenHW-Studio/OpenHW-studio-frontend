@@ -158,6 +158,8 @@ export function svgToFluid(svg) {
 export function starterManifest(folderType) {
   return {
     type: folderType,
+    apiVersion: 1,
+    capabilities: ['gpio'],
     label: 'My Component',
     description: 'A custom component created in the Simulator. Edit manifest.json to rename it.',
     group: 'Custom',
@@ -260,16 +262,19 @@ export function starterLogicCode(folderType) {
 export class ${name}Logic extends BaseComponent {
     private state: any = { outputHigh: false };
 
-    reset() { this.state = { outputHigh: false }; }
+    reset() {
+        super.reset();
+        this.state = { outputHigh: false };
+    }
 
     getSyncState() { return this.state; }
 
     uiState() { return { f: {}, i: { outputHigh: this.state?.outputHigh ? 1 : 0 } }; }
 
-    update(cpuCycles: number, wires: any[], allInstances: any[]) {
-        const inputHigh = this.getPinVoltage('IN') >= 2.5;
+    update(timeOrCtx: any, wires?: any[], allInstances?: any[]) {
+        const inputHigh = this.getPin('IN') >= 2.5;
         this.state = { outputHigh: inputHigh };
-        this.setPinVoltage('OUT', inputHigh ? 5 : 0);
+        this.setPin('OUT', inputHigh ? 5 : 0);
     }
 
     onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
@@ -299,18 +304,21 @@ try {
 export class ${name}Logic extends BaseComponent {
     private state: any = { a: false, b: false, y: false };
 
-    reset() { this.state = { a: false, b: false, y: false }; }
+    reset() {
+        super.reset();
+        this.state = { a: false, b: false, y: false };
+    }
 
     getSyncState() { return this.state; }
 
     uiState() { return { f: {}, i: { a: this.state?.a ? 1 : 0, b: this.state?.b ? 1 : 0, y: this.state?.y ? 1 : 0 } }; }
 
-    update(cpuCycles: number, wires: any[], allInstances: any[]) {
-        const a = (this.getPinVoltage('A') || 0) >= 2.5;
-        const b = (this.getPinVoltage('B') || 0) >= 2.5;
+    update(timeOrCtx: any, wires?: any[], allInstances?: any[]) {
+        const a = (this.getPin('A') || 0) >= 2.5;
+        const b = (this.getPin('B') || 0) >= 2.5;
         const out = wasmExports?.and2 ? !!wasmExports.and2(a ? 1 : 0, b ? 1 : 0) : (a && b);
         this.state = { a, b, y: out };
-        this.setPinVoltage('Y', out ? 5 : 0);
+        this.setPin('Y', out ? 5 : 0);
     }
 
     onPinStateChange(pinId: string, isHigh: boolean, cpuCycles: number) {}
@@ -344,6 +352,8 @@ export const ${name}UI = ({ state, attrs, isRunning }: { state:any; attrs:any; i
 export function wasmStarterManifest(folderType) {
   return {
     type: folderType,
+    apiVersion: 1,
+    capabilities: ['gpio'],
     label: 'WASM AND Gate',
     description: 'AND gate whose logic runs in WebAssembly (embedded and2 module, JS fallback).',
     group: 'Custom',

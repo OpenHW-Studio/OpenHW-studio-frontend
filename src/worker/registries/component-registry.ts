@@ -1859,15 +1859,22 @@ export function collectComponentTelemetry(inst: any, optionsMode?: string, cpu?:
 }
 
 /**
- * Forward SET_ATTR numeric events to AnalogDevice.onParamsChanged() when
- * implemented (Phase 3B/4 runner wiring).
+ * Forward SET_ATTR events to AnalogDevice.onParamsChanged() (numeric) and
+ * StimulusTarget.onEnvironmentChanged() (number | boolean | string) when implemented.
  */
 export function notifyComponentParamsChanged(inst: any, event: any): void {
-    if (!inst || typeof inst.onParamsChanged !== 'function') return;
+    if (!inst) return;
     if (event?.type === 'SET_ATTR' && typeof event.key === 'string') {
-        const num = Number(event.value);
-        if (Number.isFinite(num)) {
-            try { inst.onParamsChanged({ [event.key]: num }); } catch { /* never break tick */ }
+        const val = event.value;
+        if (typeof inst.onParamsChanged === 'function') {
+            const num = Number(val);
+            if (Number.isFinite(num)) {
+                try { inst.onParamsChanged({ [event.key]: num }); } catch { /* never break tick */ }
+            }
+        }
+        if (typeof inst.onEnvironmentChanged === 'function' &&
+            (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string')) {
+            try { inst.onEnvironmentChanged({ [event.key]: val }); } catch { /* never break tick */ }
         }
     }
 }

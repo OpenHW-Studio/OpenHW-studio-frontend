@@ -342,6 +342,7 @@ export default function ComponentCreatorPanel({
   const [checking, setChecking] = useState(false);
   const [busyAction, setBusyAction] = useState(null);
   const [actionMsg, setActionMsg] = useState(null);
+  const [showApiHelp, setShowApiHelp] = useState(false);
   // Canvas-direct editing (Edit on canvas): overlay portalled into the
   // bound instance's comp-master node so it inherits world zoom/pan.
   const [canvasEdit, setCanvasEdit] = useState(false);
@@ -834,6 +835,8 @@ export default function ComponentCreatorPanel({
             constructor(id, manifest) {
               this.id = id;
               this.type = manifest?.type || 'mock-component';
+              this.manifest = manifest || {};
+              this.attrs = manifest?.attrs || {};
               this.state = {};
               this.stateChanged = false;
               this.pins = {};
@@ -841,12 +844,27 @@ export default function ComponentCreatorPanel({
                 this.pins[pin.id] = { voltage: 0, mode: 'INPUT' };
               });
             }
+            init() {}
+            reset() {
+              Object.values(this.pins).forEach((p) => { p.voltage = 0; });
+              this.stateChanged = false;
+            }
+            destroy() {}
+            capabilities() {
+              return Array.isArray(this.manifest?.capabilities) ? [...this.manifest.capabilities] : [];
+            }
             setPinVoltage(pinId, voltage) {
               if (!this.pins[pinId]) this.pins[pinId] = { voltage: 0, mode: 'INPUT' };
               this.pins[pinId].voltage = Number(voltage) || 0;
             }
             getPinVoltage(pinId) {
               return Number(this.pins[pinId]?.voltage || 0);
+            }
+            setPin(pinId, volts) {
+              this.setPinVoltage(pinId, volts);
+            }
+            getPin(pinId) {
+              return this.getPinVoltage(pinId);
             }
             setState(nextState) {
               this.state = { ...(this.state || {}), ...(nextState || {}) };
@@ -1269,8 +1287,75 @@ export default function ComponentCreatorPanel({
         >
           Edit on canvas
         </button>
+        <button
+          type="button"
+          data-testid="creator-api-help-btn"
+          aria-label="Component API Reference"
+          aria-expanded={showApiHelp}
+          title="Unified Component API v1 Reference"
+          onClick={() => setShowApiHelp((v) => !v)}
+          style={{ ...btnStyle(showApiHelp), padding: '4px 8px', fontWeight: 800 }}
+        >
+          ?
+        </button>
         <button type="button" onClick={() => setHiddenFolder(folderType)} style={{ ...btnStyle(false), padding: '4px 8px' }} title="Hide designer">✕</button>
       </div>
+
+      {showApiHelp && (
+        <div
+          data-testid="creator-api-help-modal"
+          role="dialog"
+          aria-label="Unified Component API v1 Reference"
+          style={{
+            position: 'absolute', inset: 12, zIndex: 40,
+            background: 'var(--bg2)', border: '1px solid var(--accent)', borderRadius: 10,
+            boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+            display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden',
+          }}
+        >
+          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+              Unified Component API v1 Reference
+            </div>
+            <button
+              type="button"
+              data-testid="creator-api-help-close"
+              onClick={() => setShowApiHelp(false)}
+              style={{ ...btnStyle(false), padding: '3px 8px' }}
+            >
+              Close
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, fontSize: 11, lineHeight: 1.5, color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>1. IComponent (BaseComponent)</div>
+              <div><code>init(ctx)</code>, <code>update(ctx: StepContext | number)</code>, <code>reset()</code>, <code>destroy()</code>, <code>getPin(pinId)</code>, <code>setPin(pinId, volts)</code>, <code>capabilities()</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>2. ProtocolHandler</div>
+              <div><code>protocol</code>, <code>attach(comp)</code>, <code>onTransfer(req)</code>, <code>onSelect?(selected)</code></div>
+              <div>Supported protocols: <code>'can'</code>, <code>'i2c'</code>, <code>'spi'</code>, <code>'uart'</code>, <code>'1wire'</code>, <code>'pwm'</code>, <code>'i2s'</code>, <code>'neopixel'</code>, <code>'sd'</code>, <code>'gpio'</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>3. StimulusTarget &amp; stimuli[]</div>
+              <div><code>onEnvironmentChanged(env: Record&lt;string, number | boolean | string&gt;)</code></div>
+              <div><code>manifest.stimuli[]</code> (<code>StimulusDescriptor</code>): <code>{'{ id, key, kind: "number"|"boolean"|"enum"|"string", min?, max?, default?, options? }'}</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>4. Extensions</div>
+              <div>• <strong>AnalogDevice</strong>: <code>stamp(solver)</code>, <code>onParamsChanged(params)</code> (nodes: <code>{'${id}:${pin}'}</code>, battery: <code>{'${id}:__src'}</code>)</div>
+              <div>• <strong>PhysicsDevice</strong>: <code>step(dtUs, electrical)</code>, <code>torqueInfo()</code></div>
+              <div>• <strong>HostProvider</strong>: <code>ctx.hosts</code> (<code>camera</code>, <code>network</code>, <code>location</code>, <code>audio</code>, <code>usb</code>, <code>files</code>)</div>
+              <div>• <strong>AudioSink</strong>: <code>push(samples: Int16Array, rateHz)</code>, <code>setGain(v)</code></div>
+              <div>• <strong>FaultModel</strong>: <code>injectFault(fault)</code>, <code>clearFault()</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>5. ManifestV1 Schema</div>
+              <div><code>type</code>, <code>apiVersion: 1</code>, <code>capabilities[]</code>, <code>handlers</code>, <code>domain</code>, <code>pins[]</code>, <code>stimuli[]</code>, <code>libraries[]</code>, <code>ui</code>, <code>wasm</code>, <code>telemetry</code></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 4, padding: '8px 12px 0' }} role="tablist" aria-label="Component designer tabs">
         {[['visual', 'Visual'], ['bounds', 'Bounds'], ['pins', 'Pins'], ['controls', 'Controls'], ['docs', 'Docs']].map(([id, label]) => (
