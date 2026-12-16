@@ -26,6 +26,7 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
 // Owner's TWIM1 parts model (LSM303 + KL27) — host-side device models, not
 // engine bytes. MicroPython's CODAL boot probes these before the REPL comes
 // up; with no answers the guest spins forever (measured, 2026-11-28).
@@ -145,8 +146,90 @@ function chunkExecLines(script: string, maxChars: number): string[] {
     return out.filter((s) => s.length > 0);
 }
 
+/**
+ * MicrobitEngineAdapter — Phase 2 EngineAdapter (UNIFIED-API-PLAN §5) over
+ * the ArmRunnerBase bus services; legacy handles are re-installed FROM
+ * this adapter with identical behavior.
+ *
+ * No stepQuantum / 'quantum-sync': checked — this engine is a single-core
+ * synchronous step(slice) model with no second core to sync. Its slice
+ * quantum (MP_STEP_SLICE pumps, BLE 512-instr quanta) is internal to
+ * stepBudget and already driven by the base tick / lockstep
+ * stepQuantum(simMs); exposing it again here would advance the guest
+ * without the simCycleCount bookkeeping. readPin is likewise omitted:
+ * the engine exposes no sampleGpioOut hook (outputs publish via pollGpio
+ * straight from the WASM latch, with no direction readback).
+ *
+ * Persistence backing = memory: the MP/CP QSPI flash tap (64 KiB,
+ * registered erased at boot) and the NVMC guest-flash image both live in
+ * engine memory — guest writes persist for the run, not across boots.
+ */
+export class MicrobitEngineAdapter implements EngineAdapter {
+    private rngState = 0x9e3779b9;
+    private legacySchedule: ((cb: () => void, delayCycles: number) => void) | null = null;
+
+    constructor(private readonly owner: MicrobitRunner) {}
+
+    capabilities(): string[] {
+        return ['gpio', 'i2c', 'spi', 'uart', 'pwm', 'persistence'];
+    }
+
+    drivePin(boardPin: string, high: boolean): void {
+        try { (this.owner as any).engine.setGpioInput?.(String(boardPin), !!high); } catch { /* ignore */ }
+    }
+
+    nowCycles(): number {
+        const o: any = this.owner as any;
+        return (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0);
+    }
+
+    /** Extra (non-contract): cycles/µs scale, hidden behind nowUs(). */
+    cyclesPerUs(): number {
+        try { return Number((this.owner as any).cyclesPerMicrosecond()) || 16; } catch { return 16; }
+    }
+
+    nowUs(): number { return Math.floor(this.nowCycles() / this.cyclesPerUs()); }
+
+    /** Extra (non-contract): backs legacy _boardTimeMs exactly. */
+    nowMs(): number {
+        try { return Number((this.owner as any).getSimulatedTimeMs()) || 0; } catch { return 0; }
+    }
+
+    schedule(delayCycles: number, cb: () => void): void {
+        try {
+            if (typeof cb !== 'function') return;
+            const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+            if (this.legacySchedule) { this.legacySchedule(cb, d); return; }
+            const o: any = this.owner as any;
+            o.schedQueue.push({ target: (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0) + d, cb });
+        } catch { /* ignore */ }
+    }
+
+    /** Capture the base-installed scheduler once (step-counted queue owner). */
+    attachLegacyScheduler(fn: unknown): void {
+        if (!this.legacySchedule && typeof fn === 'function') {
+            this.legacySchedule = fn as (cb: () => void, delayCycles: number) => void;
+        }
+    }
+
+    // ── Determinism (plan §6F): seeded PRNG, fixed default ──
+    setSeed(seed: number): void {
+        const s = Number(seed) >>> 0;
+        this.rngState = s || 0x9e3779b9;
+    }
+
+    rng(): number {
+        let t = (this.rngState = (this.rngState + 0x6d2b79f5) >>> 0);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+}
+
 export class MicrobitRunner extends ArmRunnerBase {
     protected engine: any = null;
+    /** Phase 2 EngineAdapter (see MicrobitEngineAdapter). */
+    protected readonly engineAdapter = new MicrobitEngineAdapter(this);
     private mod: any = null;
     private cpu: any = null;
     private mcu: any = null;
@@ -201,6 +284,8 @@ export class MicrobitRunner extends ArmRunnerBase {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
         this.fixedFirmwareUrl = String((options as any)?.fixedFirmware || '').trim();
         this.pyScript = String((options as any)?.pyScript || '');
+        this.installEngineAdapter();
+        try { const s = Number((options as any)?.seed); if (Number.isFinite(s)) this.engineAdapter.setSeed(s); } catch { /* ignore */ }
         try { this.snapshotCompAttrs(componentsDef); } catch { /* ignore */ }
         // Component attrs (board attrs drive tempC / adcMv / nfcField).
         try {
@@ -211,6 +296,47 @@ export class MicrobitRunner extends ArmRunnerBase {
         } catch { /* attrs are optional */ }
         try { this.engine = this.makeEngine(); } catch { /* ignore */ }
         void this.boot('openhw-microbit-v2');
+    }
+
+    /** Phase 2 determinism seam (plan §6F): seed the adapter PRNG. */
+    setSeed(seed: number): void {
+        try { this.engineAdapter.setSeed(seed); } catch { /* ignore */ }
+    }
+
+    /**
+     * Phase 2: install the v1 ComponentContext and re-install the legacy
+     * handles FROM the adapter (identical behavior; netOf lives on the
+     * context in v1 — _boardNetOf/_boardPinOf/_boardPinFor stay base-installed).
+     */
+    private installEngineAdapter(): void {
+        try {
+            const adapter = this.engineAdapter;
+            for (const inst of this.instances.values()) {
+                const a: any = inst as any;
+                adapter.attachLegacyScheduler(a._scheduleBoardCycles);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._driveBoardPin = (boardPin: string, isHigh: boolean) => adapter.drivePin(boardPin, isHigh);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._scheduleBoardCycles = (cb: () => void, delayCycles: number) => adapter.schedule(delayCycles, cb);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesNow = () => adapter.nowCycles();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesPerUs = () => adapter.cyclesPerUs();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardTimeMs = () => adapter.nowMs();
+                const ctx: ComponentContext = {
+                    engine: adapter,
+                    netOf: (pinId: string) => {
+                        try { return typeof a._boardPinOf === 'function' ? a._boardPinOf(pinId) : null; } catch { return null; }
+                    },
+                    peers: () => Array.from(this.instances.values()) as any,
+                    rng: () => adapter.rng(),
+                    setSeed: (seed: number) => adapter.setSeed(seed),
+                };
+                a._componentContext = ctx;
+                a._engineAdapter = adapter;
+            }
+        } catch { /* adapter wiring never breaks boot */ }
     }
 
     // ── Pace (engine gate, standalone Node harness run_pace.mjs) ──

@@ -21,6 +21,7 @@
  */
 import { ArmRunnerBase, ArmEngineHooks } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
+import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
 import { GatewayLink, resolveGatewayUrl } from '../net/gateway-link.ts';
 
 const WASM_URL = '/vendor/board-engines/sbc-emu/sbc-emu.wasm';
@@ -532,10 +533,95 @@ class SbcEmuEngine implements ArmEngineHooks {
   private running = true;
 }
 
+/**
+ * SbcEmuEngineAdapter — Phase 2 EngineAdapter (UNIFIED-API-PLAN §5) over
+ * the ArmRunnerBase bus services; legacy handles are re-installed FROM
+ * this adapter with identical behavior.
+ *
+ * Persistence backing = memory: the Pi 4 guest's SD writes land in
+ * sbc-emu's in-engine sector overlay (the pinned disk image serves as
+ * the read-only seed; there is no host write callback in the C ABI).
+ * The Pi 3 subclass (sbcemu-pi3-runner.ts) filters 'persistence' out —
+ * its snapshot restores with sectors=0 and attaches no card at all.
+ * No stepQuantum: single-core snapshot guest stepped by sbc_run budget.
+ */
+export class SbcEmuEngineAdapter implements EngineAdapter {
+  private rngState = 0x9e3779b9;
+  private legacySchedule: ((cb: () => void, delayCycles: number) => void) | null = null;
+
+  constructor(private readonly owner: SbcEmuRunner) {}
+
+  capabilities(): string[] {
+    return ['gpio', 'i2c', 'spi', 'uart', 'persistence'];
+  }
+
+  drivePin(boardPin: string, high: boolean): void {
+    try { (this.owner as any).engine.setGpioInput?.(String(boardPin), !!high); } catch { /* ignore */ }
+  }
+
+  readPin(boardPin: string): number | null {
+    try {
+      const s = (this.owner as any).engine.sampleGpioOut?.(String(boardPin));
+      if (!s || !s.driving) return null;
+      const rail = Number((this.owner as any).gpioRailV?.()) || 3.3;
+      return (s.level ? 1 : 0) * rail;
+    } catch { return null; }
+  }
+
+  nowCycles(): number {
+    const o: any = this.owner as any;
+    return (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0);
+  }
+
+  /** Extra (non-contract): cycles/µs scale, hidden behind nowUs(). */
+  cyclesPerUs(): number {
+    try { return Number((this.owner as any).cyclesPerMicrosecond()) || 16; } catch { return 16; }
+  }
+
+  nowUs(): number { return Math.floor(this.nowCycles() / this.cyclesPerUs()); }
+
+  /** Extra (non-contract): backs legacy _boardTimeMs exactly. */
+  nowMs(): number {
+    try { return Number((this.owner as any).getSimulatedTimeMs()) || 0; } catch { return 0; }
+  }
+
+  schedule(delayCycles: number, cb: () => void): void {
+    try {
+      if (typeof cb !== 'function') return;
+      const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+      if (this.legacySchedule) { this.legacySchedule(cb, d); return; }
+      const o: any = this.owner as any;
+      o.schedQueue.push({ target: (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0) + d, cb });
+    } catch { /* ignore */ }
+  }
+
+  /** Capture the base-installed scheduler once (step-counted queue owner). */
+  attachLegacyScheduler(fn: unknown): void {
+    if (!this.legacySchedule && typeof fn === 'function') {
+      this.legacySchedule = fn as (cb: () => void, delayCycles: number) => void;
+    }
+  }
+
+  // ── Determinism (plan §6F): seeded PRNG, fixed default ──
+  setSeed(seed: number): void {
+    const s = Number(seed) >>> 0;
+    this.rngState = s || 0x9e3779b9;
+  }
+
+  rng(): number {
+    let t = (this.rngState = (this.rngState + 0x6d2b79f5) >>> 0);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+}
+
 export class SbcEmuRunner extends ArmRunnerBase {
   protected uartTxPins = ['1', '3', 'TX', 'RX', 'GPIO1', 'GPIO3'];
   protected uartRxPins = ['3', '1', 'RX', 'TX', 'GPIO3', 'GPIO1'];
   protected engine = new SbcEmuEngine(this);
+  /** Phase 2 EngineAdapter (see SbcEmuEngineAdapter; created via makeEngineAdapter so the Pi 3 subclass swaps in its own). */
+  protected engineAdapter: SbcEmuEngineAdapter | null = null;
 
   constructor(
     hexData: string,
@@ -571,7 +657,55 @@ export class SbcEmuRunner extends ArmRunnerBase {
     // list is installed, or the GPIO poll loop would stay empty for this boot.
     if (this.boardPinList.length === 0) this.boardPinList = PIN_MAP.slice();
     (this as any).pinPollCache = null;
+    this.installEngineAdapter();
+    try { const s = Number((options as any)?.seed); if (Number.isFinite(s)) this.engineAdapter?.setSeed(s); } catch { /* ignore */ }
     void this.boot(String(options.boardType || 'openhw-rp4b'));
+  }
+
+  /** Phase 2 adapter factory (Pi 3 subclass overrides: no persistence). */
+  protected makeEngineAdapter(): SbcEmuEngineAdapter {
+    return new SbcEmuEngineAdapter(this);
+  }
+
+  /** Phase 2 determinism seam (plan §6F): seed the adapter PRNG. */
+  setSeed(seed: number): void {
+    try { (this.engineAdapter ??= this.makeEngineAdapter()).setSeed(seed); } catch { /* ignore */ }
+  }
+
+  /**
+   * Phase 2: install the v1 ComponentContext and re-install the legacy
+   * handles FROM the adapter (identical behavior; netOf lives on the
+   * context in v1 — _boardNetOf/_boardPinOf/_boardPinFor stay base-installed).
+   */
+  private installEngineAdapter(): void {
+    try {
+      const adapter = (this.engineAdapter ??= this.makeEngineAdapter());
+      for (const inst of this.instances.values()) {
+        const a: any = inst as any;
+        adapter.attachLegacyScheduler(a._scheduleBoardCycles);
+        /** @deprecated legacy handle — installed from the adapter. */
+        a._driveBoardPin = (boardPin: string, isHigh: boolean) => adapter.drivePin(boardPin, isHigh);
+        /** @deprecated legacy handle — installed from the adapter. */
+        a._scheduleBoardCycles = (cb: () => void, delayCycles: number) => adapter.schedule(delayCycles, cb);
+        /** @deprecated legacy handle — installed from the adapter. */
+        a._boardCyclesNow = () => adapter.nowCycles();
+        /** @deprecated legacy handle — installed from the adapter. */
+        a._boardCyclesPerUs = () => adapter.cyclesPerUs();
+        /** @deprecated legacy handle — installed from the adapter. */
+        a._boardTimeMs = () => adapter.nowMs();
+        const ctx: ComponentContext = {
+          engine: adapter,
+          netOf: (pinId: string) => {
+            try { return typeof a._boardPinOf === 'function' ? a._boardPinOf(pinId) : null; } catch { return null; }
+          },
+          peers: () => Array.from(this.instances.values()) as any,
+          rng: () => adapter.rng(),
+          setSeed: (seed: number) => adapter.setSeed(seed),
+        };
+        a._componentContext = ctx;
+        a._engineAdapter = adapter;
+      }
+    } catch { /* adapter wiring never breaks boot */ }
   }
 
   protected gpioRailV(): number { return 3.3; }

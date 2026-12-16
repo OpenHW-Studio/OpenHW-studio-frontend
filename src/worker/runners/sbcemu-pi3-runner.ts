@@ -9,11 +9,26 @@
  * to BusyBox's internal TLS client in this mode (documented in
  * FEATURES.md; the native fixture guest is the HTTPS-proven path).
  * Selected by attrs.engine='sbc-emu' on openhw-pi3 (see execute.ts).
+ *
+ * Phase 2: the EngineAdapter is the Pi 4 one minus 'persistence'
+ * (sectors=0 on restore — no SD store exists in this mode, so none is
+ * declared; see Pi3SbcEmuEngineAdapter).
  */
-import { SbcEmuRunner } from './sbcemu-runner.ts';
+import { SbcEmuRunner, SbcEmuEngineAdapter } from './sbcemu-runner.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 
+/** Pi 3 adapter: identical bus services, no persistence claim. */
+class Pi3SbcEmuEngineAdapter extends SbcEmuEngineAdapter {
+  override capabilities(): string[] {
+    return super.capabilities().filter((c) => c !== 'persistence');
+  }
+}
+
 export class Pi3SbcEmuRunner extends SbcEmuRunner {
+  protected override makeEngineAdapter(): SbcEmuEngineAdapter {
+    return new Pi3SbcEmuEngineAdapter(this);
+  }
+
   constructor(
     hexData: string,
     componentsDef: any[],

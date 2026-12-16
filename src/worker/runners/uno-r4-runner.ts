@@ -33,6 +33,7 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
+import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
 
 const VENDOR = '/vendor/board-engines/uno-r4/';
 const S3_WASM_URL = '/wasm/esp32sim.wasm';
@@ -114,8 +115,113 @@ function pinIndex(pinId: string): number {
     return -1;
 }
 
+/**
+ * UnoR4EngineAdapter — Phase 2 EngineAdapter (UNIFIED-API-PLAN §5) for the
+ * dual-engine UNO R4 (RA4M1 + optional ESP32-S3 coprocessor). Wraps the
+ * ArmRunnerBase bus services; the runner re-installs the legacy handles
+ * FROM this adapter with identical behavior (same engine hook, same
+ * step-counted queue, same clocks).
+ *
+ * stepQuantum is FIRST-CLASS here: it posts the same absolute-target
+ * `runUntil` quanta UnoR4BoardSession._tick posts to both workers (RA
+ * instruction target; S3 cycle target at its own clock for the same
+ * virtual second — rpc.js RA_HZ 48e6 / S3_HZ 240e6), honoring the
+ * session's in-flight guards so a quantum never queues behind a busy
+ * worker (the session pace loop re-targets on its next tick regardless).
+ */
+export class UnoR4EngineAdapter implements EngineAdapter {
+    private rngState = 0x9e3779b9;
+    private legacySchedule: ((cb: () => void, delayCycles: number) => void) | null = null;
+
+    constructor(private readonly owner: UnoR4Runner) {}
+
+    capabilities(): string[] {
+        // Minima: RA4M1 worker only. WiFi: + S3 quantum sync + the S3
+        // flash model (esp32sim flashMb — in-engine memory backing).
+        const caps = ['gpio', 'uart'];
+        if ((this.owner as any).variant === 'wifi') caps.push('quantum-sync', 'persistence');
+        return caps;
+    }
+
+    drivePin(boardPin: string, high: boolean): void {
+        try { (this.owner as any).engine.setGpioInput?.(String(boardPin), !!high); } catch { /* ignore */ }
+    }
+
+    readPin(boardPin: string): number | null {
+        try {
+            const s = (this.owner as any).engine.sampleGpioOut?.(String(boardPin));
+            if (!s || !s.driving) return null;
+            const rail = Number((this.owner as any).gpioRailV?.()) || 3.3;
+            return (s.level ? 1 : 0) * rail;
+        } catch { return null; }
+    }
+
+    nowCycles(): number {
+        const o: any = this.owner as any;
+        return (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0);
+    }
+
+    /** Extra (non-contract): cycles/µs scale, hidden behind nowUs(). */
+    cyclesPerUs(): number {
+        try { return Number((this.owner as any).cyclesPerMicrosecond()) || 16; } catch { return 16; }
+    }
+
+    nowUs(): number { return Math.floor(this.nowCycles() / this.cyclesPerUs()); }
+
+    /** Extra (non-contract): backs legacy _boardTimeMs exactly. */
+    nowMs(): number {
+        try { return Number((this.owner as any).getSimulatedTimeMs()) || 0; } catch { return 0; }
+    }
+
+    schedule(delayCycles: number, cb: () => void): void {
+        try {
+            if (typeof cb !== 'function') return;
+            const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+            if (this.legacySchedule) { this.legacySchedule(cb, d); return; }
+            const o: any = this.owner as any;
+            o.schedQueue.push({ target: (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0) + d, cb });
+        } catch { /* ignore */ }
+    }
+
+    stepQuantum(cycles: number): void {
+        try {
+            const s: any = (this.owner as any).session;
+            if (!s) return;
+            const n = Math.max(0, Math.floor(Number(cycles) || 0));
+            if (!n) return;
+            const target = (Number(s.instr) || 0) + n;
+            if (!s._raInFlight && s.ra) s.ra.postMessage({ type: 'runUntil', target });
+            if (s.hasS3 && !s._s3InFlight && s.s3) {
+                s.s3.postMessage({ type: 'runUntil', targetCycles: Math.floor((target / 48e6) * 240e6) });
+            }
+        } catch { /* ignore */ }
+    }
+
+    /** Capture the base-installed scheduler once (step-counted queue owner). */
+    attachLegacyScheduler(fn: unknown): void {
+        if (!this.legacySchedule && typeof fn === 'function') {
+            this.legacySchedule = fn as (cb: () => void, delayCycles: number) => void;
+        }
+    }
+
+    // ── Determinism (plan §6F): seeded PRNG, fixed default ──
+    setSeed(seed: number): void {
+        const s = Number(seed) >>> 0;
+        this.rngState = s || 0x9e3779b9;
+    }
+
+    rng(): number {
+        let t = (this.rngState = (this.rngState + 0x6d2b79f5) >>> 0);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+}
+
 export class UnoR4Runner extends ArmRunnerBase {
     protected engine = this.makeEngine();
+    /** Phase 2 EngineAdapter (see UnoR4EngineAdapter). */
+    protected readonly engineAdapter = new UnoR4EngineAdapter(this);
     private session: any = null;
     private txQueue: number[] = [];
     private lastInstr = 0;
@@ -136,12 +242,57 @@ export class UnoR4Runner extends ArmRunnerBase {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
         const bt = String((options as any)?.boardType || (options as any)?.variant || '');
         this.variant = /wifi/i.test(bt) ? 'wifi' : 'minima';
+        this.installEngineAdapter();
+        try { const s = Number((options as any)?.seed); if (Number.isFinite(s)) this.engineAdapter.setSeed(s); } catch { /* ignore */ }
         void this.boot(this.variant === 'wifi' ? 'openhw-uno-r4-wifi' : 'openhw-uno-r4-minima');
     }
 
     override setSpeed(speed: number): void {
         super.setSpeed(speed);
         try { this.session?.setSpeed(speed); } catch { /* session not ready yet */ }
+    }
+
+    /** Phase 2 determinism seam (plan §6F): seed the adapter PRNG. */
+    setSeed(seed: number): void {
+        try { this.engineAdapter.setSeed(seed); } catch { /* ignore */ }
+    }
+
+    /**
+     * Phase 2: install the v1 ComponentContext and re-install the legacy
+     * handles FROM the adapter (the base class installed equivalent
+     * closures during super(); behaviors are identical by construction).
+     * _boardNetOf/_boardPinOf/_boardPinFor stay base-installed — netOf
+     * lives on the context in v1, not on the adapter.
+     */
+    private installEngineAdapter(): void {
+        try {
+            const adapter = this.engineAdapter;
+            for (const inst of this.instances.values()) {
+                const a: any = inst as any;
+                adapter.attachLegacyScheduler(a._scheduleBoardCycles);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._driveBoardPin = (boardPin: string, isHigh: boolean) => adapter.drivePin(boardPin, isHigh);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._scheduleBoardCycles = (cb: () => void, delayCycles: number) => adapter.schedule(delayCycles, cb);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesNow = () => adapter.nowCycles();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesPerUs = () => adapter.cyclesPerUs();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardTimeMs = () => adapter.nowMs();
+                const ctx: ComponentContext = {
+                    engine: adapter,
+                    netOf: (pinId: string) => {
+                        try { return typeof a._boardPinOf === 'function' ? a._boardPinOf(pinId) : null; } catch { return null; }
+                    },
+                    peers: () => Array.from(this.instances.values()) as any,
+                    rng: () => adapter.rng(),
+                    setSeed: (seed: number) => adapter.setSeed(seed),
+                };
+                a._componentContext = ctx;
+                a._engineAdapter = adapter;
+            }
+        } catch { /* adapter wiring never breaks boot */ }
     }
 
     private async startSession(): Promise<void> {
@@ -217,10 +368,17 @@ export class UnoR4Runner extends ArmRunnerBase {
                 const idx = pinIndex(pinId);
                 const pins = self.pollCache?.pins;
                 if (idx < 0 || !pins || pins[idx] < 0) return null;
-                return { level: pins[idx] & 1, driving: true };
+                // Poll encoding: bit0 = PODR level, bit1 = PDR direction
+                // (1 = output). Only outputs "drive" their net in the
+                // solver; inputs are external-driven (button/sensor nets).
+                return { level: pins[idx] & 1, driving: ((pins[idx] >> 1) & 1) === 1 };
             },
             setGpioInput(pinId: string, high: boolean): void {
                 const idx = pinIndex(pinId);
+                // TEMP-DEBUG (main-session DS/button diagnosis, remove after):
+                if (pinId === 'D2' && ((self as any).__dbgN = ((self as any).__dbgN || 0) + 1) <= 25) {
+                    console.warn('[uno-r4] setGpioInput D2 high=' + high + ' idx=' + idx + ' session=' + !!self.session + ' pollPinsD2=' + String(self.pollCache?.pins?.[2]));
+                }
                 if (idx < 0 || !self.session) return;
                 try {
                     if (idx >= 14) self.session.setAnalog(idx - 14, high ? 16383 : 0);
@@ -241,7 +399,7 @@ export class UnoR4Runner extends ArmRunnerBase {
                 self.lastPollMs = now;
                 self.pollInFlight = true;
                 self.session.poll()
-                    .then((p: any) => { if (p) self.pollCache = p; })
+                    .then((p: any) => { if ((self as any).__pollDbg = ((self as any).__pollDbg || 0) + 1, (self as any).__pollDbg <= 3) console.warn('[uno-r4] tickEnd poll resolved=' + (p ? 'pins=' + String(p.pins?.length) + ' d2=' + String(p.pins?.[2]) : 'null-timeout')); if (p) self.pollCache = p; })
                     .catch(() => { /* keep stale cache */ })
                     .finally(() => { self.pollInFlight = false; });
             }
