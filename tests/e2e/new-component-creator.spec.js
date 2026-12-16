@@ -87,5 +87,71 @@ test.describe('SimulatorPage Component Creator (v1 API + Help)', () => {
 
     expect(pageErrors).toEqual([]);
   });
+
+  test('creates and applies a v1 CAN component (apiVersion: 1, capabilities: ["can"])', async ({ page }) => {
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(String(err)));
+
+    await page.addInitScript(() => {
+      try { window.localStorage.setItem('openhw-tour-completed', 'true'); } catch { /* sandboxed */ }
+      try { window.localStorage.setItem('openhw.agentBridge', '1'); } catch { /* sandboxed */ }
+    });
+    await page.route('**/api/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/compile') || url.includes('/health')) return route.continue();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
+    });
+
+    await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForSelector('[data-tour-id="palette-panel"]', { timeout: 60000 });
+    await expect(page.locator('[data-tour-id="palette-panel"]')).toHaveAttribute('aria-busy', 'false', { timeout: 60000 });
+
+    await page.locator('[data-tour-id="palette-panel"]').hover();
+    await page.waitForTimeout(300);
+    await page.locator('[data-tour-type="openhw-create-component"]').first().click();
+
+    const panel = page.locator('[data-testid="component-creator-panel"]');
+    await expect(panel).toBeVisible({ timeout: 30000 });
+
+    // Upgrade the generated starter to a v1 CAN transceiver component.
+    const wrote = await page.evaluate(async () => {
+      const manifestRes = await window.OpenHWAgent?.call('agent.readFile', { path: 'project/components/my-component/manifest.json' });
+      const manifest = JSON.parse(manifestRes.content);
+      manifest.apiVersion = 1;
+      manifest.capabilities = ['can'];
+      manifest.label = 'My CAN Transceiver';
+      manifest.pins = [
+        { id: 'CANH', x: 0, y: 32, type: 'digital', direction: 'inout', description: 'CAN High' },
+        { id: 'CANL', x: 0, y: 64, type: 'digital', direction: 'inout', description: 'CAN Low' },
+      ];
+      await window.OpenHWAgent?.call('agent.writeFile', {
+        path: 'project/components/my-component/manifest.json',
+        content: JSON.stringify(manifest, null, 2),
+      });
+      await window.OpenHWAgent?.call('agent.writeFile', {
+        path: 'project/components/my-component/logic.ts',
+        content: `import { BaseComponent } from '../BaseComponent';
+export class MyComponentLogic extends BaseComponent {
+  private lastId = 0;
+  reset() { super.reset(); this.lastId = 0; }
+  onCANFrame(frame: any) { this.lastId = frame?.id ?? 0; return [frame]; }
+  update(_ctx: any) {}
+}
+`,
+      });
+      return manifest;
+    });
+    expect(wrote.apiVersion).toBe(1);
+    expect(wrote.capabilities).toEqual(['can']);
+
+    await panel.getByRole('button', { name: 'Run Checks' }).click();
+    await expect(panel).toContainText('Logic checks passed', { timeout: 30000 });
+
+    await panel.getByRole('button', { name: 'Apply / Test' }).click();
+    await expect(panel).toContainText('Applied:', { timeout: 30000 });
+    await expect(page.locator('[id^="comp-master-"]').filter({ hasText: 'My CAN Transceiver' })).toHaveCount(1, { timeout: 30000 });
+
+    expect(pageErrors).toEqual([]);
+  });
 });
 
