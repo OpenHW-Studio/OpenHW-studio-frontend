@@ -190,7 +190,7 @@ const ENGINES = [
       {
         id: 'bridge-wasm',
         pair: false,
-        note: 'pinned rebuilt bridge wasm sha256 b802bde6073936712bb86d5da54bffcd2beea76725bf65be120ea0273251a1ef (163 exports incl. esp32sim_bridge_touch_set over 5e0dabd7; can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
+        note: 'pinned rebuilt bridge wasm sha256 696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d (169 exports incl. esp32sim_bridge_touch_set; repin-30 from engine md 2d571062+ carries region-entry batching under --realtime, S31 inline-mem JIT and the Bus::has_inline_mem method restoring dyn SocBus compatibility for the browser bridge; can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
         files: [
           {
             name: 'esp32sim-bridge.wasm',

@@ -49,7 +49,7 @@ import { test, expect } from '@playwright/test';
 // (C3/C6 matrix boots, C5 banner boot, P4/H2 Arduino boots).
 // Filter: TEMPCHIPS_ONLY=c3 (comma list allowed, e.g. c3,c6).
 
-const PINNED_WASM_SHA256 = '3dd85acb1ae5145d77abeb0e4d129276227fa7910db34220a0a9149fd3fe0b6f';
+const PINNED_WASM_SHA256 = '696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d';
 
 const CODE = [
   '#include <Arduino.h>',

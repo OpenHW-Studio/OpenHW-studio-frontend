@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
-// Browser speed re-measure at repin-29 (pin 3dd85acb, engine
+// Browser speed re-measure at repin-30 (pin 696796cd, engine md
+// 2d571062+ + Sized has_inline_mem fix; repin-29 was 3dd85acb /
 // e963d90) — separate spec file by lane choice (2026-12-16).
 // Method copied from the throttle-profile lane's browser phase
 // (engine docs/evidence/perf-throttle-2026-12-16/README.md,
@@ -30,6 +31,10 @@ import { dirname, join } from 'path';
 // Repin-29 news vs bb8199dd: S31 JIT gate fix (65bbeebe), EX133
 // deferral + tick fixes (native-side, in wasm), chunk512. Budget
 // scaling (45d055ee) was already in the baseline pin.
+// Repin-30 results (696796cd, load1 1.85-3.15, 2026-12-16):
+//   S31 0.9999@1x / 1.264@2x PASS; P4 0.9952@1x / 1.247@2x PASS
+//   (served wasm sha verified == PINNED_WASM_SHA256). Engine now
+//   carries region-entry realtime batching + S31 inline-mem JIT.
 // Criterion reported per cell: achieved@2x >= 1.0 (lane bar) —
 // logged as BROWSERSPEED_VERDICT; test asserts only finiteness/
 // sanity so a loaded box does not flake the measurement itself
@@ -129,7 +134,7 @@ async function waitSettled(page, timeoutMs = 180000) {
 
 const median2 = (a, b) => (a + b) / 2;
 
-test.describe('esp32sim browser speed re-measure @1x/@2x (repin-29, __simPaceByBoard Δsim/Δwall)', () => {
+test.describe('esp32sim browser speed re-measure @1x/@2x (repin-30, __simPaceByBoard Δsim/Δwall)', () => {
   test.setTimeout(720000);
 
   test.beforeEach(async ({ page }) => {

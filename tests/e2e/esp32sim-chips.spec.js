@@ -15,7 +15,7 @@ import { readdirSync, readFileSync } from 'fs';
 // network are proven in the clone. Frontend BLE (C3, built-in virtual
 // controller, host-truth [ble] lines) is covered by esp32sc-ble.spec.js.
 
-const PINNED_WASM_SHA256 = '3dd85acb1ae5145d77abeb0e4d129276227fa7910db34220a0a9149fd3fe0b6f';
+const PINNED_WASM_SHA256 = '696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d';
 
 const CHIPS = [
   { key: 's3', type: 'openhw-esp32s3', family: 'esp32s3', fqbn: 'esp32:esp32:esp32s3', clock: '240 MHz' },

@@ -4,8 +4,9 @@ import { createHash } from 'crypto';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
-// ESP32-S31 Bluetooth Classic (BR/EDR, BTDM mode 2) cell — repin-29
-// (pin 3dd85acb, FE md 30bbf2f5 fixture commit). Mirror of
+// ESP32-S31 Bluetooth Classic (BR/EDR, BTDM mode 2) cell — repin-30
+// (pin 696796cd; first proven on repin-29 3dd85acb, FE md 30bbf2f5
+// fixture commit). Mirror of
 // esp32sim-s31-ble.spec.js (VHCI virtual controller via startBle,
 // FIXEDBIN fixture pair, probe + live tests), retargeted to the
 // Classic SPP-acceptor fixture:
@@ -40,7 +41,7 @@ import { dirname, join } from 'path';
 // (Write_Current_IAC_LAP) + 0x0C1E (Write_Inquiry_Scan_Activity);
 // at engine 90b5b853 those answered status 01 Illegal Command
 // (guest-logged, non-fatal). Attempt-3 (opcodes lane) added
-// validate-and-ack handlers; repin-29 carries them, so this cell
+// validate-and-ack handlers; repin-29/30 carry them, so this cell
 // asserts their ABSENCE as the Classic-opcode proof.
 //
 // Native proof (engine docs/evidence/s31-btc-fixture/README.md
@@ -59,20 +60,21 @@ const PINNED_WASM_SHA256 = (() => {
     return m ? m[1] : '';
   } catch { return ''; }
 })();
-// Repin-29 pin (FE md 7188d2bc): engine e963d90 — budget scaling
-// (45d055ee, already in bb8199dd baseline), S31 JIT gate fix
-// (65bbeebe), EX133 deferral + tick fixes, chunk512, DAC PDMA,
-// BT-Classic opcodes 0x0C1E/0x0C3A validate-and-ack. Live asserts
+// Repin-30 pin (696796cd, engine md 2d571062+): repin-29 content
+// (budget scaling 45d055ee, S31 JIT gate fix 65bbeebe, EX133 deferral
+// + tick fixes, chunk512, DAC PDMA, BT-Classic opcodes 0x0C1E/0x0C3A
+// validate-and-ack) plus region-entry realtime batching and the
+// Sized has_inline_mem fix. Live asserts
 // gate on the chips PINNED const == this sha, parsed live, never
 // hardcoded as the expectation in the probe.
-const REPIN29_PINNED_SHA256 = '3dd85acb1ae5145d77abeb0e4d129276227fa7910db34220a0a9149fd3fe0b6f';
+const REPIN30_PINNED_SHA256 = '696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d';
 const FW = '/firmware/esp32s31-btc-fixture.bin';
 const ELF = '/firmware/esp32s31-btc-symbols.elf';
 const FIXTURE_BIN = join(HERE, '..', '..', 'public', 'firmware', 'esp32s31-btc-fixture.bin');
 const FIXTURE_ELF = join(HERE, '..', '..', 'public', 'firmware', 'esp32s31-btc-symbols.elf');
 const FIXTURE_BIN_SHA256 = 'a3d9ad5bc4fae025b9957abbda39706371b0a42157453e8d1b4589ad454bf5e6';
 const FIXTURE_REASON = 'awaiting S31 BT-Classic FIXEDBIN symbols ELF (runner startBle installs the VHCI session only from bleElfUrl/firmwareElf; bin alone boots unhooked); generate with engine tools/make-ble-symbols-elf.py from the s31-btc app ELF (tools/build-s31-btc.sh)';
-const PIN_REASON = `BLOCKED-pin: PINNED_WASM_SHA256 is ${PINNED_WASM_SHA256.slice(0, 8)}, repin-29 ${REPIN29_PINNED_SHA256.slice(0, 8)} required (engine e963d90: BT-Classic opcodes + S31 JIT gate; chips PINNED const)`;
+const PIN_REASON = `BLOCKED-pin: PINNED_WASM_SHA256 is ${PINNED_WASM_SHA256.slice(0, 8)}, repin-30 ${REPIN30_PINNED_SHA256.slice(0, 8)} required (engine repin-30: BT-Classic opcodes + S31 JIT gate; chips PINNED const)`;
 
 const ONLY = (process.env.S31BTC_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const onlyOk = (key) => !ONLY.length || ONLY.includes(key);
@@ -170,16 +172,16 @@ test.describe('esp32sim S31 BT-Classic (BR/EDR SPP acceptor FIXEDBIN, VHCI virtu
 
   test('Classic SPP acceptor reaches BTC_TXPWR with opcodes 0x0C3A/0x0C1E acked on openhw-esp32s31 (FIXEDBIN fixture)', async ({ page }) => {
     test.skip(!onlyOk('btc'), 'S31BTC_ONLY filter');
-    // Gate 1 — repin-29 pin: chips PINNED must be 3dd85acb (engine
+    // Gate 1 — repin-30 pin: chips PINNED must be 696796cd (engine
     // e963d90 carries the BT-Classic opcode handlers + S31 JIT gate).
-    test.skip(PINNED_WASM_SHA256 !== REPIN29_PINNED_SHA256, PIN_REASON);
+    test.skip(PINNED_WASM_SHA256 !== REPIN30_PINNED_SHA256, PIN_REASON);
     // Gate 2 — FIXEDBIN fixture pair present in-tree (no esp32s31
     // FQBN compile path; never fake a backend compile for S31).
     const haveBin = existsSync(FIXTURE_BIN);
     const haveElf = existsSync(FIXTURE_ELF);
     console.log('S31BTC_GATES', JSON.stringify({
       pinned: PINNED_WASM_SHA256.slice(0, 8),
-      pinGateOpen: PINNED_WASM_SHA256 === REPIN29_PINNED_SHA256,
+      pinGateOpen: PINNED_WASM_SHA256 === REPIN30_PINNED_SHA256,
       haveBin, haveElf,
     }));
     test.skip(!haveBin || !haveElf,

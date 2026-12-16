@@ -584,8 +584,17 @@ test.describe('D3 LCD P4 registers (native init + readback, esp_lcd compile-prob
 //   DAC     latch PASS (dc1=0x800/dc2=0x123 readbacks); DAC->ADC loopback
 //           LIVE at pin 5bf4cf95 (SarAdcS31 now samples the bus-synced
 //           DacS31::adc_feed_volts latch on ADC2_CH0/1; ADC2_RAW raw=2048
-//           exact for DC_1=0x800 — see cells below). PDMA streaming stays
-//           BLOCKED-unsourced, so the DAC matrix row stays ⏳.
+//           exact for DC_1=0x800 — see cells below). DAC PDMA streaming
+//           is LIVE at pin 696796cd (repin-30, engine 2d571062+): the
+//           raw-register guest `s31-dacpdma` streams its 8-entry u16
+//           table through LP-GDMA OUT trigger 1 to DAC0 and reads it
+//           back in order on ADC2_CH0, ending PDMA_EMPTY/INT_RAW bit31;
+//           fixture + NOTICE commit beside this cell (the DAC matrix row
+//           flips ✅ on that browser PASS). ASSUMED framing (UNSOURCED at
+//           IDF master f4af9832, dac_reg.h literally "need_des"): FIFO
+//           depth 16 u16, PDMA_EMPTY = underrun latch set by a timer pop
+//           on an empty FIFO; sourced mechanics in engine
+//           docs/evidence/s31-dac-pdma-streaming/README.md.
 //   Camera  init PASS (esp_cam_new_dvp_ctlr + enable err=0x0); capture
 //           BLOCKED-skip (no SCCB sensor / DVP source at the pin).
 // Sweep-N1 pin-ancestry re-check (2026-12-15, engine repo): pin
@@ -801,9 +810,12 @@ test.describe('D3 S31 FIXEDBIN fixtures #2 (DAC)', () => {
   // the powered SINTX latch (adc_feed_volts, code*3.3/4095 V) into
   // ADC2_CH0/CH1; the fixture powers XPD_PAD1/2, selects SINTX and
   // latches DC_1=0x800 before adc_oneshot_read, so exact raw=2048.
-  // This proves latch+loopback only — NOT the DAC matrix row, whose
-  // substance is PDMA streaming (BLOCKED-unsourced FIFO depth /
-  // PDMA_EMPTY level; engine docs/evidence/s31-dac-pdma-2026-12-15).
+  // This proves latch+loopback only. The DAC matrix row's PDMA evidence
+  // for S31 is the raw-register streaming cell below (fixture
+  // public/firmware/esp32s31-dacpdma-fixture.bin, sha256 d0f6251a...,
+  // rebuilt byte-identical from IDF v6.1 pin fff9895c; ASSUMED FIFO
+  // depth 16 u16 + PDMA_EMPTY underrun latch per engine
+  // docs/evidence/s31-dac-pdma-streaming/README.md).
   test('S31 DAC->ADC loopback: ADC2_CH0 reads DC_1=0x800 exact (raw=2048)', async ({ page }) => {
     test.skip(!s31On(), 'D3_ONLY/D3_CHIP filter');
     const { verdict, serial } = await runS31Fixture(page, 'dac', 'DAC_DONE');
@@ -814,6 +826,34 @@ test.describe('D3 S31 FIXEDBIN fixtures #2 (DAC)', () => {
     expect(serial).toContain('ADC2_RAW i=1 err=0x0 raw=2048');
     expect(serial).toContain('ADC2_RAW i=2 err=0x0 raw=2048');
     expect(serial).toContain('DAC_DONE');
+    await stopPage(page);
+  });
+
+  // S31 DAC PDMA streaming: raw-register guest (engine tools/s31-dacpdma,
+  // IDF v6.1 pin fff9895c, merged sha256 d0f6251a...) runs the IDF master
+  // dac_dma.c sequence — RESET_FIFO, LP-GDMA OUT ch0 trigger DAC0=1 with a
+  // 16-byte u16 table descriptor, then PDMA_TIMER_CFG TARGET 4000 +
+  // TIMER_EN/TRANS — and reads ADC2_CH0 back through the engine's DAC->ADC
+  // loopback. Asserts the native-guest serial verbatim, including the 8
+  // distinct codes in order, GDMA done flags gdma_raw=0xb and the latched
+  // underrun interrupt dac_int_raw=0x80000000 (PDMA_EMPTY bit31).
+  // ASSUMED (unsourced at IDF master f4af9832, dac_reg.h "need_des"):
+  // FIFO depth 16 u16 samples; PDMA_EMPTY is an underrun latch set by a
+  // timer pop on an empty FIFO. Sourced mechanics (registers, GDMA
+  // trigger, start order, unshifted u16 samples, rate) are tabulated in
+  // engine docs/evidence/s31-dac-pdma-streaming/README.md.
+  test('S31 DAC PDMA streaming: 8 u16 codes in order via LP-GDMA+ADC2 loopback, gdma_raw=0xb dac_int_raw=0x80000000', async ({ page }) => {
+    test.skip(!s31On(), 'D3_ONLY/D3_CHIP filter');
+    const { verdict, serial } = await runS31Fixture(page, 'dacpdma', 'DACPDMA_DONE');
+    expect(verdict.ok).toBe(true);
+    expect(verdict.pass).toBe(true);
+    expect(serial).toContain('DACPDMA_START');
+    const codes = ['0x000', '0x400', '0x800', '0xfff', '0x123', '0x321', '0x222', '0x111'];
+    for (let i = 0; i < codes.length; i++) {
+      expect(serial).toContain(`DACPDMA_SEQ i=${i} code=${codes[i]}`);
+    }
+    expect(serial).toContain('DACPDMA_STREAM n=8 first=0x000 last=0x111 crc=0x0e542535 gdma_raw=0xb dac_int_raw=0x80000000');
+    expect(serial).toContain('DACPDMA_DONE');
     await stopPage(page);
   });
 });

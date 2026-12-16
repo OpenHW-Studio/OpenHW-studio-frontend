@@ -90,7 +90,7 @@ const ONLY_RAW = (process.env.RMT_ONLY || '').trim();
 const ONLY = ONLY_RAW.split(',').map((s) => s.trim()).filter(Boolean);
 const wanted = (id, kind) => !ONLY.length || ONLY.includes(id) || ONLY.includes(kind);
 
-const PINNED_WASM_SHA256 = '3dd85acb1ae5145d77abeb0e4d129276227fa7910db34220a0a9149fd3fe0b6f';
+const PINNED_WASM_SHA256 = '696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d';
 
 // TX sketch: verbatim from esp32-virt-rmt.spec.js txCode (pin-parameterised).
 const txCode = (c) => [

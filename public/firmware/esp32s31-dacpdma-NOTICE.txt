@@ -1,0 +1,30 @@
+esp32s31-dacpdma-fixture.bin — ESP32-S31 DAC PDMA streaming FIXEDBIN
+fixture (merged flash image, boots at offset 0)
+=========================================================================
+
+Copied 2026-12-16 from the engine repo (sperte/esp32sim md 2d571062)
+build of tools/s31-dacpdma/ with tools/build-s31-dacpdma.sh
+(ESP-IDF v6.1 pin fff9895c82d744c7237be8847347bdd1b07c6643,
+esp32s31 target; partial-clone sparse checkout under .tmp-vitest,
+build with ninja -j2, `esptool --chip esp32s31 merge-bin
+--flash-mode dio --flash-freq 80m --flash-size 2MB
+0x2000 <bootloader> 0x8000 <partition-table> 0x10000 <app>`).
+
+  public/firmware/esp32s31-dacpdma-fixture.bin
+    sha256 d0f6251aa10f7b247d25a4b9d3deb9cb99706ab84b32cd21a0e9c1bd61cd6fc9
+    252784 bytes (0x3db70), app s31_dacpdma.bin 187248 bytes
+    (rebuilt binary-identical to the merged sha256 recorded in engine
+    docs/evidence/s31-dac-pdma-streaming/README.md native guest proof).
+
+Guest source: engine tools/s31-dacpdma/main/main.c (raw-register
+stimulus replicating the IDF master generic DAC-DMA driver sequence;
+sourced mechanics cited in that file and engine evidence README).
+Browser cell: tests/e2e/esp32sim-sweepd3.spec.js ("S31 DAC PDMA
+streaming"). Expected serial tokens:
+DACPDMA_START / DACPDMA_SEQ i=0..7 / DACPDMA_STREAM n=8 first=0x000
+last=0x111 crc=0x0e542535 gdma_raw=0xb dac_int_raw=0x80000000 /
+DACPDMA_DONE.
+
+ASSUMED semantics (unsourced at IDF master f4af9832; dac_reg.h says
+"need_des"): FIFO depth 16 u16 samples; PDMA_EMPTY (INT_RAW bit31) is
+an underrun latch set by a timer pop on an empty FIFO.
