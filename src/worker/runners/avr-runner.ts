@@ -2587,6 +2587,19 @@ export class AVRRunner {
         } catch { /* ring apply never breaks the tick */ }
     }
 
+    /** Phase 3C/4 FaultModel runner seam. */
+    injectComponentFault(compId: string, fault: any): boolean {
+        const inst = this.instances.get(compId) as any;
+        if (!inst || typeof inst.injectFault !== 'function') return false;
+        try { inst.injectFault(fault); return true; } catch { return false; }
+    }
+
+    clearComponentFault(compId: string): boolean {
+        const inst = this.instances.get(compId) as any;
+        if (!inst || typeof inst.clearFault !== 'function') return false;
+        try { inst.clearFault(); return true; } catch { return false; }
+    }
+
     private slotToInstance(slot: number): BaseComponent | null {
         for (const inst of this.instances.values()) {
             if ((inst as any).sabSlot === slot) return inst;

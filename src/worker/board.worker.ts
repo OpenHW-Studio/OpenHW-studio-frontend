@@ -378,6 +378,28 @@ self.onmessage = async (e: MessageEvent) => {
         return;
     }
 
+    if (data.type === 'INJECT_FAULT') {
+        try {
+            const r = runner as any;
+            if (typeof r?.injectComponentFault === 'function') {
+                r.injectComponentFault(data.compId, data.fault);
+            } else {
+                r?.instances?.get?.(data.compId)?.injectFault?.(data.fault);
+            }
+        } catch { /* ignore */ }
+        return;
+    }
+    if (data.type === 'CLEAR_FAULT') {
+        try {
+            const r = runner as any;
+            if (typeof r?.clearComponentFault === 'function') {
+                r.clearComponentFault(data.compId);
+            } else {
+                r?.instances?.get?.(data.compId)?.clearFault?.();
+            }
+        } catch { /* ignore */ }
+        return;
+    }
     if (data.type === 'INTERACT_EVT') {
         // Button/knob interaction for a component owned by this board.
         // Runner instances live here. AVR runners additionally need a quick

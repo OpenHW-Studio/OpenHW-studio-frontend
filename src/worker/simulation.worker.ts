@@ -2512,6 +2512,28 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 console.warn(`[Worker] INTERACT target not found in any runner: ${data.compId}`);
             }
         }
+    } else if (data.type === 'INJECT_FAULT') {
+        if (mode === 'single' && runner) {
+            (runner as any).injectComponentFault?.(data.compId, data.fault);
+        } else {
+            for (const boardRunner of boardRunners.values()) {
+                (boardRunner as any).injectComponentFault?.(data.compId, data.fault);
+            }
+            for (const bw of boardWorkers.values()) {
+                try { bw.postMessage({ type: 'INJECT_FAULT', compId: data.compId, fault: data.fault }); } catch { /* ignore */ }
+            }
+        }
+    } else if (data.type === 'CLEAR_FAULT') {
+        if (mode === 'single' && runner) {
+            (runner as any).clearComponentFault?.(data.compId);
+        } else {
+            for (const boardRunner of boardRunners.values()) {
+                (boardRunner as any).clearComponentFault?.(data.compId);
+            }
+            for (const bw of boardWorkers.values()) {
+                try { bw.postMessage({ type: 'CLEAR_FAULT', compId: data.compId }); } catch { /* ignore */ }
+            }
+        }
     } else if (data.type === 'RENDER_REPORT') {
         if (!syncValidationEnabled) {
             return;

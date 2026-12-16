@@ -1858,6 +1858,14 @@ export function collectComponentTelemetry(inst: any, optionsMode?: string, cpu?:
     return out;
 }
 
+export {
+    createRuntimeHostProviders,
+    createRuntimeAudioSink,
+    attachAudioSink,
+    attachRuntimeProviders,
+    type RuntimeProviderOptions,
+} from '../net/runtime-providers';
+
 /**
  * Forward SET_ATTR events to AnalogDevice.onParamsChanged() (numeric) and
  * StimulusTarget.onEnvironmentChanged() (number | boolean | string) when implemented.

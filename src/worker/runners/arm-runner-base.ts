@@ -317,7 +317,8 @@ export class ArmEngineAdapter implements EngineAdapter {
     contextFor(compId: string): ComponentContext {
         return {
             engine: this,
-            netOf: (pinId: string): string | null => this.boardNetOf(compId, pinId),
+            netOf: (pinId: string): string | null =>
+                this.boardNetOf(compId, pinId) ?? this.boardPinOf(compId, pinId) ?? this.boardPinFor(compId, pinId),
             peers: (): IComponent[] => this.host.peers(),
             rng: this.rng,
             setSeed: this.setSeed,
@@ -892,6 +893,19 @@ export abstract class ArmRunnerBase implements BoardRunner {
     /** Seed the adapter PRNG (ComponentContext.rng determinism seam). */
     setSeed(seed: number): void {
         try { this.getEngineAdapter().setSeed(seed); } catch { /* seed never breaks sim */ }
+    }
+
+    /** Phase 3C/4 FaultModel runner seam. */
+    injectComponentFault(compId: string, fault: any): boolean {
+        const inst = this.instances.get(compId) as any;
+        if (!inst || typeof inst.injectFault !== 'function') return false;
+        try { inst.injectFault(fault); return true; } catch { return false; }
+    }
+
+    clearComponentFault(compId: string): boolean {
+        const inst = this.instances.get(compId) as any;
+        if (!inst || typeof inst.clearFault !== 'function') return false;
+        try { inst.clearFault(); return true; } catch { return false; }
     }
 
     private instantiateComponents(componentsDef: any[]): void {
