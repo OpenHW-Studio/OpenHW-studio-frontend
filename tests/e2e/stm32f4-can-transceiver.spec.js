@@ -15,11 +15,22 @@ test.describe('F407 bxCAN + openhw-can-transceiver', () => {
     await page.addInitScript(() => {
       window.localStorage.setItem('openhw-tour-completed', 'true');
     });
+    await page.routeWebSocket((url) => url.host === 'localhost:5173', (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((msg) => {
+        if (/"type":"(update|full-reload)"/.test(String(msg))) return;
+        ws.send(msg);
+      });
+    });
   });
 
   test('Discovery F407 with openhw-can-transceiver loops CAN frame', async ({ page }) => {
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(`pageerror:${String(e?.message || e)}`));
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(`console:${m.text()}`); });
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(8000);
+    await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 60000 });
     const setup = await page.evaluate((code) => window.OpenHWE2E.setupCircuit({
       components: [
         { id: 'f41', type: 'openhw-stm32f4', attrs: {}, x: 100, y: 100 },
@@ -35,7 +46,7 @@ test.describe('F407 bxCAN + openhw-can-transceiver', () => {
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
       forMs: 45000, serialNeedle: 'CAN_LOOP', telemetryMode: 'detail',
     }));
-    console.log('F4CAN_TRANSCEIVER verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines);
+    console.log('F4CAN_TRANSCEIVER verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines, 'errors:', JSON.stringify(errors.slice(0, 5)));
     console.log('F4CAN_TRANSCEIVER serial:', String(verdict.serial || '').slice(0, 400));
     expect(verdict.ok).toBe(true);
     expect(verdict.pass).toBe(true);
