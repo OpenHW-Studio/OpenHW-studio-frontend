@@ -1,0 +1,12 @@
+ESP32-S31 Bluetooth Classic SPP-acceptor IDF guest fixture (merged flash image)
+Provenance: engine repo tools/s31-btc/, build tools/build-s31-btc.sh (IDF v6.1 pin
+fff9895c partial clone), evidence docs/evidence/s31-btc-fixture/README.md (engine repo).
+Offsets: bootloader@0x0, ptable@0x8000, app@0x10000.
+
+esp32s31-btc-fixture.bin a3d9ad5bc4fae025b9957abbda39706371b0a42157453e8d1b4589ad454bf5e6 (merged 973296 B; app 579d3c60...)
+
+Guest: BTDM_CTRL_MODE_BR_EDR_ONLY (mode 2), SPP acceptor. Native proof:
+BTC_CTRL_INIT/ENABLE err=0x0, BTC_SPP_STARTED, BTC_TXPWR err=0x0 min=-24 max=18,
+all 21 Classic HCI commands status 0 (incl. 0x0C3A/0x0C1E validate-and-ack).
+TX power values come from the closed bt-lib table (guest-side), not engine-modelled.
+Engine VHCI session is LE-origin shared mount; classic commands answered by peer.rs.
