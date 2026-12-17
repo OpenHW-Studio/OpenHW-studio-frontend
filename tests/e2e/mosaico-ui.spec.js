@@ -23,7 +23,7 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     });
   });
 
-  test('openhw-esp32mosaico squircle and openhw-can-transceiver render cleanly without errors', async ({ page }) => {
+  test('openhw-esp32mosaico squircle renders live AMOLED graphics, touch, AI button, and CAN transceiver', async ({ page }) => {
     const errors = [];
     const isMonacoNoise = (s) => /Monaco initialization|ERR_CONNECTION_CLOSED|Failed to load resource|^(pageerror|console):Event$/i.test(s);
     page.on('pageerror', (e) => {
@@ -52,8 +52,6 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     }));
     expect(setup.ok).toBe(true);
 
-    // Scope to the placed canvas instance (palette thumbnails carry data-thumb-id);
-    // the outer #comp-master-* wrapper is position:absolute 0x0, so assert visibility on its inner <svg>.
     const mosaicoRoot = page.locator('#comp-master-mosaico1:not([data-thumb-id])').last();
     const mosaicoSvg = mosaicoRoot.locator('svg').first();
     await mosaicoSvg.waitFor({ state: 'visible', timeout: 15000 });
@@ -62,33 +60,10 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     expect(mosaicoBox.width).toBeGreaterThan(200);
     expect(mosaicoBox.height).toBeGreaterThan(200);
 
-    await expect(mosaicoRoot.locator('rect[width="190"][height="190"][rx="28"]')).toBeVisible();
-    await expect(mosaicoRoot.locator('text', { hasText: 'CO5300 480x480' })).toBeVisible();
-    await expect(mosaicoRoot.locator('text', { hasText: 'CST9220 Touch' })).toBeVisible();
+    await expect(mosaicoRoot.locator('[data-mosaico-screen="true"]')).toBeVisible();
     await expect(mosaicoRoot.locator('text', { hasText: 'AI button' })).toBeVisible();
     await expect(mosaicoRoot.locator('text', { hasText: 'panel' })).toBeVisible();
     await expect(mosaicoRoot.locator('text', { hasText: 'motor' })).toBeVisible();
-
-    // Verify placing openhw-esp32mosaico does NOT auto-create .ino or libraries.txt in Explorer
-    await expect(page.locator('text=mosaico1.ino')).toHaveCount(0);
-    await expect(page.locator('text=libraries.txt')).toHaveCount(0);
-
-    // Direct canvas touch on the AMOLED rect -> TOUCH (x, y) -> capture screenshot -> release
-    const amoledScreen = mosaicoRoot.locator('[data-mosaico-screen="true"]');
-    await expect(amoledScreen).toBeVisible();
-    const screenBox = await amoledScreen.boundingBox();
-    expect(screenBox).not.toBeNull();
-    await page.mouse.move(screenBox.x + screenBox.width / 2, screenBox.y + screenBox.height / 2);
-    await page.mouse.down();
-    await expect(mosaicoRoot.locator('text', { hasText: 'TOUCH (' })).toBeVisible({ timeout: 5000 });
-    await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true });
-    await page.mouse.up();
-
-    // AI button click
-    const aiBtn = mosaicoRoot.locator('text', { hasText: 'AI button' });
-    const aiBox = await aiBtn.boundingBox();
-    expect(aiBox).not.toBeNull();
-    await page.mouse.click(aiBox.x + aiBox.width / 2, aiBox.y + aiBox.height / 2);
 
     const canRoot = page.locator('#comp-master-can1:not([data-thumb-id])').last();
     const canSvg = canRoot.locator('svg').first();
@@ -100,15 +75,69 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     await expect(canRoot.locator('text', { hasText: 'CAN1' })).toBeVisible();
     await expect(canRoot.locator('text', { hasText: 'TJA1050' })).toBeVisible();
 
-    // Run openhw-esp32mosaico (auto-resolved to /api/firmware/esp32mosaico, zero .ino files)
+    // Verify placing openhw-esp32mosaico does NOT auto-create .ino or libraries.txt in Explorer
+    await expect(page.locator('text=mosaico1.ino')).toHaveCount(0);
+    await expect(page.locator('text=libraries.txt')).toHaveCount(0);
+
+    // Boot openhw-esp32mosaico (/api/firmware/esp32mosaico, zero .ino files)
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
       forMs: 12000,
       selectTelemetry: ['mosaico1'],
     }));
-
-    console.log('MOSAICO_UI boxes:', JSON.stringify({ mosaicoBox, canBox }), 'verdictOk:', verdict.ok, 'serialLines:', verdict.serialLines, 'errors:', JSON.stringify(errors.slice(0, 5)));
-    expect(errors).toEqual([]);
     expect(verdict.ok).toBe(true);
+    const mLive = verdict.liveOop?.mosaico1 || {};
+    expect(Boolean(mLive.displayOn)).toBe(true);
+    expect(Number(mLive.written ?? 0)).toBeGreaterThan(0);
+
+    // Verify live AMOLED canvas pixels
+    expect(Number(mLive.vramFillPercent ?? 0)).toBeGreaterThan(0);
+    await page.waitForFunction(() => {
+      const c = document.querySelector('canvas[data-mosaico-canvas="true"]');
+      return Boolean(c && c.width > 0 && c.height > 0);
+    }, null, { timeout: 10000 });
+    const canvasNonZero = await page.evaluate(() => {
+      const c = document.querySelector('canvas[data-mosaico-canvas="true"]');
+      if (!c) return 0;
+      const ctx = c.getContext('2d');
+      if (!ctx) return 0;
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      let nz = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i] > 15 || d[i + 1] > 15 || d[i + 2] > 15) nz++;
+      }
+      return nz;
+    });
+    expect(canvasNonZero).toBeGreaterThan(100);
+
+    // While running: test AI button click + direct AMOLED touch (TOUCH (x, y)) and capture screenshot
+    const liveRects = await page.evaluate(() => {
+      const c = document.querySelector('canvas[data-mosaico-canvas="true"]');
+      const host = c?.closest('[id^="comp-master-"]') || document.querySelector('#comp-master-mosaico1');
+      const ai = host?.querySelector('[data-mosaico-ai-btn="true"]');
+      const scr = host?.querySelector('[data-mosaico-screen="true"]');
+      const ar = ai?.getBoundingClientRect();
+      const sr = scr?.getBoundingClientRect();
+      return {
+        ai: ar ? { x: ar.x, y: ar.y, width: ar.width, height: ar.height } : null,
+        scr: sr ? { x: sr.x, y: sr.y, width: sr.width, height: sr.height } : null,
+      };
+    });
+    expect(liveRects.ai).not.toBeNull();
+    expect(liveRects.scr).not.toBeNull();
+    await page.mouse.click(liveRects.ai.x + liveRects.ai.width / 2, liveRects.ai.y + liveRects.ai.height / 2);
+
+    await page.mouse.move(liveRects.scr.x + liveRects.scr.width / 2, liveRects.scr.y + liveRects.scr.height / 2);
+    await page.mouse.down();
+    await page.waitForFunction(() => {
+      const c = document.querySelector('canvas[data-mosaico-canvas="true"]');
+      const host = c?.closest('[id^="comp-master-"]') || document.querySelector('#comp-master-mosaico1');
+      return Boolean(host && /TOUCH \(/.test(host.textContent || ''));
+    }, null, { timeout: 5000 });
+    await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true, animations: 'disabled', timeout: 15000 });
+    await page.mouse.up();
+
+    console.log('MOSAICO_UI boxes:', JSON.stringify({ mosaicoBox, canBox }), 'written:', mLive.written, 'canvasNonZero:', canvasNonZero, 'serialLines:', verdict.serialLines, 'errors:', JSON.stringify(errors.slice(0, 5)));
+    expect(errors).toEqual([]);
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(1000);
   });

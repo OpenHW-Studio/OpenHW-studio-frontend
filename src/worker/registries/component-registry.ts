@@ -223,6 +223,7 @@ import { ES8311Logic } from '@openhw/emulator/src/components/openhw-es8311/logic
 import { BMI270Logic } from '@openhw/emulator/src/components/openhw-bmi270/logic';
 import { SC101IOTLogic } from '@openhw/emulator/src/components/openhw-sc101iot/logic';
 import { MosaicoInteractLogic } from '@openhw/emulator/src/components/openhw-mosaico-interact/logic';
+import { ESP32MosaicoLogic } from '@openhw/emulator/src/components/ESP32Mosaico/logic';
 
 import { UNO_ANALOG_PINS, UNO_BOARD_PINS, UNO_DIGITAL_PINS } from '../board-profiles';
 import { MICROBIT_EDGE_PINS } from '../board-profiles';
@@ -484,6 +485,7 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'openhw-bmi270': BMI270Logic,
     'openhw-sc101iot': SC101IOTLogic,
     'openhw-mosaico-interact': MosaicoInteractLogic,
+    'openhw-esp32mosaico': ESP32MosaicoLogic,
     'logic-buffer-gate': BufferGateLogic,
 };
 

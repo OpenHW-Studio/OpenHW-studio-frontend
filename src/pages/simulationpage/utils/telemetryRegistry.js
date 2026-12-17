@@ -112,6 +112,7 @@ export const COMPONENT_TELEMETRY_PARAMS = {
   'openhw-stm32f429': ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'],
   'openhw-stm32wb55': ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'],
   'openhw-flipper-zero': ['leds', 'deepSiliconRegisters', 'deepSiliconSRAM', 'deepSiliconTimers', 'deepSiliconPower', 'deepSiliconInterrupts', 'backendDataReceived'],
+  'openhw-esp32mosaico': ['displayOn', 'brightness', 'written', 'vram', 'vramWidth', 'vramHeight', 'touched', 'touchX', 'touchY', 'charge', 'isPlaying', 'keyL', 'keyR', 'motion'],
   'openhw-arduino-sensor-shield': [],
   'logic-mux-2to1': ['d0High', 'd1High', 'selHigh', 'outputHigh'],
   'logic-d-flipflop': ['d', 'clk', 'q', 'qbar'],

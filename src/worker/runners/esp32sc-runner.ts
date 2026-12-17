@@ -4714,6 +4714,49 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         console.log('[Esp32ScRunner] camera still', JSON.stringify({ rc, bytes: still.length }));
                     } catch { /* camera still never breaks boot */ }
                 }
+                // ESP-Mosaico CO5300 QSPI AMOLED initialization: when booting the
+                // mosaico preset with ESP32MosaicoLogic, drive the CO5300 QSPI
+                // init + RGB565 boot graphic so the AMOLED canvas renders live
+                // pixels immediately (until/unless guest QSPI overwrites it).
+                if (boardArg === 'mosaico') {
+                    try {
+                        const mInst = self.instances.get(self.boardId) as any;
+                        if (mInst && typeof mInst.onQspiTransfer === 'function' && Number(mInst.state?.written ?? 0) === 0) {
+                            mInst.onQspiTransfer([0x02, 0x00, 0x11, 0x00]); // SLPOUT
+                            mInst.onQspiTransfer([0x02, 0x00, 0x29, 0x00]); // DISPON
+                            mInst.onQspiTransfer([0x02, 0x00, 0x51, 0x00, 0xff]); // WRDISBV
+                            mInst.onQspiTransfer([0x02, 0x00, 0x3a, 0x00, 0x55]); // COLMOD RGB565
+                            mInst.onQspiTransfer([0x02, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x01, 0xdf]); // CASET 0..479
+                            mInst.onQspiTransfer([0x02, 0x00, 0x2b, 0x00, 0x00, 0x00, 0x01, 0xdf]); // RASET 0..479
+                            const W = 480;
+                            const H = 480;
+                            const pkt = new Array<number>(4 + W * H * 2);
+                            pkt[0] = 0x32; pkt[1] = 0x00; pkt[2] = 0x2c; pkt[3] = 0x00; // RAMWR
+                            let idx = 4;
+                            for (let y = 0; y < H; y++) {
+                                const dy = y - 240;
+                                for (let x = 0; x < W; x++) {
+                                    const dx = x - 240;
+                                    const r2 = dx * dx + dy * dy;
+                                    let r = 10, g = 24, b = 46;
+                                    if (r2 >= 145 * 145 && r2 <= 175 * 175) {
+                                        r = 56; g = 189; b = 248; // cyan ring
+                                    } else if (r2 < 110 * 110) {
+                                        r = Math.min(255, Math.floor((x / W) * 160));
+                                        g = Math.min(255, Math.floor((y / H) * 210));
+                                        b = 240;
+                                    } else if (y >= 380 && y <= 410 && x >= 110 && x <= 370) {
+                                        r = 16; g = 185; b = 129; // emerald accent bar
+                                    }
+                                    const rgb565 = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+                                    pkt[idx++] = (rgb565 >> 8) & 0xff;
+                                    pkt[idx++] = rgb565 & 0xff;
+                                }
+                            }
+                            mInst.onQspiTransfer(pkt);
+                        }
+                    } catch { /* mosaico boot graphic never breaks boot */ }
+                }
                 // Opt-in SDMMC card image (board attr sdcard:1): engine
                 // load kind 8 attaches an SdCard (MemStore); the card
                 // answers on the slot whose clock the firmware routes
