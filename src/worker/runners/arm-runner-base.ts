@@ -871,6 +871,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
         if (!this.baseEngineAdapter) {
             this.baseEngineAdapter = new ArmEngineAdapter({
                 drive: (pin: string, high: boolean) => { this.engine.setGpioInput?.(pin, high); },
+                drivePin: (pin: string, high: boolean) => { this.engine.setGpioInput?.(pin, high); },
                 cyclesNow: () => this.simCycleCount + this.schedCursor,
                 cyclesPerUs: () => this.cyclesPerMicrosecond(),
                 timeMs: () => {

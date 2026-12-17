@@ -13,7 +13,7 @@ import {
   isFileDisabled,
 } from "../../../utils/projectCompilerUtils";
 import { getBoardMainExtension, resolveBoardLanguage } from "../../../utils/boardLanguageUtils.js";
-import { matchBoardFamily, boardHasLimit } from "../../../worker/boards-registry";
+import { matchBoardFamily, boardHasLimit, boardSkipsExplorerFiles } from "../../../worker/boards-registry";
 
 /**
  * Per-board loop prologue domain, extracted verbatim from SimulatorPage.jsx
@@ -191,8 +191,12 @@ export function resolveBoardLoopPrologue(args, ctx) {
             let resolvedFixedFw = fixedFwAttr;
             if (resolvedFixedFw.toLowerCase() === 'prebuilt') {
               resolvedFixedFw = String(boardFamily?.prebuiltFirmware || boardFamily?.defaultFirmware || '').trim();
-            } else if (!resolvedFixedFw && hasNoArduinoCompile && boardFamily?.defaultFirmware) {
-              resolvedFixedFw = String(boardFamily.defaultFirmware).trim();
+            } else if (
+              !resolvedFixedFw
+              && (hasNoArduinoCompile || (boardSkipsExplorerFiles(boardComp.type) && !compileUnit.hasMainFile))
+              && (boardFamily?.prebuiltFirmware || boardFamily?.defaultFirmware)
+            ) {
+              resolvedFixedFw = String(boardFamily?.prebuiltFirmware || boardFamily?.defaultFirmware || '').trim();
             }
             if (resolvedFixedFw) {
               boardHexMap[boardComp.id] = `FIXEDBIN:${resolvedFixedFw}`;

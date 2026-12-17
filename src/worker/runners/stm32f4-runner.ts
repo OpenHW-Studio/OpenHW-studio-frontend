@@ -426,7 +426,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
         }
         let hasSpi = false;
         try {
-            for (const inst of this.instances.values()) {
+            for (const [id, inst] of this.instances) {
+                if (id === this.boardId) continue;
                 if (typeof (inst as any)?.onSPIByte === 'function'
                     || typeof (inst as any)?.onSPIByteExchange === 'function') { hasSpi = true; break; }
             }
@@ -593,6 +594,31 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 onByte: spiHandlers.onByte,
             }));
         }
+        // Composite Flipper Zero board: route internal SPI1 (PA5/PA7/PA4, DC=PB0, RST=PB1)
+        // directly to FlipperZeroLogic's embedded St7565Logic so LCD VRAM renders live.
+        try {
+            const fzInst = this.instances.get(this.boardId) as any;
+            if (fzInst && typeof fzInst.setDisplayDC === 'function' && typeof fzInst.onSPIByte === 'function') {
+                try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
+                const fzSpiSpec = {
+                    peripheral: 'SPI1',
+                    cs: 'PA4',
+                    onByte: (_ch: string, byte: number, respond: (b: number) => void) => {
+                        try {
+                            let isData = Boolean((this.pinStates as any)?.PB0);
+                            try {
+                                const pb0 = (this.mcu as any)?.gpio?.pin?.('B', 0);
+                                if (pb0 && typeof pb0.read === 'function') isData = Boolean(pb0.read());
+                            } catch { /* fallback to pinStates.PB0 */ }
+                            fzInst.setDisplayDC(isData);
+                            fzInst.onSPIByte(Number(byte) & 0xff);
+                        } catch { /* ignore */ }
+                        try { respond(0xff); } catch { /* ignore */ }
+                    },
+                };
+                withAssets.spi = Array.isArray(withAssets.spi) ? [...withAssets.spi, fzSpiSpec] : [fzSpiSpec];
+            }
+        } catch { /* flipper spi spec never breaks boot */ }
     }
 
     /** FSMC BANK1 8080-device handler (create-time tap): decodes RS
@@ -2486,6 +2512,16 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         this.publishGpio(`P${bank}${pin}`, !!high);
                         if (bank === led.bank && pin === led.pin) {
                             try { (this.instances.get(this.boardId) as any)?.setState?.({ builtInLed: !!high }); } catch { /* ignore */ }
+                        }
+                        if (bank === 'B' && (pin === 0 || pin === 1)) {
+                            try {
+                                const bInst = this.instances.get(this.boardId) as any;
+                                if (pin === 0 && typeof bInst?.setDisplayDC === 'function') {
+                                    bInst.setDisplayDC(!!high, Math.floor((this as any).simCycleCount || 0));
+                                } else if (pin === 1 && typeof bInst?.getDisplay === 'function') {
+                                    bInst.getDisplay()?.onPinStateChange?.('RST', !!high, Math.floor((this as any).simCycleCount || 0));
+                                }
+                            } catch { /* ignore */ }
                         }
                     });
                     if (typeof u === 'function') unsubs.push(u);

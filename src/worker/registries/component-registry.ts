@@ -209,6 +209,7 @@ import { TTP223Logic } from '@openhw/emulator/src/components/openhw-ttp223/logic
 import { HC138Logic } from '@openhw/emulator/src/components/openhw-74hc138/logic';
 import { ST7735Logic } from '@openhw/emulator/src/components/openhw-st7735/logic';
 import { St7565Logic } from '@openhw/emulator/src/components/openhw-st7565/logic';
+import { FlipperZeroLogic } from '@openhw/emulator/src/components/openhw-flipper-zero/logic';
 import { BME280Logic } from '@openhw/emulator/src/components/openhw-bme280/logic';
 import { GPSLogic } from '@openhw/emulator/src/components/openhw-gps/logic';
 import { MS5611Logic } from '@openhw/emulator/src/components/openhw-ms5611/logic';
@@ -474,6 +475,7 @@ export const LOGIC_REGISTRY: Record<string, any> = {
     'openhw-st7735': ST7735Logic,
     'wokwi-st7735': ST7735Logic,
     'openhw-st7565': St7565Logic,
+    'openhw-flipper-zero': FlipperZeroLogic,
     // ESP-Mosaico parts (esp-emulator examples/parts parity).
     'openhw-co5300': CO5300Logic,
     'openhw-cst9220': CST9220Logic,
@@ -1866,6 +1868,16 @@ export function notifyComponentParamsChanged(inst: any, event: any): void {
     if (!inst) return;
     if (event?.type === 'SET_ATTR' && typeof event.key === 'string') {
         const val = event.value;
+        if (event.key === 'lastButton' && typeof inst.setButton === 'function') {
+            const btn = String(val || '').toUpperCase();
+            try {
+                if (btn === 'NONE' || !btn) {
+                    for (const b of ['UP', 'DOWN', 'LEFT', 'RIGHT', 'OK', 'BACK']) inst.setButton(b, false);
+                } else {
+                    inst.setButton(btn, true);
+                }
+            } catch { /* never break tick */ }
+        }
         if (typeof inst.onParamsChanged === 'function') {
             const num = Number(val);
             if (Number.isFinite(num)) {

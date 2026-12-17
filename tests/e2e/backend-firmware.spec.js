@@ -36,9 +36,11 @@ test.describe('Backend /api/firmware prebuilt boot (no compile)', () => {
         { id: 'fz1', type: 'openhw-flipper-zero', attrs: { firmware: '/api/firmware/flipper-zero' }, x: 180, y: 140 },
       ],
       wires: [],
-      code: '// prebuilt Flipper Zero firmware — no Arduino compile\n',
+      code: '',
     }));
     expect(setup.ok).toBe(true);
+    await expect(page.locator('text=fz1.ino')).toHaveCount(0);
+    await expect(page.locator('text=libraries.txt')).toHaveCount(0);
 
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
       forMs: 35000,
@@ -85,6 +87,8 @@ test.describe('Backend /api/firmware prebuilt boot (no compile)', () => {
       code: '',
     }));
     expect(setup.ok).toBe(true);
+    await expect(page.locator('text=mosaico1.ino')).toHaveCount(0);
+    await expect(page.locator('text=libraries.txt')).toHaveCount(0);
 
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
       forMs: 12000,

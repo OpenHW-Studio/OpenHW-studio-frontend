@@ -3,12 +3,12 @@ import { test, expect } from '@playwright/test';
 const SCREENSHOT_PATH = '/home/danish1075/.gemini/antigravity/brain/20e0979f-2665-48de-b5cc-63efcab364a6/mosaico-ui.png';
 
 test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
-  test.setTimeout(120000);
+  test.setTimeout(180000);
 
   test.beforeEach(async ({ page }) => {
     await page.route('**/api/**', async (route) => {
       const url = route.request().url();
-      if (url.includes('/compile')) return route.continue();
+      if (url.includes('/compile') || url.includes('/api/firmware')) return route.continue();
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) });
     });
     await page.addInitScript(() => {
@@ -48,7 +48,7 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
         { id: 'can1', type: 'openhw-can-transceiver', attrs: { channel: 'CAN1', variant: 'TJA1050' }, x: 520, y: 180 },
       ],
       wires: [],
-      code: 'void setup(){}\nvoid loop(){}\n',
+      code: '',
     }));
     expect(setup.ok).toBe(true);
 
@@ -69,10 +69,11 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     await expect(mosaicoRoot.locator('text', { hasText: 'panel' })).toBeVisible();
     await expect(mosaicoRoot.locator('text', { hasText: 'motor' })).toBeVisible();
 
-    // Verify Explorer creates a project file for openhw-esp32mosaico on placement
-    await expect(page.locator('text=mosaico1.ino').first()).toBeVisible({ timeout: 10000 });
+    // Verify placing openhw-esp32mosaico does NOT auto-create .ino or libraries.txt in Explorer
+    await expect(page.locator('text=mosaico1.ino')).toHaveCount(0);
+    await expect(page.locator('text=libraries.txt')).toHaveCount(0);
 
-    // Direct canvas touch on the AMOLED rect -> TOUCH (x, y) -> release
+    // Direct canvas touch on the AMOLED rect -> TOUCH (x, y) -> capture screenshot -> release
     const amoledScreen = mosaicoRoot.locator('[data-mosaico-screen="true"]');
     await expect(amoledScreen).toBeVisible();
     const screenBox = await amoledScreen.boundingBox();
@@ -80,6 +81,7 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     await page.mouse.move(screenBox.x + screenBox.width / 2, screenBox.y + screenBox.height / 2);
     await page.mouse.down();
     await expect(mosaicoRoot.locator('text', { hasText: 'TOUCH (' })).toBeVisible({ timeout: 5000 });
+    await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true });
     await page.mouse.up();
 
     // AI button click
@@ -98,8 +100,16 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     await expect(canRoot.locator('text', { hasText: 'CAN1' })).toBeVisible();
     await expect(canRoot.locator('text', { hasText: 'TJA1050' })).toBeVisible();
 
-    await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true });
-    console.log('MOSAICO_UI boxes:', JSON.stringify({ mosaicoBox, canBox }), 'errors:', JSON.stringify(errors.slice(0, 5)));
+    // Run openhw-esp32mosaico (auto-resolved to /api/firmware/esp32mosaico, zero .ino files)
+    const verdict = await page.evaluate(() => window.OpenHWE2E.run({
+      forMs: 12000,
+      selectTelemetry: ['mosaico1'],
+    }));
+
+    console.log('MOSAICO_UI boxes:', JSON.stringify({ mosaicoBox, canBox }), 'verdictOk:', verdict.ok, 'serialLines:', verdict.serialLines, 'errors:', JSON.stringify(errors.slice(0, 5)));
     expect(errors).toEqual([]);
+    expect(verdict.ok).toBe(true);
+    await page.evaluate(() => window.OpenHWE2E.stop());
+    await page.waitForTimeout(1000);
   });
 });

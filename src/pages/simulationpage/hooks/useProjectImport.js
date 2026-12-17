@@ -14,6 +14,7 @@ import {
   resolveComponentAttrString,
 } from "../utils/hardwareUtils";
 import { syncWireIds } from "../utils/powerRails";
+import { boardSkipsExplorerFiles } from "../../../worker/boards-registry";
 
 /**
  * Project-import domain, extracted verbatim from SimulatorPage.jsx.
@@ -105,8 +106,9 @@ export function useProjectImport({
 
       // Backward compatibility: older exports stored only top-level `code`.
       if (normalizedFiles.length === 0 && typeof meta?.code === "string" && meta.code.trim()) {
-        if (importedBoards.length > 0) {
-          normalizedFiles = importedBoards.map((bc, idx) => {
+        const creatableBoards = importedBoards.filter((bc) => !boardSkipsExplorerFiles(bc.type));
+        if (creatableBoards.length > 0) {
+          normalizedFiles = creatableBoards.map((bc, idx) => {
             const boardKind = normalizeBoardKind(bc.type);
             const fileName = getDefaultMainFileName(boardKind, bc.id, {});
             const path = `project/${bc.id}/${fileName}`;

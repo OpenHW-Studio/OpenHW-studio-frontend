@@ -189,7 +189,7 @@ import { CanvasSceneLayer } from "./components/CanvasSceneLayer";
 import { DisplayRenderProvider, ensureDisplayRenderContext } from "./context/DisplayRenderContext";
 import { CreateComponentModal } from "./components/CreateComponentModal";
 import { ComponentInspectorPanel } from "./components/ComponentInspectorPanel";
-import { resolveBoardEngineRequest } from "../../worker/boards-registry.ts";
+import { resolveBoardEngineRequest, boardSkipsExplorerFiles } from "../../worker/boards-registry.ts";
 import { GamificationGuidePanel } from "./components/GamificationGuidePanel";
 import { SimulatorDialogsGroup } from "./components/SimulatorDialogsGroup";
 import { SimulatorChromeOverlays } from "./components/SimulatorChromeOverlays";
@@ -3313,6 +3313,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         .filter(Boolean);
 
       boardComponents.forEach((bc) => {
+        if (boardSkipsExplorerFiles(bc.type)) return;
         const kind = normalizeBoardKind(bc.type);
         const basePath = `project/${bc.id}`;
 
