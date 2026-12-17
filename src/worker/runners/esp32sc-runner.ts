@@ -4791,6 +4791,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
                     const maxSlice0 = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
                     let maxSlice = maxSlice0;
+                    // 802.15.4 peer relays (Thread, Zigbee) see frames at the
+                    // pumpThread boundary after each slice: a 1M-cycle slice puts
+                    // up to ~6 ms of guest time between an ACK/association response
+                    // and its injection, past Zigbee's MAC reply windows. Cap at
+                    // 32,000 cycles (200 us @160 MHz) while the relay is on.
+                    if (self.threadEnabled) maxSlice = Math.min(maxSlice, 32_000);
                     try { if (fineWanted || self.nextScheduledTarget() !== null) maxSlice = Math.min(maxSlice0, 2_000); } catch { /* ignore */ }
                     let slice = Math.min(maxSlice, want);
                     try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
@@ -4811,6 +4817,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // scheduled replies date from the right cycle.
                     try { self.tickBridge(); } catch { /* ignore */ }
                     try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
+                    // Radio relay frames must leave/enter at sub-ms cadence;
+                    // drain TX and inject queued RX each slice, not once per
+                    // whole stepBudget (Zigbee MAC ACK wait ~1 ms).
+                    if (self.threadEnabled) { try { self.pumpThread(); } catch { /* thread never breaks a tick */ } }
                 }
                 try { (self as any).schedCursor = 0; } catch { /* ignore */ }
                 self.drainOut();

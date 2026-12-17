@@ -135,7 +135,7 @@ const ONLY = (process.env.TWAI_ONLY || '').split(',').map((s) => s.trim()).filte
 const wanted = (id) => !ONLY.length || ONLY.includes(id);
 
 // Truth: PINNED_WASM_SHA256 in esp32sim-chips.spec.js (line 18).
-const PINNED_WASM_SHA256 = '696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d';
+const PINNED_WASM_SHA256 = 'bfc7817eda7d21e665bd55c69b2d7704487c4bc1b5ff8a05afa0b75e39e0c70e';
 
 // Served pins whose esp32c5 TWAI mount is the CLASSIC model (repin-15
 // 3887ce52…, repin-17 e31297db… from engine 270f7935 — both predate the

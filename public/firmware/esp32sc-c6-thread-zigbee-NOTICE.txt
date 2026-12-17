@@ -8,6 +8,14 @@ evidence: esp32sim repo docs/evidence/c6-thread-zigbee-boot/README.md
 
   esp32sc-c6-thread-otcli.bin   sha256 7e706bca7ac7971144909259e21e6db30767bc0285a001da92bdda1c50358c93
   esp32sc-c6-zigbee-switch.bin  sha256 da14c0d9a9f09cc6a6832e09cebea6318bb41a6a4256691814f07b94bd710d08
+  esp32sc-c6-zigbee-light.bin   sha256 703a3dd748a66d585f5fdcaa8549fb69c2f956901737693172b1ae31182e1be9
+
+The light image is the HA_on_off_light end-device sample
+(examples/zigbee/light_sample/HA_on_off_light, ZB_ED_ROLE, network
+steering — clean IDF v5.5.4 build of main/esp_zb_light.c, merged at
+the same offsets; 570144 B). It is the board2 fixture of the
+multi-node Zigbee transit cell (tests/e2e/esp32sim-thread-transit.spec.js,
+measured PASS 2026-12-17: join + bind + on/off toggle in-browser).
 
 Rebuild per that README (idf.py set-target esp32c6; ninja -C build -j2;
 merge the three parts at the flasher_args.json offsets into 0xFF).

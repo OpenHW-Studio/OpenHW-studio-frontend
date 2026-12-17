@@ -190,7 +190,7 @@ const ENGINES = [
       {
         id: 'bridge-wasm',
         pair: false,
-        note: 'pinned rebuilt bridge wasm sha256 696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d (169 exports incl. esp32sim_bridge_touch_set; repin-30 from engine md 2d571062+ carries region-entry batching under --realtime, S31 inline-mem JIT and the Bus::has_inline_mem method restoring dyn SocBus compatibility for the browser bridge; can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
+        note: 'pinned rebuilt bridge wasm sha256 bfc7817eda7d21e665bd55c69b2d7704487c4bc1b5ff8a05afa0b75e39e0c70e (169 exports incl. esp32sim_bridge_touch_set; repin-31 from engine md 6f99d8c1+ carries the C6 802.15.4 plain-ACK frame-pending bit from PENDING_CFG at ACK start, unblocking Zigbee coordinator + end-device join/bind/toggle (verified native + browser), plus repin-30 region-entry batching under --realtime, S31 inline-mem JIT and the Bus::has_inline_mem dyn fix; can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
         files: [
           {
             name: 'esp32sim-bridge.wasm',

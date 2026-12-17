@@ -593,7 +593,7 @@ export abstract class ArmRunnerBase implements BoardRunner {
     public stepQuantum = (simMs: number): void => {
         try {
             if (!this.running) return;
-            this.runLoop(Math.max(0.5, Number(simMs) || 8));
+            this.runLoop(Math.max(0.05, Number(simMs) || 8));
         } catch { /* scheduler tick never breaks the loop */ }
     };
 

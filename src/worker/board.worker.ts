@@ -117,7 +117,16 @@ function drainUartRxRing(): void {
 // would queue forever — observed as: serial perfect (posted synchronously
 // from steps) but pins + telemetry dead (FLUSH-driven). Wait slices stay
 // short so control lands within ~one quantum.
-const barrierYield = () => new Promise<void>((r) => setTimeout(r, 0));
+const yieldChannel = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+let yieldResolve: (() => void) | null = null;
+if (yieldChannel) {
+    yieldChannel.port1.onmessage = () => { const r = yieldResolve; yieldResolve = null; if (r) r(); };
+    try { (yieldChannel.port1 as any).unref?.(); } catch { /* optional */ }
+}
+const barrierYield = () => new Promise<void>((r) => {
+    if (yieldChannel) { yieldResolve = r; yieldChannel.port2.postMessage(0); }
+    else setTimeout(r, 0);
+});
 async function runBarrierLoop(): Promise<void> {
     const cells = barrierCells;
     if (!cells) return;
@@ -134,7 +143,7 @@ async function runBarrierLoop(): Promise<void> {
             // waiting) instead of one quantum per tick.
             const next = barrierTryStep(cells, barrierAckIdx, last, barrierQuantumMs, (seq, simMs) => {
                 void seq;
-                try { (runner as any)?.stepQuantum?.(Math.max(0.5, Number(simMs) || barrierQuantumMs)); } catch { /* bad quantum never breaks the loop */ }
+                try { (runner as any)?.stepQuantum?.(Math.max(0.05, Number(simMs) || barrierQuantumMs)); } catch { /* bad quantum never breaks the loop */ }
                 // Transport RX drain per quantum (parent-routed inter-board
                 // bytes + UI input ride the ring; SERIAL_RX posts are the
                 // fallback for unbound boards).
@@ -142,6 +151,11 @@ async function runBarrierLoop(): Promise<void> {
             });
             if (next !== last) {
                 last = next;
+                // Fine radio quanta (sub-ms 802.15.4 relay timing): yield to
+                // the worker event loop after EVERY quantum so peer frames
+                // from the relay gateway land before the next step instead
+                // of coalescing across catch-up steps.
+                if (barrierQuantumMs < 8) { hotCount = 0; await barrierYield(); continue; }
                 // Yield periodically on the hot path so inbound control and
                 // BLE RX messages (ble-hci-rx, FLUSH, STOP) never starve when
                 // a lagging board is continuously catching up.
@@ -153,7 +167,7 @@ async function runBarrierLoop(): Promise<void> {
             hotCount = 0;
         } catch { /* poll never breaks the loop */ }
         try {
-            Atomics.wait(cells, BARRIER_STEP_IDX, last, 25);
+            Atomics.wait(cells, BARRIER_STEP_IDX, last, barrierQuantumMs < 8 ? 1 : 25);
         } catch {
             return; // blocking wait unavailable: parent falls back to posts
         }
@@ -194,7 +208,7 @@ self.onmessage = async (e: MessageEvent) => {
             if (lb && lb.sab instanceof SharedArrayBuffer && Number.isFinite(Number(lb.ackIdx))) {
                 barrierCells = new Int32Array(lb.sab as SharedArrayBuffer);
                 barrierAckIdx = Math.max(1, Number(lb.ackIdx) || 1);
-                barrierQuantumMs = Math.max(1, Number(lb.quantumMs) || 8);
+                barrierQuantumMs = Math.max(0.05, Number(lb.quantumMs) || 8);
             }
         } catch { barrierCells = null; }
         // UART SAB-ring transport attach (worker side of uart-transport.ts).
@@ -323,7 +337,7 @@ self.onmessage = async (e: MessageEvent) => {
     if (data.type === 'BOARD_STEP') {
         if (barrierCells) return;
         const seq = Math.max(0, Number(data.seq) || 0);
-        const q = Math.max(0.5, Number(data.quantumMs) || 8);
+        const q = Math.max(0.05, Number(data.quantumMs) || 8);
         try { (runner as any)?.stepQuantum?.(q); } catch { /* ignore */ }
         drainUartRxRing();
         post({ type: 'step-done', boardId, seq });

@@ -60,21 +60,19 @@ const PINNED_WASM_SHA256 = (() => {
     return m ? m[1] : '';
   } catch { return ''; }
 })();
-// Repin-30 pin (696796cd, engine md 2d571062+): repin-29 content
-// (budget scaling 45d055ee, S31 JIT gate fix 65bbeebe, EX133 deferral
-// + tick fixes, chunk512, DAC PDMA, BT-Classic opcodes 0x0C1E/0x0C3A
-// validate-and-ack) plus region-entry realtime batching and the
-// Sized has_inline_mem fix. Live asserts
-// gate on the chips PINNED const == this sha, parsed live, never
-// hardcoded as the expectation in the probe.
-const REPIN30_PINNED_SHA256 = '696796cd69a0bf609516efe0b588d7f7c87971a469942856533c39132780434d';
+// Repin-31 pin (bfc7817e, engine md 6f99d8c1+): repin-30 content plus
+// C6 802.15.4 plain-ACK frame-pending from PENDING_CFG at ACK start
+// (unblocks Zigbee coordinator + end-device join/bind/toggle). Live
+// asserts gate on the chips PINNED const == this sha, parsed live,
+// never hardcoded as the expectation in the probe.
+const REPIN31_PINNED_SHA256 = 'bfc7817eda7d21e665bd55c69b2d7704487c4bc1b5ff8a05afa0b75e39e0c70e';
 const FW = '/firmware/esp32s31-btc-fixture.bin';
 const ELF = '/firmware/esp32s31-btc-symbols.elf';
 const FIXTURE_BIN = join(HERE, '..', '..', 'public', 'firmware', 'esp32s31-btc-fixture.bin');
 const FIXTURE_ELF = join(HERE, '..', '..', 'public', 'firmware', 'esp32s31-btc-symbols.elf');
 const FIXTURE_BIN_SHA256 = 'a3d9ad5bc4fae025b9957abbda39706371b0a42157453e8d1b4589ad454bf5e6';
 const FIXTURE_REASON = 'awaiting S31 BT-Classic FIXEDBIN symbols ELF (runner startBle installs the VHCI session only from bleElfUrl/firmwareElf; bin alone boots unhooked); generate with engine tools/make-ble-symbols-elf.py from the s31-btc app ELF (tools/build-s31-btc.sh)';
-const PIN_REASON = `BLOCKED-pin: PINNED_WASM_SHA256 is ${PINNED_WASM_SHA256.slice(0, 8)}, repin-30 ${REPIN30_PINNED_SHA256.slice(0, 8)} required (engine repin-30: BT-Classic opcodes + S31 JIT gate; chips PINNED const)`;
+const PIN_REASON = `BLOCKED-pin: PINNED_WASM_SHA256 is ${PINNED_WASM_SHA256.slice(0, 8)}, repin-31 ${REPIN31_PINNED_SHA256.slice(0, 8)} required (engine repin-31: C6 802.15.4 pending-bit ACK + BT-Classic opcodes + S31 JIT gate; chips PINNED const)`;
 
 const ONLY = (process.env.S31BTC_ONLY || '').split(',').map((s) => s.trim()).filter(Boolean);
 const onlyOk = (key) => !ONLY.length || ONLY.includes(key);
@@ -172,16 +170,16 @@ test.describe('esp32sim S31 BT-Classic (BR/EDR SPP acceptor FIXEDBIN, VHCI virtu
 
   test('Classic SPP acceptor reaches BTC_TXPWR with opcodes 0x0C3A/0x0C1E acked on openhw-esp32s31 (FIXEDBIN fixture)', async ({ page }) => {
     test.skip(!onlyOk('btc'), 'S31BTC_ONLY filter');
-    // Gate 1 — repin-30 pin: chips PINNED must be 696796cd (engine
-    // e963d90 carries the BT-Classic opcode handlers + S31 JIT gate).
-    test.skip(PINNED_WASM_SHA256 !== REPIN30_PINNED_SHA256, PIN_REASON);
+    // Gate 1 — repin-31 pin: chips PINNED must be bfc7817e (engine
+    // carries the C6 802.15.4 pending-bit ACK, BT-Classic opcode handlers + S31 JIT gate).
+    test.skip(PINNED_WASM_SHA256 !== REPIN31_PINNED_SHA256, PIN_REASON);
     // Gate 2 — FIXEDBIN fixture pair present in-tree (no esp32s31
     // FQBN compile path; never fake a backend compile for S31).
     const haveBin = existsSync(FIXTURE_BIN);
     const haveElf = existsSync(FIXTURE_ELF);
     console.log('S31BTC_GATES', JSON.stringify({
       pinned: PINNED_WASM_SHA256.slice(0, 8),
-      pinGateOpen: PINNED_WASM_SHA256 === REPIN30_PINNED_SHA256,
+      pinGateOpen: PINNED_WASM_SHA256 === REPIN31_PINNED_SHA256,
       haveBin, haveElf,
     }));
     test.skip(!haveBin || !haveElf,

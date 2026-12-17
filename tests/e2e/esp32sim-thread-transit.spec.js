@@ -33,17 +33,21 @@ import fs from 'node:fs';
 // this transit; esp32-virt-154.spec.js proves only raw PSDU transit
 // with Arduino esp_ieee802154 sketches.
 //
-// Zigbee leg: the only C6-classic Zigbee fixture in public/firmware
-// is esp32sc-c6-zigbee-switch.bin, the HA_on_off_switch COORDINATOR
-// (it forms a network and opens steering; see
-// esp32sc-c6-thread-zigbee-NOTICE.txt). There is no HA_on_off_light
-// END-DEVICE fixture for C6/C5/H2 (the S31 light bin is also a
-// coordinator, SDK v2), so a coordinator+end-device join/toggle cell
-// cannot be built from stocked fixtures. This leg therefore runs
-// two coordinator boards in one thread room and records what
-// actually happens (formed PANs); the join/toggle claim stays
-// blocked on the missing ED fixture.
-//
+// Zigbee leg: board1 is esp32sc-c6-zigbee-switch.bin, the
+// HA_on_off_switch COORDINATOR (forms a network, opens steering);
+// board2 is esp32sc-c6-zigbee-light.bin, the HA_on_off_light
+// END-DEVICE (ZB_ED_ROLE + network steering; see
+// esp32sc-c6-thread-zigbee-NOTICE.txt). The ED joins the
+// coordinator's PAN, the coordinator binds its on/off cluster, and
+// a BOOT-button press on board1 GPIO9 (pushbutton to GND behind an
+// external 10k pull-up to 3V3 — the host net solver forces a
+// floating switch net to 0 V, so without the pull-up GPIO9 reads
+// permanently LOW and the press makes no edge) toggles the light.
+// Both boards carry radioQuantumMs 0.2: association needs sub-ms
+// relay latency (the native two-instance proof joins at 32k/64k
+// cycle slices and fails at 1M), which the default 8 ms lockstep
+// quantum cannot give — the sim worker shrinks quanta + timer for
+// boards with that attr (see simulation.worker.ts).
 // MEASURED 2026-12-15 (FE tip 6692d4f6, bridge pin 5bf4cf95 =
 // repin-22, served-sha verified; preview :5577 strictPort, build
 // fresh green 43.27s; software-GL LIBGL_ALWAYS_SOFTWARE=1 +
@@ -77,27 +81,32 @@ import fs from 'node:fs';
 //     ChannelAccessFailure/NoAck MeshForwarder retries (channel 24
 //     from the fixed dataset; WS hop latency vs the guest ACK
 //     budget) — attach still completed first attempt in both runs.
-//   ZIGBEE BLOCKED-fixture (run1, TRANSIT_ONLY=zigbee): two
-//     coordinators in room thread-transit-zb-c6 formed SEPARATE
-//     networks — verbatim: `Formed network successfully (Extended
-//     PAN ID: 02:00:00:ff:fe:00:00:01, PAN ID: 0x00b0, Channel:13,`
-//     + `Network(0x00b0) is open for 180 seconds`, and `Extended
-//     PAN ID: 02:00:00:ff:fe:00:00:02, PAN ID: 0x23e6, Channel:13`
-//     + `Network(0x23e6) is open for 180 seconds`; steering started
-//     on both; zero joined/associated lines. Missing leg = the
-//     end-device fixture (no ED bin stocked), NOT the relay: both
-//     boards were in the same thread room and the Thread leg above
-//     proves the same relay carries stack traffic. Test below is
-//     therefore skip-converted BLOCKED-fixture with its diagnostic
-//     body preserved; stock an HA_on_off_light ED bin for C6,
-//     point board2 at it, drop the skip, and assert join+toggle.
-//
+//   ZIGBEE PASS (2026-12-17, TRANSIT_ONLY=zigbee --workers=1,
+//     bridge pin bfc7817e = repin-31, radioQuantumMs 0.2): board1
+//     formed ch13 PAN 0x4b54 (`Formed network successfully
+//     (Extended PAN ID: 02:00:00:ff:fe:00:00:01, PAN ID: 0x4b54,
+//     Channel:13,` I (251)); board2 `Joined network successfully`
+//     (I (6173), same Extended PAN/PAN); board1 `New device
+//     commissioned or rejoined (short: 0xdbdf)` (I (6111)) then
+//     `Bound successfully!` (I (6131)); GPIO9 press/release pair ->
+//     `Send 'on_off toggle' command` (I (6711) switch clock) ->
+//     `Light sets to On` (I (6703) light clock). Prerequisites
+//     beyond the ED fixture: the engine plain-ACK frame-pending bit
+//     from hardware PENDING_CFG (esp32c6 radio.rs, repin-31) and
+//     the FE fine-quantum lockstep (radioQuantumMs attr ->
+//     MessageChannel-scheduled 0.2 ms quanta, yield per quantum).
+//     History: 2026-12-15 this leg was BLOCKED-fixture — two
+//     coordinators in one room formed SEPARATE PANs (0x00b0 /
+//     0x23e6, Extended PANs ...:01 / ...:02, steering open, zero
+//     joined lines) because no HA_on_off_light ED bin was stocked;
+//     the ED fixture unblocked it (relay was never the gap).
 // Env: TRANSIT_ONLY=thread|zigbee (default: both)
 
 const ONLY = process.env.TRANSIT_ONLY || '';
 
 const OT_FW = '/firmware/esp32sc-c6-thread-otcli.bin';
 const ZB_FW = '/firmware/esp32sc-c6-zigbee-switch.bin';
+const ZB_LIGHT_FW = '/firmware/esp32sc-c6-zigbee-light.bin';
 // Fixed active dataset from the engine native two-instance proof
 // (IDF ot_cli README sample): both nodes join the one partition.
 const DATASET = '0e080000000000010000000300001835060004001fffe00208fe7bb701f5f1125d0708fd75cbde7c6647bd0510b3914792d44f45b6c7d76eb9306eec94030f4f70656e5468726561642d35383332010258320410e35c581af5029b054fc904a24c2b27700c0402a0fff8';
@@ -130,11 +139,12 @@ async function setupPage(page) {
   await page.waitForTimeout(7000);
 }
 
-const radioAttrs = (room, mac) => ({
+const radioAttrs = (room, mac, extra = {}) => ({
   thread: '1',
   gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway',
   room,
   macAddress: mac,
+  ...extra,
 });
 
 // snapshot().serialText is only the last 4000 chars of the MERGED
@@ -395,48 +405,59 @@ test.describe('Multi-node Thread transit on C6 pair (browser)', () => {
   });
 });
 
-const BLOCKED_ZB_REASON =
-  'BLOCKED-fixture: no Zigbee END-DEVICE firmware is stocked in public/firmware '
-  + '(esp32sc-c6-zigbee-switch.bin is the HA_on_off_switch coordinator; the S31 light bin is also a '
-  + 'coordinator). Measured 2026-12-15 with both boards in one thread room: two coordinators formed '
-  + 'separate PANs (verbatim: Extended PAN 02:00:00:ff:fe:00:00:01 -> PAN 0x00b0 ch13, Extended PAN '
-  + '02:00:00:ff:fe:00:00:02 -> PAN 0x23e6 ch13, both "is open for 180 seconds" + steering started, '
-  + 'zero joined/associated lines). Missing leg = ED fixture, not the relay (Thread leg proves the '
-  + 'same :5030 thread room carries MLE+ICMP). Un-skip when an HA_on_off_light ED bin for C6 is '
-  + 'stocked: point board2 at it and assert join + on/off toggle lines.';
-
 test.describe('Multi-node Zigbee pair on C6 (browser)', () => {
   test.setTimeout(900000);
 
-  test('Zigbee end-device joins coordinator and on/off toggle transits (BLOCKED-fixture)', async ({ page }) => {
-    test.skip(true, BLOCKED_ZB_REASON);
+  test('Zigbee end-device joins coordinator and on/off toggle transits', async ({ page }) => {
     test.skip(ONLY && ONLY !== 'zigbee', 'TRANSIT_ONLY filter');
     await setupPage(page);
     const setup = await page.evaluate((c) => window.OpenHWE2E.setupCircuit(c), {
       components: [
-        { id: 'board1', type: 'openhw-esp32c6', x: 100, y: 100, attrs: { firmware: ZB_FW, ...radioAttrs(ZIGBEE_ROOM, '02:00:00:00:00:01') } },
-        { id: 'board2', type: 'openhw-esp32c6', x: 380, y: 100, attrs: { firmware: ZB_FW, ...radioAttrs(ZIGBEE_ROOM, '02:00:00:00:00:02') } },
+        { id: 'board1', type: 'openhw-esp32c6', x: 100, y: 100, attrs: { firmware: ZB_FW, ...radioAttrs(ZIGBEE_ROOM, '02:00:00:00:00:01', { radioQuantumMs: '0.2' }) } },
+        { id: 'board2', type: 'openhw-esp32c6', x: 380, y: 100, attrs: { firmware: ZB_LIGHT_FW, ...radioAttrs(ZIGBEE_ROOM, '02:00:00:00:00:02', { radioQuantumMs: '0.2' }) } },
+        { id: 'btn1', type: 'openhw-pushbutton', x: 100, y: 240, attrs: {} },
+        // External 10k pull-up (see header): without it the solver
+        // holds GPIO9 LOW from boot and the press makes no edge.
+        { id: 'r1', type: 'openhw-resistor', attrs: { value: '10000' }, x: 250, y: 240 },
       ],
-      wires: [],
+      wires: [
+        { from: 'board1:9', to: 'btn1:1l' },
+        { from: 'btn1:2l', to: 'board1:GND.1' },
+        { from: 'board1:3V3', to: 'r1:p1' },
+        { from: 'r1:p2', to: 'btn1:1l' },
+      ],
       code: '// fixed IDF firmware (FIXEDBIN)',
     });
     expect(setup.ok).toBe(true);
     const acc = { text: '' };
     const runP = page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 180000, serialNeedle: 'Network steering started',
+      forMs: 100000, serialNeedle: 'Network steering',
       telemetryMode: 'detail', selectTelemetry: ['board1', 'board2'],
     }));
-    const pans = () => [...new Set([...acc.text.matchAll(/PAN ID: (0x[0-9a-f]+)/g)].map((m) => m[1]))];
+    let pressed = false;
+    let joined = null;
     try {
-      await waitFor(page, acc, (t) => (t.includes('Network steering started') ? true : null), 240000, 'zigbee-steering');
-      // Let both coordinators beacon inside the shared room.
-      await poll(page, acc, 30000);
-      console.log('TRANSIT_ZB_PANS', JSON.stringify(pans()));
-      console.log('TRANSIT_ZB_JOIN_LINES', JSON.stringify({
-        joined: (acc.text.match(/joined|Joined|associated|Associated/g) || []).length,
-        formedCount: (acc.text.match(/Formed network successfully/g) || []).length,
-      }));
+      await waitFor(page, acc, (t) => (t.includes('Initialize Zigbee stack') ? true : null), 120000, 'zigbee-boot');
+      joined = await waitFor(page, acc,
+        (t) => (t.includes('Joined network successfully') ? (t.match(/Joined network successfully[^\n]*/) || [])[0] : null),
+        240000, 'light-joined');
+      await waitFor(page, acc, (t) => (t.includes('Bound successfully!') ? true : null), 240000, 'switch-bound');
+      await poll(page, acc, 1000);
+      // Native pattern (engine zb_join_probe3): press, brief hold,
+      // release, THEN wait — the toggle lands after release (native
+      // serial: press 7104 ms, release 7255 ms, toggle log 7321 ms;
+      // holding the button through the wait never toggles).
+      console.log('TRANSIT_ZB_PRESS', JSON.stringify(await page.evaluate(() => window.OpenHWE2E.interact('btn1', 'press'))));
+      pressed = true;
+      await poll(page, acc, 800);
+      console.log('TRANSIT_ZB_RELEASE', JSON.stringify(await page.evaluate(() => window.OpenHWE2E.interact('btn1', 'release'))));
+      pressed = false;
+      await waitFor(page, acc, (t) => (t.includes("Send 'on_off toggle' command") ? true : null), 45000, 'toggle-sent');
+      await waitFor(page, acc, (t) => (t.includes('Light sets to On') ? (t.match(/Light sets to On/) || [])[0] : null), 60000, 'light-on');
     } finally {
+      try {
+        if (pressed) await page.evaluate(() => window.OpenHWE2E.interact('btn1', 'release'));
+      } catch { /* ignore */ }
       dumpSerial('zigbee-transit-serial.txt', acc.text);
       try {
         const verdict = await runP;
@@ -453,14 +474,12 @@ test.describe('Multi-node Zigbee pair on C6 (browser)', () => {
       }
       await page.evaluate(() => window.OpenHWE2E.stop()).catch(() => {});
     }
-    // Diagnostic asserts (this body is the measured two-coordinator
-    // run preserved under the BLOCKED-fixture skip above): both
-    // guests formed + steering, PAN set logged above. On un-skip
-    // with a real ED board2, replace these with join + toggle
-    // line asserts.
-    expect(pans().length).toBeGreaterThanOrEqual(1);
+    expect(joined).toBeTruthy();
     expect(acc.text).toContain('Formed network successfully');
-    expect(acc.text).toContain('Network steering started');
+    expect(acc.text).toContain('Joined network successfully');
+    expect(acc.text).toContain('Bound successfully!');
+    expect(acc.text).toContain("Send 'on_off toggle' command");
+    expect(acc.text).toContain('Light sets to On');
     expect(acc.text).not.toContain('Guru Meditation');
   });
 });

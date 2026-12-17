@@ -118,7 +118,7 @@ export function barrierTryStep(
     const gap = cur - lastSeq;
     if (gap <= 0) return lastSeq;
     const n = Math.min(gap, BARRIER_MAX_CATCHUP_QUANTA);
-    const q = Math.max(0.5, Number(quantumMs) || 8);
+    const q = Math.max(0.05, Number(quantumMs) || 8);
     const ack = lastSeq + n;
     try {
         step(ack, n * q);
