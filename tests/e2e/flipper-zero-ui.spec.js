@@ -3,12 +3,55 @@ import { test, expect } from '@playwright/test';
 const SCREENSHOT_PATH = '/home/danish1075/.gemini/antigravity/brain/20e0979f-2665-48de-b5cc-63efcab364a6/flipper-zero-ui.png';
 
 const CODE = `#include <Arduino.h>
+#include <SPI.h>
 
 extern "C" void SystemClock_Config(void) {}
+
+static const int PIN_CS  = PA4;
+static const int PIN_DC  = PB0;
+static const int PIN_RST = PB1;
+
+static void lcdCmd(uint8_t cmd) {
+  digitalWrite(PIN_DC, LOW);
+  digitalWrite(PIN_CS, LOW);
+  SPI.transfer(cmd);
+  digitalWrite(PIN_CS, HIGH);
+}
 
 void setup() {
   Serial.begin(115200);
   Serial.println("FLIPPER_UI_OK");
+
+  pinMode(PIN_CS, OUTPUT);
+  pinMode(PIN_DC, OUTPUT);
+  pinMode(PIN_RST, OUTPUT);
+  digitalWrite(PIN_CS, HIGH);
+  digitalWrite(PIN_DC, LOW);
+  digitalWrite(PIN_RST, LOW);
+  delay(5);
+  digitalWrite(PIN_RST, HIGH);
+  delay(5);
+
+  SPI.setMISO(PA6);
+  SPI.setSCLK(PA5);
+  SPI.setMOSI(PA7);
+  SPI.begin();
+
+  lcdCmd(0xAE);
+  lcdCmd(0x40);
+  lcdCmd(0xA6);
+  lcdCmd(0xAF);
+  lcdCmd(0xB0);
+  lcdCmd(0x10);
+  lcdCmd(0x00);
+
+  digitalWrite(PIN_DC, HIGH);
+  digitalWrite(PIN_CS, LOW);
+  for (int i = 0; i < 64; i++) {
+    SPI.transfer((i & 1) ? 0xAA : 0x55);
+  }
+  digitalWrite(PIN_CS, HIGH);
+  Serial.println("FLIPPER_LCD_DRAWN");
 }
 
 void loop() {
@@ -92,10 +135,14 @@ test.describe('Flipper Zero UI + WB55 render', () => {
     expect(backBox).not.toBeNull();
     await page.mouse.click(backBox.x + backBox.width / 2, backBox.y + backBox.height / 2);
 
+    // Verify Explorer creates a project file for openhw-flipper-zero on placement
+    await expect(page.locator('text=fz1.ino').first()).toBeVisible({ timeout: 10000 });
+
     // Run WB55 sketch on openhw-flipper-zero and capture full-window screenshot
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 25000,
-      serialNeedle: 'FLIPPER_UI_OK',
+      forMs: 30000,
+      selectTelemetry: ['fz1'],
+      serialNeedle: 'FLIPPER_LCD_DRAWN',
     }));
     await page.screenshot({ path: SCREENSHOT_PATH, fullPage: true });
     console.log('FLIPPER_ZERO_UI verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines, 'box:', JSON.stringify(box), 'errors:', JSON.stringify(errors.slice(0, 5)));
@@ -104,6 +151,7 @@ test.describe('Flipper Zero UI + WB55 render', () => {
     expect(verdict.ok).toBe(true);
     expect(verdict.pass).toBe(true);
     expect(verdict.serial || '').toContain('FLIPPER_UI_OK');
+    expect(verdict.serial || '').toContain('FLIPPER_LCD_DRAWN');
 
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(1000);

@@ -1493,17 +1493,44 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     try {
                         const url = s.slice('FIXEDBIN:'.length).trim();
                         const r = await fetch(url).catch(() => null);
-                        if (r && r.ok) fw = { kind: 'bin', data: new Uint8Array(await r.arrayBuffer()) };
+                        if (r && r.ok) {
+                            const raw = new Uint8Array(await r.arrayBuffer());
+                            const isElf = raw.length > 4 && raw[0] === 0x7f && raw[1] === 0x45 && raw[2] === 0x4c && raw[3] === 0x46;
+                            fw = { kind: isElf ? 'elf' : 'bin', data: raw };
+                        }
                     } catch { /* falls through to empty boot */ }
                 }
                 if (!fw) {
                     self.mcu = await STM32F4._create(withAssets);
                 } else if (fw.kind === 'elf') {
-                    self.mcu = await STM32F4.fromELF(fw.data as Uint8Array, withAssets);
+                    // STM32F4.fromELF passes raw ELF bytes as `firmware` instead
+                    // of calling parseElf; create first and load via loadELF(),
+                    // expanding WB55 flash window to 1MB when needed (Flipper f7).
+                    self.mcu = await STM32F4._create(withAssets);
+                    if (self.mcu?.chip && String(self.chip).includes('wb55') && Number(self.mcu.chip.flash_size) < 0x100000) {
+                        self.mcu.chip.flash_size = 0x100000;
+                    }
+                    if (typeof self.mcu?.loadELF === 'function') {
+                        self.mcu.loadELF(fw.data as Uint8Array);
+                    } else {
+                        self.mcu = await STM32F4.fromELF(fw.data as Uint8Array, withAssets);
+                    }
                 } else if (fw.kind === 'hex') {
                     self.mcu = await STM32F4.fromHex(fw.data as string, withAssets);
                 } else {
-                    self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
+                    if (String(self.chip).includes('wb55') && (fw.data as Uint8Array).length > 0x80000) {
+                        self.mcu = await STM32F4._create(withAssets);
+                        if (self.mcu?.chip && Number(self.mcu.chip.flash_size) < 0x100000) {
+                            self.mcu.chip.flash_size = 0x100000;
+                        }
+                        if (typeof self.mcu?.loadBin === 'function') {
+                            self.mcu.loadBin(fw.data as Uint8Array);
+                        } else {
+                            self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
+                        }
+                    } else {
+                        self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
+                    }
                 }
                 try { self.mcu.usart1.onData = (b: number) => { txQueue.push(b & 0xff); }; } catch { /* ignore */ }
                 // Ethernet link (post-create, pre-step): F407/F429 only.

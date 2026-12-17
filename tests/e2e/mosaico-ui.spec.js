@@ -69,6 +69,25 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     await expect(mosaicoRoot.locator('text', { hasText: 'panel' })).toBeVisible();
     await expect(mosaicoRoot.locator('text', { hasText: 'motor' })).toBeVisible();
 
+    // Verify Explorer creates a project file for openhw-esp32mosaico on placement
+    await expect(page.locator('text=mosaico1.ino').first()).toBeVisible({ timeout: 10000 });
+
+    // Direct canvas touch on the AMOLED rect -> TOUCH (x, y) -> release
+    const amoledScreen = mosaicoRoot.locator('[data-mosaico-screen="true"]');
+    await expect(amoledScreen).toBeVisible();
+    const screenBox = await amoledScreen.boundingBox();
+    expect(screenBox).not.toBeNull();
+    await page.mouse.move(screenBox.x + screenBox.width / 2, screenBox.y + screenBox.height / 2);
+    await page.mouse.down();
+    await expect(mosaicoRoot.locator('text', { hasText: 'TOUCH (' })).toBeVisible({ timeout: 5000 });
+    await page.mouse.up();
+
+    // AI button click
+    const aiBtn = mosaicoRoot.locator('text', { hasText: 'AI button' });
+    const aiBox = await aiBtn.boundingBox();
+    expect(aiBox).not.toBeNull();
+    await page.mouse.click(aiBox.x + aiBox.width / 2, aiBox.y + aiBox.height / 2);
+
     const canRoot = page.locator('#comp-master-can1:not([data-thumb-id])').last();
     const canSvg = canRoot.locator('svg').first();
     await canSvg.waitFor({ state: 'visible', timeout: 15000 });

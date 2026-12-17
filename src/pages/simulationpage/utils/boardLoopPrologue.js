@@ -13,6 +13,7 @@ import {
   isFileDisabled,
 } from "../../../utils/projectCompilerUtils";
 import { getBoardMainExtension, resolveBoardLanguage } from "../../../utils/boardLanguageUtils.js";
+import { matchBoardFamily, boardHasLimit } from "../../../worker/boards-registry";
 
 /**
  * Per-board loop prologue domain, extracted verbatim from SimulatorPage.jsx
@@ -181,19 +182,27 @@ export function resolveBoardLoopPrologue(args, ctx) {
             }
 
             // Fixed-binary path: boards with no backend core (micro:bit
-            // v2, PicoRV32 proofs) boot a curated image via the board
-            // `firmware` attr (URL). Skips arduino compile entirely; the
-            // runner fetches + loads the image (FIXEDBIN: sentinel, same
-            // first-firmware-wins rule as PYSCRIPT/ASM above).
-            if (fixedFwAttr) {
-              boardHexMap[boardComp.id] = `FIXEDBIN:${fixedFwAttr}`;
+            // v2, PicoRV32 proofs, esp32mosaico) or explicit `firmware` attr
+            // (`'/api/firmware/...'` or `'prebuilt'`) boot a curated image
+            // without arduino compile (FIXEDBIN: sentinel, first-firmware-wins).
+            const boardFamily = matchBoardFamily(boardComp.type);
+            const hasNoArduinoCompile = String(targetFqbn || '').startsWith('unsupported:')
+              || boardHasLimit(boardComp.type, 'no-arduino-compile');
+            let resolvedFixedFw = fixedFwAttr;
+            if (resolvedFixedFw.toLowerCase() === 'prebuilt') {
+              resolvedFixedFw = String(boardFamily?.prebuiltFirmware || boardFamily?.defaultFirmware || '').trim();
+            } else if (!resolvedFixedFw && hasNoArduinoCompile && boardFamily?.defaultFirmware) {
+              resolvedFixedFw = String(boardFamily.defaultFirmware).trim();
+            }
+            if (resolvedFixedFw) {
+              boardHexMap[boardComp.id] = `FIXEDBIN:${resolvedFixedFw}`;
               appendConsoleEntry(
                 'info',
-                `Using fixed firmware (${fixedFwAttr}) for ${boardCompToDisplayName(boardComp, kind)} — no compile needed.`,
+                `Using fixed firmware (${resolvedFixedFw}) for ${boardCompToDisplayName(boardComp, kind)} — no compile needed.`,
                 'simulator',
               );
               if (!result) {
-                result = { hex: boardHexMap[boardComp.id], artifactName: fixedFwAttr, fixedbin: true };
+                result = { hex: boardHexMap[boardComp.id], artifactName: resolvedFixedFw, fixedbin: true };
               }
               recordFirmware('FIXEDBIN');
               return { disposition: 'continue', result };

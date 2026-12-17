@@ -134,8 +134,8 @@ export async function createRunnerForBoard(
         const { Stm32f1Runner } = await import('./runners/stm32f1-runner.ts');
         return new Stm32f1Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
-    // STM32F4 Discovery + variants over stm32f4-emu (chip opt: F401/F411/F407/F407VE/F429).
-    if (t.includes('stm32') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
+    // STM32F4 Discovery + STM32WB55 / Flipper Zero + variants over stm32f4-emu.
+    if (t.includes('stm32') || t.includes('wb55') || t.includes('flipper') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
         const { Stm32f4Runner } = await import('./runners/stm32f4-runner.ts');
         return new Stm32f4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }

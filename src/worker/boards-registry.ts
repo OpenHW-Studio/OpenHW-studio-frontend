@@ -35,6 +35,10 @@ export interface BoardFamily {
   capabilities: string[];
   /** Firmware kinds accepted without backend compile. */
   firmware: string[];
+  /** Default backend/static firmware URL when no Arduino compile path exists. */
+  defaultFirmware?: string;
+  /** Optional prebuilt firmware URL used when attrs.firmware === 'prebuilt'. */
+  prebuiltFirmware?: string;
   /** pico-emu chip variant (`_picoemu_set_chip` id) for Pico families:
     * 0=rp2040, 1=rp2350a (QFN-60, Pico 2 / Pico 2 W / Pico2 eth),
     * 2=rp2350b (QFN-80), 3=rp2354a, 4=rp2354b (QFN-80, 48 GPIO, 2MB
@@ -307,6 +311,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     runner: 'runners/esp32sc-runner.ts',
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['fixed-bin'],
+    defaultFirmware: '/api/firmware/esp32mosaico',
     limits: [
       { code: 'no-arduino-compile', detail: 'No esp32s31 board in arduino-esp32 core 3.3.10 (backend compile unavailable); boot via board firmware attr FIXEDBIN merged flash image only (bootloader@0x2000 + ptable@0x8000 + app@0x10000), sized to the mosaico preset 16 MiB flash (GD25Q128) + 16 MiB in-package PSRAM (engine mosaico_gd25q128, bridge arg flashMb=16/psramMb=16).' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
@@ -334,6 +339,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     runner: 'runners/esp32sc-runner.ts',
     capabilities: ['digital-gpio-input', 'digital-gpio-output', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['fixed-bin'],
+    defaultFirmware: '/api/firmware/esp32mosaico',
     limits: [
       { code: 'no-arduino-compile', detail: 'No esp32s31 board in arduino-esp32 core 3.3.10 (backend compile unavailable); boot via board firmware attr FIXEDBIN merged flash image only (bootloader@0x2000 + ptable@0x8000 + app@0x10000, 2 MiB).' },
       { code: 'no-onewire-rmt-bridge', detail: 'No RMT/one-wire transaction capture export in the esp32sim bridge; DHT22/DS18B20/NeoPixel cells stay test.skip, never weakened.' },
@@ -633,6 +639,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     runner: 'runners/stm32f1-runner.ts',
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch'],
+    prebuiltFirmware: '/api/firmware/flipper-zero',
     limits: NO_LIMITS,
   },
   {
@@ -643,6 +650,7 @@ export const BOARD_FAMILIES: BoardFamily[] = [
     runner: 'runners/stm32f4-runner.ts',
     capabilities: ['digital-gpio', 'analog-adc', 'uart', 'pwm', 'i2c-target', 'spi-target'],
     firmware: ['arduino-sketch'],
+    prebuiltFirmware: '/api/firmware/flipper-zero',
     limits: [{ code: 'uart-tx-global-tap', detail: 'TX capture is global to usart1 regardless of port.' }],
   },
   {
