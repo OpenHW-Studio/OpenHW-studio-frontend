@@ -774,9 +774,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private insnsAtBoot = 0;
     private mosaicoActive = false;
     private mosaicoDispVer = 0;
+    private mosaicoLastPollMs = 0;
     private mosaicoInfoPtr = 0;
     private mosaicoRgbPtr = 0;
     private mosaicoRgbCap = 0;
+    private mosaicoRgbaJs: Uint8ClampedArray | null = null;
     /** esp32sim_jit_stats read+log once per boot (see logJitStatsOnce). */
     private jitStatsLogged = false;
     /** Which esp32sim chip this board boots. Set from board type/chip attr. */
@@ -3141,8 +3143,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private pollMosaicoDisplay(): void {
         const w = this.w;
         if (!w || !this.emu || typeof w.esp32sim_display_version !== 'function') return;
+        const now = Date.now();
+        if (now - this.mosaicoLastPollMs < 66) return;
         const ver = Number(w.esp32sim_display_version(this.emu)) || 0;
         if (ver <= 0 || ver === this.mosaicoDispVer) return;
+        this.mosaicoLastPollMs = now;
         const mInst = this.instances.get(this.boardId) as any;
         if (!mInst) return;
 
@@ -3161,10 +3166,28 @@ export class Esp32ScRunner extends ArmRunnerBase {
             }
         }
         const capPixels = width * height;
-        if (typeof w.esp32sim_display_copy_rgb565 !== 'function' || capPixels <= 0) return;
-        if (capPixels > this.mosaicoRgbCap && typeof w.esp32sim_alloc === 'function') {
+        if (capPixels <= 0) return;
+        if (typeof w.esp32sim_display_copy_rgba === 'function' && typeof mInst.setDisplayFrameRGBA === 'function') {
+            const capBytes = capPixels * 4;
+            if (capBytes > this.mosaicoRgbCap && typeof w.esp32sim_alloc === 'function') {
+                this.mosaicoRgbPtr = Number(w.esp32sim_alloc(capBytes)) || 0;
+                this.mosaicoRgbCap = this.mosaicoRgbPtr ? capBytes : 0;
+            }
+            if (!this.mosaicoRgbPtr) return;
+            const copied = Number(w.esp32sim_display_copy_rgba(this.emu, this.mosaicoRgbPtr, capBytes)) || 0;
+            if (!copied) return;
+            if (!this.mosaicoRgbaJs || this.mosaicoRgbaJs.length !== capBytes) {
+                this.mosaicoRgbaJs = new Uint8ClampedArray(capBytes);
+            }
+            this.mosaicoRgbaJs.set(new Uint8Array(w.memory.buffer, this.mosaicoRgbPtr, capBytes));
+            mInst.setDisplayFrameRGBA(width, height, this.mosaicoRgbaJs, true, ver);
+            this.mosaicoDispVer = ver;
+            return;
+        }
+        if (typeof w.esp32sim_display_copy_rgb565 !== 'function') return;
+        if (capPixels * 2 > this.mosaicoRgbCap && typeof w.esp32sim_alloc === 'function') {
             this.mosaicoRgbPtr = Number(w.esp32sim_alloc(capPixels * 2)) || 0;
-            this.mosaicoRgbCap = this.mosaicoRgbPtr ? capPixels : 0;
+            this.mosaicoRgbCap = this.mosaicoRgbPtr ? capPixels * 2 : 0;
         }
         if (!this.mosaicoRgbPtr) return;
         const copied = Number(w.esp32sim_display_copy_rgb565(this.emu, this.mosaicoRgbPtr, capPixels)) || 0;
@@ -3176,10 +3199,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (fb && fb.length >= capPixels) {
             for (let i = 0; i < capPixels; i++) {
                 const c = rgb565[i];
-                const r = ((c >> 11) & 0x1f) * 255 / 31;
-                const g = ((c >> 5) & 0x3f) * 255 / 63;
-                const b = (c & 0x1f) * 255 / 31;
-                fb[i] = ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
+                const r = ((c >> 11) & 0x1f);
+                const g = ((c >> 5) & 0x3f);
+                const b = (c & 0x1f);
+                fb[i] = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
             }
             disp.on = true;
             disp.asleep = false;
@@ -4805,6 +4828,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // to esp32sim_in_text, and reset live display polling state.
                 self.mosaicoActive = boardArg === 'mosaico';
                 self.mosaicoDispVer = 0;
+                self.mosaicoLastPollMs = 0;
                 if (self.mosaicoActive) {
                     self.hookMosaicoInput();
                 }
