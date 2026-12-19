@@ -2967,13 +2967,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
     protected budgetForDelta(deltaMs: number): number {
         return Math.floor(Math.max(0, deltaMs) * (this.cfg.cpuHz / 1000) * Math.max(0.05, Number(this.speed) || 1));
     }
-    /** Per-tick cycle cap scales with speed (profiling fix, esp-emulator
-     *  parity lane): at speed 2 a slipped 10 ms tick needs 4.8M cycles
-     *  of budget; a fixed 4M cap silently held emu-rate to ~1.7x wall
-     *  (measured CLK_RATE_2X=1.707 vs 1x=1.015, esp32sim-parity-clock
-     *  spec). At speed 1 unchanged (4M). The pace governor still
-     *  zeroes ticks when guest time leads wall×speed by >120ms. */
-    protected maxBudgetPerTick(): number { return Math.floor(4_000_000 * Math.max(1, Number(this.speed) || 1)); }
+    /** Per-tick cycle cap scales with chip clock + speed (~50ms of guest
+     *  cycles per tick) so 320 MHz chips (ESP32-S31/Mosaico, 320k cyc/ms)
+     *  aren't clipped whenever a browser/worker tick exceeds 12.5 ms (4M cyc).
+     *  The pace governor still zeroes ticks when guest time leads wall×speed
+     *  by >120ms. */
+    protected maxBudgetPerTick(): number {
+        return Math.floor((this.cfg.cpuHz / 1000) * 50 * Math.max(1, Number(this.speed) || 1));
+    }
     protected cyclesPerMicrosecond(): number { return this.cfg.cpuHz / 1_000_000; }
 
     /** Build the paced REPL line queue using base64 chunks so indentation,
@@ -4869,7 +4870,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
             stepBudget(budget: number): number {
                 const w = self.w;
                 if (!w || !self.emu) return 0;
-                let want = Math.max(0, Math.min(4_000_000, Math.floor(budget)));
+                let want = Math.max(0, Math.min(self.maxBudgetPerTick(), Math.floor(budget)));
                 let ran = 0;
                 // Cycle-accurate responder scheduling (_scheduleBoardCycles:
                 // DHT22/OneWire/HC-SR04/IR). Targets live in simCycleCount
