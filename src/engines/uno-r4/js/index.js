@@ -216,6 +216,7 @@ export class UnoR4BoardSession {
       }
       case 'pollResult':
         this.lastPoll = m;
+        if ((this._dbgPoll = (this._dbgPoll || 0) + 1) <= 3) console.warn('[uno-r4] pollResult#' + this._dbgPoll + ' pins=' + JSON.stringify(m.pins?.slice(0, 4)));
         this.matrix.feedWords(m.matrix || [], this.virtualSec() * 1000);
         for (const w of this._pollWaiters.splice(0)) w(m);
         break;

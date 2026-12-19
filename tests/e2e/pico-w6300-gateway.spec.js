@@ -94,3 +94,4 @@ test.describe('Pico-W6300 board shells (DORA via gateway)', () => {
     await page.waitForTimeout(2000);
   });
 });
+

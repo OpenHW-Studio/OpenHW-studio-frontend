@@ -54,3 +54,4 @@ test.describe('ESP32 TWAI + openhw-can-transceiver', () => {
     await page.waitForTimeout(2000);
   });
 });
+
