@@ -778,7 +778,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private mosaicoInfoPtr = 0;
     private mosaicoRgbPtr = 0;
     private mosaicoRgbCap = 0;
-    private mosaicoRgbaJs: Uint8ClampedArray | null = null;
+    private mosaicoRgbaBufs: [Uint8ClampedArray | null, Uint8ClampedArray | null] = [null, null];
+    private mosaicoRgbaIdx = 0;
     /** esp32sim_jit_stats read+log once per boot (see logJitStatsOnce). */
     private jitStatsLogged = false;
     /** Which esp32sim chip this board boots. Set from board type/chip attr. */
@@ -3144,7 +3145,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const w = this.w;
         if (!w || !this.emu || typeof w.esp32sim_display_version !== 'function') return;
         const now = Date.now();
-        if (now - this.mosaicoLastPollMs < 66) return;
+        if (now - this.mosaicoLastPollMs < 100) return;
         const ver = Number(w.esp32sim_display_version(this.emu)) || 0;
         if (ver <= 0 || ver === this.mosaicoDispVer) return;
         this.mosaicoLastPollMs = now;
@@ -3176,11 +3177,15 @@ export class Esp32ScRunner extends ArmRunnerBase {
             if (!this.mosaicoRgbPtr) return;
             const copied = Number(w.esp32sim_display_copy_rgba(this.emu, this.mosaicoRgbPtr, capBytes)) || 0;
             if (!copied) return;
-            if (!this.mosaicoRgbaJs || this.mosaicoRgbaJs.length !== capBytes) {
-                this.mosaicoRgbaJs = new Uint8ClampedArray(capBytes);
+            const idx = this.mosaicoRgbaIdx;
+            let buf = this.mosaicoRgbaBufs[idx];
+            if (!buf || buf.length !== capBytes) {
+                buf = new Uint8ClampedArray(capBytes);
+                this.mosaicoRgbaBufs[idx] = buf;
             }
-            this.mosaicoRgbaJs.set(new Uint8Array(w.memory.buffer, this.mosaicoRgbPtr, capBytes));
-            mInst.setDisplayFrameRGBA(width, height, this.mosaicoRgbaJs, true, ver);
+            this.mosaicoRgbaIdx = idx ^ 1;
+            buf.set(new Uint8Array(w.memory.buffer, this.mosaicoRgbPtr, capBytes));
+            mInst.setDisplayFrameRGBA(width, height, buf, true, ver, true);
             this.mosaicoDispVer = ver;
             return;
         }

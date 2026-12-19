@@ -136,6 +136,8 @@ export function BoardConfigModal({
     return Array.isArray(parsed) ? parsed : [];
   });
   const [fwMessage, setFwMessage] = useState('');
+  const [registryFirmware, setRegistryFirmware] = useState([]);
+  const [selectedPrebuiltFw, setSelectedPrebuiltFw] = useState(() => String(comp?.attrs?.firmware || ''));
 
   useEffect(() => {
     setOptions({
@@ -144,7 +146,24 @@ export function BoardConfigModal({
     });
     const parsed = parseJsonAttr(comp?.attrs?.fsFiles, []);
     setFsFiles(Array.isArray(parsed) ? parsed : []);
+    setSelectedPrebuiltFw(String(comp?.attrs?.firmware || ''));
   }, [comp?.id, family]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/firmware')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const list = Array.isArray(data?.firmware) ? data.firmware : [];
+        const boardType = String(comp?.type || '').toLowerCase();
+        setRegistryFirmware(list.filter((entry) => String(entry?.boardType || '').toLowerCase() === boardType));
+      })
+      .catch(() => {
+        if (!cancelled) setRegistryFirmware([]);
+      });
+    return () => { cancelled = true; };
+  }, [comp?.type]);
 
   if (!comp) return null;
 
@@ -182,6 +201,7 @@ export function BoardConfigModal({
       }
     }
     updateComponentAttr?.(comp.id, 'fsFiles', JSON.stringify(fsFiles));
+    updateComponentAttr?.(comp.id, 'firmware', selectedPrebuiltFw.trim());
     onClose?.();
   };
 
@@ -848,6 +868,31 @@ export function BoardConfigModal({
 
           {activeTab === 'firmware' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {registryFirmware.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <label htmlFor="board-prebuilt-fw-select" style={labelStyle}>
+                    Prebuilt Firmware Image
+                  </label>
+                  <select
+                    id="board-prebuilt-fw-select"
+                    data-testid="board-firmware-select"
+                    value={selectedPrebuiltFw}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedPrebuiltFw(val);
+                      updateComponentAttr?.(comp.id, 'firmware', val);
+                    }}
+                    style={selectStyle}
+                  >
+                    <option value="">Default (Board Built-in / Sketch)</option>
+                    {registryFirmware.map((entry) => (
+                      <option key={entry.id} value={entry.url}>
+                        {entry.name} ({formatBytes(entry.sizeBytes)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               <div style={{ fontSize: '12px', color: 'var(--text2)', lineHeight: 1.5 }}>
                 Upload a self-compiled firmware image (<code>.bin</code>, <code>.hex</code>, <code>.uf2</code>, or <code>.elf</code>) to run directly on <strong>{comp.id}</strong>, or download compiled artifacts directly.
               </div>
