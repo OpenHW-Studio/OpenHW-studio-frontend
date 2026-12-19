@@ -772,6 +772,11 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Diagnostic counters surfaced on request via console (worker side). */
     private outMessages = 0;
     private insnsAtBoot = 0;
+    private mosaicoActive = false;
+    private mosaicoDispVer = 0;
+    private mosaicoInfoPtr = 0;
+    private mosaicoRgbPtr = 0;
+    private mosaicoRgbCap = 0;
     /** esp32sim_jit_stats read+log once per boot (see logJitStatsOnce). */
     private jitStatsLogged = false;
     /** Which esp32sim chip this board boots. Set from board type/chip attr. */
@@ -3108,6 +3113,88 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }));
     }
 
+    /** Forward ESP-Mosaico touch & AI button (GPIO7) events into esp32sim_in_text. */
+    private hookMosaicoInput(): void {
+        const mInst = this.instances.get(this.boardId) as any;
+        if (!mInst || mInst.__mosaicoInTextHooked) return;
+        const origOnEvent = typeof mInst.onEvent === 'function' ? mInst.onEvent.bind(mInst) : null;
+        mInst.__mosaicoInTextHooked = true;
+        mInst.onEvent = (event: any) => {
+            if (origOnEvent) origOnEvent(event);
+            if (!this.w || !this.emu || typeof this.w.esp32sim_in_text !== 'function' || !event || typeof event !== 'object') return;
+            try {
+                let msg = '';
+                const t = String(event.type || '');
+                if (t === 'touch-down' || t === 'touch-move' || t === 'touch-up') {
+                    const x = Math.max(0, Math.min(479, Math.round(Number(event.x) || 0)));
+                    const y = Math.max(0, Math.min(479, Math.round(Number(event.y) || 0)));
+                    msg = JSON.stringify({ t: 'touch', x, y, down: t === 'touch-up' ? '0' : '1' });
+                } else if ((t === 'press' || t === 'release') && (event.key === 'l' || event.key === 'ai')) {
+                    msg = JSON.stringify({ t: 'btn', pin: 7, v: t === 'press' ? '1' : '0' });
+                }
+                if (msg) this.withText(msg, (p, n) => this.w.esp32sim_in_text(this.emu, p, n));
+            } catch { /* mosaico input never breaks tick */ }
+        };
+    }
+
+    /** Poll esp32sim QSPI/CO5300 framebuffer and push live frames to ESP32MosaicoLogic. */
+    private pollMosaicoDisplay(): void {
+        const w = this.w;
+        if (!w || !this.emu || typeof w.esp32sim_display_version !== 'function') return;
+        const ver = Number(w.esp32sim_display_version(this.emu)) || 0;
+        if (ver <= 0 || ver === this.mosaicoDispVer) return;
+        const mInst = this.instances.get(this.boardId) as any;
+        if (!mInst) return;
+
+        let width = 480;
+        let height = 480;
+        if (typeof w.esp32sim_display_info === 'function') {
+            if (!this.mosaicoInfoPtr && typeof w.esp32sim_alloc === 'function') {
+                this.mosaicoInfoPtr = Number(w.esp32sim_alloc(16)) || 0;
+            }
+            if (this.mosaicoInfoPtr && Number(w.esp32sim_display_info(this.emu, this.mosaicoInfoPtr, 16))) {
+                const info = new Uint32Array(w.memory.buffer, this.mosaicoInfoPtr, 4);
+                if (info[0] > 0 && info[1] > 0) {
+                    width = info[0];
+                    height = info[1];
+                }
+            }
+        }
+        const capPixels = width * height;
+        if (typeof w.esp32sim_display_copy_rgb565 !== 'function' || capPixels <= 0) return;
+        if (capPixels > this.mosaicoRgbCap && typeof w.esp32sim_alloc === 'function') {
+            this.mosaicoRgbPtr = Number(w.esp32sim_alloc(capPixels * 2)) || 0;
+            this.mosaicoRgbCap = this.mosaicoRgbPtr ? capPixels : 0;
+        }
+        if (!this.mosaicoRgbPtr) return;
+        const copied = Number(w.esp32sim_display_copy_rgb565(this.emu, this.mosaicoRgbPtr, capPixels)) || 0;
+        if (!copied) return;
+
+        const rgb565 = new Uint16Array(w.memory.buffer, this.mosaicoRgbPtr, capPixels);
+        const disp = mInst.display;
+        const fb: Uint32Array | null = disp && typeof disp.framebufferView === 'function' ? disp.framebufferView() : null;
+        if (fb && fb.length >= capPixels) {
+            for (let i = 0; i < capPixels; i++) {
+                const c = rgb565[i];
+                const r = ((c >> 11) & 0x1f) * 255 / 31;
+                const g = ((c >> 5) & 0x3f) * 255 / 63;
+                const b = (c & 0x1f) * 255 / 31;
+                fb[i] = ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
+            }
+            disp.on = true;
+            disp.asleep = false;
+            disp.brightness = 255;
+            disp.written = ver;
+            if (typeof disp.setState === 'function') {
+                disp.setState({ displayOn: true, asleep: false, brightness: 255, written: ver });
+            }
+            if (typeof mInst.syncCompositeState === 'function') {
+                mInst.syncCompositeState();
+            }
+        }
+        this.mosaicoDispVer = ver;
+    }
+
     private drainOut(): void {
         const w = this.w;
         if (!w || !this.emu) return;
@@ -4714,48 +4801,12 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         console.log('[Esp32ScRunner] camera still', JSON.stringify({ rc, bytes: still.length }));
                     } catch { /* camera still never breaks boot */ }
                 }
-                // ESP-Mosaico CO5300 QSPI AMOLED initialization: when booting the
-                // mosaico preset with ESP32MosaicoLogic, drive the CO5300 QSPI
-                // init + RGB565 boot graphic so the AMOLED canvas renders live
-                // pixels immediately (until/unless guest QSPI overwrites it).
-                if (boardArg === 'mosaico') {
-                    try {
-                        const mInst = self.instances.get(self.boardId) as any;
-                        if (mInst && typeof mInst.onQspiTransfer === 'function' && Number(mInst.state?.written ?? 0) === 0) {
-                            mInst.onQspiTransfer([0x02, 0x00, 0x11, 0x00]); // SLPOUT
-                            mInst.onQspiTransfer([0x02, 0x00, 0x29, 0x00]); // DISPON
-                            mInst.onQspiTransfer([0x02, 0x00, 0x51, 0x00, 0xff]); // WRDISBV
-                            mInst.onQspiTransfer([0x02, 0x00, 0x3a, 0x00, 0x55]); // COLMOD RGB565
-                            mInst.onQspiTransfer([0x02, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x01, 0xdf]); // CASET 0..479
-                            mInst.onQspiTransfer([0x02, 0x00, 0x2b, 0x00, 0x00, 0x00, 0x01, 0xdf]); // RASET 0..479
-                            const W = 480;
-                            const H = 480;
-                            const pkt = new Array<number>(4 + W * H * 2);
-                            pkt[0] = 0x32; pkt[1] = 0x00; pkt[2] = 0x2c; pkt[3] = 0x00; // RAMWR
-                            let idx = 4;
-                            for (let y = 0; y < H; y++) {
-                                const dy = y - 240;
-                                for (let x = 0; x < W; x++) {
-                                    const dx = x - 240;
-                                    const r2 = dx * dx + dy * dy;
-                                    let r = 10, g = 24, b = 46;
-                                    if (r2 >= 145 * 145 && r2 <= 175 * 175) {
-                                        r = 56; g = 189; b = 248; // cyan ring
-                                    } else if (r2 < 110 * 110) {
-                                        r = Math.min(255, Math.floor((x / W) * 160));
-                                        g = Math.min(255, Math.floor((y / H) * 210));
-                                        b = 240;
-                                    } else if (y >= 380 && y <= 410 && x >= 110 && x <= 370) {
-                                        r = 16; g = 185; b = 129; // emerald accent bar
-                                    }
-                                    const rgb565 = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
-                                    pkt[idx++] = (rgb565 >> 8) & 0xff;
-                                    pkt[idx++] = rgb565 & 0xff;
-                                }
-                            }
-                            mInst.onQspiTransfer(pkt);
-                        }
-                    } catch { /* mosaico boot graphic never breaks boot */ }
+                // ESP-Mosaico live input hook: forward CST9220 touch and AI button (GPIO7)
+                // to esp32sim_in_text, and reset live display polling state.
+                self.mosaicoActive = boardArg === 'mosaico';
+                self.mosaicoDispVer = 0;
+                if (self.mosaicoActive) {
+                    self.hookMosaicoInput();
                 }
                 // Opt-in SDMMC card image (board attr sdcard:1): engine
                 // load kind 8 attaches an SdCard (MemStore); the card
@@ -4885,6 +4936,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 // update() through the attached transport; here we only mirror
                 // its state onto the board instance (throttled).
                 if (self.sdioEnabled) { try { self.publishSdioState(); } catch { /* sdio publish never breaks a tick */ } }
+                if (self.mosaicoActive) { try { self.pollMosaicoDisplay(); } catch { /* mosaico display never breaks a tick */ } }
                 return ran;
             },
 

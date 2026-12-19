@@ -31,6 +31,9 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
       if (!isMonacoNoise(msg)) errors.push(msg);
     });
     page.on('console', (m) => {
+      if (m.text().includes('Esp32ScRunner') || m.text().includes('Worker')) {
+        console.log('[PAGE_CONSOLE]', m.text());
+      }
       if (m.type() === 'error') {
         const msg = `console:${m.text()}`;
         if (!isMonacoNoise(msg)) errors.push(msg);
@@ -79,13 +82,20 @@ test.describe('ESP32-Mosaico squircle + CAN transceiver UI render', () => {
     await expect(page.locator('text=mosaico1.ino')).toHaveCount(0);
     await expect(page.locator('text=libraries.txt')).toHaveCount(0);
 
-    // Boot openhw-esp32mosaico (/api/firmware/esp32mosaico, zero .ino files)
+    // Boot openhw-esp32mosaico (/api/firmware/esp32mosaico Vibe Mode, zero .ino files)
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 12000,
+      forMs: 25000,
       selectTelemetry: ['mosaico1'],
     }));
     expect(verdict.ok).toBe(true);
+    expect(Number(verdict.serialLines ?? 0)).toBeGreaterThan(200);
     const mLive = verdict.liveOop?.mosaico1 || {};
+    console.log('MOSAICO_LIVE:', JSON.stringify({
+      displayOn: mLive.displayOn,
+      written: mLive.written,
+      vramFillPercent: mLive.vramFillPercent,
+      serialLines: verdict.serialLines,
+    }));
     expect(Boolean(mLive.displayOn)).toBe(true);
     expect(Number(mLive.written ?? 0)).toBeGreaterThan(0);
 
