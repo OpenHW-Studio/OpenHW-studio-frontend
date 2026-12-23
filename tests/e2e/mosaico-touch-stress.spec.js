@@ -114,3 +114,4 @@ test.describe('ESP32-Mosaico touchscreen rapid-click stress test', () => {
     await page.waitForTimeout(500);
   });
 });
+

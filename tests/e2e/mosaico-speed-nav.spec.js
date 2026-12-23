@@ -185,3 +185,4 @@ test.describe('ESP32-Mosaico speed + UI navigation benchmark', () => {
     await page.evaluate(() => window.OpenHWE2E.stop());
   });
 });
+

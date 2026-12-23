@@ -11,6 +11,9 @@
  *   - Core2-absent enclave_verify_key in-memory patch (Official 1.5.1, Momentum, Unleashed, RogueMaster)
  */
 
+import { Bq25896Logic } from '@openhw/emulator/src/components/openhw-bq25896/logic';
+import bq25896Manifest from '@openhw/emulator/src/components/openhw-bq25896/manifest.json';
+
 export const FLIPPER_KEYPINS: Record<string, [string, number, boolean]> = {
     UP: ['B', 10, true],
     DOWN: ['C', 6, true],
@@ -188,30 +191,13 @@ export function createFlipperExtDevices(bindings: any) {
         },
     };
 
-    // ── BQ25896 charger peer @0x6A ──
-    const chgRegs = new Uint8Array(32);
-    let chgPtr = 0;
-    let chgTxn: number[] | null = null;
+    // ── BQ25896 charger peer @0x6A (reuses openhw-bq25896 virtual component) ──
+    const chargerComp = new Bq25896Logic('flipper:bq25896', bq25896Manifest);
     const charger = {
         peripheral: 'I2C1',
-        address: 0x6a,
+        address: Bq25896Logic.DEFAULT_ADDRESS,
         handler(events: Iterable<number>, pushRx: (out: number[], addr: number) => void) {
-            for (const ev of events) {
-                if ((ev & 0x80000000) && (ev & 0x40000000)) { chgTxn = []; continue; }
-                if (ev & 0x80000000) {
-                    if (chgTxn && chgTxn.length) {
-                        chgPtr = chgTxn[0] % 32;
-                        for (let i = 1; i < chgTxn.length; i++) chgRegs[(chgPtr + i - 1) % 32] = chgTxn[i];
-                    }
-                    chgTxn = null;
-                    continue;
-                }
-                if (ev & 0x40000000) {
-                    pushRx(Array.from({ length: 32 }, (_, i) => chgRegs[(chgPtr + i) % 32]), 0x6a);
-                    continue;
-                }
-                if (chgTxn) chgTxn.push(ev & 0xff);
-            }
+            chargerComp.handleI2CEvents(events, pushRx);
         },
     };
 
