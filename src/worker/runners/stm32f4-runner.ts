@@ -37,6 +37,7 @@ import {
 import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
 import f4WasmUrl from 'stm32f4-emu/wasm?url';
 import wb55SvdUrl from 'stm32f4-emu/svd/stm32wb55xx.svd?url';
+import { createFlipperExtDevices, FLIPPER_KEYPINS, patchFlipperCryptoVerify } from './flipper-peers.ts';
 
 // F4 UART map (package docs/boards/*.md + site/test_arduino_boards.mjs):
 // Arduino `Serial` follows the core variant files per board —
@@ -594,31 +595,33 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 onByte: spiHandlers.onByte,
             }));
         }
-        // Composite Flipper Zero board: route internal SPI1 (PA5/PA7/PA4, DC=PB0, RST=PB1)
-        // directly to FlipperZeroLogic's embedded St7565Logic so LCD VRAM renders live.
-        try {
-            const fzInst = this.instances.get(this.boardId) as any;
-            if (fzInst && typeof fzInst.setDisplayDC === 'function' && typeof fzInst.onSPIByte === 'function') {
-                try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
-                const fzSpiSpec = {
-                    peripheral: 'SPI1',
-                    cs: 'PA4',
-                    onByte: (_ch: string, byte: number, respond: (b: number) => void) => {
-                        try {
-                            let isData = Boolean((this.pinStates as any)?.PB0);
+        // Legacy composite Flipper SPI1 spec is skipped for real Flipper Zero firmware,
+        // which drives ST756x on SPI2 (CS=PC11, DC=PB1) via ext_devices.st756x.
+        if (this.chip !== 'stm32wb55') {
+            try {
+                const fzInst = this.instances.get(this.boardId) as any;
+                if (fzInst && typeof fzInst.setDisplayDC === 'function' && typeof fzInst.onSPIByte === 'function') {
+                    try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
+                    const fzSpiSpec = {
+                        peripheral: 'SPI1',
+                        cs: 'PA4',
+                        onByte: (_ch: string, byte: number, respond: (b: number) => void) => {
                             try {
-                                const pb0 = (this.mcu as any)?.gpio?.pin?.('B', 0);
-                                if (pb0 && typeof pb0.read === 'function') isData = Boolean(pb0.read());
-                            } catch { /* fallback to pinStates.PB0 */ }
-                            fzInst.setDisplayDC(isData);
-                            fzInst.onSPIByte(Number(byte) & 0xff);
-                        } catch { /* ignore */ }
-                        try { respond(0xff); } catch { /* ignore */ }
-                    },
-                };
-                withAssets.spi = Array.isArray(withAssets.spi) ? [...withAssets.spi, fzSpiSpec] : [fzSpiSpec];
-            }
-        } catch { /* flipper spi spec never breaks boot */ }
+                                let isData = Boolean((this.pinStates as any)?.PB0);
+                                try {
+                                    const pb0 = (this.mcu as any)?.gpio?.pin?.('B', 0);
+                                    if (pb0 && typeof pb0.read === 'function') isData = Boolean(pb0.read());
+                                } catch { /* fallback to pinStates.PB0 */ }
+                                fzInst.setDisplayDC(isData);
+                                fzInst.onSPIByte(Number(byte) & 0xff);
+                            } catch { /* ignore */ }
+                            try { respond(0xff); } catch { /* ignore */ }
+                        },
+                    };
+                    withAssets.spi = Array.isArray(withAssets.spi) ? [...withAssets.spi, fzSpiSpec] : [fzSpiSpec];
+                }
+            } catch { /* flipper spi spec never breaks boot */ }
+        }
     }
 
     /** FSMC BANK1 8080-device handler (create-time tap): decodes RS
@@ -1271,23 +1274,30 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // with the right uartAddr; with it HELLO_F4A flows (matches
                 // the package's own test_arduino_boards.mjs which passes
                 // enable_irqs:true for every Arduino board row).
+                const fzInstPre = self.instances.get(self.boardId) as any;
+                const isFlipper = self.chip === 'stm32wb55' && (
+                    String(fzInstPre?.type || '').toLowerCase().includes('flipper')
+                    || typeof fzInstPre?.getDisplay === 'function'
+                );
                 const withAssets: any = {
                     chip: self.chip, bindings,
-                    uart_addr: f4SerialUsart(self.chip) === 2 ? 0x40004400 : 0x40011000,
+                    uart_addr: isFlipper ? 0x48008000 : (f4SerialUsart(self.chip) === 2 ? 0x40004400 : 0x40011000),
                     enable_irqs: true,
                 };
                 // Translated-block execution: the owner build's general
                 // speed win (loop regions run as compiled WASM instead of
                 // interpreted; page MIPS ~95 -> ~170 with the 600 gate).
-                // Default ON; board attr `tb=off` is an escape hatch for
-                // presets that need the interpreter-only path.
+                // Default ON; Flipper Zero requires tb=false per flipper.js:616
+                // (TB corrupts/stalls FreeRTOS run phase).
                 try {
                     const battrs = self.compAttrById?.get?.(self.boardId) || {};
                     const tbAttr = String((battrs as any)?.tb ?? '').toLowerCase();
-                    const tbOff = tbAttr === 'off' || tbAttr === '0' || tbAttr === 'false';
+                    const tbOff = isFlipper || tbAttr === 'off' || tbAttr === '0' || tbAttr === 'false';
                     if (!tbOff) {
                         withAssets.tb = true;
                         withAssets.tbMinRun = 600;
+                    } else if (isFlipper) {
+                        withAssets.tb = false;
                     }
                 } catch { /* tb flag never breaks boot */ }
                 // SDIO card bind (native SDIO cell): board attr sdio=true
@@ -1526,6 +1536,13 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         }
                     } catch { /* falls through to empty boot */ }
                 }
+                if (isFlipper) {
+                    const flipperExt = createFlipperExtDevices(bindings);
+                    withAssets.ext_devices = { ...(withAssets.ext_devices || {}), ...flipperExt };
+                    if (fw?.kind === 'bin' && fw.data instanceof Uint8Array) {
+                        fw.data = patchFlipperCryptoVerify(fw.data);
+                    }
+                }
                 if (!fw) {
                     self.mcu = await STM32F4._create(withAssets);
                 } else if (fw.kind === 'elf') {
@@ -1558,7 +1575,17 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
                     }
                 }
-                try { self.mcu.usart1.onData = (b: number) => { txQueue.push(b & 0xff); }; } catch { /* ignore */ }
+                try {
+                    self.mcu.usart1.onData = (b: number) => {
+                        const byte = b & 0xff;
+                        txQueue.push(byte);
+                        const fs = (self as any).flipperState;
+                        if (fs && !fs.startupSeen) {
+                            fs.uartTail = (fs.uartTail + String.fromCharCode(byte)).slice(-512);
+                            if (fs.uartTail.includes('Startup complete')) fs.startupSeen = true;
+                        }
+                    };
+                } catch { /* ignore */ }
                 // Ethernet link (post-create, pre-step): F407/F429 only.
                 // Harness drives the PHY link up (BMSR/PHYSTS follow, like
                 // silicon); gateway WS carries TX out / RX in. Owner parity
@@ -1577,9 +1604,109 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // enabled. Same host-machine class as ADC inject.
                 try { self.f4SeedRng(16); } catch { /* seed never breaks boot */ }
                 self.hookGpio(gpioUnsubs);
+                if (isFlipper) {
+                    try { bindings?.gpio_set_input?.(0, 1, false); } catch { /* ignore */ }
+                    try { bindings?.gpio_set_input?.(2, 10, true); } catch { /* ignore */ }
+                    const keyPins: Record<string, any> = {};
+                    const rawEmu = (self.mcu as any)?._emu;
+                    for (const [btn, [port, num, idleLevel]] of Object.entries(FLIPPER_KEYPINS)) {
+                        try {
+                            const p = rawEmu?.pin?.(port, num);
+                            if (p) {
+                                p.write(idleLevel);
+                                keyPins[btn] = p;
+                            }
+                        } catch { /* ignore */ }
+                    }
+                    const fzInst = self.instances.get(self.boardId) as any;
+                    if (fzInst && !fzInst.__flipperKeyHooked) {
+                        const origOnEvent = typeof fzInst.onEvent === 'function' ? fzInst.onEvent.bind(fzInst) : null;
+                        fzInst.__flipperKeyHooked = true;
+                        fzInst.onEvent = (event: any) => {
+                            if (origOnEvent) origOnEvent(event);
+                            if (event && event.type === 'button' && event.button) {
+                                const btn = String(event.button).toUpperCase();
+                                const spec = FLIPPER_KEYPINS[btn];
+                                const pinObj = keyPins[btn];
+                                if (spec && pinObj) {
+                                    const pressed = Boolean(event.pressed ?? true);
+                                    try { pinObj.write(pressed ? !spec[2] : spec[2]); } catch { /* ignore */ }
+                                }
+                            }
+                        };
+                    }
+                    const seedFlipperRng = (words: number) => {
+                        try {
+                            if (typeof bindings?.rng_seed_entropy !== 'function') return;
+                            const buf = new Uint32Array(words);
+                            let x = ((self as any).flipperRngX ?? 0x2545f491) >>> 0;
+                            for (let i = 0; i < words; i++) {
+                                x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+                                buf[i] = x;
+                            }
+                            (self as any).flipperRngX = x;
+                            bindings.rng_seed_entropy(buf);
+                        } catch { /* ignore */ }
+                    };
+                    seedFlipperRng(200000);
+                    (self as any).flipperState = {
+                        phase: 'boot' as 'boot' | 'fine' | 'run',
+                        startupSeen: false,
+                        fineDone: 0,
+                        lcdFrame: -1,
+                        uartTail: '',
+                        bindings,
+                        seedFlipperRng,
+                    };
+                } else {
+                    (self as any).flipperState = null;
+                }
             },
             stepBudget(budget: number): number {
                 if (!self.mcu) return 0;
+                const fs = (self as any).flipperState;
+                if (fs) {
+                    const total = Math.max(1, Math.floor(budget));
+                    const emu = (self.mcu as any)._emu;
+                    let done = 0;
+                    if (fs.phase === 'boot') {
+                        while (done < total && !fs.startupSeen) {
+                            const chunk = Math.min(200000, total - done);
+                            let r: any = null;
+                            try { r = self.mcu.execute(chunk); } catch { break; }
+                            done += self.f4Delta(Number(r?.instCount), chunk);
+                            if (r?.stopped) break;
+                        }
+                        if (fs.startupSeen) fs.phase = 'fine';
+                        return done || 0;
+                    }
+                    if (fs.phase === 'fine') {
+                        const FINE_TOTAL = 400000;
+                        const targetFine = Math.min(total, 40000, FINE_TOTAL - fs.fineDone);
+                        for (let i = 0; i < targetFine; i++) {
+                            try {
+                                const r = emu ? emu.step(1) : self.mcu.execute(1);
+                                if (r?.stopped) break;
+                            } catch { break; }
+                            fs.fineDone++;
+                            done++;
+                        }
+                        try { (self.mcu as any)._drainUartToUsart1?.(); } catch { /* ignore */ }
+                        if (fs.fineDone >= FINE_TOTAL) fs.phase = 'run';
+                        return done || 0;
+                    }
+                    // phase === 'run': step(10000) bursts directly on emu (+40% MIPS vs 1k)
+                    while (done < total) {
+                        const chunk = Math.min(10000, total - done);
+                        let r: any = null;
+                        try { r = emu ? emu.step(chunk) : self.mcu.execute(chunk); } catch { break; }
+                        done += self.f4Delta(Number(r?.instCount), chunk);
+                        if (r?.stopped) break;
+                    }
+                    try { (self.mcu as any)._drainUartToUsart1?.(); } catch { /* ignore */ }
+                    try { (self.mcu as any)._pollEvents?.(); } catch { /* ignore */ }
+                    return done || 0;
+                }
                 try {
                     // Adaptive quanta for SPI MISO timing: the engine pops
                     // the MISO queue DURING the transfer but our model
@@ -1708,6 +1835,30 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if ((Number(emu.rngEntropyAvail()) || 0) < 8) (self as any).f4SeedRng(8);
                     }
                 } catch { /* top-up never breaks the drain */ }
+                // Flipper Zero: RNG top-up + ST756x LCD framebuffer sync -> FlipperZeroLogic
+                const fs = (self as any).flipperState;
+                if (fs) {
+                    try {
+                        if (typeof fs.bindings?.rng_entropy_avail === 'function' && fs.bindings.rng_entropy_avail() < 2000) {
+                            fs.seedFlipperRng(50000);
+                        }
+                    } catch { /* ignore */ }
+                    try {
+                        const st756x = (self.mcu as any)?._emu?.st756x;
+                        const frame = st756x && typeof st756x.frame === 'function' ? Number(st756x.frame()) : -1;
+                        if (st756x?.fb && frame >= 0 && frame !== fs.lcdFrame) {
+                            fs.lcdFrame = frame;
+                            const fzInst = self.instances.get(self.boardId) as any;
+                            const disp = fzInst?.getDisplay?.();
+                            if (disp && disp.vram && disp.vram.length >= st756x.fb.length) {
+                                disp.vram.set(st756x.fb);
+                                disp.displayOn = true;
+                                disp.syncDisplayState?.();
+                                fzInst.syncCompositeState?.();
+                            }
+                        }
+                    } catch { /* flipper lcd sync never breaks drain */ }
+                }
                 // Clock preset (virtual time compression): board attr tickMHz
                 // (e.g. 24/42/84 on a 168MHz chip) divides the guest SysTick
                 // reload so virtual milliseconds cost fewer host instructions.
