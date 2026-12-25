@@ -107,6 +107,7 @@ export default function LandingPage() {
   const [editorMode, setEditorMode] = useState(
     () => localStorage.getItem("openhw_demo_editor_mode") || "code"
   );
+  const [boardFilter, setBoardFilter] = useState("arduino");
   const [imageErrors, setImageErrors] = useState({});
 
   const handleEditorModeChange = (mode) => {
@@ -123,6 +124,13 @@ export default function LandingPage() {
       xp: 100,
     }));
   }, []);
+
+  const filteredCards = useMemo(() => {
+    return allCards.filter((p) => {
+      const isEsp32 = (p.board || "").toLowerCase().includes("esp32");
+      return boardFilter === "esp32" ? isEsp32 : !isEsp32;
+    });
+  }, [allCards, boardFilter]);
   const toggleTheme = () => {
     const current = document.documentElement.dataset.theme || "light";
     const newTheme = current === "dark" ? "light" : "dark";
@@ -388,6 +396,84 @@ export default function LandingPage() {
               ? "🧩 Example projects will open in Blocks mode (Code editor locked in read-only)"
               : "💻 Example projects will open in Code mode (Blocks locked in view-only)"}
           </span>
+
+          {/* BOARD FILTER: Arduino vs ESP32 */}
+          <div
+            role="radiogroup"
+            aria-label="Board Filter"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              background: "var(--bg2, rgba(15, 23, 42, 0.6))",
+              border: "1px solid var(--border, rgba(255, 255, 255, 0.1))",
+              borderRadius: "9999px",
+              padding: "4px",
+              position: "relative",
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.15)",
+              backdropFilter: "blur(12px)",
+              WebkitBackdropFilter: "blur(12px)",
+              gap: "4px",
+              marginTop: "6px",
+            }}
+          >
+            <button
+              type="button"
+              id="board-filter-arduino"
+              onClick={() => setBoardFilter("arduino")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 22px",
+                borderRadius: "9999px",
+                border: "none",
+                cursor: "pointer",
+                fontFamily: "inherit",
+                fontSize: "13px",
+                fontWeight: 700,
+                letterSpacing: "0.02em",
+                transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
+                color: boardFilter === "arduino" ? "#ffffff" : "var(--text2, #94a3b8)",
+                background: boardFilter === "arduino"
+                  ? "linear-gradient(135deg, #0284c7, #2563eb)"
+                  : "transparent",
+                boxShadow: boardFilter === "arduino"
+                  ? "0 2px 12px rgba(2, 132, 199, 0.4)"
+                  : "none",
+              }}
+            >
+              <span>Arduino</span>
+            </button>
+
+            <button
+              type="button"
+              id="board-filter-esp32"
+              onClick={() => setBoardFilter("esp32")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "8px",
+                padding: "8px 22px",
+                borderRadius: "9999px",
+                border: "none",
+                cursor: "pointer",
+                fontFamily: "inherit",
+                fontSize: "13px",
+                fontWeight: 700,
+                letterSpacing: "0.02em",
+                transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
+                color: boardFilter === "esp32" ? "#ffffff" : "var(--text2, #94a3b8)",
+                background: boardFilter === "esp32"
+                  ? "linear-gradient(135deg, #0284c7, #2563eb)"
+                  : "transparent",
+                boxShadow: boardFilter === "esp32"
+                  ? "0 2px 12px rgba(2, 132, 199, 0.4)"
+                  : "none",
+              }}
+            >
+              <span>ESP32</span>
+            </button>
+          </div>
         </div>
 
         <div style={{
@@ -396,8 +482,18 @@ export default function LandingPage() {
           scrollbarWidth: "thin",
           scrollbarColor: "var(--border, rgba(255,255,255,0.1)) transparent",
         }}>
+          {filteredCards.length === 0 ? (
+            <div style={{
+              textAlign: "center",
+              padding: "2.5rem 1rem",
+              color: "var(--text2, #94a3b8)",
+              fontSize: 14,
+            }}>
+              No {boardFilter === "esp32" ? "ESP32" : "Arduino"} experiments available yet.
+            </div>
+          ) : (
           <div className="features-grid">
-            {allCards.map((p) => {
+            {filteredCards.map((p) => {
               const hasImageError = !!imageErrors[p.slug];
               const imageUrl = getCircuitImageUrl(p.slug, EXAMPLES_BASE_URL);
 
@@ -473,6 +569,7 @@ export default function LandingPage() {
               );
             })}
           </div>
+          )}
         </div>
       </section>
 
