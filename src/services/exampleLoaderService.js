@@ -50,6 +50,7 @@ export const EXAMPLES_BASE_URL =
  * Maps every project slug -> { folder, file } in the openhw-studio-examples repository.
  */
 export const CIRCUIT_IMAGE_MAP = {
+  'esp32-led-blink':         { folder: 'esp32-led-blink',         file: 'circuit.png', localAsset: '/examples/esp32-led-blink/circuit.png' },
   'led-blink':               { folder: 'led-blink',               file: 'circuit.png' },
   'rgb-led':                 { folder: 'rgb-led',                 file: 'circuit.png' },
   'rgb-led-blink':           { folder: 'rgb-led-blink',           file: 'circuit.png' },
@@ -164,8 +165,8 @@ export async function loadExampleProjectData(slug, baseUrl = EXAMPLES_BASE_URL) 
 
   // 1. Structured Schema Check (Instant 0ms in-memory resolution from guidedProjects.json)
   const project = findGuidedProjectBySlug(slug);
-  if (project?.schemas?.arduino) {
-    const schema = project.schemas.arduino;
+  const schema = project?.schemas?.arduino || project?.schemas?.esp32;
+  if (schema) {
     return {
       meta: {
         ...schema,

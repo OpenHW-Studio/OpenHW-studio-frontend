@@ -492,7 +492,13 @@ export default function LandingPage() {
               No {boardFilter === "esp32" ? "ESP32" : "Arduino"} experiments available yet.
             </div>
           ) : (
-          <div className="features-grid">
+          <div
+            className="features-grid"
+            style={{
+              gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+              marginTop: 0,
+            }}
+          >
             {filteredCards.map((p) => {
               const hasImageError = !!imageErrors[p.slug];
               const imageUrl = getCircuitImageUrl(p.slug, EXAMPLES_BASE_URL);
