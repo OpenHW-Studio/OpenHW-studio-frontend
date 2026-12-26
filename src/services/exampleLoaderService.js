@@ -50,7 +50,21 @@ export const EXAMPLES_BASE_URL =
  * Maps every project slug -> { folder, file } in the openhw-studio-examples repository.
  */
 export const CIRCUIT_IMAGE_MAP = {
-  'esp32-led-blink':         { folder: 'esp32-led-blink',         file: 'circuit.png', localAsset: '/examples/esp32-led-blink/circuit.png' },
+  'esp32-led-blink':                 { folder: 'esp32-led-blink',                 file: 'circuit.png', localAsset: '/examples/esp32-led-blink/circuit.png' },
+  'esp32-button-led':                { folder: 'esp32-button-led',                file: 'circuit.png', localAsset: '/examples/esp32-button-led/circuit.png' },
+  'esp32-pwm-fan-control':           { folder: 'esp32-pwm-fan-control',           file: 'circuit.png', localAsset: '/examples/esp32-pwm-fan-control/circuit.png' },
+  'esp32-temp-fan-control':          { folder: 'esp32-temp-fan-control',          file: 'circuit.png', localAsset: '/examples/esp32-temp-fan-control/circuit.png' },
+  'esp32-interrupts-timers':         { folder: 'esp32-interrupts-timers',         file: 'circuit.png', localAsset: '/examples/esp32-interrupts-timers/circuit.png' },
+  'esp32-deep-sleep':                { folder: 'esp32-deep-sleep',                file: 'circuit.png', localAsset: '/examples/esp32-deep-sleep/circuit.png' },
+  'esp32-wifi-station':              { folder: 'esp32-wifi-station',              file: 'circuit.png', localAsset: '/examples/esp32-wifi-station/circuit.png' },
+  'esp32-http-get-post':             { folder: 'esp32-http-get-post',             file: 'circuit.png', localAsset: '/examples/esp32-http-get-post/circuit.png' },
+  'esp32-web-server-output-control': { folder: 'esp32-web-server-output-control', file: 'circuit.png', localAsset: '/examples/esp32-web-server-output-control/circuit.png' },
+  'esp32-sensor-web-dashboard':      { folder: 'esp32-sensor-web-dashboard',      file: 'circuit.png', localAsset: '/examples/esp32-sensor-web-dashboard/circuit.png' },
+  'esp32-mqtt-iot':                  { folder: 'esp32-mqtt-iot',                  file: 'circuit.png', localAsset: '/examples/esp32-mqtt-iot/circuit.png' },
+  'esp32-ble-server':                { folder: 'esp32-ble-server',                file: 'circuit.png', localAsset: '/examples/esp32-ble-server/circuit.png' },
+  'esp32-websocket-control':         { folder: 'esp32-websocket-control',         file: 'circuit.png', localAsset: '/examples/esp32-websocket-control/circuit.png' },
+  'esp32-esp-now-mesh':              { folder: 'esp32-esp-now-mesh',              file: 'circuit.png', localAsset: '/examples/esp32-esp-now-mesh/circuit.png' },
+  'esp32-blynk-iot':                 { folder: 'esp32-blynk-iot',                 file: 'circuit.png', localAsset: '/examples/esp32-blynk-iot/circuit.png' },
   'led-blink':               { folder: 'led-blink',               file: 'circuit.png' },
   'rgb-led':                 { folder: 'rgb-led',                 file: 'circuit.png' },
   'rgb-led-blink':           { folder: 'rgb-led-blink',           file: 'circuit.png' },
