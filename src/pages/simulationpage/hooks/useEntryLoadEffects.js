@@ -320,7 +320,14 @@ export function useEntryLoadEffects({
             );
             setLiveGrantedEditorIds(payload.session.permissions?.grantedEditorIds || []);
             setLiveGrantedEditors(payload.session.permissions?.grantedEditors || []);
-            setLivePendingEditRequests(payload.session.permissions?.pendingEditRequests || []);
+            const pendingReqs = payload.session.permissions?.pendingEditRequests || [];
+            setLivePendingEditRequests(pendingReqs);
+            if (!isLiveTeacher) {
+              const myPending = pendingReqs.some(
+                (req) => String(req?.userId || req?.id || req) === currentUserIdRef.current,
+              );
+              setLiveEditRequestPending(myPending);
+            }
             applySnapshotRef.current?.(payload.session.snapshot || {});
             const simState =
               payload.session.simulationState ||

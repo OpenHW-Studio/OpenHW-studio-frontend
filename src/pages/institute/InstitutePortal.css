@@ -522,3 +522,11 @@
   border-top: 1px solid #1e2d47;
   cursor: pointer;
 }
+
+/* ─── Light Theme Overrides (Admin Console) ─────────────────────────── */
+[data-admin-theme="light"] .inst-badge--ok      { color: #047857; }
+[data-admin-theme="light"] .inst-badge--pending { color: #b45309; }
+[data-admin-theme="light"] .inst-badge--bad     { color: #b91c1c; }
+[data-admin-theme="light"] .inst-alert--err     { color: #b91c1c; }
+[data-admin-theme="light"] .inst-alert--ok      { color: #047857; }
+[data-admin-theme="light"] .inst-alert--info    { color: #1d4ed8; }

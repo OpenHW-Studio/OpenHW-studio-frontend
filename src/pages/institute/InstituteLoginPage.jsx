@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { Building2, Mail, Lock, ShieldCheck, ArrowLeft, RefreshCw, Home } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
@@ -11,6 +11,7 @@ import './InstitutePortal.css';
 
 export default function InstituteLoginPage({ onGoogleCredential } = {}) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, isAuthenticated, role } = useAuth();
 
   const [step, setStep] = useState('credentials'); // 'credentials' | 'otp'
@@ -28,6 +29,23 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
       navigate('/institute/dashboard', { replace: true });
     }
   }, [isAuthenticated, role, navigate]);
+
+  // Handle Google OAuth redirect params (?error=... or ?otpToken=/pendingToken=...&emailMasked=...)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search || '');
+    const errParam = params.get('error');
+    const otpTok = params.get('otpToken') || params.get('pendingToken');
+    const masked = params.get('emailMasked') || '';
+
+    if (errParam) {
+      setError(errParam);
+    } else if (otpTok) {
+      setPendingToken(otpTok);
+      setEmailMasked(masked || 'your email');
+      setStep('otp');
+      setInfo(`A 6-digit verification code was sent to ${masked || 'your email'}.`);
+    }
+  }, [location.search]);
 
   const handleOtpChallenge = (res) => {
     if (res?.otpRequired && res?.pendingToken) {
