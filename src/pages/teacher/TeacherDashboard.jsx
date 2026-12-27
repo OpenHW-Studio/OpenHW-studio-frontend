@@ -293,25 +293,6 @@ export default function TeacherDashboard() {
 
   /* ── Rendered classrooms with banner style ── */
   const renderedClassrooms = useMemo(() => {
-    const mockClasses = [
-      {
-        _id: 'mock-1',
-        name: 'Intro to Embedded Systems',
-        bio: 'Fundamentals of embedded hardware and software.',
-        students: Array(30).fill(0),
-        bannerType: 'blue',
-        footerIcons: ['folder', 'terminal', 'chart'],
-      },
-      {
-        _id: 'mock-2',
-        name: 'Advanced Computer Architecture',
-        bio: 'Deep dive into processor design and memory systems.',
-        students: Array(18).fill(0),
-        bannerType: 'dark',
-        footerIcons: ['folder', 'terminal'],
-      },
-    ]
-    if (classrooms.length === 0) return mockClasses
     return classrooms.map((c, i) => ({
       ...c,
       bannerType: i % 2 === 0 ? 'blue' : 'dark',
