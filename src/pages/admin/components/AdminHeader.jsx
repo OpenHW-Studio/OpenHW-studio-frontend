@@ -8,6 +8,7 @@ const TAB_LABELS = {
     libraries: 'Libraries',
     'adventure-content': 'Adventure Content',
     users: 'User Manager',
+    institutes: 'Institutes & Org Graph',
     approval: 'Approvals',
     components: 'Custom Components',
     deployments: 'CI/CD Workflow',

@@ -56,6 +56,7 @@ import AnalyticsTab from './components/AnalyticsTab';
 import ResourcesTab from './components/ResourcesTab';
 import AdminAdventureContentTab from './components/AdminAdventureContentTab';
 import UserManagerTab from './components/UserManagerTab';
+import InstitutesTab from './components/InstitutesTab';
 import { LibrarySearchModal, TranspileModal } from './components/Modals';
 
 export default function AdminPage() {
@@ -501,6 +502,8 @@ export default function AdminPage() {
                 return <AdminAdventureContentTab />;
             case 'users':
                 return <UserManagerTab showToast={showToast} />;
+            case 'institutes':
+                return <InstitutesTab showToast={showToast} />;
             case 'approval':
                 return <ApprovalsTab 
                     pendingComponents={pendingComponents} 

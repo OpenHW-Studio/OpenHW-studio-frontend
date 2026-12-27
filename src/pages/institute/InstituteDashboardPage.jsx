@@ -19,8 +19,10 @@ import {
   Wifi,
   WifiOff,
   ShieldAlert,
+  GitBranch,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
+import OrgGraphExplorer from '../../components/institute/OrgGraphExplorer.jsx';
 import {
   getInstituteOverview,
   getInstituteCampus,
@@ -36,11 +38,13 @@ import {
   updateInstituteClassroom,
   getInstituteSettings,
   updateInstituteSettings,
+  getInstituteGraph,
   parseStudentCsv,
 } from '../../services/instituteService.js';
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'graph', label: 'Org Graph', icon: GitBranch },
   { id: 'campus', label: 'Campus Box & LAN Server', icon: Server },
   { id: 'teachers', label: 'Teachers', icon: Users },
   { id: 'students', label: 'Students', icon: GraduationCap },
@@ -101,6 +105,9 @@ export default function InstituteDashboardPage() {
 
   // Classrooms state
   const [classrooms, setClassrooms] = useState([]);
+
+  // Org Graph state
+  const [orgGraph, setOrgGraph] = useState({ nodes: [], edges: [], summary: {} });
 
   // Settings state
   const [settingsForm, setSettingsForm] = useState({
@@ -165,11 +172,23 @@ export default function InstituteDashboardPage() {
     });
   }, []);
 
+  const loadGraph = useCallback(async () => {
+    const [graphRes, teacherRes, classRes] = await Promise.all([
+      getInstituteGraph(),
+      getInstituteTeachers().catch(() => ({ teachers: [] })),
+      getInstituteClassrooms().catch(() => ({ classrooms: [] })),
+    ]);
+    setOrgGraph(graphRes || { nodes: [], edges: [], summary: {} });
+    if (teacherRes.teachers?.length) setTeachers(teacherRes.teachers);
+    if (classRes.classrooms?.length) setClassrooms(classRes.classrooms);
+  }, []);
+
   const refreshActiveTab = useCallback(async (tabId = activeTab) => {
     setError('');
     setLoading(true);
     try {
       if (tabId === 'overview') await loadOverview();
+      else if (tabId === 'graph') await loadGraph();
       else if (tabId === 'campus') await loadCampus();
       else if (tabId === 'teachers') await loadTeachers();
       else if (tabId === 'students') await loadStudents();
@@ -180,7 +199,7 @@ export default function InstituteDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, loadOverview, loadCampus, loadTeachers, loadStudents, loadClassrooms, loadSettings]);
+  }, [activeTab, loadOverview, loadGraph, loadCampus, loadTeachers, loadStudents, loadClassrooms, loadSettings]);
 
   useEffect(() => {
     refreshActiveTab(activeTab);
@@ -386,6 +405,28 @@ export default function InstituteDashboardPage() {
     }
   };
 
+  const handleGraphNodeAction = async (node, payload) => {
+    if (node.type === 'institute') {
+      await updateInstituteCampus(payload);
+    } else if (node.type === 'teacher') {
+      await updateInstituteTeacher(node.entityId, payload);
+    } else if (node.type === 'student') {
+      await updateInstituteStudent(node.entityId, payload);
+    } else if (node.type === 'classroom') {
+      await updateInstituteClassroom(node.entityId, payload);
+    }
+    await loadGraph();
+  };
+
+  const handleGraphCreateMember = async (memberRole, _instId, payload) => {
+    if (memberRole === 'teacher') {
+      await createInstituteTeacher(payload);
+    } else {
+      await bulkImportInstituteStudents([payload]);
+    }
+    await loadGraph();
+  };
+
   const instSummary = overview?.institute || overview || {};
   const counts = overview?.counts || overview?.stats || {};
   const seatLimit = instSummary.seatLimit || overview?.seatLimit || { teachers: 0, students: 0 };
@@ -569,7 +610,23 @@ export default function InstituteDashboardPage() {
           </section>
         )}
 
-        {/* ─── TAB 2: CAMPUS BOX & LAN SERVER ────────────────────────────── */}
+        {/* ─── TAB 2: ORG GRAPH ──────────────────────────────────────────── */}
+        {activeTab === 'graph' && (
+          <section data-testid="institute-panel-graph">
+            <OrgGraphExplorer
+              graph={orgGraph}
+              loading={loading}
+              mode="institute"
+              onRefresh={loadGraph}
+              onNodeAction={handleGraphNodeAction}
+              onCreateMember={handleGraphCreateMember}
+              availableTeachers={teachers}
+              availableClassrooms={classrooms}
+            />
+          </section>
+        )}
+
+        {/* ─── TAB 3: CAMPUS BOX & LAN SERVER ────────────────────────────── */}
         {activeTab === 'campus' && (
           <section data-testid="institute-panel-campus" className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <form onSubmit={handleSaveLanUrl} className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">

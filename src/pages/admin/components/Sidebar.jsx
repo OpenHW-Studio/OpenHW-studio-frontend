@@ -19,6 +19,7 @@ import {
     MessageSquare,
     ExternalLink,
     Users,
+    Building2,
 } from 'lucide-react';
 
 const MENU_ITEMS = [
@@ -28,6 +29,7 @@ const MENU_ITEMS = [
     { id: 'libraries',          icon: Library,         label: 'Libraries' },
     { id: 'adventure-content',  icon: Activity,        label: 'Adventure Content' },
     { id: 'users',              icon: Users,           label: 'User Manager' },
+    { id: 'institutes',         icon: Building2,       label: 'Institutes & Graph' },
     { id: 'approval',           icon: Clock,           label: 'Approvals' },
     { id: 'components',         icon: Package,         label: 'Custom Components' },
     { id: 'bugs-tracker',       icon: Bug,             label: 'Bug Tracker', isExternalLink: '/bugs' },
