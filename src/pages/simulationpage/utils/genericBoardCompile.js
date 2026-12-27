@@ -82,10 +82,10 @@ export async function compileGenericBoard(args, ctx) {
               logSerial(`Compiling ${boardComp.id}...`);
               // Per-family artifacts: the backend registry decides supported
               // names; arduino-cli emits them from the installed core.
-              // Pico kinds: rp2040/rp2350 + pico_w/pico_2_w/pico_eth/pico_2_eth.
+              // Pico kinds: rp2040/rp2350/rp2354b + pico_w/pico_2_w/pico_eth/pico_2_eth.
               // STM32 kinds: stm32f1/stm32f4 + all variant kinds (start with
               // 'stm32' / contain 'f103'/'f4' — same bin+elf contract).
-              const isPicoKind = kind === 'rp2040' || kind === 'rp2350' || String(kind || '').startsWith('pico');
+              const isPicoKind = kind === 'rp2040' || kind === 'rp2350' || kind === 'rp2354b' || String(kind || '').startsWith('pico');
               const isStmKind = String(kind || '').startsWith('stm32') || kind === 'stm32f1' || kind === 'stm32f4';
               const artifacts =
                 isPicoKind ? ['uf2', 'elf'] :
@@ -140,6 +140,12 @@ export async function compileGenericBoard(args, ctx) {
                 }
                 compiled = await compileCode(compilePayload, {
                   forceBackend: boardBuilder === 'pico-sdk' || boardBuilder === 'esp-idf',
+                  // ESP32 Xtensa links that overflow IRAM0 under ld.lld retry
+                  // with GNU ld.bfd (Bluedroid-class sketches, FEATURES #17):
+                  // that retry alone runs >80 s in wasm, so the whole compile
+                  // legitimately exceeds the 180 s worker timeout and was
+                  // terminated mid-link. Give esp32-family compiles room.
+                  timeoutMs: String(targetFqbn || '').startsWith('esp32:') ? 600000 : undefined,
                   onProgress: (event) => {
                     if (!event) return;
                     const formatted = formatCompileProgress(event);

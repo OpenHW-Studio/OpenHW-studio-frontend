@@ -43,8 +43,8 @@ test.describe('ESP32-CAM LAN DIAG', () => {
     await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 30000 });
     const setup = await page.evaluate((code) => window.OpenHWE2E.setupCircuit({
       components: [
-        { id: 'cam_srv', type: 'openhw-esp32-cam', attrs: { macAddress: '24:6F:28:00:00:21', cmdTrace: '1' }, x: 100, y: 100 },
-        { id: 'cam_cli', type: 'openhw-esp32-cam', attrs: { macAddress: '24:6F:28:00:00:22', cmdTrace: '1' }, x: 500, y: 100 },
+        { id: 'cam_srv', type: 'openhw-esp32-cam', attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', macAddress: '24:6F:28:00:00:21', cmdTrace: '1' }, x: 100, y: 100 },
+        { id: 'cam_cli', type: 'openhw-esp32-cam', attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', macAddress: '24:6F:28:00:00:22', cmdTrace: '1' }, x: 500, y: 100 },
       ],
       wires: [],
       code,

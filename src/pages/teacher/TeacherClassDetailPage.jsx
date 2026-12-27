@@ -35,6 +35,7 @@ import {
   getClassroomStudents,
   removeClassroomStudent,
   updateClassroom,
+  updateClassroomCampus,
 } from "../../services/classroomService.js";
 import {
   createLiveSimulationSession,
@@ -101,6 +102,8 @@ export default function TeacherClassDetailPage() {
     name: "",
     bio: "",
     image: "",
+    lanServerUrl: "",
+    campusJoinCode: "",
   });
 
   const [activeAssignmentId, setActiveAssignmentId] = useState(null);
@@ -660,6 +663,8 @@ export default function TeacherClassDetailPage() {
       name: classroom?.name || "",
       bio: classroom?.bio || "",
       image: classroom?.image || "",
+      lanServerUrl: classroom?.lanServerUrl || "",
+      campusJoinCode: classroom?.campusJoinCode || "",
     });
     setIsEditModalOpen(true);
   };
@@ -706,11 +711,18 @@ export default function TeacherClassDetailPage() {
     setEditError("");
 
     try {
-      const updated = await updateClassroom(classId, {
+      let updated = await updateClassroom(classId, {
         name: editForm.name,
         bio: editForm.bio,
         image: editForm.image,
       });
+      const prevLanUrl = (classroom?.lanServerUrl || "").trim();
+      const nextLanUrl = (editForm.lanServerUrl || "").trim();
+      if (nextLanUrl !== prevLanUrl) {
+        updated = await updateClassroomCampus(classId, {
+          lanServerUrl: nextLanUrl,
+        });
+      }
       setClassroom(updated);
       setIsEditModalOpen(false);
       setInfo("Class details updated successfully.");

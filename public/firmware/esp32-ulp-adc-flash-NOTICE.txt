@@ -1,0 +1,31 @@
+esp32-ulp-adc-flash.bin — classic ESP32 ULP FSM guest firmware (FIXEDBIN, merged flash)
+============================================================================================
+
+Purpose: browser cell for the classic ULP FSM row (tests/e2e/esp32-ulp-lp.spec.js).
+Stock IDF v5.5.4 example examples/system/ulp/ulp_fsm/ulp_adc for esp32, built in the
+esp32sim probe lane (docs/evidence/ulp-s31-probe/README.md §A): guest self-loads
+ulp_main.bin (124 B, magic 0x00706c75) to RTC slow memory; the ULP FSM wakes the HP
+core from deep sleep each cycle (ADC ch6 result 0 < low_thr 1500). Expected serial:
+  Not ULP wakeup
+  Entering deep sleep
+  Deep sleep wakeup
+  ULP did <n> measurements since last reset
+  Thresholds:  low=1500  high=2000
+  Value=0 was below threshold
+  (repeats per wake cycle)
+
+Provenance (probe-lane build, wt-esp32-ulpprobe/.tmp-vitest/ulp_adc/build):
+  bootloader.bin          24352 B  sha256 e150f82eeb766f5b9c80ad3284ce64e84c7fc0979f6d955bdb0ee45cf84dd245
+  partition-table.bin      3072 B  sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  ulp_adc_example.bin    155168 B  sha256 89dc3ed5f41357e692d879a2853177c36d40dcaa55a4c8db5060c2a17d542af4
+Merged image (this file, 220704 B, sha256
+0c2a315362c026b72e54fba82313cbe6cb64b4e42291b978627e080b10c16e68):
+bootloader@0x1000 + partition-table@0x8000 + app@0x10000, 0xFF fill elsewhere
+(assembled byte-exact from the three parts above; offsets per the engine
+ulp_boot regression esp32/tests/ulp_boot.rs).
+Build recipe: IDF v5.5.4, idf.py set-target esp32 && ninja -j2 (620/620);
+esp32ulp-elf-as 2.38_20240113 fetched to scratch (absent from ~/.espressif/tools).
+
+Pin note: the RDY_FOR_WAKEUP engine fix (esp32sim md 7deff392) is in bridge
+b06d3b65 but was NOT in f09555bf — this cell was authored against b06d3b65.
+Pre-fix the guest froze after one ULP slice (ulp-s31-probe §A deadlock).

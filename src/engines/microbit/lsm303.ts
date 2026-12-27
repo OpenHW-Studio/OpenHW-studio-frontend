@@ -101,6 +101,8 @@ export class LSM303 {
   // addr+len headers) flow through poll()'s take/complete path below.
   sample(addr, reg, len) {
     addr = normAddr(addr);
+    if (addr === ACCEL && reg >= 0x28 && reg <= 0x2D) { this.accelUnread = false; this.drdySyncPin(); }
+    if (addr === MAG && reg >= 0x68 && reg <= 0x6D) { this.magUnread = false; this.drdySyncPin(); }
     if (addr === 0x70) {
       const r = this.kl27.byteResponse([0x10, reg & 0xFF]);
       while (r.length < len) r.push(0);
@@ -131,10 +133,12 @@ export class LSM303 {
       const key = addr * 256 + r;
       if (addr === ACCEL && r === 0x0F) out.push(0x33);
       else if (addr === MAG && (r === 0x0F || r === 0x4F)) out.push(0x40);
-      else if (addr === ACCEL && r === 0x27) out.push(0x0F); // ZYXDA+...
-      else if (addr === MAG && (r === 0x27 || r === 0x67)) out.push(0x08);
+      else if (addr === ACCEL && r === 0x27) out.push(this.accelUnread ? 0x0F : 0x00); // ZYXDA while unread
+      else if (addr === MAG && (r === 0x27 || r === 0x67)) out.push(this.magUnread ? 0x08 : 0x00);
       else if (addr === ACCEL && r >= 0x28 && r <= 0x2D) {
-        const vals = [a.x, a.y, a.z].flatMap(le16);
+        // setAccel values are milli-g; registers hold raw counts
+        // (CODAL converts raw/16 -> mg, empirical vs stock MP).
+        const vals = [a.x, a.y, a.z].map((v) => Math.round(v / 0.0625)).flatMap(le16);
         out.push(vals[(r - 0x28) % 6] ?? 0);
       } else if (addr === MAG && r >= 0x68 && r <= 0x6D) {
         const vals = [this.mag.x, this.mag.y, this.mag.z].flatMap(le16);
@@ -145,18 +149,33 @@ export class LSM303 {
     return out;
   }
 
+  // DRDY (P0.25, active-lo) is per-sample like silicon: asserted when
+  // fresh accel+mag data is ready, cleared per-source when the guest
+  // reads that source's OUT registers (shared pin: INT1/INT2 wired
+  // together on the board, so either unread source holds it asserted).
+  // STATUS ZYXDA bits mirror the unread flags. ODR period parsed from
+  // CTRL_REG1_A (code 4 = 50 Hz). Matches demo/parts/lsm303.js.
+  drdySyncPin() {
+    if (typeof this.wasm.gpio_set_input === 'function') {
+      this.wasm.gpio_set_input(0, 25, !(this.accelUnread || this.magUnread));
+    }
+  }
+  drdyUpdate() {
+    const now = Date.now();
+    if (this.nextSampleAt === undefined || this.nextSampleAt === null) this.nextSampleAt = now;
+    if (now >= this.nextSampleAt) {
+      this.accelUnread = true;
+      this.magUnread = true;
+      const odr = ((this.regs[ACCEL * 256 + 0x20] ?? 0x40) >> 4) & 0xF;
+      const periodMs = [0, 1000, 100, 40, 20, 10, 5, 2.5, 1][odr] ?? 20;
+      this.nextSampleAt = now + (periodMs || 20);
+      this.drdySyncPin();
+    }
+  }
+
   poll(cpu) {
     const w = this.wasm, P = this.peripheral;
-    // DRDY (P0.25 = MICROBIT_PIN_SENSOR_DATA_READY, irq1, active-lo):
-    // PULSE, never permanent low. irq1 is shared with the KL27 USB
-    // interface chip: MicroBitPowerManager::idleCallback treats a
-    // sustained low (>30 consecutive idle ticks) as a USB event and
-    // hammers I2C 0x70/0x72 (which NACKs here — no KL27), while the
-    // LSM303 requestUpdate awaitSample spin only needs a brief active
-    // window to latch its first sample. 60ms low / 140ms high: the
-    // tight sensor spin exits within ~2 frames of a low window, and
-    // the USB threshold (30 ticks) can never fill.
-    if (typeof w.gpio_set_input === 'function') w.gpio_set_input(0, 25, (Date.now() % 200) < 60 ? false : true);
+    this.drdyUpdate();
     // --- EASYDMA path (nrfx drivers): staged transfers with addresses ---
     // KL27 frames route to the protocol engines: the UIPM request write
     // is recorded (e8777 NOP-safe) and its RX answered from the SAME

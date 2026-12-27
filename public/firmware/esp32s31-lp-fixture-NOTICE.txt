@@ -1,0 +1,43 @@
+esp32s31-lp-fixture.bin — ESP32-S31 LP-core guest firmware (FIXEDBIN, merged flash)
+====================================================================================
+
+Purpose: browser cell for the S31 LP remainder row (no Arduino FQBN
+exists for esp32s31 in arduino-esp32 3.3.10; FIXEDBIN-only like its
+other cells). Adapted from stock ESP-IDF lp_core/lp_timer_interrupt
+(v6.1 README lists ESP32-S31 as a supported target; LP program is the
+example's own lp_timer interrupt incrementing the shared
+ulp_lp_timer_intr_count). HP main adapted only in its readback loop:
+LP5_BOOT_S31, the example banner, each new Interrupt count once,
+LP5_DONE_S31 at count 6.
+
+Build (exact recipe, 2026-12-15; engine-side lane, scratch only):
+  git init .tmp-vitest/idf61 && fetch --depth 1 origin
+    fff9895c82d744c7237be8847347bdd1b07c6643 (ESP-IDF v6.1 pin) &&
+    checkout FETCH_HEAD; targeted submodule init --depth 1 (micro-ecc,
+    tlsf, lwip, mbedtls, protobuf-c, spiffs, esp_wifi/lib, esp_phy/lib,
+    esp_coex/lib); tree deleted after the build.
+  export IDF_PATH=$PWD/.tmp-vitest/idf61
+  export IDF_PYTHON_ENV_PATH=$HOME/.espressif/python_env/idf6.1_py3.14_env
+  export PATH=$IDF_PYTHON_ENV_PATH/bin:$HOME/.espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin:$IDF_PATH/tools:$PATH
+  ONLY=s31-lp sh tools/build-lp-fixtures.sh   (engine repo; guest source tools/s31-lp)
+
+Parts (offsets per build/flash_args, verified in-script: bootloader@0x2000,
+partition@0x8000, app@0x10000):
+  bootloader.bin          sha256 324e5f380f67ed79ae83b68e024b700e35bf3e2c9585e4b3d25c8d7afbbd8e87
+  partition-table.bin     sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  lp_s31.bin (app, engine esp32s31/firmware/lp-s31.bin, 192496 B)
+                          sha256 e9f4d4eb204ea002dc9ac0a1b37d284ee60cb69e31ada5fa8f996cddb159f5fd
+Merged image (this file; engine esp32s31/firmware/lp-s31-merged.bin, 258032 B):
+  sha256 59e76da9f3433fc6ff72b42ac3f991a4f538b051fde7f85c506cdbfd771d229c
+
+Native boot (engine CLI esp32sim-s31 from md 61a30737, --rom
+esp32s31_rev0_rom.elf sha256
+a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87,
+ESP-ROM:esp32s31-20251218, 0 exceptions): boots clean and prints
+  LP5_BOOT_S31
+  LP core loaded with firmware and running successfully
+but the LP timer interrupt never increments the shared count in the
+pinned engine: 0 "Interrupt count:" lines in 15 s and in 30 s emulated.
+Guest-path BLOCKED-engine (same shape as the P4 fixture) — no S31 LP
+browser cell can pass on this image until the engine LP-timer guest
+path increments ulp_lp_timer_intr_count.

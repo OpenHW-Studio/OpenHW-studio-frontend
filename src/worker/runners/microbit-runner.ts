@@ -26,15 +26,19 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { createI2CBridge, createSPIBridge, collectI2CSlaveAddresses } from '../bus-bridge.ts';
+import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
 // Owner's TWIM1 parts model (LSM303 + KL27) — host-side device models, not
 // engine bytes. MicroPython's CODAL boot probes these before the REPL comes
 // up; with no answers the guest spins forever (measured, 2026-11-28).
-import { LSM303 } from '../../engines/microbit/lsm303.ts';
+import { LSM303 } from 'microbit-emu/lsm303';
 
 /** MicroPython v1.18 micro:bit v2.1.2 image (owner bench build). Intel HEX,
  * parsed at boot: 512 KiB flash + UICR words. The runner does not execute a
  * `.uf2`; this is the real nRF52833 firmware image. */
 const MICROPYTHON_HEX_URL = '/firmware/microbit/micropython-microbit-v2.1.2.hex';
+/** CircuitPython 10.3.2 micro:bit V2 combined hex (MBR+S113+app at
+ * 0x27000), Adafruit CDN sha256 8608d187… (pinned, see FEATURES.md). */
+const CIRCUITPYTHON_HEX_URL = '/firmware/microbit/circuitpython-microbit_v2-10.3.2.combined.hex';
 /** MBR → application handoff (owner run_mpy_repl.mjs recipe). */
 const MP_APP_SP = 0x20020000;
 const MP_APP_PC = 0x20000001;
@@ -142,8 +146,90 @@ function chunkExecLines(script: string, maxChars: number): string[] {
     return out.filter((s) => s.length > 0);
 }
 
+/**
+ * MicrobitEngineAdapter — Phase 2 EngineAdapter (UNIFIED-API-PLAN §5) over
+ * the ArmRunnerBase bus services; legacy handles are re-installed FROM
+ * this adapter with identical behavior.
+ *
+ * No stepQuantum / 'quantum-sync': checked — this engine is a single-core
+ * synchronous step(slice) model with no second core to sync. Its slice
+ * quantum (MP_STEP_SLICE pumps, BLE 512-instr quanta) is internal to
+ * stepBudget and already driven by the base tick / lockstep
+ * stepQuantum(simMs); exposing it again here would advance the guest
+ * without the simCycleCount bookkeeping. readPin is likewise omitted:
+ * the engine exposes no sampleGpioOut hook (outputs publish via pollGpio
+ * straight from the WASM latch, with no direction readback).
+ *
+ * Persistence backing = memory: the MP/CP QSPI flash tap (64 KiB,
+ * registered erased at boot) and the NVMC guest-flash image both live in
+ * engine memory — guest writes persist for the run, not across boots.
+ */
+export class MicrobitEngineAdapter implements EngineAdapter {
+    private rngState = 0x9e3779b9;
+    private legacySchedule: ((cb: () => void, delayCycles: number) => void) | null = null;
+
+    constructor(private readonly owner: MicrobitRunner) {}
+
+    capabilities(): string[] {
+        return ['gpio', 'i2c', 'spi', 'uart', 'pwm', 'persistence'];
+    }
+
+    drivePin(boardPin: string, high: boolean): void {
+        try { (this.owner as any).engine.setGpioInput?.(String(boardPin), !!high); } catch { /* ignore */ }
+    }
+
+    nowCycles(): number {
+        const o: any = this.owner as any;
+        return (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0);
+    }
+
+    /** Extra (non-contract): cycles/µs scale, hidden behind nowUs(). */
+    cyclesPerUs(): number {
+        try { return Number((this.owner as any).cyclesPerMicrosecond()) || 16; } catch { return 16; }
+    }
+
+    nowUs(): number { return Math.floor(this.nowCycles() / this.cyclesPerUs()); }
+
+    /** Extra (non-contract): backs legacy _boardTimeMs exactly. */
+    nowMs(): number {
+        try { return Number((this.owner as any).getSimulatedTimeMs()) || 0; } catch { return 0; }
+    }
+
+    schedule(delayCycles: number, cb: () => void): void {
+        try {
+            if (typeof cb !== 'function') return;
+            const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+            if (this.legacySchedule) { this.legacySchedule(cb, d); return; }
+            const o: any = this.owner as any;
+            o.schedQueue.push({ target: (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0) + d, cb });
+        } catch { /* ignore */ }
+    }
+
+    /** Capture the base-installed scheduler once (step-counted queue owner). */
+    attachLegacyScheduler(fn: unknown): void {
+        if (!this.legacySchedule && typeof fn === 'function') {
+            this.legacySchedule = fn as (cb: () => void, delayCycles: number) => void;
+        }
+    }
+
+    // ── Determinism (plan §6F): seeded PRNG, fixed default ──
+    setSeed(seed: number): void {
+        const s = Number(seed) >>> 0;
+        this.rngState = s || 0x9e3779b9;
+    }
+
+    rng(): number {
+        let t = (this.rngState = (this.rngState + 0x6d2b79f5) >>> 0);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+}
+
 export class MicrobitRunner extends ArmRunnerBase {
     protected engine: any = null;
+    /** Phase 2 EngineAdapter (see MicrobitEngineAdapter). */
+    protected readonly engineAdapter = new MicrobitEngineAdapter(this);
     private mod: any = null;
     private cpu: any = null;
     private mcu: any = null;
@@ -172,6 +258,7 @@ export class MicrobitRunner extends ArmRunnerBase {
      * the TWIM1 board parts model the CODAL boot probes, and REPL state. */
     private pyScript = '';
     private isMicroPython = false;
+    private isCircuitPython = false;
     private mpLsm: any = null;
     private mpFlash: Uint8Array | null = null;
     private mpReady = false;
@@ -197,6 +284,8 @@ export class MicrobitRunner extends ArmRunnerBase {
         super(hexData, componentsDef, wiresDef, onStateUpdate, options);
         this.fixedFirmwareUrl = String((options as any)?.fixedFirmware || '').trim();
         this.pyScript = String((options as any)?.pyScript || '');
+        this.installEngineAdapter();
+        try { const s = Number((options as any)?.seed); if (Number.isFinite(s)) this.engineAdapter.setSeed(s); } catch { /* ignore */ }
         try { this.snapshotCompAttrs(componentsDef); } catch { /* ignore */ }
         // Component attrs (board attrs drive tempC / adcMv / nfcField).
         try {
@@ -207,6 +296,69 @@ export class MicrobitRunner extends ArmRunnerBase {
         } catch { /* attrs are optional */ }
         try { this.engine = this.makeEngine(); } catch { /* ignore */ }
         void this.boot('openhw-microbit-v2');
+    }
+
+    /** Phase 2 determinism seam (plan §6F): seed the adapter PRNG. */
+    setSeed(seed: number): void {
+        try { this.engineAdapter.setSeed(seed); } catch { /* ignore */ }
+    }
+
+    /**
+     * Phase 2: install the v1 ComponentContext and re-install the legacy
+     * handles FROM the adapter (identical behavior; netOf lives on the
+     * context in v1 — _boardNetOf/_boardPinOf/_boardPinFor stay base-installed).
+     */
+    private installEngineAdapter(): void {
+        try {
+            const adapter = this.engineAdapter;
+            for (const inst of this.instances.values()) {
+                const a: any = inst as any;
+                adapter.attachLegacyScheduler(a._scheduleBoardCycles);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._driveBoardPin = (boardPin: string, isHigh: boolean) => adapter.drivePin(boardPin, isHigh);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._scheduleBoardCycles = (cb: () => void, delayCycles: number) => adapter.schedule(delayCycles, cb);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesNow = () => adapter.nowCycles();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesPerUs = () => adapter.cyclesPerUs();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardTimeMs = () => adapter.nowMs();
+                const ctx: ComponentContext = {
+                    engine: adapter,
+                    netOf: (pinId: string) => {
+                        try { return typeof a._boardPinOf === 'function' ? a._boardPinOf(pinId) : null; } catch { return null; }
+                    },
+                    peers: () => Array.from(this.instances.values()) as any,
+                    rng: () => adapter.rng(),
+                    setSeed: (seed: number) => adapter.setSeed(seed),
+                };
+                a._componentContext = ctx;
+                a._engineAdapter = adapter;
+            }
+        } catch { /* adapter wiring never breaks boot */ }
+    }
+
+    // ── Pace (engine gate, standalone Node harness run_pace.mjs) ──
+    // The nRF52833 core runs at 64 MHz and the engine's virtual clock is
+    // instruction-counted at exactly that rate (guestTickVsVt error
+    // 0.002–0.006% over 60 s). The base budget assumes 1 MHz, which made
+    // the simulator run at ~1/64× wall pace (MP path partially masked by
+    // its 20k-slice minimum). Budget by the real clock; the base pace
+    // governor still bounds sustained guest time to speed×wall.
+    protected override budgetForDelta(deltaMs: number): number {
+        return Math.floor(Math.max(0, deltaMs) * 64000 * this.speed);
+    }
+
+    protected override cyclesPerMicrosecond(): number {
+        return 64;
+    }
+
+    protected override maxBudgetPerTick(): number {
+        // Speed-aware cap (same shape as pico-runner): a flat bound would
+        // silently cap pace at high speed factors.
+        const tickBudget = this.budgetForDelta(this.tickIntervalMs());
+        return Math.max(2_500_000, Math.min(12_000_000, Math.floor(tickBudget * 1.25)));
     }
 
     private makeEngine() {
@@ -288,9 +440,11 @@ export class MicrobitRunner extends ArmRunnerBase {
                 // that CODAL probes during boot. Without these the guest
                 // spins in its sensor/power loops and never prints a REPL
                 // prompt — measured headless with this exact engine pair.
-                self.isMicroPython = !!self.pyScript.trim()
+                const boardEnv = String(((self as any).compAttrById?.get?.(self.boardId) || {}).env || '').toLowerCase();
+                self.isCircuitPython = boardEnv.includes('circuitpython');
+                self.isMicroPython = !self.isCircuitPython && !!self.pyScript.trim()
                     && !String(firmware || '').startsWith('FIXEDBIN:');
-                if (self.isMicroPython) {
+                if (self.isMicroPython || self.isCircuitPython) {
                     // High-level microbit.spi.write() uses SPIM2 (codal
                     // NRF52SPI on NRF_SPIM2). Register the bus tap BEFORE
                     // init, like the I2C slaves, so guest bytes land in
@@ -323,7 +477,39 @@ export class MicrobitRunner extends ArmRunnerBase {
                     self.i2cBridge = createI2CBridge(bridgeCtx);
                     self.spiBridge = createSPIBridge(bridgeCtx);
                 } catch { /* bridge never breaks boot */ }
-                if (self.isMicroPython) {
+                if (self.isCircuitPython) {
+                    // CircuitPython boot (direct-app, as validated in the
+                    // engine harness probe_cp2): parse the combined hex,
+                    // MBR params point at SD 0x1000 + app 0x27000, reset to
+                    // the app vector table. NOTE (honest state): the guest
+                    // currently SYSRESET-loops before USBD enable (DFU-entry
+                    // sequence at boot; GPREGRET cleared on host resets to
+                    // emulate the missing DFU bootloader) and its REPL is
+                    // USB-CDC, not UART — script injection is therefore not
+                    // wired; telemetry exposes cpBoot state instead of
+                    // pretending the script ran.
+                    try {
+                        const res = await fetch(CIRCUITPYTHON_HEX_URL);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const { img, uicr } = parseMicroPythonHex(await res.text());
+                        self.mpFlash = img;
+                        const sp = (img[0x27000] | (img[0x27001] << 8) | (img[0x27002] << 16) | (img[0x27003] << 24)) >>> 0;
+                        const pc = (img[0x27004] | (img[0x27005] << 8) | (img[0x27006] << 16) | (img[0x27007] << 24)) >>> 0;
+                        self.cpu = new wasm.WasmCpu(sp, pc & ~1, 512 * 1024, 128 * 1024);
+                        self.cpu.load_firmware(img, 0);
+                        self.cpu.set_deliver_irqs?.(true);
+                        for (const [addr, val] of uicr) wasm.periph_write(addr, 4, val >>> 0);
+                        const w32 = (v: number) => [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff];
+                        self.cpu.mem_write(0x20000000, w32(0x1000));
+                        self.cpu.mem_write(0x20000004, w32(0x27000));
+                        self.cpu.reset_cpu(sp, pc);
+                        try { (self.instances.get(self.boardId) as any)?.setState?.({ cpBoot: 'booting-usb-enumeration-pending' }); } catch { /* ignore */ }
+                    } catch (e) {
+                        console.warn('[MicrobitRunner] CircuitPython image failed:', e);
+                        self.isCircuitPython = false;
+                        return;
+                    }
+                } else if (self.isMicroPython) {
                     // Real MicroPython firmware: parse the owner's Intel HEX
                     // and hand the MBR its vectors, then fire the documented
                     // MBR→app reset (0x1C000). The user script is NOT baked
@@ -440,16 +626,74 @@ export class MicrobitRunner extends ArmRunnerBase {
             },
             stepBudget(budget: number): number {
                 if (!self.cpu || !self.mod) return 0;
-                // MicroPython's CODAL boot is ~18M instructions (~900 slices
-                // of 20K). Fixed-bin cells keep their original wall-paced
-                // budget; only the MP path uses the owner bench slice.
-                const n = self.isMicroPython
-                    ? Math.max(MP_STEP_SLICE, Math.floor(budget))
-                    : Math.max(1, Math.floor(budget));
+                // MicroPython path: owner-bench pump loop in 20k slices
+                // (step + tick + watchdog/sleep fast-forward + TWIM1 parts
+                // poll + DMA/UART/PWM/GPIO pumps per slice) until the
+                // wall-paced budget is consumed. The previous single
+                // step(budget) starved those per-slice pumps at the new
+                // 64 MHz budget (512k instr/tick at 1×) and broke the
+                // CODAL boot's I2C/DMA handshakes. Returns total virtual
+                // instructions advanced (executed + tick_n fast-forward)
+                // so simCycleCount/getSimulatedTimeMs stay honest.
+                if (self.isMicroPython) {
+                    let total = Math.max(MP_STEP_SLICE, Math.floor(budget));
+                    let advanced = 0;
+                    while (total > 0) {
+                        const slice = Math.min(total, MP_STEP_SLICE);
+                        let stepped = 0;
+                        try { stepped = Number(self.cpu.step(slice)) || 0; } catch { stepped = 0; }
+                        try { self.mod.tick_peripherals(); } catch { /* ignore */ }
+                        advanced += stepped;
+                        try {
+                            if (self.mod.is_watchdog_reset_requested?.()) {
+                                self.cpu.reset_cpu(MP_APP_SP, MP_RESET_PC);
+                            }
+                        } catch { /* ignore */ }
+                        let sleeping = false;
+                        try { sleeping = !!self.cpu.sleeping?.(); } catch { sleeping = false; }
+                        if (sleeping) {
+                            try {
+                                self.mod.tick_n?.(slice);
+                                advanced += slice;
+                                if (self.mod.has_pending_interrupt?.()) self.cpu.wake?.();
+                            } catch { /* ignore */ }
+                        }
+                        try { self.mpLsm?.poll?.(self.cpu); } catch { /* never breaks tick */ }
+                        try { self.driveRails(); } catch { /* never breaks tick */ }
+                        try { self.pumpDma(); } catch { /* never breaks tick */ }
+                        try { self.pumpBle(); } catch { /* never breaks tick */ }
+                        try { self.pumpUartRx(); } catch { /* never breaks tick */ }
+                        try { self.pumpPwm(); } catch { /* never breaks tick */ }
+                        try { self.pollGpio(); } catch { /* never breaks tick */ }
+                        total -= slice;
+                        if (stepped === 0 && !sleeping) break; // faulted/halted: don't spin
+                    }
+                    return advanced;
+                }
+                // Fixed-bin cells keep their original single-step budget
+                // (now at the correct 64 MHz rate via budgetForDelta).
+                const n = Math.max(1, Math.floor(budget));
                 let stepped = 0;
                 const slice = self.bleFineStep ? Math.min(n, 512) : n;
                 try { stepped = Number(self.cpu.step(slice)) || 0; } catch { stepped = 0; }
                 try { self.mod.tick_peripherals(); } catch { /* ignore */ }
+                if (self.isCircuitPython) {
+                    // SYSRESET loop: reboot to CP app vectors and clear the
+                    // DFU GPREGRET magic (missing-bootloader emulation, see
+                    // the CP boot branch note).
+                    try {
+                        if (self.mod.is_watchdog_reset_requested?.()) {
+                            const img = self.mpFlash;
+                            if (img) {
+                                const sp = (img[0x27000] | (img[0x27001] << 8) | (img[0x27002] << 16) | (img[0x27003] << 24)) >>> 0;
+                                const pc = (img[0x27004] | (img[0x27005] << 8) | (img[0x27006] << 16) | (img[0x27007] << 24)) >>> 0;
+                                self.cpu.reset_cpu(sp, pc);
+                                self.mod.periph_write(0x4000051C, 4, 0);
+                                try { (self.instances.get(self.boardId) as any)?.setState?.({ cpBoot: 'sysreset-loop' }); } catch { /* ignore */ }
+                            }
+                        }
+                    } catch { /* ignore */ }
+                }
                 if (self.isMicroPython) {
                     // Owner bench pump: AIRCR reboot, WFI sleep fast-forward
                     // and the TWIM1 parts poll all run AFTER tick_peripherals.

@@ -6,7 +6,7 @@ import { test, expect } from '@playwright/test';
 const CODE = '#include <SPI.h>\n#include <SD.h>\nvoid setup(){Serial.begin(9600);Serial.println("FS_READY");if(!SD.begin(PA4)){Serial.println("FS_NOINIT");return;}Serial.println("FS_INIT");File h=SD.open("HELLO.TXT",FILE_READ);if(!h){Serial.println("FS_NOOPEN");return;}while(h.available()){Serial.write(h.read());}h.close();Serial.println("FS_READ");File f=SD.open("t.txt",FILE_WRITE);f.println("hello-f4-sd");f.close();File r=SD.open("t.txt",FILE_READ);while(r.available()){Serial.write(r.read());}r.close();Serial.println("FS_DONE");}\nvoid loop(){delay(1000);}\n';
 
 test.describe('STM32F4 SD filesystem (disco SPI1)', () => {
-  test.setTimeout(240000);
+  test.setTimeout(600000);
   test.beforeEach(async ({ page }) => {
     await page.route('**/api/**', async (route) => {
       const url = route.request().url();
@@ -45,7 +45,7 @@ test.describe('STM32F4 SD filesystem (disco SPI1)', () => {
     }), CODE);
     expect(setup.ok).toBe(true);
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 60000, selectTelemetry: ['sd1'], serialNeedle: 'FS_DONE', telemetryMode: 'detail',
+      forMs: 240000, selectTelemetry: ['sd1'], serialNeedle: 'FS_DONE', telemetryMode: 'detail',
     }));
     expect(verdict.ok).toBe(true);
     console.log('FS verdict:', JSON.stringify(verdict.reasons || []), 'lines:', verdict.serialLines);

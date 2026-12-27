@@ -1,0 +1,32 @@
+esp32s31-{secread,espnow,usbhost,camcap,sleep}-fixture.bin — ESP32-S31
+FIXEDBIN stimulus fixtures #3 (merged flash images, boots at offset 0)
+=========================================================================
+
+Copied 2026-12-15 from the engine repo (sperte/esp32sim, commit 1712d8d4
+"test(s31): FIXEDBIN stimulus fixtures #3 built+booted
+(secread/espnow/usbhost/camcap/sleep)") file-for-file from
+esp32s31/firmware/s31-<fix>-merged.bin. Full build record, native
+verbatim serials and per-rung pinpoints: engine
+docs/evidence/s31-fixtures3/README.md (sources: engine
+tools/s31-{secread,espnow,usbhost,camcap,sleep}/main/main.c, built with
+ESP-IDF v6.1 fff9895c82d744c7237be8847347bdd1b07c6643, esp32s31 target;
+merged at bootloader@0x2000/ptable@0x8000/app@0x10000, offsets verified
+against flasher_args.json before every merge).
+
+Verified on copy (sha256, bytes):
+  esp32s31-secread-fixture.bin  252656  1cc445e1d4033d97f373b0dd508b45f418794b79a1ec4a032a1e6b9e77d11677
+  esp32s31-espnow-fixture.bin   922480  63a69312575bfb597d588e26c32fc8a3ec4d6f23e66e96115135757c9f1b4841
+  esp32s31-usbhost-fixture.bin  309984  4adb7eb61e53fc0a1e9c857b4f304adeb037f602e635fc7ea1c61afab837b799
+  esp32s31-camcap-fixture.bin   285840  5ca851f78400b6a21b3f9c1d265933ea0ea907992a8f27d8187463fd11a3f299
+  esp32s31-sleep-fixture.bin    271440  bdd5ce51710de93acac518fb5c0ba28b670f11535f9426ec9d779f0ceed31571
+
+FE use (tests/e2e/esp32sim-s31-fixtures3.spec.js): board component
+openhw-esp32s31 with attrs {firmware: '/firmware/esp32s31-<fix>-fixture.bin'}
+(FIXEDBIN, mask ROM esp32s31_rev0_rom.elf, console UART0, bare esp32s31
+preset / 2 MiB flash, no PSRAM — engine native boots used --board none).
+The espnow cell additionally sets espnowLoopback:'1' (runner opt-in:
+guest TX frame reinjected once via esp32sim_espnow_receive); the usbhost
+cell places openhw-usb-cdc-gadget with usbHostDevice:'1'. Pin at copy
+time: FE md 4ef16053, bridge wasm sha256
+59d87497e18eb75df23bc36235334b319c3f106906ca419bc57338fda4d8c0a0
+x3 mirrors byte-identical (supersedes 2c2f2aa2).

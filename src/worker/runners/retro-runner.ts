@@ -42,6 +42,7 @@
  */
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { traversePassive } from '../signal/electrical.ts';
+import type { ComponentContext, EngineAdapter } from '@openhw/emulator';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 
 // Console pins per board (first = TX shown in monitor, second = RX inject).
@@ -141,12 +142,100 @@ function looksLikeAsm(text: string): boolean {
     return /[\r\n]/.test(s) && /(ORG|END|MOV|MVI|LDA|STA|OUT|INT|SBUF|DB|DW|EQU|JMP|JZ|SJMP|LD\s|LI\s|ECALL|HLT|HALT|BRK)\b/i.test(s);
 }
 
+/**
+ * RetroEngineAdapter — Phase 2 EngineAdapter (UNIFIED-API-PLAN §5) over
+ * the ArmRunnerBase bus services; legacy handles are re-installed FROM
+ * this adapter with identical behavior.
+ *
+ * No stepQuantum / 'quantum-sync': single-Emulator run(budget) model, no
+ * second core to sync (base lockstep stepQuantum(simMs) drives quanta).
+ * No 'i2c'/'spi' claim: the engine exposes no bus controllers here — the
+ * bit-bang dispatch in stepBudget is guest software toggling GPIO plus a
+ * base-class host service, not an engine bus. No 'persistence': programs
+ * load into RAM and this runner attaches no disk/flash store.
+ * readPin uses peekGpioOut (non-consuming) because sampleGpioOut carries
+ * the per-pin edge dedup the output poll depends on — a read must never
+ * consume a transition.
+ */
+export class RetroEngineAdapter implements EngineAdapter {
+    private rngState = 0x9e3779b9;
+    private legacySchedule: ((cb: () => void, delayCycles: number) => void) | null = null;
+
+    constructor(private readonly owner: RetroRunner) {}
+
+    capabilities(): string[] {
+        return ['gpio', 'uart'];
+    }
+
+    drivePin(boardPin: string, high: boolean): void {
+        try { (this.owner as any).engine.setGpioInput?.(String(boardPin), !!high); } catch { /* ignore */ }
+    }
+
+    readPin(boardPin: string): number | null {
+        try {
+            const s = (this.owner as any).engine.peekGpioOut?.(String(boardPin));
+            if (!s || !s.driving) return null;
+            const rail = Number((this.owner as any).gpioRailV?.()) || 5.0;
+            return (s.level ? 1 : 0) * rail;
+        } catch { return null; }
+    }
+
+    nowCycles(): number {
+        const o: any = this.owner as any;
+        return (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0);
+    }
+
+    /** Extra (non-contract): cycles/µs scale, hidden behind nowUs(). */
+    cyclesPerUs(): number {
+        try { return Number((this.owner as any).cyclesPerMicrosecond()) || 16; } catch { return 16; }
+    }
+
+    nowUs(): number { return Math.floor(this.nowCycles() / this.cyclesPerUs()); }
+
+    /** Extra (non-contract): backs legacy _boardTimeMs exactly. */
+    nowMs(): number {
+        try { return Number((this.owner as any).getSimulatedTimeMs()) || 0; } catch { return 0; }
+    }
+
+    schedule(delayCycles: number, cb: () => void): void {
+        try {
+            if (typeof cb !== 'function') return;
+            const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+            if (this.legacySchedule) { this.legacySchedule(cb, d); return; }
+            const o: any = this.owner as any;
+            o.schedQueue.push({ target: (Number(o.simCycleCount) || 0) + (Number(o.schedCursor) || 0) + d, cb });
+        } catch { /* ignore */ }
+    }
+
+    /** Capture the base-installed scheduler once (step-counted queue owner). */
+    attachLegacyScheduler(fn: unknown): void {
+        if (!this.legacySchedule && typeof fn === 'function') {
+            this.legacySchedule = fn as (cb: () => void, delayCycles: number) => void;
+        }
+    }
+
+    // ── Determinism (plan §6F): seeded PRNG, fixed default ──
+    setSeed(seed: number): void {
+        const s = Number(seed) >>> 0;
+        this.rngState = s || 0x9e3779b9;
+    }
+
+    rng(): number {
+        let t = (this.rngState = (this.rngState + 0x6d2b79f5) >>> 0);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+}
+
 export class RetroRunner extends ArmRunnerBase {
     protected uartTxPins = RETRO_UART_TX;
     protected uartRxPins = RETRO_UART_RX;
     /** 5V TTL kit (8255 PPI / 8051 quasi-bidirectional / VIA 5V). */
     protected override gpioRailV(): number { return 5.0; }
     protected engine = this.makeEngine();
+    /** Phase 2 EngineAdapter (see RetroEngineAdapter). */
+    protected readonly engineAdapter = new RetroEngineAdapter(this);
     private emu: any = null;
     private isa = '8086';
     private origin = 0;
@@ -168,7 +257,50 @@ export class RetroRunner extends ArmRunnerBase {
         const orgOpt = (options as any)?.org ?? (options as any)?.origin;
         const orgNum = typeof orgOpt === 'number' ? orgOpt : parseInt(String(orgOpt || ''), 0);
         this.origin = Number.isFinite(orgNum) && orgNum >= 0 ? orgNum : (this.isa === '8086' || this.isa === '8088' ? 0x100 : 0x0);
+        this.installEngineAdapter();
+        try { const s = Number((options as any)?.seed); if (Number.isFinite(s)) this.engineAdapter.setSeed(s); } catch { /* ignore */ }
         void this.boot(`openhw-${this.isa.toLowerCase()}`);
+    }
+
+    /** Phase 2 determinism seam (plan §6F): seed the adapter PRNG. */
+    setSeed(seed: number): void {
+        try { this.engineAdapter.setSeed(seed); } catch { /* ignore */ }
+    }
+
+    /**
+     * Phase 2: install the v1 ComponentContext and re-install the legacy
+     * handles FROM the adapter (identical behavior; netOf lives on the
+     * context in v1 — _boardNetOf/_boardPinOf/_boardPinFor stay base-installed).
+     */
+    private installEngineAdapter(): void {
+        try {
+            const adapter = this.engineAdapter;
+            for (const inst of this.instances.values()) {
+                const a: any = inst as any;
+                adapter.attachLegacyScheduler(a._scheduleBoardCycles);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._driveBoardPin = (boardPin: string, isHigh: boolean) => adapter.drivePin(boardPin, isHigh);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._scheduleBoardCycles = (cb: () => void, delayCycles: number) => adapter.schedule(delayCycles, cb);
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesNow = () => adapter.nowCycles();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardCyclesPerUs = () => adapter.cyclesPerUs();
+                /** @deprecated legacy handle — installed from the adapter. */
+                a._boardTimeMs = () => adapter.nowMs();
+                const ctx: ComponentContext = {
+                    engine: adapter,
+                    netOf: (pinId: string) => {
+                        try { return typeof a._boardPinOf === 'function' ? a._boardPinOf(pinId) : null; } catch { return null; }
+                    },
+                    peers: () => Array.from(this.instances.values()) as any,
+                    rng: () => adapter.rng(),
+                    setSeed: (seed: number) => adapter.setSeed(seed),
+                };
+                a._componentContext = ctx;
+                a._engineAdapter = adapter;
+            }
+        } catch { /* adapter wiring never breaks boot */ }
     }
 
     private makeEngine() {

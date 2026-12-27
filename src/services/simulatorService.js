@@ -379,28 +379,49 @@ export async function compileCode(input, options = {}) {
         });
 
         const startedAt = (globalThis.performance?.now?.() ?? Date.now());
-        try {
-            const { compileInBrowser } = await import('../compile/browserCompile.js');
-            const result = await compileInBrowser(payload, {
-                timeoutMs: options.timeoutMs,
-                onProgress: (event) => emitCompileProgress(onProgress, {
-                    phase: event?.phase || 'browser',
-                    level: 'debug',
-                    detail: event?.detail,
-                    percent: event?.percent,
-                }),
-            });
-            const elapsedMs = Math.round((globalThis.performance?.now?.() ?? Date.now()) - startedAt);
-            await setCache(browserHash, result);
-            emitCompileProgress(onProgress, {
-                phase: 'browser-done',
-                level: 'info',
-                message: `In-browser compile finished in ${(elapsedMs / 1000).toFixed(1)} s.`,
-                ms: elapsedMs,
-            });
-            return result;
-        } catch (error) {
-            if (error?.code === 'E_BROWSER_CANCELLED') throw error;
+        // Retry once on cold-start-class failures before backend
+        // fallback: the first compile in a fresh page/context races
+        // compile-worker boot (worker module + clang.wasm load,
+        // registry/manifest fetch) and intermittently fell back to
+        // the backend roughly every other run (T2 alternation), while
+        // warm consecutive compiles always stayed in-browser. A
+        // genuine compile error fails identically on retry and still
+        // falls back after the second attempt.
+        let browserError = null;
+        for (let attempt = 0; attempt < 2 && !browserError; attempt++) {
+            try {
+                const { compileInBrowser } = await import('../compile/browserCompile.js');
+                const result = await compileInBrowser(payload, {
+                    timeoutMs: options.timeoutMs,
+                    onProgress: (event) => emitCompileProgress(onProgress, {
+                        phase: event?.phase || 'browser',
+                        level: 'debug',
+                        detail: event?.detail,
+                        percent: event?.percent,
+                    }),
+                });
+                const elapsedMs = Math.round((globalThis.performance?.now?.() ?? Date.now()) - startedAt);
+                await setCache(browserHash, result);
+                emitCompileProgress(onProgress, {
+                    phase: 'browser-done',
+                    level: 'info',
+                    message: `In-browser compile finished in ${(elapsedMs / 1000).toFixed(1)} s.`,
+                    ms: elapsedMs,
+                });
+                return result;
+            } catch (error) {
+                if (error?.code === 'E_BROWSER_CANCELLED') throw error;
+                const coldFailure = ['E_BROWSER_COMPILE', 'E_BROWSER_WORKER', 'E_BROWSER_TIMEOUT', 'E_BROWSER_ASSET'].includes(error?.code || '')
+                    || /HTTP \d{3}|failed to fetch|networkerror|load failed/i.test(String(error?.message || ''));
+                if (attempt === 0 && coldFailure) {
+                    console.warn(`[Compile] cold in-browser compile failed (${error?.code || 'E_BROWSER_COMPILE'}): ${String(error?.message || '').slice(0, 200)} — retrying once before backend fallback`);
+                    continue;
+                }
+                browserError = error;
+            }
+        }
+        if (browserError) {
+            const error = browserError;
             const message = String(error?.message || '');
             const inferredCode = /HTTP \d{3}|failed to fetch|networkerror|load failed/i.test(message)
                 ? 'E_BROWSER_ASSET'

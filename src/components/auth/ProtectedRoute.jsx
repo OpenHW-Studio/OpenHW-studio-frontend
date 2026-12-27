@@ -20,8 +20,13 @@ export default function ProtectedRoute({ children, allowedRole, loginRoute }) {
 
     // 2. Regular User logic: If the user is unauthenticated, redirect them to the appropriate login page.
     if (!isAuthenticated) {
-        // The new general user flow uses /login, while students/teachers use /classroom/signin
-        const defaultLogin = allowedRole === 'user' ? '/login' : '/classroom/signin';
+        // The new general user flow uses /login, institute admins use /institute/login, while students/teachers use /classroom/signin
+        const defaultLogin =
+            allowedRole === 'institute_admin'
+                ? '/institute/login'
+                : allowedRole === 'user'
+                    ? '/login'
+                    : '/classroom/signin';
 
         // Use custom loginRoute if provided by the component (for flexibility), otherwise use the role-based default.
         return <Navigate to={loginRoute || defaultLogin} replace />;
@@ -33,7 +38,11 @@ export default function ProtectedRoute({ children, allowedRole, loginRoute }) {
 
     if (allowedRole && !hasAccess) {
         // Direct users to their appropriate dashboard if they land on a route they don't have access to
-        return <Navigate to={`/${role || 'student'}/dashboard`} replace />;
+        const targetDashboard =
+            role === 'institute_admin'
+                ? '/institute/dashboard'
+                : `/${role || 'student'}/dashboard`;
+        return <Navigate to={targetDashboard} replace />;
     }
 
     return children;

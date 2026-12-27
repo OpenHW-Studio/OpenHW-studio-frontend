@@ -18,7 +18,8 @@ import { BoardRunner, createRunnerForBoard, LOGIC_REGISTRY, COMPONENT_PINS, buil
 import { avrInstruction } from 'avr8js';
 import { BaseComponent } from '@openhw/emulator';
 import {
-    setRealMetrics
+    setRealMetrics,
+    notifyComponentParamsChanged
 } from './registries/component-registry';
 import {
     isProgrammableBoardType,
@@ -365,6 +366,31 @@ let mode: 'single' | 'multi' = 'single';
 // live in each runner's budgetForDelta (pico/stm32/esp32/avr clocks).
 let lockstepTimer: any = null;
 const LOCKSTEP_QUANTUM_MS = 8;
+// 802.15.4 radio relays need sub-ms lockstep quanta (ACK turnaround is
+// 192 us, MAC ACK wait ~1 ms); a board attr radioQuantumMs opts the
+// circuit into finer quanta, and the wall timer slows proportionally so
+// each quantum stays one barrier step (no catch-up coalescing).
+let lockstepQuantumMs = LOCKSTEP_QUANTUM_MS;
+let lockstepTimerMs = LOCKSTEP_QUANTUM_MS;
+let lockstepChannel: MessageChannel | null = null;
+let lockstepScheduled: (() => void) | null = null;
+// Fine-radio scheduler: MessageChannel post (no nested-timer 4 ms clamp)
+// with an explicit wall sleep so WS relay frames land while the boards are
+// idle between quanta. Bounded to the simulation worker only.
+function scheduleFineLockstep(fn: () => void, delayMs: number): void {
+    try {
+        if (!lockstepChannel) {
+            const ch = new MessageChannel();
+            ch.port1.onmessage = () => { const f = lockstepScheduled; lockstepScheduled = null; if (f) f(); };
+            lockstepChannel = ch;
+        }
+        if (delayMs > 0) {
+            try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs); } catch { /* ignore */ }
+        }
+        lockstepScheduled = fn;
+        lockstepChannel.port2.postMessage(0);
+    } catch { lockstepTimer = setTimeout(fn, Math.max(1, delayMs)); }
+}
 const SKEW_BOUND_QUANTA = 4;
 // Bounded barrier collect: total ACK wait budget per tick. Stragglers are
 // flagged by the skew check, never waited on past this.
@@ -685,6 +711,7 @@ function emitSyncHeartbeat(boardId: string, stateObj: any) {
 }
 
 function stopAllRunners() {
+    lockstepScheduled = null;
     if (lockstepTimer) {
         try { clearTimeout(lockstepTimer); } catch { /* ignore */ }
         lockstepTimer = null;
@@ -715,6 +742,8 @@ function stopAllRunners() {
     lockstepBarrier = null;
     lockstepSeq = 0;
     lockstepSkewWarned = false;
+    lockstepQuantumMs = LOCKSTEP_QUANTUM_MS;
+    lockstepTimerMs = LOCKSTEP_QUANTUM_MS;
     pendingBoardSnapshots.clear();
     pendingBoardSnapshotWant = 0;
     pendingBoardMem.clear();
@@ -1404,6 +1433,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             speed,
             telemetryEnabled,
             telemetryMode,
+            compileSource,
         } = data;
         const initialSpeed = Number(speed ?? 1.0);
         activeTelemetryEnabled = !!telemetryEnabled;
@@ -1419,6 +1449,13 @@ const coreMessageHandler = async (e: MessageEvent) => {
         // --- INJECT TEMPORARY SANDBOX LOGIC ---
         if (customLogics && Array.isArray(customLogics)) {
             customLogics.forEach((cl: any) => {
+                // Built-in classes win: a dynamically registered copy of a
+                // built-in type (backend-synced component shadowing e.g.
+                // openhw-lcd2004) carries transpiled logicCode whose
+                // require()s resolve to {} in this sandbox — overwriting the
+                // real LOGIC_REGISTRY class made its constructor throw, so
+                // the instance was silently skipped (empty state).
+                if (cl?.type && LOGIC_REGISTRY[cl.type]) return;
                 try {
                     assertSafeDynamicModule(cl.code, `${cl.type || 'custom'} logic`);
                     const exportsObj: any = {};
@@ -1480,6 +1517,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     (stateObj) => postRunnerState(stateObj, singleBoardId || 'default'),
                     {
                         boardId: singleBoardId,
+                        compileSourceBrowser: compileSource === 'browser',
                         firmwareElf: (singleBoardId && (boardElfMap as any)?.[singleBoardId]) || undefined,
                         bleVirtual: !!(singleBoardId && (boardBleMap as any)?.[singleBoardId]),
                         pyScript: singlePyScript,
@@ -1600,6 +1638,20 @@ const coreMessageHandler = async (e: MessageEvent) => {
 
         mode = 'multi';
         buildNetIndex(wires || []);
+        lockstepQuantumMs = LOCKSTEP_QUANTUM_MS;
+        lockstepTimerMs = LOCKSTEP_QUANTUM_MS;
+        lockstepScheduled = null;
+        try {
+            for (const c of programmableBoards) {
+                const q = Number((c as any)?.attrs?.radioQuantumMs);
+                if (Number.isFinite(q) && q > 0 && q < lockstepQuantumMs) {
+                    lockstepQuantumMs = q;
+                    // Wall pacing: ~4x quantum so worker step + WS hop lands
+                    // within one barrier step on both boards.
+                    lockstepTimerMs = Math.max(1, Math.min(LOCKSTEP_QUANTUM_MS, q * 4));
+                }
+            }
+        } catch { /* attr parse never breaks start */ }
 
         // v2 boardIdx: board workers bind their OWN serial/debug regions by
         // index into sabBoardSerialBase/sabBoardDebugBase. Order follows the
@@ -1687,6 +1739,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             const boardIdx = boardIdToIdx.has(boardComp.id) ? boardIdToIdx.get(boardComp.id)! : multiIdx;
             const runnerOptions = {
                 boardId: boardComp.id,
+                compileSourceBrowser: compileSource === 'browser',
                 firmwareElf: (boardElfMap as any)?.[boardComp.id] || undefined,
                 bleVirtual: !!(boardBleMap as any)?.[boardComp.id],
                 pyScript,
@@ -1833,7 +1886,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                         cmdBuffer: undefined,
                         evtBuffer: undefined,
                         lockstepBarrier: lockstepBarrier
-                            ? { sab: lockstepBarrier.sab, ackIdx: barrierAckIdx(barrierSpawnIdx), quantumMs: LOCKSTEP_QUANTUM_MS }
+                            ? { sab: lockstepBarrier.sab, ackIdx: barrierAckIdx(barrierSpawnIdx), quantumMs: lockstepQuantumMs }
                             : undefined,
                         // UART ring slot for this board (TX: worker→parent
                         // drain; RX: parent→worker routed delivery).
@@ -1961,7 +2014,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 try {
                     lockstepSeq++;
                     for (const [, br] of boardRunners) {
-                        try { (br as any).stepQuantum?.(LOCKSTEP_QUANTUM_MS); } catch { /* one bad board never stalls the rest */ }
+                        try { (br as any).stepQuantum?.(lockstepQuantumMs); } catch { /* one bad board never stalls the rest */ }
                     }
                     // Phase B transport: barrier-capable workers step via
                     // SAB-Atomics cells (bounded collect below); the rest
@@ -1975,9 +2028,27 @@ const coreMessageHandler = async (e: MessageEvent) => {
                         const onBarrier = useBarrier && boardWorkerBarrier.get(id) === true;
                         if (onBarrier) continue;
                         fallbackIds.push(id);
-                        try { bw.postMessage({ type: 'BOARD_STEP', quantumMs: LOCKSTEP_QUANTUM_MS, seq: lockstepSeq }); } catch { /* ignore */ }
+                        try { bw.postMessage({ type: 'BOARD_STEP', quantumMs: lockstepQuantumMs, seq: lockstepSeq }); } catch { /* ignore */ }
                     }
                     if (useBarrier && lockstepBarrier) {
+                        // Fine radio quanta: wait for every barrier board to
+                        // finish this quantum before timing the next one, so
+                        // the worker never sees a gap > 1 and never coalesces
+                        // several sub-ms quanta into one synchronous step
+                        // (which would stretch 802.15.4 frame latency past
+                        // the MAC ACK wait).
+                        if (lockstepQuantumMs < LOCKSTEP_QUANTUM_MS) {
+                            const ackCells: number[] = [];
+                            for (const [id] of boardWorkers) {
+                                if (boardWorkerBarrier.get(id) !== true) continue;
+                                const bi = lockstepBarrier.order.get(id);
+                                if (bi === undefined) continue;
+                                ackCells.push(barrierAckIdx(bi));
+                            }
+                            if (ackCells.length > 0) {
+                                try { barrierCollectAcks(lockstepBarrier.cells, ackCells, lockstepSeq, 50); } catch { /* bounded */ }
+                            }
+                        }
                         // Bounded barrier collect: every barrier board
                         // completes this quantum before the next is posted
                         // (zero skew by construction); stragglers past the
@@ -2043,11 +2114,12 @@ const coreMessageHandler = async (e: MessageEvent) => {
                         // No catch-up burst: always schedule exactly one
                         // quantum out, even if this tick ran long. Wall-time
                         // stretches under load; sim-time skew stays bounded.
-                        lockstepTimer = setTimeout(stepAllBoards, LOCKSTEP_QUANTUM_MS);
+                        if (lockstepQuantumMs < LOCKSTEP_QUANTUM_MS) scheduleFineLockstep(stepAllBoards, lockstepTimerMs);
+                        else lockstepTimer = setTimeout(stepAllBoards, lockstepTimerMs);
                     }
                 }
             };
-            lockstepTimer = setTimeout(stepAllBoards, LOCKSTEP_QUANTUM_MS);
+            lockstepTimer = setTimeout(stepAllBoards, lockstepTimerMs);
         } catch { /* lockstep is best-effort; own loops already paused */ }
 
         // If this is teacher key capture, initialize capture state and baseline snapshot before starting execution
@@ -2473,6 +2545,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
             const inst = runner.instances.get(data.compId);
             if (inst) {
                 inst.onEvent(data.event);
+                notifyComponentParamsChanged(inst, data.event);
                 runQuickBurst(runner);
             } else {
                 console.warn(`[Worker] INTERACT target not found in single runner: ${data.compId}`);
@@ -2483,6 +2556,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 const inst = boardRunner.instances.get(data.compId);
                 if (inst) {
                     inst.onEvent(data.event);
+                    notifyComponentParamsChanged(inst, data.event);
                     delivered = true;
                     runQuickBurst(boardRunner);
                 }
@@ -2497,6 +2571,28 @@ const coreMessageHandler = async (e: MessageEvent) => {
             }
             if (!delivered) {
                 console.warn(`[Worker] INTERACT target not found in any runner: ${data.compId}`);
+            }
+        }
+    } else if (data.type === 'INJECT_FAULT') {
+        if (mode === 'single' && runner) {
+            (runner as any).injectComponentFault?.(data.compId, data.fault);
+        } else {
+            for (const boardRunner of boardRunners.values()) {
+                (boardRunner as any).injectComponentFault?.(data.compId, data.fault);
+            }
+            for (const bw of boardWorkers.values()) {
+                try { bw.postMessage({ type: 'INJECT_FAULT', compId: data.compId, fault: data.fault }); } catch { /* ignore */ }
+            }
+        }
+    } else if (data.type === 'CLEAR_FAULT') {
+        if (mode === 'single' && runner) {
+            (runner as any).clearComponentFault?.(data.compId);
+        } else {
+            for (const boardRunner of boardRunners.values()) {
+                (boardRunner as any).clearComponentFault?.(data.compId);
+            }
+            for (const bw of boardWorkers.values()) {
+                try { bw.postMessage({ type: 'CLEAR_FAULT', compId: data.compId }); } catch { /* ignore */ }
             }
         }
     } else if (data.type === 'RENDER_REPORT') {

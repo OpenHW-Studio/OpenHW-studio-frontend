@@ -45,13 +45,19 @@ const EXAMPLE_ARGS = {
 };
 
 const btnStyle = {
-  padding: '3px 10px', borderRadius: 6, border: '1px solid var(--border)',
+  padding: '5px 10px', borderRadius: 6, border: '1px solid var(--border)',
   background: 'transparent', color: 'var(--text)', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', whiteSpace: 'nowrap', minHeight: 28,
 };
 const inputStyle = {
-  padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border)',
+  padding: '6px 8px', borderRadius: 6, border: '1px solid var(--border)',
   background: 'transparent', color: 'var(--text)', fontSize: 12, width: '100%', boxSizing: 'border-box',
 };
+const emptyBoxStyle = {
+  border: '1px dashed var(--border)', borderRadius: 10, padding: '14px 12px',
+  display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start',
+};
+const settingsSectionStyle = { borderTop: '1px solid var(--border)', paddingTop: 12 };
 const preStyle = {
   fontSize: 11, maxHeight: 160, overflow: 'auto', background: 'rgba(0,0,0,0.3)',
   borderRadius: 6, padding: 8, margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
@@ -544,10 +550,17 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
   const serialEvents = events.filter((e) => e.kind === 'SerialOutput');
   const kindCounts = events.reduce((m, e) => ({ ...m, [e.kind]: (m[e.kind] || 0) + 1 }), {});
 
+  const statusText = settings.mode === 'byok'
+    ? `BYOK · ${settings.byokModel || 'no model'} · tools v${AGENT_TOOLS_VERSION} (${BROWSER_TOOLS.length}) · undo ${undoDepth}`
+    : `${connected ? 'MCP connected' : 'MCP · not connected'} · tools v${AGENT_TOOLS_VERSION} (${BROWSER_TOOLS.length}) · undo ${undoDepth}`;
+
   const tabs = [
     { id: 'chat', label: 'Chat' },
     { id: 'tools', label: 'Tools' },
-    { id: 'trace', label: 'Trace / Telemetry' },
+    // Short label so all four tabs fit even when the canvas (and therefore
+    // this panel, maxWidth 100%-24px) is only ~260px wide; full name kept
+    // as the aria-label and in the Trace tab content.
+    { id: 'trace', label: 'Trace', ariaLabel: 'Trace / Telemetry' },
     { id: 'settings', label: 'Settings' },
   ];
 
@@ -580,19 +593,21 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
         onPointerDown={startPanelResize}
         onMouseDown={(e) => e.stopPropagation()}
         style={{
-          position: 'absolute', top: 0, left: 0, width: 22, height: 22, zIndex: 30,
+          position: 'absolute', top: 0, left: 0, width: 28, height: 28, zIndex: 30,
           cursor: 'nwse-resize', touchAction: 'none',
-          borderTopLeftRadius: 14,
+          borderTopLeftRadius: 14, borderBottomRightRadius: 10,
+          background: 'rgba(127,127,127,0.10)',
+          borderRight: '1px solid var(--border)', borderBottom: '1px solid var(--border)',
         }}
       >
-        <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" style={{ display: 'block' }}>
-          <path d="M3 19 L19 3" stroke="var(--text3)" strokeWidth="1.6" strokeLinecap="round" />
-          <path d="M8 19 L19 8" stroke="var(--text3)" strokeWidth="1.6" strokeLinecap="round" opacity="0.65" />
-          <path d="M13 19 L19 13" stroke="var(--text3)" strokeWidth="1.6" strokeLinecap="round" opacity="0.4" />
+        <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true" style={{ display: 'block' }}>
+          <path d="M4 24 L24 4" stroke="var(--text3)" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M10 24 L24 10" stroke="var(--text3)" strokeWidth="1.8" strokeLinecap="round" opacity="0.7" />
+          <path d="M16 24 L24 16" stroke="var(--text3)" strokeWidth="1.8" strokeLinecap="round" opacity="0.5" />
         </svg>
       </div>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 10px 30px', borderBottom: '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px 10px 36px', borderBottom: '1px solid var(--border)', minWidth: 0 }}>
         <span
           data-tour-id="agent-conn-dot"
           data-testid="agent-status-dot"
@@ -604,34 +619,47 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
             display: 'inline-block',
           }}
         />
-        <style>{`@keyframes agentPulse { 0%,100% { opacity: 1; transform: scale(1);} 50% { opacity: 0.45; transform: scale(1.35);} }`}</style>
-        <strong style={{ fontSize: 13 }}>AI Agent</strong>
-        <span style={{ fontSize: 11, color: 'var(--text3)' }}>
-          {settings.mode === 'byok' ? `BYOK · ${settings.byokModel || 'no model'}` : connected ? 'MCP connected' : 'MCP · not connected'}
-          {' · '}tools v{AGENT_TOOLS_VERSION} ({BROWSER_TOOLS.length}) · undo {undoDepth}
+        <style>{`@keyframes agentPulse { 0%,100% { opacity: 1; transform: scale(1);} 50% { opacity: 0.45; transform: scale(1.35);} } .agent-panel-scroll::-webkit-scrollbar { width: 8px; height: 8px; } .agent-panel-scroll::-webkit-scrollbar-thumb { background: var(--text3); border-radius: 4px; } .agent-panel-scroll::-webkit-scrollbar-track { background: transparent; }`}</style>
+        <strong style={{ fontSize: 13, flexShrink: 0, whiteSpace: 'nowrap' }}>AI Agent</strong>
+        <span
+          title={statusText}
+          style={{
+            fontSize: 11, color: 'var(--text3)', flex: '1 1 auto', minWidth: 0,
+            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+          }}
+        >
+          {statusText}
         </span>
         <button
           data-tour-id="agent-close"
           onClick={() => { stopChat(); onClose?.(); }}
           aria-label="Close AI Agent panel"
-          style={{ ...btnStyle, marginLeft: 'auto' }}
+          title="Close"
+          style={{ ...btnStyle, marginLeft: 'auto', flexShrink: 0, width: 28, height: 28, padding: 0, minHeight: 28 }}
         >
           ✕
         </button>
       </div>
 
       {/* Tabs */}
-      <div role="tablist" aria-label="AI Agent sections" style={{ display: 'flex', gap: 4, padding: '8px 12px 0' }}>
+      <div role="tablist" aria-label="AI Agent sections" style={{ display: 'flex', gap: 4, padding: '8px 10px 0', minWidth: 0 }}>
         {tabs.map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
+            aria-label={t.ariaLabel}
+            title={t.ariaLabel || t.label}
             data-testid={`agent-tab-${t.id}`}
             data-tour-id={`agent-tab-${t.id}`}
             onClick={() => setTab(t.id)}
             style={{
               ...btnStyle,
+              // Equal-share segmented tabs: fits any panel width (down to the
+              // ~260px a narrow canvas allows) with no clipped tab, instead
+              // of intrinsic-width buttons overflowing the panel.
+              flex: '1 1 0', minWidth: 0, padding: '6px 2px', minHeight: 30,
+              overflow: 'hidden', textOverflow: 'ellipsis',
               background: tab === t.id ? 'var(--accent)' : 'transparent',
               color: tab === t.id ? '#fff' : 'var(--text)',
               borderColor: tab === t.id ? 'var(--accent)' : 'var(--border)',
@@ -642,18 +670,52 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
         ))}
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', overscrollBehavior: 'contain', touchAction: 'pan-y', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="agent-panel-scroll" style={{ flex: 1, minHeight: 0, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'thin', scrollbarColor: 'var(--text3) transparent', overscrollBehavior: 'contain', touchAction: 'pan-y', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {tab === 'chat' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
             <div style={{ fontSize: 11, color: 'var(--text3)' }}>
               {settings.mode === 'byok'
                 ? <>BYOK chat — the model calls simulator tools directly. Permission: <strong>{PERMISSION_MODES.find((p) => p.id === settings.permission)?.label}</strong> (Settings).</>
-                : <>MCP mode — an external agent drives this tab via the relay. Chat (BYOK) needs your own provider key: switch in Settings.</>}
+                : <>MCP mode — an external agent drives this tab via the relay.</>}
             </div>
-            <div data-tour-id="agent-chat-messages" style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+            <div data-tour-id="agent-chat-messages" style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
               {messages.length === 0 && (
-                <div style={{ fontSize: 11, color: 'var(--text3)' }}>
-                  No messages yet. Try: “inspect the circuit and tell me what is connected” — the model will use tools and show its work.
+                <div style={emptyBoxStyle} data-testid="agent-chat-empty">
+                  <strong style={{ fontSize: 12 }}>No messages yet</strong>
+                  {settings.mode === 'byok' ? (
+                    <>
+                      <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                        Ask the agent to inspect or change the circuit — it will use tools and show its work. Try one of these:
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {[
+                          'inspect the circuit and tell me what is connected',
+                          'validate the circuit and explain any errors',
+                          'check the code for pin 13',
+                        ].map((ex) => (
+                          <button
+                            key={ex}
+                            onClick={() => setChatInput(ex)}
+                            style={{ ...btnStyle, borderRadius: 99, padding: '4px 9px', minHeight: 26, fontSize: 11, fontWeight: 600, whiteSpace: 'normal', maxWidth: '100%', justifyContent: 'flex-start', textAlign: 'left', wordBreak: 'break-word' }}
+                          >
+                            {ex}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                        Chat runs in BYOK mode with your own provider key. Switch mode, add a key + model, then send a message here.
+                      </div>
+                      <button
+                        onClick={() => setTab('settings')}
+                        style={{ ...btnStyle, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' }}
+                      >
+                        Open Settings → BYOK
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
               {messages.map((m) => {
@@ -745,23 +807,31 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } }}
                 rows={2}
                 placeholder={settings.mode === 'byok' ? 'Message the AI agent… (Enter to send)' : 'Switch to BYOK in Settings to chat'}
-                style={{ ...inputStyle, flex: 1, resize: 'vertical', fontFamily: 'inherit' }}
+                style={{ ...inputStyle, flex: 1, minWidth: 0, resize: 'vertical', fontFamily: 'inherit' }}
               />
               {running ? (
-                <button data-tour-id="agent-chat-stop" data-testid="agent-chat-stop" onClick={stopChat} style={{ ...btnStyle, color: 'var(--red)', borderColor: 'var(--red)' }}>
+                <button data-tour-id="agent-chat-stop" data-testid="agent-chat-stop" onClick={stopChat} style={{ ...btnStyle, color: 'var(--red)', borderColor: 'var(--red)', flexShrink: 0 }}>
                   Stop
                 </button>
               ) : (
-                <button data-tour-id="agent-chat-send" data-testid="agent-chat-send" onClick={sendChat} disabled={!chatInput.trim()} style={{ ...btnStyle, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)' }}>
+                <button
+                  data-tour-id="agent-chat-send" data-testid="agent-chat-send" onClick={sendChat}
+                  disabled={!chatInput.trim()}
+                  style={{
+                    ...btnStyle, background: 'var(--accent)', color: '#fff', borderColor: 'var(--accent)',
+                    flexShrink: 0, ...(chatInput.trim() ? {} : { opacity: 0.45, cursor: 'not-allowed' }),
+                  }}
+                >
                   Send
                 </button>
               )}
             </div>
-            <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <button data-tour-id="agent-undo-last" data-testid="agent-undo-last" onClick={undoLast} style={btnStyle}>
                 Undo Last
               </button>
-              <span style={{ fontSize: 11, color: 'var(--text3)', marginLeft: 6 }}>undo depth {undoDepth}</span>
+              <span style={{ fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' }}>undo depth {undoDepth}</span>
+              <span title="Enter to send · Shift+Enter for a new line" style={{ fontSize: 11, color: 'var(--text3)', marginLeft: 'auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Enter to send · Shift+Enter for a new line</span>
             </div>
           </div>
         )}
@@ -769,7 +839,12 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
         {tab === 'tools' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div>
-              <div style={sectionTitle}>Connection</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={sectionTitle}>Connection</div>
+                <button data-tour-id="agent-demo" data-testid="agent-demo" onClick={runDemo} style={{ ...btnStyle, flexShrink: 0 }}>
+                  Demo loop
+                </button>
+              </div>
               <div style={{ fontSize: 11, color: 'var(--text3)' }}>
                 mode {settings.mode === 'byok' ? `BYOK (${PROVIDER_PRESETS[settings.byokProvider]?.label || settings.byokProvider} · ${settings.byokModel || 'no model'})` : 'MCP (relay)'}
                 {' · '}tools v{AGENT_TOOLS_VERSION} ({BROWSER_TOOLS.length}) · room {bs.room || settings.mcpRoom} · undo depth {undoDepth}
@@ -777,9 +852,6 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
               <div style={{ fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={bs.url || ''}>
                 relay: {redactUrl(bs.url || settings.mcpUrl)}
               </div>
-              <button data-tour-id="agent-demo" data-testid="agent-demo" onClick={runDemo} style={{ ...btnStyle, marginTop: 6 }}>
-                Demo loop
-              </button>
             </div>
 
             <div>
@@ -799,7 +871,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                     <option key={t} value={t}>{t}{MUTATING_TOOL_SET.has(t) ? ' (mutating)' : ''}</option>
                   ))}
                 </select>
-                <button data-tour-id="agent-tool-run" data-testid="agent-tool-run" onClick={runSelected} style={btnStyle}>Run</button>
+                <button data-tour-id="agent-tool-run" data-testid="agent-tool-run" onClick={runSelected} style={{ ...btnStyle, flexShrink: 0 }}>Run</button>
               </div>
               <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>{TOOL_DESCRIPTIONS[tool] || ''}</div>
               <textarea
@@ -910,7 +982,12 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                 )}
               </div>
             ) : (
-              <div style={{ fontSize: 11, color: 'var(--text3)' }}>No trace loaded. Run the simulation (or Demo loop in Tools), then Refresh trace.</div>
+              <div style={emptyBoxStyle}>
+                <strong style={{ fontSize: 12 }}>No trace loaded yet</strong>
+                <div style={{ fontSize: 11, color: 'var(--text3)' }}>
+                  Run the simulation (or the Demo loop in Tools), then press Refresh trace above to see pin and serial events here.
+                </div>
+              </div>
             )}
 
             <div>
@@ -920,7 +997,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                 data-testid="agent-assert-input"
                 value={assertText}
                 onChange={(e) => setAssertText(e.target.value)}
-                rows={3}
+                rows={4}
                 spellCheck={false}
                 style={{ ...inputStyle, fontFamily: 'monospace', resize: 'vertical' }}
               />
@@ -972,7 +1049,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
               </div>
             </div>
 
-            <div>
+            <div style={settingsSectionStyle}>
               <div style={sectionTitle}>MCP relay</div>
               <label style={labelStyle}>Server URL</label>
               <input
@@ -1020,7 +1097,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
               </div>
             </div>
 
-            <div>
+            <div style={settingsSectionStyle}>
               <div style={sectionTitle}>BYOK provider</div>
               <label style={labelStyle}>Provider preset</label>
               <select
@@ -1064,12 +1141,13 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                 autoComplete="off"
                 style={inputStyle}
               />
-              <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6, fontSize: 11, color: 'var(--text2)' }}>
+              <label style={{ display: 'flex', gap: 6, alignItems: 'flex-start', marginTop: 6, fontSize: 11, color: 'var(--text2)' }}>
                 <input
                   type="checkbox"
                   data-testid="agent-byok-remember"
                   checked={settings.byokRemember}
                   onChange={(e) => patchKey(settings.byokKey, e.target.checked)}
+                  style={{ marginTop: 2, flexShrink: 0 }}
                 />
                 Remember on this device (localStorage). Otherwise the key lives only in this tab’s sessionStorage.
               </label>
@@ -1090,7 +1168,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                 style={inputStyle}
               />
               <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                <button data-testid="agent-byok-test" onClick={doTestConnection} disabled={testing} style={btnStyle}>
+                <button data-testid="agent-byok-test" onClick={doTestConnection} disabled={testing} style={{ ...btnStyle, ...(testing ? { opacity: 0.45, cursor: 'wait' } : {}) }}>
                   {testing ? 'Testing…' : 'Test Connection'}
                 </button>
                 <button
@@ -1107,7 +1185,7 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
               </div>
             </div>
 
-            <div>
+            <div style={settingsSectionStyle}>
               <div style={sectionTitle}>Permissions</div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {PERMISSION_MODES.map((p) => (
@@ -1124,13 +1202,20 @@ export function AgentDrawer({ onClose, ensureBackend, connectMcp, disconnectMcp 
                 ))}
               </div>
               <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 6, lineHeight: 1.5 }}>
-                Read-only blocks mutating tools: {MUTATING_TOOLS.join(', ')}. Inspect/run/assert tools (getProject, readFile, validateCircuit, run, stop, interact, serialInput, getTrace, assert, snapshot, telemetrySummary, compile…) still run.
+                Read-only blocks mutating tools; inspect/run/assert tools still run.
                 Destructive ops ({DESTRUCTIVE_TOOLS.join(', ')}) always confirm, even in Auto.
                 External MCP relay calls are not gated here — they appear in the Tools activity log.
               </div>
+              <details style={{ marginTop: 4 }}>
+                <summary style={{ fontSize: 11, color: 'var(--text3)', cursor: 'pointer' }}>Which tools are blocked in Read-only?</summary>
+                <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4, lineHeight: 1.5, wordBreak: 'break-word' }}>
+                  Blocked: {MUTATING_TOOLS.join(', ')}.
+                  {' '}Still run: getProject, readFile, validateCircuit, run, stop, interact, serialInput, getTrace, assert, snapshot, telemetrySummary, compile…
+                </div>
+              </details>
             </div>
 
-            <div>
+            <div style={settingsSectionStyle}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div style={sectionTitle}>Project memory</div>
                 <span style={{ fontSize: 11, color: 'var(--text3)' }}>{memory.length}/32768 bytes</span>

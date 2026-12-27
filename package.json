@@ -55,7 +55,6 @@
     "react-router-dom": "^6.22.0",
     "react-simple-code-editor": "^0.14.1",
     "recharts": "^3.10.1",
-    "stm32f1-emu": "^3.3.0",
     "stm32f4-emu": "^1.6.1",
     "zustand": "^5.0.11"
   },

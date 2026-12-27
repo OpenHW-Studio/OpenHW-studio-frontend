@@ -1,0 +1,14 @@
+ESP32-C61 bridge SPI-slave IDF guest fixture (merged flash image)
+Provenance: engine repo tools/c61-spislaves/, build tools/build-c61-spislaves.sh,
+IDF v5.5.4, evidence docs/evidence/c61-spislaves-fixture/README.md (engine repo).
+Offsets: bootloader@0x0, ptable@0x8000, app@0x10000 (dio 80m 4MB).
+
+esp32c61-spislaves-fixture.bin c0787d98...e45 (merged 273344 B; app 4efe9d52... 207808 B)
+
+Guest: SPI2_HOST mode0 1MHz polling, manual CS. Pins (GP-SPI2 native set):
+CLK GPIO6 / MOSI GPIO7 / MISO GPIO2 / CS GPIO8 — wire ONE slave per circuit:
+MCP3008 (vref 3.3, ch2 1.65 -> code 512), MFRC522 (VersionReg 0x92),
+NRF24L01 (STATUS 0x0e/CONFIG 0x08), CC1101 (VERSION 0x14/MARCSTATE 0x01).
+Native boot (CLI, slaves exist only via wasm bridge ABI): all stages err=0x0
+with floating MISO 0xFF, SPISLAVE_DONE — exact values are FE-cell proof,
+mirroring esp32sim-s31-spislaves.spec.js cell shapes on this board/pins.

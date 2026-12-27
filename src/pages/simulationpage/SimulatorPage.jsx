@@ -126,8 +126,19 @@ import {
   registerComponentFromFiles,
   exportComponentFolderZip,
   syncCreatorCatalogFromProjectFiles,
+  nextDuplicateComponentName,
 } from "./utils/componentCreatorRegister";
-import { COMPONENTS_ROOT, CREATE_COMPONENT_TYPE } from "./utils/componentCreatorStarter";
+import {
+  COMPONENTS_ROOT,
+  filesToProjectFiles,
+  starterValidationCode,
+  starterSchematicCode,
+  starterDocCode,
+  starterIndexCode,
+  manifestStubUiCode,
+  manifestStubLogicCode,
+  isCreateStarterType,
+} from "./utils/componentCreatorStarter";
 import { useLiveMeeting } from "./hooks/useLiveMeeting";
 import { useEntryLoadEffects } from "./hooks/useEntryLoadEffects";
 import { useClassroomAssignment } from "./hooks/useClassroomAssignment";
@@ -179,7 +190,7 @@ import { CanvasSceneLayer } from "./components/CanvasSceneLayer";
 import { DisplayRenderProvider, ensureDisplayRenderContext } from "./context/DisplayRenderContext";
 import { CreateComponentModal } from "./components/CreateComponentModal";
 import { ComponentInspectorPanel } from "./components/ComponentInspectorPanel";
-import { resolveBoardEngineRequest } from "../../worker/boards-registry.ts";
+import { resolveBoardEngineRequest, boardSkipsExplorerFiles } from "../../worker/boards-registry.ts";
 import { GamificationGuidePanel } from "./components/GamificationGuidePanel";
 import { SimulatorDialogsGroup } from "./components/SimulatorDialogsGroup";
 import { SimulatorChromeOverlays } from "./components/SimulatorChromeOverlays";
@@ -1186,7 +1197,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
 
   const serialBoardOptions = useMemo(() => {
     const ids = components
-      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type))
+      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type))
       .map((c) => c.id)
       .sort((a, b) => a.localeCompare(b));
     if (hardwareBoardId && !ids.includes(hardwareBoardId))
@@ -1217,7 +1228,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const serialBoardKinds = useMemo(() => {
     const kinds = {};
     components
-      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type))
+      .filter((c) => /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type))
       .forEach((c) => {
         kinds[c.id] = normalizeBoardKind(c.type);
       });
@@ -1267,7 +1278,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const boardComponents = useMemo(
     () =>
       components.filter((c) =>
-        /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type),
+        /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type),
       ),
     [components],
   );
@@ -2238,7 +2249,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     }
     if (folderType !== folder) types.add(folderType);
     for (const t of [...types]) {
-      if (BUILTIN_COMPONENT_TYPES.has(t) || t === CREATE_COMPONENT_TYPE) types.delete(t);
+      if (BUILTIN_COMPONENT_TYPES.has(t) || isCreateStarterType(t)) types.delete(t);
     }
     if (!displayName) displayName = types.values().next().value || folder || folderType;
 
@@ -2289,6 +2300,152 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       "creator",
     );
   }, [components, projectFiles, selected, appendConsoleEntry]);
+
+  // ── Component Creator: canvas-direct editing placement ──────────────────
+  // "Edit on canvas" with no bound instance placed reuses the normal
+  // palette placement path (handlePaletteAdd → useComponentPlacement:
+  // pre-Apply bound placeholder, post-Apply real instance) — no parallel
+  // placement machinery. The catalog item is found by creatorFolder.
+  const handlePlaceCreatorFolder = useCallback((folderType) => {
+    if (!folderType) return Promise.resolve();
+    let item = null;
+    for (const g of LOCAL_CATALOG) {
+      const hit = (g.items || []).find((i) => i?.creatorFolder === folderType);
+      if (hit) { item = { ...hit }; break; }
+    }
+    if (!item) {
+      const reg = Object.values(COMPONENT_REGISTRY).find((e) => e?.creatorFolder === folderType);
+      if (reg?.manifest) item = { ...reg.manifest, creatorFolder: folderType };
+    }
+    if (!item) return Promise.resolve();
+    return handlePaletteAdd(item);
+  }, []);
+
+  // ── Component Creator: palette Edit → Duplicate into Custom ─────────────
+  // Creates a NEW creator folder (unique `<base>-duplicate[-n]` type) and
+  // opens the Component Designer on it; the source component/folder is
+  // never touched. Creator/Custom sources copy their folder files verbatim
+  // (index.ts imports are folder-relative './ui' etc., so only manifest
+  // type/label/group change). Builtins have no project files: the folder is
+  // built from the registry entry — its harvested raw sources
+  // (uiRaw/logicRaw/validationRaw/indexRaw, collected by emulatorLoader)
+  // when present, else the build*SourceFromRegistry reconstructions, else
+  // generic starter stubs adapted to the builtin's manifest pins (a stub,
+  // flagged in the console message — not a copy of builtin logic).
+  // syncCreatorCatalogFromProjectFiles (effect below) then registers the
+  // Custom palette entry from the new folder's manifest.
+  const duplicateComponentIntoCustom = useCallback((item) => {
+    if (!item?.type || isCreateStarterType(item.type)) return;
+    const filesNow = projectFilesRef.current || projectFiles;
+    const registryInfo = COMPONENT_REGISTRY[item.type] || null;
+    const sourceFolder = item.creatorFolder || registryInfo?.creatorFolder || null;
+    const sourcePrefix = sourceFolder ? `${COMPONENTS_ROOT}/${sourceFolder}/` : null;
+    const sourceFiles = sourcePrefix
+      ? filesNow.filter((f) => String(f?.path || f?.id || "").startsWith(sourcePrefix))
+      : [];
+
+    let origManifest = null;
+    const manifestFile = sourceFiles.find(
+      (f) => String(f?.path || f?.id || "") === `${COMPONENTS_ROOT}/${sourceFolder}/manifest.json`,
+    );
+    try {
+      const parsed = JSON.parse(manifestFile?.content || "");
+      if (parsed && typeof parsed === "object") origManifest = parsed;
+    } catch { /* fall through to registry/catalog manifest */ }
+    if (!origManifest) origManifest = registryInfo?.manifest || item;
+    const origLabel = origManifest?.label || item.label || item.type;
+
+    const { folderType, type: newType, label } = nextDuplicateComponentName({
+      projectFiles: filesNow,
+      baseType: sourceFolder || item.type,
+      baseLabel: origLabel,
+    });
+    const newManifest = { ...origManifest, type: newType, label, group: "Custom" };
+    delete newManifest.hiddenAlias;
+    const manifestContent = `${JSON.stringify(newManifest, null, 2)}\n`;
+
+    let files;
+    let stubGenerated = false;
+    if (sourceFiles.length) {
+      files = sourceFiles.map((f) => {
+        const leaf = String(f?.path || f?.id || "").slice(sourcePrefix.length);
+        return {
+          relativePath: leaf,
+          content: leaf === "manifest.json" ? manifestContent : String(f.content || ""),
+        };
+      });
+      const have = new Set(files.map((f) => f.relativePath));
+      if (!have.has("manifest.json")) files.unshift({ relativePath: "manifest.json", content: manifestContent });
+      if (!have.has("ui.tsx") && !have.has("ui.jsx")) {
+        stubGenerated = true;
+        files.push({ relativePath: "ui.tsx", content: registryInfo?.uiRaw || manifestStubUiCode(folderType, newManifest) });
+      }
+      if (!have.has("logic.ts") && !have.has("logic.js")) {
+        stubGenerated = true;
+        files.push({ relativePath: "logic.ts", content: registryInfo?.logicRaw || manifestStubLogicCode(folderType, newManifest) });
+      }
+      if (!have.has("validation.ts") && !have.has("validation.js")) {
+        files.push({ relativePath: "validation.ts", content: starterValidationCode() });
+      }
+      if (!have.has("index.ts") && !have.has("index.js")) {
+        files.push({ relativePath: "index.ts", content: registryInfo ? buildIndexSourceFromRegistry(registryInfo, item.type) : starterIndexCode(folderType) });
+      }
+      if (!have.has("schematic.ts") && !have.has("schematic.js")) {
+        files.push({ relativePath: "schematic.ts", content: starterSchematicCode() });
+      }
+      if (![...have].some((leaf) => /^(?:doc|docs)\/.*\.html$/i.test(leaf))) {
+        files.push({ relativePath: "doc/index.html", content: starterDocCode(folderType, newManifest) });
+      }
+    } else {
+      // NOTE: do NOT fall back to buildUi/LogicSourceFromRegistry here — in
+      // dev (raw-source glob unavailable) those reconstruct from the live
+      // emulator function/class source, whose closures reference
+      // emulator-module helpers (e.g. LED's LED_SVG / __publicField) that
+      // do not exist in a copied folder and crash the designer preview.
+      // Harvested raw sources (production) are complete files and safe.
+      const hasRawUi = !!registryInfo?.uiRaw;
+      const hasRawLogic = !!registryInfo?.logicRaw;
+      const ui = registryInfo?.uiRaw || manifestStubUiCode(folderType, newManifest);
+      const logic = registryInfo?.logicRaw || manifestStubLogicCode(folderType, newManifest);
+      if (!hasRawUi || !hasRawLogic) stubGenerated = true;
+      const validation = registryInfo?.validationRaw || (registryInfo ? buildValidationSourceFromRegistry(registryInfo) : "") || starterValidationCode();
+      const index = hasRawUi && hasRawLogic && registryInfo?.indexRaw
+        ? registryInfo.indexRaw
+        : starterIndexCode(folderType);
+      const doc = registryInfo?.docRaw || registryInfo?.doc || starterDocCode(folderType, newManifest);
+      files = [
+        { relativePath: "manifest.json", content: manifestContent },
+        { relativePath: "ui.tsx", content: ui },
+        { relativePath: "logic.ts", content: logic },
+        { relativePath: "validation.ts", content: validation },
+        { relativePath: "index.ts", content: index },
+        { relativePath: "schematic.ts", content: starterSchematicCode() },
+        { relativePath: "doc/index.html", content: doc },
+      ];
+    }
+
+    const fresh = filesToProjectFiles(folderType, files);
+    setProjectFiles((prev) => {
+      const existing = new Set((prev || []).map((f) => f.id));
+      const adds = fresh.filter((f) => !existing.has(f.id));
+      return adds.length ? [...(prev || []), ...adds] : prev;
+    });
+    setCustomCatalogCounter((c) => c + 1);
+    setCustomCatalogVersion((v) => v + 1);
+
+    // Open the designer on the duplicate (manifest.json of the new folder).
+    try { setShowCodeExplorer(true); } catch { /* cosmetic */ }
+    openCodeFile(`${COMPONENTS_ROOT}/${folderType}/manifest.json`);
+    setCodeTab("code");
+    setIsPanelOpen(true);
+    appendConsoleEntry(
+      "info",
+      `Component Creator: duplicated "${origLabel}" into ${COMPONENTS_ROOT}/${folderType}/ as "${label}"` +
+        (stubGenerated ? " (stub logic/UI generated from the manifest — builtin logic was not copied)" : "") +
+        " — edit it in the designer, then Apply / Test.",
+      "creator",
+    );
+  }, [projectFiles, appendConsoleEntry]);
 
   // Keep Custom palette entries in sync with creator folders in
   // projectFiles: placing "Create Component" (or loading a project that
@@ -3179,6 +3336,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         .filter(Boolean);
 
       boardComponents.forEach((bc) => {
+        if (boardSkipsExplorerFiles(bc.type)) return;
         const kind = normalizeBoardKind(bc.type);
         const basePath = `project/${bc.id}`;
 
@@ -5007,6 +5165,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         setSelectedTelemetryComponentIds,
         setComponentTelemetryEnabled,
         setTelemetryMode,
+        setTelemetryWatchedParamsMap,
         // v1 file/component tools: live editor-store binding (same pattern
         // as handleRunRef) + catalog bump after in-memory injection.
         fileStoreRef: { get current() { return useEditorStore.getState(); } },
@@ -5114,7 +5273,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             // not from `code` alone — without the file, firmware is empty.
             // Order: file+buffer first, active second — never setCode alone.
             const boards = (Array.isArray(comps) ? comps : []).filter((c) =>
-              /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
+              /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
             );
             const boardId = boards[0]?.id || "uno1";
             const boardType = String(boards[0]?.type || "");
@@ -5244,7 +5403,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           const store = useEditorStore.getState();
           const files = Array.isArray(store.projectFiles) ? store.projectFiles : [];
           const comps = (componentsRef.current || []).filter((c) =>
-            /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || '')),
+            /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || '')),
           );
           const boards = comps.map((c) => {
             const def = resolveBoardLanguage(c.type, { env: c.attrs?.env });
@@ -5546,7 +5705,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         let compileProbe = null;
         try {
           const boards = (componentsRef.current || []).filter((c) =>
-            /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
+            /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
           );
           compileProbe = boards.map((b) => {
             let mainLen = -1;
@@ -6103,7 +6262,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                   boxShadow: "0 8px 28px rgba(0,0,0,0.45)", textAlign: "center",
                 }}
               >
-                <strong>unkernel engine selected — experimental / not wired.</strong>{" "}
+                <strong>unkernel engine selected.</strong>{" "}
                 {experimental.map((c) => c.id).join(", ")}: {reason}
               </div>
             );
@@ -6236,6 +6395,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 isPaletteItemLocked={isPaletteItemLocked}
                 CATALOG={CATALOG}
                 onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
+                onEditDuplicateCreatorComponent={duplicateComponentIntoCustom}
                 GROUP_COLORS={GROUP_COLORS}
                 GROUP_ICON_SVG={GROUP_ICON_SVG}
                 COMPONENT_REGISTRY={COMPONENT_REGISTRY}
@@ -6772,8 +6932,10 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
                 serialBoardKinds={serialBoardKinds}
                 serialBoardSourceModes={serialBoardSourceModes}
                 onApplyCreatorComponent={handleApplyCreatorComponent}
+                onPlaceCreatorComponent={handlePlaceCreatorFolder}
                 onExportCreatorComponent={handleExportCreatorComponent}
                 onDeleteCreatorComponent={deleteCreatorComponentEverywhere}
+                onEditDuplicateCreatorComponent={duplicateComponentIntoCustom}
                 appendConsoleEntry={appendConsoleEntry}
                 updateComponentAttr={updateComponentAttr}
                 serialBaudRate={serialBaudRate}

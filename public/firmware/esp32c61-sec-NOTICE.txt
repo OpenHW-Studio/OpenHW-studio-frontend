@@ -1,0 +1,17 @@
+ESP32-C61 security/advanced IDF guest fixture (merged flash image)
+Provenance: engine repo tools/c61-sec/, build tools/build-c61-sec.sh,
+IDF v5.5.4, evidence docs/evidence/c61-sec-fixture/README.md (engine repo,
+faults E1-E7 filed there). Offsets: bootloader@0x0, ptable@0x8000, app@0x10000.
+
+esp32c61-sec-fixture.bin 00c379a7a6694f5ff42551e782d25cffc418b1f70340f9c1520c16d0c96239f4 (merged; app d37c6b9e...)
+
+Native stages PASS: SHA-256 mbedtls+bare (canonical digest ba7816bf...),
+bare ECC_MULT 2G exact, ECDSA software sign/verify, flash-enc/secboot
+unseeded efuse counts 0, SDIO init/start/deinit, SDSPI no-card 0x103.
+Engine faults blocking HW paths: E1 ECC_MULT CONF bits cloned C6,
+E2 HW ECDSA verify FSM unmodelled, E3 PMU sleep offsets cloned C6,
+E4 ETM event numbering, E5 efuse security layout cloned C6,
+E6 C61 PSRAM unmodelled, E7 wasm SLC bridge lacks C61 arm.
+FE cells must not assert HW-ECC/ETM/PSRAM/sleep/SDIO-host tokens until
+the corresponding E-fix lands + repin. Unseeded-count and SHA cells are
+runnable once an FE spec exists.

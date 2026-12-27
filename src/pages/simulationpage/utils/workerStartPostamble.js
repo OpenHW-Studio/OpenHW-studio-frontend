@@ -80,7 +80,7 @@ export function postWorkerStartMessage(worker, args, ctx) {
         // a bundled static import — no await, so the START postamble keeps
         // its fire-and-forget call contract).
         const boardComps = components.filter((c) =>
-          /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
+          /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(String(c?.type || "")),
         );
         const boardList = boardComps.length > 0 ? boardComps : [];
         const boardPinMaps = boardList.map((b, bi) => {
@@ -147,6 +147,9 @@ export function postWorkerStartMessage(worker, args, ctx) {
           sabBoardIds: alloc.boardIds,
           boardPinMaps,
           networkRoomCode: localStorage.getItem("NETWORK_ROOM_CODE") || "",
+          // Compile provenance for runner decode compensations (browser-pack
+          // firmware bit-reverses SPI MOSI; backend firmware does not).
+          compileSource: result?.compileSource || null,
           hex: result.hex,
           neopixels: neopixelWiring,
           wires: cleanWires,

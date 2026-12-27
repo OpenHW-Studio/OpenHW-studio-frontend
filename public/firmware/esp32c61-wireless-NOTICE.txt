@@ -1,0 +1,16 @@
+ESP32-C61 wireless IDF guest fixtures (merged flash images)
+Provenance: engine repo tools/c61-{wifi,ble,espnow}/, build tools/build-c61-wireless.sh,
+IDF v5.5.4 (73550728...), evidence docs/evidence/c61-wireless-fixture/README.md (engine repo).
+Offsets: bootloader@0x0, partition-table@0x8000, app@0x10000 (from each flasher_args.json).
+
+esp32c61-wifi-fixture.bin    ce349533b9528bad83bceccc86c9008a5eeeb21540e7ea5aafd0501898f0705d (merged; app 825f8236…)
+esp32c61-ble-fixture.bin     57d0158bd37694600ae861ff240a2b8cbd4e456e52b03cff7858898e77cb9edd (merged; app 519fed22…)
+esp32c61-ble-symbols.elf     fbe2eff126de9694ed443abc2de56a5ad39bb01c449b20ab8624e61fe6691db3 (25 symbols)
+esp32c61-espnow-fixture.bin  91d50d4091adea76724c40b4aab47242c5fef95249d37ce3b59bc7c910e48611 (merged; app 9684b2b7…)
+
+Native boots (engine, rev100 ROM): BLE PASS (advertising service=181a name ESP32C61_BLE).
+Wi-Fi/ESP-NOW ModemBb RESOLVED engine-side 2026-12-16 (2282d560): C61 IQ-est _new
+(+0x450 start -> +0x47c bit16 + +0x8d0 bits21:20), PWDET +0x808/+0x80c, freq-sw
++0x1c/+0x28 pairs; native Wi-Fi C61WIFI_DONE + ESP-NOW ESPNOW_DONE exit 0.
+FE Wi-Fi/ESP-NOW cells must not assert live until repin-27 (first pin with
+2282d560) mirrors. BLE FE cell is unblocked on pin 336e528c (repin-26).

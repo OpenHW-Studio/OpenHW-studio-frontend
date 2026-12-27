@@ -54,6 +54,8 @@ const SimulatorPage = React.lazy(
 const AdminPage = React.lazy(() => import("./pages/admin/AdminPage.jsx"));
 const AdminLoginPage = React.lazy(() => import("./pages/admin/AdminLoginPage.jsx"));
 const AdminLandingPage = React.lazy(() => import("./pages/admin/AdminLandingPage.jsx"));
+const InstituteLoginPage = React.lazy(() => import("./pages/institute/InstituteLoginPage.jsx"));
+const InstituteDashboardPage = React.lazy(() => import("./pages/institute/InstituteDashboardPage.jsx"));
 const ProjectAssessmentPage = React.lazy(() => import("./pages/ProjectAssessmentPage.jsx"));
 const ProjectsGallery = React.lazy(() => import("./pages/ProjectsGallery.jsx"));
 const ComponentsPage = React.lazy(() => import("./pages/ComponentsPage.jsx"));
@@ -145,9 +147,12 @@ const MaintenanceGuard = ({ children }) => {
       if (status !== 401 || !String(reqUrl || "").includes("/api")) return;
       const currentPath = window.location.pathname || "/";
       const isAdm = currentPath.startsWith("/admin");
+      const isInstitute = currentPath.startsWith("/institute");
       const isAuthPage =
         currentPath === "/login" ||
         currentPath === "/admin/login" ||
+        currentPath === "/institute" ||
+        currentPath === "/institute/login" ||
         currentPath === "/signin" ||
         currentPath === "/signup";
       const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
@@ -170,7 +175,7 @@ const MaintenanceGuard = ({ children }) => {
             alert("Your session has expired. Please log in again.");
             setTimeout(() => { window.__sessionExpiredAlertShown = false; }, 3000);
           }
-          navigate(isAdm ? "/admin/login" : "/login");
+          navigate(isAdm ? "/admin/login" : isInstitute ? "/institute/login" : "/login");
         }
       }
     };
@@ -267,6 +272,8 @@ function ThemeToggleButton() {
   const isAuthPage =
     location.pathname.startsWith('/classroom/sign') ||
     location.pathname === '/login' ||
+    location.pathname === '/institute' ||
+    location.pathname === '/institute/login' ||
     location.pathname === '/signup' ||
     location.pathname === '/user/signup' ||
     location.pathname === '/forgot-password' ||
@@ -626,6 +633,18 @@ export default function App() {
                     element={
                       <ProtectedRoute allowedRole="admin">
                         <AdminPage />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  {/* Institute & School IT Manager Portal (strictly separate login) */}
+                  <Route path="/institute" element={<InstituteLoginPage />} />
+                  <Route path="/institute/login" element={<InstituteLoginPage />} />
+                  <Route
+                    path="/institute/dashboard"
+                    element={
+                      <ProtectedRoute allowedRole="institute_admin" loginRoute="/institute/login">
+                        <InstituteDashboardPage />
                       </ProtectedRoute>
                     }
                   />

@@ -1,0 +1,49 @@
+esp32c6-lp-gpio-flash.bin — ESP32-C6 LP-core guest firmware (FIXEDBIN, merged flash)
+============================================================================================
+
+Purpose: browser cell for the C6 RISC-V LP remainder row
+(tests/e2e/esp32-sweepc2.spec.js, sweep-c2 lane). Stock ESP-IDF v5.5.4
+example examples/system/ulp/lp_core/gpio built for esp32c6 (supported
+targets ESP32-C5/C6/P4 per its README): the HP core loads the LP-core
+program into RTC slow memory via ulp_lp_core_load_binary, runs it with
+ulp_lp_core_run, enables ULP wakeup and enters deep sleep; on a GPIO0
+change the LP core wakes the HP core. First-boot serial (what the cell
+asserts; the wake cycle needs a GPIO0 pin change driven on the host
+and is not claimed here):
+  Not a ULP wakeup, initializing it!
+  Entering in deep sleep
+
+Build (exact recipe, 2026-12-14; scratch only under the worktree's
+.tmp-vitest, toolchain not vendored):
+  cp -R ~/esp-idf-v5.5.4/examples/system/ulp/lp_core/gpio <scratch>/lp_gpio_c6
+  export PATH=$HOME/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin:$HOME/.espressif/tools/riscv32-esp-elf/esp-14.2.0_20260121/riscv32-esp-elf/bin:$PATH
+  export IDF_PATH=$HOME/esp-idf-v5.5.4
+  idf.py set-target esp32c6 && ninja -C build -j2   (656/656, rc=0)
+
+Parts (offsets per build/flash_args: bootloader@0x0, partition@0x8000,
+app@0x10000, --flash_size 2MB dio 80m):
+  bootloader/bootloader.bin        19952 B  sha256 8d8cad232b9ee24afe9cd5e4624476d33a55153880288adf764d91c3d5d4c950
+  partition_table/partition-table.bin 3072 B sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  lp_core_gpio_example.bin         136416 B sha256 5ff56bf1bd85d142c10d3d812aed6b0fd1109b47c61043aaa27f42916c250e10
+Merged image (this file): 2 MiB of 0xFF with the three parts at the
+offsets above, sha256
+c0c9c8be5722d1040a24cfd6a0525e94980f04b19e15fc8ebb96bbdc0d2cbcea.
+
+Native boot probe BEFORE the browser cell (Node, pinned FE wasm
+public/wasm/esp32sim-bridge.wasm sha256
+b06d3b65857d87edad1cbbc3e8319a1fc7b23c5b6f43eca358ee2803c5c35532,
+esp32sim_new_bridge('esp32c6', flash 4, psram 0), kind0 ROM
+esp32c6_rev0_rom.elf + kind5 merged image, 1M-cycle slices):
+  ESP-ROM:esp32c6-20220919 ... rst:0x1 (POWERON),boot:0xf
+  Not a ULP wakeup, initializing it!
+  Entering in deep sleep
+(scratch probe log .tmp-vitest/logs/lp-gpio-c6-native-serial.txt at
+authoring time; scratch/logs are not committed).
+
+Sibling probe (not committed): lp_core/lp_timer_interrupt for esp32c6
+builds clean (1091/1091) and its HP prints "LP core loaded with
+firmware and running successfully", but the LP timer interrupt never
+increments the shared ulp_lp_timer_intr_count in the pinned engine —
+the HP busy-poll spins into a task-WDT dump (guest 2627 ms). That
+interrupt-progression path stays BLOCKED-engine; this gpio image is
+the C6 remainder cell instead.

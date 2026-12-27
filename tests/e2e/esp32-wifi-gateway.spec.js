@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test';
 
-// ESP32 WiFi via unified gateway (live): the engine dials the gateway
-// itself at boot (worker-entry connectGateway); the runner only passes
-// config.wifi {ssid, channel, room}. Arduino STA joins + DHCP via
+// ESP32 WiFi via unified gateway (live): the runner attaches the gateway
+// only when the board opts in (attrs gateway:'1'/gatewayUrl — esp32sim
+// FEATURES #16, esp32sc-runner startGateway), configuring the engine's
+// internal AP (ssid=ESP-GUEST) that scan/join answer from; without the
+// opt-in no AP is on the air and SCAN n=0. Arduino STA joins + DHCP via
 // gateway (:5030). Requires the gateway running.
 // NOTE: scanNetworks() works, but ONLY before the station associates.
 // Measured 2026-11-03: a fresh STA (mode+disconnect, no begin) returns
@@ -32,7 +34,7 @@ test.describe('ESP32 WiFi gateway', () => {
     // boot + gateway association need more real time, not guest time.
     const setup = await page.evaluate(({ code, tickMHz }) => window.OpenHWE2E.setupCircuit({
       components: [
-        { id: 'esp1', type: 'openhw-esp32', attrs: { macAddress: '24:6F:28:00:00:31', ...(tickMHz ? { tickMHz } : {}) }, x: 100, y: 100 },
+        { id: 'esp1', type: 'openhw-esp32', attrs: { gateway: '1', gatewayUrl: 'ws://127.0.0.1:5030/api/network-gateway', macAddress: '24:6F:28:00:00:31', ...(tickMHz ? { tickMHz } : {}) }, x: 100, y: 100 },
       ],
       wires: [],
       code,

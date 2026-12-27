@@ -75,7 +75,7 @@ describe('engine byte integrity (check:engine-bytes)', () => {
     const res = runCheck();
     const ids = res.engines.map((e) => e.id);
     for (const expected of [
-      'stm32f1-emu', 'pico-emu', 'esp32-emu', 'stm32f4-emu',
+      'pico-emu', 'esp32-emu', 'stm32f4-emu',
       'nrf52833-periph-wasm', '8086emu', 'avr8js',
     ]) {
       assert.ok(ids.includes(expected), `engine not listed: ${expected}`);

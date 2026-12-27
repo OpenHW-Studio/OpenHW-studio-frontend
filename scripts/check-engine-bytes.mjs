@@ -83,64 +83,7 @@ const REPO_ROOT = path.resolve(__dirname, '..')
 //   file.owner    path relative to ownerBuild.
 // ─────────────────────────────────────────────────────────────────────────────
 const ENGINES = [
-  {
-    id: 'stm32f1-emu',
-    label: 'STM32F1 (Blue Pill / F103 / GD32)',
-    // 2026-11-29: owner history confirms glue 43c24f16 has been unchanged
-    // since 1e2658b (2026-10-10), while the wasm was rebuilt with that same
-    // glue at 6f22bd7 (2026-10-20) to 641abe52. Both pkg/ and site/ carry
-    // the matched pair, so the repo now pins 641abe52 (was d1e69c28).
-    ownerRoot: '/home/danish1075/Documents/stm32 emu blue pill',
-    ownerBuild: 'pkg',
-    refreshRecipe: 'src/engines/stm32f1-emu/README.md',
-    groups: [
-      {
-        id: 'wasm-pair',
-        pair: true,
-        note: 'wasm-bindgen glue + engine wasm — MUST be from one build',
-        files: [
-          {
-            name: 'stm32_bluepill_wasm.js',
-            role: 'glue',
-            pinned: 'src/engines/stm32f1-emu/pkg/stm32_bluepill_wasm.js',
-            copies: ['public/vendor/board-engines/stm32f1-emu/pkg/stm32_bluepill_wasm.js'],
-            owner: 'stm32_bluepill_wasm.js',
-          },
-          {
-            name: 'stm32_bluepill_wasm_bg.wasm',
-            role: 'wasm',
-            pinned: 'src/engines/stm32f1-emu/pkg/stm32_bluepill_wasm_bg.wasm',
-            copies: [
-              'public/vendor/board-engines/stm32f1-emu/pkg/stm32_bluepill_wasm_bg.wasm',
-              'public/wasm/stm32_bluepill_wasm_bg.wasm',
-            ],
-            owner: 'stm32_bluepill_wasm_bg.wasm',
-          },
-        ],
-      },
-      {
-        id: 'facades',
-        pair: false,
-        note: 'wasm-bindgen facade + board facade (call the wasm exports)',
-        files: [
-          {
-            name: 'emulator.js',
-            role: 'facade',
-            pinned: 'src/engines/stm32f1-emu/pkg/emulator.js',
-            copies: ['public/vendor/board-engines/stm32f1-emu/pkg/emulator.js'],
-            owner: 'emulator.js',
-          },
-          {
-            name: 'stm32f1.js',
-            role: 'facade',
-            pinned: 'src/engines/stm32f1-emu/pkg/stm32f1.js',
-            copies: ['public/vendor/board-engines/stm32f1-emu/pkg/stm32f1.js'],
-            owner: 'stm32f1.js',
-          },
-        ],
-      },
-    ],
-  },
+  // (stm32f1-emu retired: all STM32F1/GD32F1 boards run on unified stm32f4-emu.)
   {
     id: 'pico-emu',
     label: 'Pico / Pico 2 (RP2040 / RP2350)',
@@ -166,7 +109,10 @@ const ENGINES = [
             name: 'picoemu.wasm.wasm',
             role: 'wasm',
             pinned: 'src/engines/pico-emu/picoemu.wasm.wasm',
-            copies: ['public/wasm/picoemu.wasm.wasm'],
+            copies: [
+              'public/wasm/picoemu.wasm.wasm',
+              'public/vendor/board-engines/pico-emu/picoemu.wasm.wasm',
+            ],
             owner: 'picoemu.wasm.wasm',
           },
         ],
@@ -187,7 +133,7 @@ const ENGINES = [
       {
         id: 'bridge-wasm',
         pair: false,
-        note: 'pinned rebuilt bridge wasm sha256 97ccace351a4287e4990fb8dbe3a227af2717ec316dec5aa7008bb4dc2484e12 (152 exports incl. can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
+        note: 'pinned rebuilt bridge wasm sha256 bfc7817eda7d21e665bd55c69b2d7704487c4bc1b5ff8a05afa0b75e39e0c70e (169 exports incl. esp32sim_bridge_touch_set; repin-31 from engine md 6f99d8c1+ carries the C6 802.15.4 plain-ACK frame-pending bit from PENDING_CFG at ACK start, unblocking Zigbee coordinator + end-device join/bind/toggle (verified native + browser), plus repin-30 region-entry batching under --realtime, S31 inline-mem JIT and the Bus::has_inline_mem dyn fix; can_* TWAI ABI, usb_* TinyUSB page-host ABI, wifi_radius_* enterprise ABI, radio154 thread relay + set_pending, set_console, wifi_sta, esp32sim_jit_stats, i2c regfile; classic SBv1/SBv2 + flash-encryption, fused counter loops, CAN-FD model, OT-attach nonce fix); fetched by esp32sc-runner.ts from /wasm/esp32sim-bridge.wasm; three repo copies must stay byte-identical',
         files: [
           {
             name: 'esp32sim-bridge.wasm',
