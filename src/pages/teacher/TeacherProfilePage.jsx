@@ -1,5 +1,6 @@
+import MyCertificates from '../../components/certification/MyCertificates.jsx'
 import { useEffect, useMemo, useState } from 'react'
-import { BookOpenCheck, Building2, CalendarDays, GraduationCap, Home, Loader2, Mail, MapPin, Monitor, PenSquare, Settings, UserCircle2, X } from 'lucide-react'
+import { Award, BookOpenCheck, Building2, CalendarDays, GraduationCap, Home, Loader2, Mail, MapPin, Monitor, PenSquare, Settings, UserCircle2, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import ClassroomSidebar from '../../components/common/ClassroomSidebar.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
@@ -30,6 +31,7 @@ const buildFormState = (user) => ({
 export default function TeacherProfilePage() {
   const navigate = useNavigate()
   const { user, logout, updateUserSession } = useAuth()
+  const [showCertificates, setShowCertificates] = useState(false)
   const [form, setForm] = useState(() => buildFormState(user))
   const [avatarStyle, setAvatarStyle] = useState('bottts')
   const [uploadCooldownAt, setUploadCooldownAt] = useState(null)
@@ -66,7 +68,8 @@ export default function TeacherProfilePage() {
   const sidebarLinks = [
     { key: 'home', label: 'Home', icon: Home, isActive: false, onClick: () => navigate('/teacher/dashboard') },
     { key: 'simulator', label: 'Open Simulator', icon: Monitor, isActive: false, onClick: () => navigate('/simulator') },
-    { key: 'settings', label: 'Settings', icon: Settings, isActive: false, onClick: () => navigate('/teacher/dashboard') }
+    { key: 'settings', label: 'Settings', icon: Settings, isActive: false, onClick: () => navigate('/teacher/dashboard') },
+    { key: 'certificates', label: 'My Certificates', icon: Award, isActive: showCertificates, onClick: () => setShowCertificates(true) }
   ]
 
   const handleLogout = async () => {
@@ -181,6 +184,11 @@ export default function TeacherProfilePage() {
       />
 
       <main className="teacher-dashboard-main teacher-dashboard-main--with-fixed-sidebar">
+        {showCertificates ? (
+          <div className="student-profile-shell">
+            <MyCertificates user={user} onBack={() => setShowCertificates(false)} />
+          </div>
+        ) : (
         <section className="student-profile-shell">
           <section className="student-profile-hero">
             <div className="student-profile-hero__media">
@@ -359,6 +367,7 @@ export default function TeacherProfilePage() {
             </div>
           </section>
         </section>
+        )}
       </main>
 
       {isEditOpen ? (

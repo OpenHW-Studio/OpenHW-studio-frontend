@@ -1,5 +1,7 @@
+import MyCertificates from '../../components/certification/MyCertificates.jsx'
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Award,
   BookOpen,
   Building2,
   CalendarDays,
@@ -86,6 +88,7 @@ const buildFormState = (user) => ({
 export default function StudentProfilePage() {
   const navigate = useNavigate()
   const { user, logout, updateUserSession } = useAuth()
+  const [showCertificates, setShowCertificates] = useState(false)
   const [form, setForm] = useState(() => buildFormState(user))
   const [uploadingImage, setUploadingImage] = useState(false)
   const [uploadCooldownAt, setUploadCooldownAt] = useState(null)
@@ -555,6 +558,15 @@ export default function StudentProfilePage() {
                 <BookOpen className="w-4 h-4" />
                 Join Class
               </button>
+              <button
+                type="button"
+                onClick={() => setShowCertificates(true)}
+                className={`student-db-sidebar__link${showCertificates ? ' is-active' : ''}`}
+                aria-pressed={showCertificates}
+              >
+                <Award size={16} aria-hidden="true" />
+                My Certificates
+              </button>
             </nav>
           </div>
 
@@ -582,6 +594,11 @@ export default function StudentProfilePage() {
 
         {/* Content Column Area */}
         <main className="student-db-content">
+          {showCertificates ? (
+            <div className="student-profile-shell" style={{ width: '100%', maxWidth: '1200px', margin: '0 auto' }}>
+              <MyCertificates user={user} onBack={() => setShowCertificates(false)} />
+            </div>
+          ) : (
           <section className="student-profile-shell" style={{ width: '100%', maxWidth: '1200px', margin: '0 auto' }}>
             <section className="student-profile-hero">
               <div className="student-profile-hero__media">
@@ -749,6 +766,7 @@ export default function StudentProfilePage() {
               </div>
             </section>
           </section>
+          )}
         </main>
       </div>
 

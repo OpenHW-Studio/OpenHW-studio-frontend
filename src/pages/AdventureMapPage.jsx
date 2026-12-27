@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import CertificateModal from '../components/certification/CertificateModal'
 import { isArduinoJourneyComplete, getArduinoCertificationProgress } from '../services/certification/certificateService'
-import { fetchAdventureMapById, claimAdventureCertificate } from '../services/adventureMapService'
+import { fetchAdventureMapById } from '../services/adventureMapService'
 import { saveLastAdventureUrl, getRoleDashboardPath, getRoleProfilePath } from '../utils/navigationUtils'
 
 // ─── Arduino journey worlds ──────────────────────────────────────────────────
@@ -2047,7 +2047,7 @@ export default function AdventureMapPage() {
                 </div>
 
                 {/* Mobile Cert Pill */}
-                {activeJourney === 'arduino' && (
+                {(customMapData ? customMapData.certification?.enabled : activeJourney === 'arduino') && (
                   <div
                     onClick={() => {
                       if (arduinoCertStats.isComplete) {
@@ -2272,7 +2272,7 @@ export default function AdventureMapPage() {
               </div>
 
               {/* Arduino Certification Pill */}
-              {activeJourney === 'arduino' && (
+              {(customMapData ? customMapData.certification?.enabled : activeJourney === 'arduino') && (
                 <button
                   onClick={() => {
                     if (arduinoCertStats.isComplete) {
@@ -2618,15 +2618,8 @@ export default function AdventureMapPage() {
         isOpen={showCertModal}
         onClose={() => setShowCertModal(false)}
         user={user}
-        track={customMapData ? 'arduino' : (journeyParam === 'esp32' ? 'esp32' : 'arduino')}
-        trackTitle={customMapData?.certification?.title || customMapData?.title || (journeyParam === 'esp32' ? 'Certified IoT Systems Architect — ESP32 & FreeRTOS' : 'Certified Embedded Systems Specialist — Arduino Architecture')}
-        completedProjects={completedProjects}
-        totalLabs={customMapData ? resolvedProjects.length : undefined}
-        customSvg={customMapData?.certification?.customSvg}
-        issuerName={customMapData?.certification?.issuerName}
-        description={customMapData?.certification?.description}
-        accentColor={customMapData?.certification?.accentColor}
-        adventureMapId={customMapData?._id}
+        track={activeJourney}
+        adventureMapId={customMapData ? customMapId : null}
       />
     </div>
   )
