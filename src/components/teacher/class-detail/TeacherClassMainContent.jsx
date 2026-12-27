@@ -33,6 +33,7 @@ function TeacherStreamTab({
   onPostNotice,
   postingNotice,
   avatarInitials,
+  user,
   streamItems,
   teacherName,
   classId,
@@ -47,7 +48,13 @@ function TeacherStreamTab({
         className="teacher-announce-box teacher-announce-box--stream teacher-announce-box--flat"
         onSubmit={onPostNotice}
       >
-        <div className="teacher-announce-box__avatar">{avatarInitials}</div>
+        <div className="teacher-announce-box__avatar">
+          {user?.image ? (
+            <img src={user.image} alt={teacherName || 'Profile'} style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+          ) : (
+            avatarInitials
+          )}
+        </div>
         <input
           type="text"
           value={noticeInput}
@@ -72,6 +79,7 @@ function TeacherStreamTab({
               key={`stream-${item.type}-${item.id}`}
               item={item}
               avatarInitials={avatarInitials}
+              userImage={user?.image}
               teacherName={teacherName}
               classId={classId}
               showCommentInput={true}

@@ -63,6 +63,17 @@ const parseAvatarUrl = (url) => {
   return null;
 };
 
+import { uploadClassroomFiles } from '../../components/teacher/class-detail/uploadUtils.js'
+import { getDiceBearAvatarUrl } from '../auth/SignupPage.jsx'
+
+const AVATAR_STYLES = [
+  { id: 'bottts', label: 'Robots' },
+  { id: 'avataaars', label: 'Avatars' },
+  { id: 'adventurer', label: 'Adventurer' },
+  { id: 'micah', label: 'Micah' },
+]
+const AVATAR_SEEDS = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta']
+
 const buildFormState = (user) => ({
   name: user?.name || '',
   college: user?.college || '',
@@ -76,6 +87,8 @@ export default function StudentProfilePage() {
   const navigate = useNavigate()
   const { user, logout, updateUserSession } = useAuth()
   const [form, setForm] = useState(() => buildFormState(user))
+  const [uploadingImage, setUploadingImage] = useState(false)
+  const [uploadCooldownAt, setUploadCooldownAt] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
@@ -260,6 +273,35 @@ export default function StudentProfilePage() {
   }
 
 
+
+  const handleImageUpload = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setUploadingImage(true)
+    setError('')
+    try {
+      const [image] = await uploadClassroomFiles([file], {
+        category: 'profiles', classId: 'student', maxFiles: 1, allowedTypes: ['image'],
+      })
+      if (image) {
+        setForm((prev) => ({ ...prev, image }))
+        setUploadCooldownAt(Date.now())
+      }
+    } catch (err) {
+      const msg = err.message || 'Failed to upload profile image'
+      setError(msg)
+      if (msg.toLowerCase().includes('12 hours')) {
+        setUploadCooldownAt(Date.now())
+      }
+    } finally {
+      setUploadingImage(false)
+    }
+  }
+
+  const handleRemoveImage = () => {
+    setForm((prev) => ({ ...prev, image: '' }))
+  }
 
   const handleSubmit = async (event) => {
     event.preventDefault()
@@ -467,9 +509,18 @@ export default function StudentProfilePage() {
           <div className="student-db-sidebar__top">
             {/* Workstation Profile Card */}
             <div className="student-db-profile-card">
-              <div className="student-db-profile-card__monogram">
-                {avatarInitials}
-              </div>
+              {user?.image ? (
+                <img
+                  src={user.image}
+                  alt={user?.name || 'Profile'}
+                  className="student-db-profile-card__monogram"
+                  style={{ objectFit: 'cover' }}
+                />
+              ) : (
+                <div className="student-db-profile-card__monogram">
+                  {avatarInitials}
+                </div>
+              )}
               <div className="student-db-profile-card__info">
                 <span className="student-db-profile-card__title">
                   {user?.name || "Kernel v4.2"}
@@ -716,133 +767,110 @@ export default function StudentProfilePage() {
             </header>
 
             <form className="student-profile-form" onSubmit={handleSubmit}>
-              <div className="student-profile-form__top-section">
-                {/* Left: Dicebear builder */}
-                <div className="student-profile-dicebear-builder">
-                  <div className="hardware-card">
-                    <div className="hardware-card__header">
-                      <span>LIVE PROFILE PREVIEW</span>
-                      <span className="hardware-card__signal">
-                        <Activity className="w-3.5 h-3.5 animate-pulse" />
-                        <span>ONLINE</span>
+              {error && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                  }}
+                >
+                  {error}
+                </div>
+              )}
+              <div className="student-profile-upload">
+                <div className="student-profile-upload__copy">
+                  <strong>Profile Image</strong>
+                  <small>Upload a clear photo for your student profile. Supported: JPG, PNG (Max 2MB).</small>
+                  {(() => {
+                    const last = uploadCooldownAt || (user?.lastProfilePhotoUploadAt ? new Date(user.lastProfilePhotoUploadAt).getTime() : 0)
+                    const rem = last ? (12 * 60 * 60 * 1000) - (Date.now() - last) : 0
+                    if (rem <= 0) return null
+                    const h = Math.floor(rem / (60 * 60 * 1000))
+                    const m = Math.ceil((rem % (60 * 60 * 1000)) / (60 * 1000))
+                    return (
+                      <small style={{ display: 'block', marginTop: 6, color: '#b45309', fontWeight: 600 }}>
+                        Upload cooldown: You can upload a new custom photo in {h}h {m}m (preset avatars remain available).
+                      </small>
+                    )
+                  })()}
+                </div>
+                <label className="teacher-upload-dropzone teacher-upload-dropzone--image student-profile-upload__dropzone">
+                  <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={handleImageUpload} disabled={uploadingImage} />
+                  {form.image ? (
+                    <span className="student-profile-upload__filled">
+                      <img src={form.image} alt={form.name || "Student"} className="student-profile-upload__image student-profile-upload__image--large" />
+                      <span className="student-profile-upload__overlay">
+                        {uploadingImage ? (
+                          <>
+                            <Loader2 size={18} className="teacher-spin" />
+                            Uploading...
+                          </>
+                        ) : (
+                          "Change Image"
+                        )}
                       </span>
-                    </div>
-
-                    <div className="hardware-card__preview-area">
-                      <img
-                        src={`https://api.dicebear.com/9.x/${avatarStyle}/svg?seed=${avatarSeed}`}
-                        alt="Profile Preview"
-                        className="hardware-card__avatar"
-                      />
-                      <div className="hardware-card__chip-icon">
-                        <Cpu className="w-4 h-4 text-orange-600 animate-pulse" />
-                      </div>
-                    </div>
-
-                    <div className="hardware-card__footer">
-                      <span>ID: READY</span>
-                      <span>V.1.0.4</span>
-                    </div>
-                  </div>
-
-                  <div className="hardware-tabs-wrapper">
-                    <button
-                      type="button"
-                      onClick={prevStyle}
-                      className="hardware-slider-btn"
-                      title="Previous Style"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-
-                    <div className="hardware-tabs-slider">
-                      <button
-                        type="button"
-                        onClick={prevStyle}
-                        className="hardware-tab-slide is-adjacent"
-                      >
-                        {STYLE_PRESETS[getAdjacentIndex(-1)].label.toUpperCase()}
-                      </button>
-
-                      <button
-                        type="button"
-                        className="hardware-tab-slide is-active"
-                      >
-                        {STYLE_PRESETS[styleIndex].label.toUpperCase()}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={nextStyle}
-                        className="hardware-tab-slide is-adjacent"
-                      >
-                        {STYLE_PRESETS[getAdjacentIndex(1)].label.toUpperCase()}
-                      </button>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={nextStyle}
-                      className="hardware-slider-btn"
-                      title="Next Style"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="hardware-grid-wrapper">
-                    <button
-                      type="button"
-                      onClick={prevPage}
-                      className="hardware-slider-btn"
-                      title="Previous Page"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-
-                    <div className="hardware-grid">
-                      {currentPageSeeds.map((seed) => (
-                        <button
-                          key={seed}
-                          type="button"
-                          onClick={() => {
-                            setAvatarSeed(seed);
-                            setForm(c => ({ ...c, image: `https://api.dicebear.com/9.x/${avatarStyle}/svg?seed=${seed}` }));
-                          }}
-                          className={`hardware-grid-item ${avatarSeed === seed ? "is-selected" : ""}`}
-                          title={`Seed: ${seed}`}
-                        >
-                          <img
-                            src={`https://api.dicebear.com/9.x/${avatarStyle}/svg?seed=${seed}&size=40`}
-                            alt={seed}
-                            className="w-10 h-10 object-contain"
-                          />
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={nextPage}
-                      className="hardware-slider-btn"
-                      title="Next Page"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
+                    </span>
+                  ) : (
+                    <span className="teacher-upload-dropzone__empty">
+                      {uploadingImage ? <Loader2 size={18} className="teacher-spin" /> : null}
+                      {uploadingImage ? "Uploading..." : "Upload New Image"}
+                    </span>
+                  )}
+                </label>
+                {form.image ? (
                   <button
                     type="button"
-                    onClick={handleRandomize}
-                    className="hardware-random-btn"
+                    className="student-profile-upload__remove"
+                    onClick={handleRemoveImage}
+                    aria-label="Remove profile image"
                   >
-                    <Shuffle className="w-3.5 h-3.5" />
-                    [ RANDOMIZE AVATAR ]
+                    <X size={14} />
                   </button>
-                </div>
+                ) : null}
+              </div>
 
-                {/* Right: Info fields */}
-                <div className="student-profile-form__grid">
+              <div className="teacher-profile-avatar-picker">
+                <div className="teacher-profile-avatar-picker__header">
+                  <span>Or choose a preset avatar</span>
+                  <div className="teacher-profile-avatar-picker__styles">
+                    {AVATAR_STYLES.map((style) => (
+                      <button
+                        key={style.id}
+                        type="button"
+                        className={`teacher-profile-avatar-picker__style-btn ${avatarStyle === style.id ? "is-active" : ""}`}
+                        onClick={() => setAvatarStyle(style.id)}
+                      >
+                        {style.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="teacher-profile-avatar-picker__grid">
+                  {AVATAR_SEEDS.map((seed) => {
+                    const url = getDiceBearAvatarUrl(avatarStyle, seed)
+                    const isSelected = form.image === url
+                    return (
+                      <button
+                        key={seed}
+                        type="button"
+                        className={`teacher-profile-avatar-picker__item ${isSelected ? "is-selected" : ""}`}
+                        onClick={() => setForm((prev) => ({ ...prev, image: url }))}
+                        title={`Select ${seed} avatar`}
+                      >
+                        <img src={url} alt={`${seed} avatar`} />
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="student-profile-form__grid">
                   <label className="student-profile-field">
                     <span>Full Name</span>
                     <input name="name" value={form.name} onChange={handleChange} placeholder="Enter your full name" />
@@ -877,7 +905,6 @@ export default function StudentProfilePage() {
                     <span>Academic Biography</span>
                     <textarea name="bio" rows="4" value={form.bio} onChange={handleChange} placeholder="Tell your teacher and classmates about yourself" style={{ minHeight: "90px" }} />
                   </label>
-                </div>
               </div>
 
               {error ? <p className="teacher-inline-state teacher-inline-state--error">{error}</p> : null}

@@ -1064,7 +1064,16 @@ export default function TeacherClassDetailPage() {
         <aside className="student-db-sidebar">
           <div className="student-db-sidebar__top">
             <div className="student-db-profile-card">
-              <div className="student-db-profile-card__monogram">{avatarInitials}</div>
+              {user?.image ? (
+                <img
+                  src={user.image}
+                  alt={user?.name || 'Profile'}
+                  className="student-db-profile-card__monogram"
+                  style={{ objectFit: 'cover' }}
+                />
+              ) : (
+                <div className="student-db-profile-card__monogram">{avatarInitials}</div>
+              )}
               <div className="student-db-profile-card__info">
                 <span className="student-db-profile-card__title">{user?.name || 'Teacher'}</span>
                 <span className="student-db-profile-card__sub">TEACHER · Authenticated</span>

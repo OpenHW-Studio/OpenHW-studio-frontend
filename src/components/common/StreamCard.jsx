@@ -7,6 +7,7 @@ import ClassroomAttachmentBlock from './ClassroomAttachmentBlock.jsx'
 export default function StreamCard({
   item,
   avatarInitials,
+  userImage,
   teacherName,
   classId,
   showCommentInput = true,
@@ -18,6 +19,7 @@ export default function StreamCard({
 }) {
   const authorName = item.type === 'notice' ? (item.createdBy?.name || 'Teacher') : 'Assignment'
   const authorLetters = item.type === 'notice' ? getAvatarLetters(item.createdBy?.name, avatarInitials) : 'A'
+  const authorImage = item.type === 'notice' ? (item.createdBy?.image || userImage) : null
   const subtitle = item.type === 'assignment'
     ? (item.dueDate ? `Due ${formatDateTime(item.dueDate)}` : `Posted ${formatDateTime(item.createdAt)}`)
     : formatDateTime(item.createdAt)
@@ -28,7 +30,13 @@ export default function StreamCard({
     >
       <header className="teacher-stream-card__header">
         <div className="teacher-stream-card__author">
-          <div className="teacher-stream-card__avatar" aria-hidden="true">{authorLetters}</div>
+          <div className="teacher-stream-card__avatar" aria-hidden="true">
+            {authorImage ? (
+              <img src={authorImage} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }} />
+            ) : (
+              authorLetters
+            )}
+          </div>
           <div className="teacher-stream-card__meta">
             <h4>{authorName}</h4>
             <small>{subtitle}</small>
@@ -82,6 +90,7 @@ export default function StreamCard({
         <footer className="teacher-stream-card__footer">
           <CommentInput
             avatarText={avatarInitials}
+            avatarImage={userImage}
             classId={classId}
             postId={item.id}
             postType={item.type}

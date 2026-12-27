@@ -439,7 +439,16 @@ export default function TeacherDashboard() {
           <div className="student-db-sidebar__top">
             {/* Profile card */}
             <div className="student-db-profile-card">
-              <div className="student-db-profile-card__monogram">{initials}</div>
+              {user?.image ? (
+                <img
+                  src={user.image}
+                  alt={user?.name || 'Profile'}
+                  className="student-db-profile-card__monogram"
+                  style={{ objectFit: 'cover' }}
+                />
+              ) : (
+                <div className="student-db-profile-card__monogram">{initials}</div>
+              )}
               <div className="student-db-profile-card__info">
                 <span className="student-db-profile-card__title">{user?.name || firstName}</span>
                 <span className="student-db-profile-card__sub">TEACHER · Authenticated</span>
