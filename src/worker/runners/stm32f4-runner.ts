@@ -872,7 +872,40 @@ export class Stm32f4Runner extends ArmRunnerBase {
             // adding it raw per slice would inflate simCycleCount
             // quadratically and break every step-domain delay.
             const d = this.f4Delta(Number(r?.instCount), s);
-            try { (this as any).simCycleCount += d; } catch { /* ignore */ }
+            // F1 DHT22 active transaction: SysTick->VAL advances in CPU
+            // cycles (~1.5x–2.0x per instruction on Cortex-M3), while
+            // f4Delta returns retired instructions. Using instructions
+            // alone makes delayMicroseconds(55) finish in ~28us of
+            // simCycleCount — ~1.6us BEFORE DHT22's 30us ACK LOW —
+            // causing DHT::read() to treat ACK LOW/HIGH as a leading '0'
+            // bit (right-shifting 24.00/50.00 -> 12.00/25.00, cksum 0xE5->0x72).
+            let stepCycles = d;
+            if (this.isF1Chip() && typeof mcu.periphRead === 'function') {
+                try {
+                    if (this.dhtFineEngaged()) {
+                        const csr = mcu.periphRead(0xE000E010, 4) >>> 0;
+                        const load = mcu.periphRead(0xE000E014, 4) >>> 0;
+                        const val = mcu.periphRead(0xE000E018, 4) >>> 0;
+                        const prevVal = (this as any)._f1DhtSysTickVal;
+                        if ((csr & 1) && load > 0) {
+                            if (typeof prevVal === 'number' && prevVal <= load) {
+                                const tickDelta = prevVal >= val
+                                    ? (prevVal - val)
+                                    : (load + 1 + prevVal - val);
+                                if (tickDelta >= d && tickDelta <= d * 4) {
+                                    stepCycles = tickDelta;
+                                }
+                            }
+                            (this as any)._f1DhtSysTickVal = val;
+                        } else {
+                            (this as any)._f1DhtSysTickVal = undefined;
+                        }
+                    } else {
+                        (this as any)._f1DhtSysTickVal = undefined;
+                    }
+                } catch { /* fall back to instruction delta */ }
+            }
+            try { (this as any).simCycleCount += stepCycles; } catch { /* ignore */ }
             try { (this as any).drainDueCallbacks(); } catch { /* scheduler never breaks the tick */ }
             try { (this as any).pollGpioBidirectional(); } catch { /* poll never breaks the tick */ }
             remaining -= s;
@@ -1505,6 +1538,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     delete (self as any).f4FinePresent; delete (self as any).f4NeoPresent;
                     delete (self as any).f4SpiFine; delete (self as any).f4I2cFine; delete (self as any).f4I2cBusy;
                     delete (self as any).f4RtcMirror; delete (self as any).f4RtcKey; delete (self as any).f4DhtDrive;
+                    delete (self as any)._f1DhtSysTickVal;
                     delete (self as any).f4SaiTick;
                     delete (self as any).f4NeedsLevel; delete (self as any).f4AdcLast; delete (self as any).f4DrainCount;
                     let cell = '';
