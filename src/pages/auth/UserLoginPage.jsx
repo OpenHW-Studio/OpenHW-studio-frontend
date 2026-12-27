@@ -119,20 +119,44 @@ export default function UserLoginPage() {
         {/* Right Panel: User Login Form */}
         <section className="auth-hardware-panel">
           <div className="hardware-panel-container">
-            <div className="hardware-switch-wrapper" style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", marginBottom: "20px" }}>
               <button
                 type="button"
                 onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/"))}
-                className="hardware-switch-btn"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "6px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
+                  background: "transparent",
+                  color: "#64748b",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
               >
-                <span>← BACK</span>
+                <span>← Back</span>
               </button>
               <button
                 type="button"
                 onClick={() => navigate("/")}
-                className="hardware-switch-btn"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "6px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid rgba(148, 163, 184, 0.35)",
+                  background: "transparent",
+                  color: "#64748b",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
               >
-                <span>HOME</span>
+                <span>Home</span>
               </button>
             </div>
 
