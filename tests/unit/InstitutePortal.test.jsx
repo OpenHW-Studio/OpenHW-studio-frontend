@@ -157,6 +157,25 @@ describe('InstituteLoginPage', () => {
     fireEvent.click(screen.getByTestId('institute-otp-back'));
     expect(screen.getByTestId('institute-login-form')).toBeTruthy();
   });
+
+  it('reads ?otpToken and scrubs sensitive OAuth query params from the URL bar', async () => {
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+
+    render(
+      <MemoryRouter initialEntries={['/institute/login?otpToken=tok-abc&emailMasked=a***%40school.edu']}>
+        <AuthProvider>
+          <InstituteLoginPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('institute-otp-form')).toBeTruthy();
+    });
+    expect(screen.getByTestId('institute-login-info').textContent).toContain('a***@school.edu');
+    expect(replaceSpy).toHaveBeenCalledWith({}, document.title, '/institute/login');
+    replaceSpy.mockRestore();
+  });
 });
 
 describe('InstituteDashboardPage', () => {

@@ -94,6 +94,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname === '127.0.0.1' ||
     url.pathname.startsWith('/api') ||
     url.pathname.startsWith('/auth') ||
+    url.pathname.startsWith('/gw') ||
     url.pathname.startsWith('/ws') ||
     url.pathname.startsWith('/@') ||
     url.pathname.includes('node_modules') ||

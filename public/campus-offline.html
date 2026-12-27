@@ -200,8 +200,19 @@
         var params = new URLSearchParams(location.search);
         var cloudOverride = params.get('cloud');
         var cloudLink = document.getElementById('btn-cloud');
-        if (cloudOverride && cloudLink && /^https?:\/\//i.test(cloudOverride)) {
-          cloudLink.setAttribute('href', cloudOverride);
+        if (cloudOverride && cloudLink && cloudOverride.length <= 512) {
+          try {
+            var parsedCloud = new URL(cloudOverride);
+            if (
+              (parsedCloud.protocol === 'http:' || parsedCloud.protocol === 'https:') &&
+              !parsedCloud.username &&
+              !parsedCloud.password
+            ) {
+              cloudLink.setAttribute('href', parsedCloud.toString());
+            }
+          } catch (e) {
+            // Ignore malformed cloud override URL.
+          }
         }
 
         var retryBtn = document.getElementById('btn-retry');

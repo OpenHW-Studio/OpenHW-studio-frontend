@@ -324,9 +324,9 @@ export const parseStudentCsv = (csvText) => {
   return dataRows
     .map((cols) => ({
       name: cols[nameIdx] || '',
-      email: cols[emailIdx] || '',
+      email: (cols[emailIdx] || '').toLowerCase(),
       ...(passwordIdx >= 0 && cols[passwordIdx] ? { password: cols[passwordIdx] } : {}),
       ...(gradeIdx >= 0 && cols[gradeIdx] ? { grade: cols[gradeIdx] } : {}),
     }))
-    .filter((row) => row.email);
+    .filter((row) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email));
 };

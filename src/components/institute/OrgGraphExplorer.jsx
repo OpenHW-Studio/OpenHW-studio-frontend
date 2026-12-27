@@ -710,7 +710,12 @@ export default function OrgGraphExplorer({
                       type="button"
                       disabled={actionBusy}
                       onClick={() => {
-                        const pw = newPasswordDraft.trim() || `OHW-${Math.random().toString(36).slice(2, 10)}`;
+                        const typed = newPasswordDraft.trim();
+                        if (typed && typed.length < 8) {
+                          setPaneMessage({ ok: false, text: 'Password must be at least 8 characters.' });
+                          return;
+                        }
+                        const pw = typed || `OHW-${Math.random().toString(36).slice(2, 10)}`;
                         runAction({ newPassword: pw }, `Password reset to: ${pw}`);
                       }}
                       className="og-btn og-btn--primary"

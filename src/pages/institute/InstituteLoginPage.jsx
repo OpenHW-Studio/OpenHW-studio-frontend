@@ -31,6 +31,7 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
   }, [isAuthenticated, role, navigate]);
 
   // Handle Google OAuth redirect params (?error=... or ?otpToken=/pendingToken=...&emailMasked=...)
+  // Scrub sensitive params from the URL bar immediately after reading.
   useEffect(() => {
     const params = new URLSearchParams(location.search || '');
     const errParam = params.get('error');
@@ -45,7 +46,15 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
       setStep('otp');
       setInfo(`A 6-digit verification code was sent to ${masked || 'your email'}.`);
     }
-  }, [location.search]);
+
+    if (errParam || otpTok || masked) {
+      try {
+        window.history.replaceState({}, document.title, location.pathname);
+      } catch {
+        // ignore in restricted environments
+      }
+    }
+  }, [location.pathname, location.search]);
 
   const handleOtpChallenge = (res) => {
     if (res?.otpRequired && res?.pendingToken) {
