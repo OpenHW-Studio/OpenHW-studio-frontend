@@ -729,14 +729,16 @@
           {
             "title": "ESP32 PWM Fan Speed Control",
             "slug": "esp32-pwm-fan-control",
-            "description": "Control DC motor fan speed via LEDC PWM using a potentiometer on GPIO 34.",
+            "description": "Control DC motor fan speed via LEDC PWM and motor driver using a potentiometer on GPIO 34.",
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
               "Potentiometer",
-              "DC Motor"
+              "DC Motor",
+              "Power Supply",
+              "Motor Driver"
             ],
-            "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 34 (ADC1_CH6, 0 - 3.3V)\n * Output: GPIO 18 (LEDC PWM to DC Motor/Fan)\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 18;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES  = 8; // 8-bit (0 - 255)\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // ESP32 Arduino Core 3.x unified LEDC API\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 03: ESP32 PWM Fan Speed Control     \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(POT_PIN);\n  int dutyCycle = map(rawAdc, 0, 4095, 0, 255);\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"[PWM] ADC Raw: %4d | Duty: %3d/255 | Fan Speed: %5.1f %%\\n\",\n                rawAdc, dutyCycle, dutyPercent);\n  delay(300);\n}\n",
+            "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n *\n * Potentiometer: GPIO 34\n * Motor PWM: GPIO 5\n * Motor IN1: GPIO 15\n * Motor IN2: GPIO 2\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 5;\nconst int IN1 = 15;\nconst int IN2 = 2;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES = 8;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(IN1, OUTPUT);\n  pinMode(IN2, OUTPUT);\n\n  // ESP32 Arduino Core 3.x PWM configuration\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  // Set motor direction\n  digitalWrite(IN1, HIGH);\n  digitalWrite(IN2, LOW);\n\n  Serial.println(\"ESP32 PWM Fan Speed Control Started\");\n}\n\nvoid loop() {\n  int rawADC = analogRead(POT_PIN);\n\n  int dutyCycle = map(rawADC, 0, 4095, 0, 255);\n\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  // Apply PWM to motor driver\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"ADC: %4d | PWM: %3d/255 | Speed: %.1f%%\\n\",\n                rawADC, dutyCycle, dutyPercent);\n\n  delay(300);\n}",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -757,21 +759,64 @@
                     "id": "pot1",
                     "type": "openhw-potentiometer",
                     "label": "Rotary Potentiometer",
-                    "x": 80,
-                    "y": 200,
+                    "x": 45,
+                    "y": 147,
+                    "w": 120,
+                    "h": 120,
                     "rotation": 0,
                     "attrs": {
-                      "value": "50"
+                      "value": 67
                     }
                   },
                   {
                     "id": "motor1",
                     "type": "openhw-motor",
                     "label": "DC Fan Motor",
-                    "x": 480,
-                    "y": 220,
+                    "x": 675,
+                    "y": 305,
+                    "w": 200,
+                    "h": 100,
+                    "rotation": 90,
+                    "attrs": {
+                      "targetBoard": "esp32"
+                    }
+                  },
+                  {
+                    "id": "powersupply",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 675,
+                    "y": 425,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "5.0"
+                    }
+                  },
+                  {
+                    "id": "motor-driver_motor1",
+                    "type": "openhw-motor-driver",
+                    "label": "Motor Driver",
+                    "x": 1075,
+                    "y": 305,
+                    "w": 80,
+                    "h": 80,
                     "rotation": 0,
                     "attrs": {}
+                  },
+                  {
+                    "id": "power-supply_motor1",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 1175,
+                    "y": 305,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "12.0"
+                    }
                   }
                 ],
                 "connections": [
@@ -779,38 +824,177 @@
                     "id": "w_pot_gnd",
                     "from": "pot1:1",
                     "to": "esp32:GND.2",
-                    "color": "black"
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "1",
+                    "toLabel": "GND.2"
                   },
                   {
                     "id": "w_pot_vcc",
                     "from": "pot1:2",
                     "to": "esp32:3V3",
-                    "color": "red"
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "2",
+                    "toLabel": "3V3"
                   },
                   {
                     "id": "w_pot_sig",
                     "from": "pot1:SIG",
                     "to": "esp32:34",
-                    "color": "orange"
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "SIG",
+                    "toLabel": "34"
                   },
                   {
-                    "id": "w_pwm_out",
-                    "from": "esp32:18",
-                    "to": "motor1:1",
-                    "color": "blue"
+                    "id": "w_ps_gnd_motor1",
+                    "from": "powersupply:GND",
+                    "to": "esp32:GND:1",
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_motor_gnd",
+                    "id": "w_auto_motor1_0",
+                    "from": "motor1:1",
+                    "to": "motor-driver_motor1:OUT1",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_1",
                     "from": "motor1:2",
-                    "to": "esp32:GND.1",
-                    "color": "black"
+                    "to": "motor-driver_motor1:OUT2",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_2",
+                    "from": "motor-driver_motor1:IN1",
+                    "to": "esp32:15",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_3",
+                    "from": "motor-driver_motor1:IN2",
+                    "to": "esp32:2",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_4",
+                    "from": "motor-driver_motor1:ENA",
+                    "to": "esp32:5",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_5",
+                    "from": "motor-driver_motor1:12V",
+                    "to": "power-supply_motor1:5V",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_6",
+                    "from": "motor-driver_motor1:5V",
+                    "to": "esp32:22",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   }
                 ],
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
                 "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 34 (ADC1_CH6, 0 - 3.3V)\n * Output: GPIO 18 (LEDC PWM to DC Motor/Fan)\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 18;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES  = 8; // 8-bit (0 - 255)\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // ESP32 Arduino Core 3.x unified LEDC API\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 03: ESP32 PWM Fan Speed Control     \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(POT_PIN);\n  int dutyCycle = map(rawAdc, 0, 4095, 0, 255);\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"[PWM] ADC Raw: %4d | Duty: %3d/255 | Fan Speed: %5.1f %%\\n\",\n                rawAdc, dutyCycle, dutyPercent);\n  delay(300);\n}\n",
+                "projectFiles": [
+                  {
+                    "id": "project/esp32/esp32.ino",
+                    "path": "project/esp32/esp32.ino",
+                    "name": "esp32.ino",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n *\n * Potentiometer: GPIO 34\n * Motor PWM: GPIO 5\n * Motor IN1: GPIO 15\n * Motor IN2: GPIO 2\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 5;\nconst int IN1 = 15;\nconst int IN2 = 2;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES = 8;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(IN1, OUTPUT);\n  pinMode(IN2, OUTPUT);\n\n  // ESP32 Arduino Core 3.x PWM configuration\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  // Set motor direction\n  digitalWrite(IN1, HIGH);\n  digitalWrite(IN2, LOW);\n\n  Serial.println(\"ESP32 PWM Fan Speed Control Started\");\n}\n\nvoid loop() {\n  int rawADC = analogRead(POT_PIN);\n\n  int dutyCycle = map(rawADC, 0, 4095, 0, 255);\n\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  // Apply PWM to motor driver\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"ADC: %4d | PWM: %3d/255 | Speed: %.1f%%\\n\",\n                rawADC, dutyCycle, dutyPercent);\n\n  delay(300);\n}",
+                    "dirty": true,
+                    "language": "arduino"
+                  },
+                  {
+                    "id": "project/esp32/library.txt",
+                    "path": "project/esp32/library.txt",
+                    "name": "library.txt",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "# Add your libraries here (one per line, e.g. ArduinoJson@6.21.3)\n",
+                    "dirty": false
+                  }
+                ],
+                "openCodeTabs": [
+                  "project/esp32/esp32.ino"
+                ],
+                "activeCodeFileId": "project/esp32/esp32.ino",
+                "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n *\n * Potentiometer: GPIO 34\n * Motor PWM: GPIO 5\n * Motor IN1: GPIO 15\n * Motor IN2: GPIO 2\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 5;\nconst int IN1 = 15;\nconst int IN2 = 2;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES = 8;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(IN1, OUTPUT);\n  pinMode(IN2, OUTPUT);\n\n  // ESP32 Arduino Core 3.x PWM configuration\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  // Set motor direction\n  digitalWrite(IN1, HIGH);\n  digitalWrite(IN2, LOW);\n\n  Serial.println(\"ESP32 PWM Fan Speed Control Started\");\n}\n\nvoid loop() {\n  int rawADC = analogRead(POT_PIN);\n\n  int dutyCycle = map(rawADC, 0, 4095, 0, 255);\n\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  // Apply PWM to motor driver\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"ADC: %4d | PWM: %3d/255 | Speed: %.1f%%\\n\",\n                rawADC, dutyCycle, dutyPercent);\n\n  delay(300);\n}",
                 "name": "ESP32 PWM Fan Speed Control"
               }
             },
@@ -819,16 +1003,18 @@
           {
             "title": "ESP32 Temperature Fan Control",
             "slug": "esp32-temp-fan-control",
-            "description": "Monitor NTC temperature sensor on GPIO 35 to drive a fan and warning LED.",
+            "description": "Monitor NTC temperature sensor on GPIO 35 to drive a fan via motor driver and warning LED.",
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
               "NTC Temperature Sensor",
               "DC Motor",
               "Resistor",
-              "LED"
+              "LED",
+              "Power Supply",
+              "Motor Driver"
             ],
-            "code": "/*\n * Experiment 4: Analog Inputs – Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 35 (NTC Temperature Sensor ADC)\n * Output: GPIO 18 (PWM Fan Control), GPIO 2 (Overheat Warning LED)\n */\n\nconst int NTC_PIN = 35;\nconst int FAN_PWM_PIN = 18;\nconst int WARN_LED_PIN = 2;\n\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0; // Fan kicks in above 30°C\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 04: Temperature-Driven Fan Control  \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(NTC_PIN);\n  float voltage = rawAdc * (3.3 / 4095.0);\n\n  float resistance = 10000.0 * (3.3 / max(0.01f, voltage) - 1.0);\n  float tempC = (1.0 / ((log(max(1.0f, resistance) / 10000.0) / BETA) + (1.0 / 298.15))) - 273.15;\n\n  int fanDuty = 0;\n  if (tempC > TEMP_TRIGGER) {\n    fanDuty = constrain(map((int)tempC, TEMP_TRIGGER, 50, 90, 255), 90, 255);\n    digitalWrite(WARN_LED_PIN, HIGH);\n  } else {\n    digitalWrite(WARN_LED_PIN, LOW);\n  }\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  Serial.printf(\"[THERMAL] Temp: %5.2f °C | Voltage: %4.2f V | Fan Duty: %3d/255 | Warn: %s\\n\",\n                tempC, voltage, fanDuty, fanDuty > 0 ? \"ALERT [ON]\" : \"NORMAL [OFF]\");\n  delay(1000);\n}\n",
+            "code": "/*\n * Experiment 4: Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n *\n * NTC Sensor       : GPIO 35\n * Motor PWM (ENA)  : GPIO 5\n * Motor IN1        : GPIO 15\n * Motor IN2        : GPIO 13\n * Warning LED      : GPIO 14\n */\n\n#include <math.h>\n\n// Pin configuration\nconst int NTC_PIN = 35;\n\nconst int FAN_PWM_PIN = 5;\nconst int MOTOR_IN1 = 15;\nconst int MOTOR_IN2 = 13;\n\nconst int WARN_LED_PIN = 14;\n\n// Temperature sensor parameters\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0;\n\nconst float R_FIXED = 10000.0;\nconst float R0 = 10000.0;\nconst float TEMP_REF_K = 298.15;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // Configure motor pins\n  pinMode(MOTOR_IN1, OUTPUT);\n  pinMode(MOTOR_IN2, OUTPUT);\n\n  // Configure warning LED\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  // Configure PWM\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  Serial.println(\"======================================\");\n  Serial.println(\" Temperature-Based Fan Speed Control \");\n  Serial.println(\"======================================\");\n}\n\nvoid loop() {\n  // Read NTC sensor\n  int rawADC = analogRead(NTC_PIN);\n\n  // Convert ADC reading into voltage\n  float voltage = rawADC * (3.3 / 4095.0);\n\n  float tempC = NAN;\n  int fanDuty = 0;\n\n  // Check for valid sensor reading\n  if (rawADC > 0 && rawADC < 4095) {\n    // Calculate NTC resistance (low-side NTC with 5.0V pull-up)\n    float resistance = R_FIXED * voltage / (5.0 - voltage);\n\n    // Calculate temperature in Celsius\n    tempC = (1.0 /\n      ((log(resistance / R0) / BETA) +\n      (1.0 / TEMP_REF_K))) - 273.15;\n\n    // Automatic fan speed control\n    if (tempC > TEMP_TRIGGER) {\n      fanDuty = constrain(\n        map((int)tempC, 30, 50, 90, 255),\n        90, 255\n      );\n\n      // Turn ON warning LED\n      digitalWrite(WARN_LED_PIN, HIGH);\n    } else {\n      fanDuty = 0;\n\n      // Turn OFF warning LED\n      digitalWrite(WARN_LED_PIN, LOW);\n    }\n  } else {\n    // Sensor error / out of ADC range\n    fanDuty = 0;\n    digitalWrite(WARN_LED_PIN, HIGH);\n  }\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  // Apply PWM to fan\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  // Display sensor information\n  if (!isnan(tempC)) {\n    Serial.printf(\n      \"Temperature: %.2f C | ADC: %d | Voltage: %.2f V | Fan PWM: %d/255 | Warning: %s\\n\",\n      tempC,\n      rawADC,\n      voltage,\n      fanDuty,\n      tempC > TEMP_TRIGGER ? \"ON\" : \"OFF\"\n    );\n  } else {\n    Serial.println(\"NTC Sensor Error! Check connections.\");\n  }\n\n  delay(1000);\n}",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -851,17 +1037,25 @@
                     "label": "NTC Temperature Sensor",
                     "x": 70,
                     "y": 200,
+                    "w": 135.4,
+                    "h": 71.8,
                     "rotation": 0,
-                    "attrs": {}
+                    "attrs": {
+                      "value": 125
+                    }
                   },
                   {
                     "id": "motor1",
                     "type": "openhw-motor",
                     "label": "Cooling Fan Motor",
-                    "x": 480,
-                    "y": 220,
+                    "x": 510,
+                    "y": 30,
+                    "w": 200,
+                    "h": 100,
                     "rotation": 0,
-                    "attrs": {}
+                    "attrs": {
+                      "targetBoard": "esp32"
+                    }
                   },
                   {
                     "id": "r1",
@@ -869,6 +1063,8 @@
                     "label": "220Ω Resistor",
                     "x": 450,
                     "y": 320,
+                    "w": 60,
+                    "h": 15,
                     "rotation": 0,
                     "attrs": {
                       "value": "220"
@@ -878,11 +1074,64 @@
                     "id": "led_warn",
                     "type": "openhw-led",
                     "label": "Warning LED",
-                    "x": 550,
-                    "y": 310,
+                    "x": 649.2,
+                    "y": 422.6,
+                    "w": 65.3,
+                    "h": 65.3,
                     "rotation": 0,
                     "attrs": {
-                      "color": "red"
+                      "color": "red",
+                      "targetBoard": "esp32"
+                    }
+                  },
+                  {
+                    "id": "powersupply",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 480,
+                    "y": 340,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "5.0"
+                    }
+                  },
+                  {
+                    "id": "motor-driver_motor1",
+                    "type": "openhw-motor-driver",
+                    "label": "Motor Driver",
+                    "x": 880,
+                    "y": 220,
+                    "w": 80,
+                    "h": 80,
+                    "rotation": 0,
+                    "attrs": {}
+                  },
+                  {
+                    "id": "power-supply_motor1",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 980,
+                    "y": 220,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "12.0"
+                    }
+                  },
+                  {
+                    "id": "via_A_led_warn_0",
+                    "type": "openhw-resistor",
+                    "label": "Resistor",
+                    "x": 724.2000122070312,
+                    "y": 422.6000061035156,
+                    "w": 70,
+                    "h": 32,
+                    "rotation": 0,
+                    "attrs": {
+                      "value": "220"
                     }
                   }
                 ],
@@ -891,56 +1140,229 @@
                     "id": "w_ntc_gnd",
                     "from": "ntc1:GND",
                     "to": "esp32:GND.2",
-                    "color": "black"
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "GND",
+                    "toLabel": "GND.2"
                   },
                   {
                     "id": "w_ntc_vcc",
                     "from": "ntc1:VCC",
                     "to": "esp32:3V3",
-                    "color": "red"
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "VCC",
+                    "toLabel": "3V3"
                   },
                   {
                     "id": "w_ntc_sig",
                     "from": "ntc1:OUT",
                     "to": "esp32:35",
-                    "color": "orange"
-                  },
-                  {
-                    "id": "w_fan_pwm",
-                    "from": "esp32:18",
-                    "to": "motor1:1",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "w_fan_gnd",
-                    "from": "motor1:2",
-                    "to": "esp32:GND.1",
-                    "color": "black"
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "OUT",
+                    "toLabel": "35"
                   },
                   {
                     "id": "w_led_res",
                     "from": "esp32:2",
                     "to": "r1:p1",
-                    "color": "red"
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "2",
+                    "toLabel": "p1"
                   },
                   {
-                    "id": "w_res_led",
-                    "from": "r1:p2",
-                    "to": "led_warn:A",
-                    "color": "red"
+                    "id": "w_ps_gnd_motor1",
+                    "from": "powersupply:GND",
+                    "to": "esp32:GND:1",
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_led_gnd",
+                    "id": "w_auto_motor1_0",
+                    "from": "motor1:1",
+                    "to": "motor-driver_motor1:OUT1",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_1",
+                    "from": "motor1:2",
+                    "to": "motor-driver_motor1:OUT2",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_2",
+                    "from": "motor-driver_motor1:IN1",
+                    "to": "esp32:15",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_3",
+                    "from": "motor-driver_motor1:IN2",
+                    "to": "esp32:13",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_4",
+                    "from": "motor-driver_motor1:ENA",
+                    "to": "esp32:5",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_5",
+                    "from": "motor-driver_motor1:12V",
+                    "to": "power-supply_motor1:5V",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_6",
+                    "from": "motor-driver_motor1:5V",
+                    "to": "esp32:22",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_via_in_led_warn_0",
+                    "from": "led_warn:A",
+                    "to": "via_A_led_warn_0:p1",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_via_out_led_warn_0",
+                    "from": "via_A_led_warn_0:p2",
+                    "to": "esp32:14",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_led_warn_1",
                     "from": "led_warn:K",
-                    "to": "esp32:GND.1",
-                    "color": "black"
+                    "to": "esp32:GND:1",
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   }
                 ],
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
                 "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 4: Analog Inputs – Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 35 (NTC Temperature Sensor ADC)\n * Output: GPIO 18 (PWM Fan Control), GPIO 2 (Overheat Warning LED)\n */\n\nconst int NTC_PIN = 35;\nconst int FAN_PWM_PIN = 18;\nconst int WARN_LED_PIN = 2;\n\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0; // Fan kicks in above 30°C\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 04: Temperature-Driven Fan Control  \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(NTC_PIN);\n  float voltage = rawAdc * (3.3 / 4095.0);\n\n  float resistance = 10000.0 * (3.3 / max(0.01f, voltage) - 1.0);\n  float tempC = (1.0 / ((log(max(1.0f, resistance) / 10000.0) / BETA) + (1.0 / 298.15))) - 273.15;\n\n  int fanDuty = 0;\n  if (tempC > TEMP_TRIGGER) {\n    fanDuty = constrain(map((int)tempC, TEMP_TRIGGER, 50, 90, 255), 90, 255);\n    digitalWrite(WARN_LED_PIN, HIGH);\n  } else {\n    digitalWrite(WARN_LED_PIN, LOW);\n  }\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  Serial.printf(\"[THERMAL] Temp: %5.2f °C | Voltage: %4.2f V | Fan Duty: %3d/255 | Warn: %s\\n\",\n                tempC, voltage, fanDuty, fanDuty > 0 ? \"ALERT [ON]\" : \"NORMAL [OFF]\");\n  delay(1000);\n}\n",
+                "projectFiles": [
+                  {
+                    "id": "project/esp32/esp32.ino",
+                    "path": "project/esp32/esp32.ino",
+                    "name": "esp32.ino",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "/*\n * Experiment 4: Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n *\n * NTC Sensor       : GPIO 35\n * Motor PWM (ENA)  : GPIO 5\n * Motor IN1        : GPIO 15\n * Motor IN2        : GPIO 13\n * Warning LED      : GPIO 14\n */\n\n#include <math.h>\n\n// Pin configuration\nconst int NTC_PIN = 35;\n\nconst int FAN_PWM_PIN = 5;\nconst int MOTOR_IN1 = 15;\nconst int MOTOR_IN2 = 13;\n\nconst int WARN_LED_PIN = 14;\n\n// Temperature sensor parameters\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0;\n\nconst float R_FIXED = 10000.0;\nconst float R0 = 10000.0;\nconst float TEMP_REF_K = 298.15;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // Configure motor pins\n  pinMode(MOTOR_IN1, OUTPUT);\n  pinMode(MOTOR_IN2, OUTPUT);\n\n  // Configure warning LED\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  // Configure PWM\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  Serial.println(\"======================================\");\n  Serial.println(\" Temperature-Based Fan Speed Control \");\n  Serial.println(\"======================================\");\n}\n\nvoid loop() {\n  // Read NTC sensor\n  int rawADC = analogRead(NTC_PIN);\n\n  // Convert ADC reading into voltage\n  float voltage = rawADC * (3.3 / 4095.0);\n\n  float tempC = NAN;\n  int fanDuty = 0;\n\n  // Check for valid sensor reading\n  if (rawADC > 0 && rawADC < 4095) {\n    // Calculate NTC resistance (low-side NTC with 5.0V pull-up)\n    float resistance = R_FIXED * voltage / (5.0 - voltage);\n\n    // Calculate temperature in Celsius\n    tempC = (1.0 /\n      ((log(resistance / R0) / BETA) +\n      (1.0 / TEMP_REF_K))) - 273.15;\n\n    // Automatic fan speed control\n    if (tempC > TEMP_TRIGGER) {\n      fanDuty = constrain(\n        map((int)tempC, 30, 50, 90, 255),\n        90, 255\n      );\n\n      // Turn ON warning LED\n      digitalWrite(WARN_LED_PIN, HIGH);\n    } else {\n      fanDuty = 0;\n\n      // Turn OFF warning LED\n      digitalWrite(WARN_LED_PIN, LOW);\n    }\n  } else {\n    // Sensor error / out of ADC range\n    fanDuty = 0;\n    digitalWrite(WARN_LED_PIN, HIGH);\n  }\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  // Apply PWM to fan\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  // Display sensor information\n  if (!isnan(tempC)) {\n    Serial.printf(\n      \"Temperature: %.2f C | ADC: %d | Voltage: %.2f V | Fan PWM: %d/255 | Warning: %s\\n\",\n      tempC,\n      rawADC,\n      voltage,\n      fanDuty,\n      tempC > TEMP_TRIGGER ? \"ON\" : \"OFF\"\n    );\n  } else {\n    Serial.println(\"NTC Sensor Error! Check connections.\");\n  }\n\n  delay(1000);\n}",
+                    "dirty": true,
+                    "language": "arduino"
+                  },
+                  {
+                    "id": "project/esp32/library.txt",
+                    "path": "project/esp32/library.txt",
+                    "name": "library.txt",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "# Add your libraries here (one per line, e.g. ArduinoJson@6.21.3)\n",
+                    "dirty": false
+                  }
+                ],
+                "openCodeTabs": [
+                  "project/esp32/esp32.ino"
+                ],
+                "activeCodeFileId": "project/esp32/esp32.ino",
+                "code": "/*\n * Experiment 4: Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n *\n * NTC Sensor       : GPIO 35\n * Motor PWM (ENA)  : GPIO 5\n * Motor IN1        : GPIO 15\n * Motor IN2        : GPIO 13\n * Warning LED      : GPIO 14\n */\n\n#include <math.h>\n\n// Pin configuration\nconst int NTC_PIN = 35;\n\nconst int FAN_PWM_PIN = 5;\nconst int MOTOR_IN1 = 15;\nconst int MOTOR_IN2 = 13;\n\nconst int WARN_LED_PIN = 14;\n\n// Temperature sensor parameters\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0;\n\nconst float R_FIXED = 10000.0;\nconst float R0 = 10000.0;\nconst float TEMP_REF_K = 298.15;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // Configure motor pins\n  pinMode(MOTOR_IN1, OUTPUT);\n  pinMode(MOTOR_IN2, OUTPUT);\n\n  // Configure warning LED\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  // Configure PWM\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  Serial.println(\"======================================\");\n  Serial.println(\" Temperature-Based Fan Speed Control \");\n  Serial.println(\"======================================\");\n}\n\nvoid loop() {\n  // Read NTC sensor\n  int rawADC = analogRead(NTC_PIN);\n\n  // Convert ADC reading into voltage\n  float voltage = rawADC * (3.3 / 4095.0);\n\n  float tempC = NAN;\n  int fanDuty = 0;\n\n  // Check for valid sensor reading\n  if (rawADC > 0 && rawADC < 4095) {\n    // Calculate NTC resistance (low-side NTC with 5.0V pull-up)\n    float resistance = R_FIXED * voltage / (5.0 - voltage);\n\n    // Calculate temperature in Celsius\n    tempC = (1.0 /\n      ((log(resistance / R0) / BETA) +\n      (1.0 / TEMP_REF_K))) - 273.15;\n\n    // Automatic fan speed control\n    if (tempC > TEMP_TRIGGER) {\n      fanDuty = constrain(\n        map((int)tempC, 30, 50, 90, 255),\n        90, 255\n      );\n\n      // Turn ON warning LED\n      digitalWrite(WARN_LED_PIN, HIGH);\n    } else {\n      fanDuty = 0;\n\n      // Turn OFF warning LED\n      digitalWrite(WARN_LED_PIN, LOW);\n    }\n  } else {\n    // Sensor error / out of ADC range\n    fanDuty = 0;\n    digitalWrite(WARN_LED_PIN, HIGH);\n  }\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  // Apply PWM to fan\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  // Display sensor information\n  if (!isnan(tempC)) {\n    Serial.printf(\n      \"Temperature: %.2f C | ADC: %d | Voltage: %.2f V | Fan PWM: %d/255 | Warning: %s\\n\",\n      tempC,\n      rawADC,\n      voltage,\n      fanDuty,\n      tempC > TEMP_TRIGGER ? \"ON\" : \"OFF\"\n    );\n  } else {\n    Serial.println(\"NTC Sensor Error! Check connections.\");\n  }\n\n  delay(1000);\n}",
                 "name": "ESP32 Temperature Fan Control"
               }
             },
@@ -1170,7 +1592,7 @@
               "10kΩ Resistor",
               "Arduino Uno"
             ],
-            "code": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    digitalWrite(13, HIGH);\n  } else {\n    digitalWrite(13, LOW);\n  }\n  delay(100);\n}\n\n",
+            "code": "// Control LED with Push Button (Click to Toggle)\n\nconst int BTN_PIN = 2;\nconst int LED_PIN = 13;\n\nbool ledState = false;\nint lastBtnState = HIGH;\n\nvoid setup() {\n  pinMode(BTN_PIN, INPUT_PULLUP);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n}\n\nvoid loop() {\n  int btnState = digitalRead(BTN_PIN);\n\n  if (lastBtnState == HIGH && btnState == LOW) {\n    ledState = !ledState;\n    digitalWrite(LED_PIN, ledState ? HIGH : LOW);\n    delay(50); // debounce\n  }\n\n  lastBtnState = btnState;\n  delay(10);\n}",
             "schemas": {
               "arduino": {
                 "schemaVersion": "openhw-project-v2",
@@ -1180,52 +1602,54 @@
                     "id": "uno1",
                     "type": "openhw-arduino-uno",
                     "label": "Arduino Uno",
-                    "x": 220,
-                    "y": 195,
+                    "x": 240.3,
+                    "y": 195.5,
                     "w": 425,
                     "h": 320,
                     "rotation": 0,
                     "attrs": {}
                   },
                   {
-                    "id": "comp_0",
+                    "id": "pushbutton_1",
                     "type": "openhw-pushbutton",
                     "label": "Push Button",
-                    "x": 580,
-                    "y": 120,
-                    "w": 40,
-                    "h": 40,
+                    "x": 210,
+                    "y": 135,
+                    "w": 75,
+                    "h": 60,
                     "rotation": 0,
                     "attrs": {
+                      "color": "green",
                       "breadboard": {
-                        "anchorPin": "2"
+                        "anchorPin": "1l",
+                        "ravine": true
                       },
                       "targetBoard": "uno1"
                     }
                   },
                   {
-                    "id": "comp_1",
+                    "id": "led_1",
                     "type": "openhw-led",
                     "label": "LED",
-                    "x": 580,
-                    "y": 200,
-                    "w": 35,
-                    "h": 35,
+                    "x": 454.2,
+                    "y": 77.6,
+                    "w": 65.3,
+                    "h": 65.3,
                     "rotation": 0,
                     "attrs": {
                       "color": "red",
                       "breadboard": {
-                        "anchorPin": "13"
+                        "anchorPin": "A"
                       },
                       "targetBoard": "uno1"
                     }
                   },
                   {
-                    "id": "r_1",
+                    "id": "via_A_led_1_0",
                     "type": "openhw-resistor",
                     "label": "Resistor",
-                    "x": 580,
-                    "y": 280,
+                    "x": 529.2000122070312,
+                    "y": 77.5999984741211,
                     "w": 70,
                     "h": 32,
                     "rotation": 0,
@@ -1236,47 +1660,47 @@
                 ],
                 "connections": [
                   {
-                    "id": "w_0",
-                    "from": "comp_0:1l",
+                    "id": "w_auto_pushbutton_1_0",
+                    "from": "pushbutton_1:1l",
                     "to": "uno1:2",
-                    "color": "blue",
+                    "color": "green",
                     "waypoints": [],
                     "isBelow": false,
                     "isSocket": false,
                     "isHidden": false,
                     "isHelp": false,
-                    "fromLabel": "1l",
-                    "toLabel": "2"
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_1",
-                    "from": "comp_0:2l",
-                    "to": "uno1:gnd_1",
-                    "color": "black",
+                    "id": "w_auto_pushbutton_1_1",
+                    "from": "pushbutton_1:2l",
+                    "to": "uno1:gnd_3",
+                    "color": "green",
                     "waypoints": [],
                     "isBelow": false,
                     "isSocket": false,
                     "isHidden": false,
                     "isHelp": false,
-                    "fromLabel": "2l",
-                    "toLabel": "gnd_1"
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_2",
-                    "from": "comp_1:A",
-                    "to": "r_1:p1",
+                    "id": "w_via_in_led_1_0",
+                    "from": "led_1:A",
+                    "to": "via_A_led_1_0:p1",
                     "color": "orange",
                     "waypoints": [],
                     "isBelow": false,
                     "isSocket": false,
                     "isHidden": false,
                     "isHelp": false,
-                    "fromLabel": "A",
-                    "toLabel": "p1"
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_3",
-                    "from": "r_1:p2",
+                    "id": "w_via_out_led_1_0",
+                    "from": "via_A_led_1_0:p2",
                     "to": "uno1:13",
                     "color": "green",
                     "waypoints": [],
@@ -1284,37 +1708,60 @@
                     "isSocket": false,
                     "isHidden": false,
                     "isHelp": false,
-                    "fromLabel": "p2",
-                    "toLabel": "13"
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_4",
-                    "from": "comp_1:K",
-                    "to": "uno1:gnd_1",
-                    "color": "black",
+                    "id": "w_auto_led_1_1",
+                    "from": "led_1:K",
+                    "to": "uno1:gnd_3",
+                    "color": "green",
                     "waypoints": [],
                     "isBelow": false,
                     "isSocket": false,
                     "isHidden": false,
                     "isHelp": false,
-                    "fromLabel": "K",
-                    "toLabel": "gnd_1"
+                    "fromLabel": "",
+                    "toLabel": ""
                   }
                 ],
-                "blocklyXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><block type=\"on_start\" x=\"20\" y=\"20\"><statement name=\"DO\"><block type=\"button_setup\"><field name=\"PIN\">2</field><field name=\"PULL\">DOWN</field></block></statement></block><block type=\"forever\" x=\"20\" y=\"240\"><statement name=\"DO\"><block type=\"if_then_else\"><value name=\"COND\"><block type=\"button_is_pressed\"><field name=\"PIN\">2</field></block></value><statement name=\"DO\"><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">ON</field></block></statement><statement name=\"ELSE\"><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">OFF</field></block></statement><next><block type=\"wait_secs\"><field name=\"VAL\">0.1</field><field name=\"UNIT\">SEC</field></block></block></next></statement></block></xml>",
-                "blocklyGeneratedCode": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    digitalWrite(13, HIGH);\n  } else {\n    digitalWrite(13, LOW);\n  }\n  delay(100);\n}\n\n",
-                "useBlocklyCode": true,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    digitalWrite(13, HIGH);\n  } else {\n    digitalWrite(13, LOW);\n  }\n  delay(100);\n}\n\n",
-                "name": "Control LED with Push Button",
-                "exportedAt": "2026-06-18T08:48:06.642Z"
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
+                "useBlocklyCode": false,
+                "projectFiles": [
+                  {
+                    "id": "project/uno1/uno1.ino",
+                    "path": "project/uno1/uno1.ino",
+                    "name": "uno1.ino",
+                    "kind": "code",
+                    "boardId": "uno1",
+                    "boardKind": "arduino_uno",
+                    "content": "// Control LED with Push Button (Click to Toggle)\n\nconst int BTN_PIN = 2;\nconst int LED_PIN = 13;\n\nbool ledState = false;\nint lastBtnState = HIGH;\n\nvoid setup() {\n  pinMode(BTN_PIN, INPUT_PULLUP);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n}\n\nvoid loop() {\n  int btnState = digitalRead(BTN_PIN);\n\n  if (lastBtnState == HIGH && btnState == LOW) {\n    ledState = !ledState;\n    digitalWrite(LED_PIN, ledState ? HIGH : LOW);\n    delay(50); // debounce\n  }\n\n  lastBtnState = btnState;\n  delay(10);\n}",
+                    "dirty": true,
+                    "language": "arduino"
+                  },
+                  {
+                    "id": "project/uno1/library.txt",
+                    "path": "project/uno1/library.txt",
+                    "name": "library.txt",
+                    "kind": "code",
+                    "boardId": "uno1",
+                    "boardKind": "arduino_uno",
+                    "content": "# Add your libraries here (one per line, e.g. ArduinoJson@6.21.3)\n",
+                    "dirty": false
+                  }
+                ],
+                "openCodeTabs": [
+                  "project/uno1/uno1.ino"
+                ],
+                "activeCodeFileId": "project/uno1/uno1.ino",
+                "code": "// Control LED with Push Button (Click to Toggle)\n\nconst int BTN_PIN = 2;\nconst int LED_PIN = 13;\n\nbool ledState = false;\nint lastBtnState = HIGH;\n\nvoid setup() {\n  pinMode(BTN_PIN, INPUT_PULLUP);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n}\n\nvoid loop() {\n  int btnState = digitalRead(BTN_PIN);\n\n  if (lastBtnState == HIGH && btnState == LOW) {\n    ledState = !ledState;\n    digitalWrite(LED_PIN, ledState ? HIGH : LOW);\n    delay(50); // debounce\n  }\n\n  lastBtnState = btnState;\n  delay(10);\n}",
+                "name": "Control LED with Push Button"
               }
             },
             "blocklyXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><block type=\"on_start\" x=\"20\" y=\"20\"><statement name=\"DO\"><block type=\"button_setup\"><field name=\"PIN\">2</field><field name=\"PULL\">DOWN</field></block></statement></block><block type=\"forever\" x=\"20\" y=\"240\"><statement name=\"DO\"><block type=\"if_then_else\"><value name=\"COND\"><block type=\"button_is_pressed\"><field name=\"PIN\">2</field></block></value><statement name=\"DO\"><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">ON</field></block></statement><statement name=\"ELSE\"><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">OFF</field></block></statement><next><block type=\"wait_secs\"><field name=\"VAL\">0.1</field><field name=\"UNIT\">SEC</field></block></block></next></statement></block></xml>",
             "blocklyGeneratedCode": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    digitalWrite(13, HIGH);\n  } else {\n    digitalWrite(13, LOW);\n  }\n  delay(100);\n}\n\n",
-            "useBlocklyCode": true
+            "useBlocklyCode": false
           },
           {
             "title": "Button Debounce",
@@ -1328,7 +1775,7 @@
               "10kΩ Resistor",
               "Arduino Uno"
             ],
-            "code": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    delay(50);\n    if (digitalRead(2) == HIGH) {\n      digitalWrite(13, HIGH);\n      delay(200);\n      digitalWrite(13, LOW);\n    }\n  }\n}\n\n",
+            "code": "// Button Debounce (with Internal Pull-Up)\nconst int BTN_PIN = 2;\nconst int LED_PIN = 13;\n\nint ledState = LOW;\nint lastReading = HIGH;\nint buttonState = HIGH;\nunsigned long lastDebounceTime = 0;\nconst unsigned long debounceDelay = 30;\n\nvoid setup() {\n  pinMode(BTN_PIN, INPUT_PULLUP);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, ledState);\n}\n\nvoid loop() {\n  int reading = digitalRead(BTN_PIN);\n\n  if (reading != lastReading) {\n    lastDebounceTime = millis();\n  }\n\n  if ((millis() - lastDebounceTime) > debounceDelay) {\n    if (reading != buttonState) {\n      buttonState = reading;\n      if (buttonState == LOW) {\n        ledState = !ledState;\n        digitalWrite(LED_PIN, ledState);\n      }\n    }\n  }\n\n  lastReading = reading;\n}\n",
             "schemas": {
               "arduino": {
                 "schemaVersion": "openhw-project-v2",
@@ -1459,20 +1906,20 @@
                     "toLabel": "gnd_1"
                   }
                 ],
-                "blocklyXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><block type=\"on_start\" x=\"20\" y=\"20\"><statement name=\"DO\"><block type=\"button_setup\"><field name=\"PIN\">2</field><field name=\"PULL\">DOWN</field></block></statement></block><block type=\"forever\" x=\"20\" y=\"240\"><statement name=\"DO\"><block type=\"if_then\"><value name=\"COND\"><block type=\"button_is_pressed\"><field name=\"PIN\">2</field></block></value><statement name=\"DO\"><block type=\"wait_secs\"><field name=\"VAL\">0.05</field><field name=\"UNIT\">SEC</field><next><block type=\"if_then\"><value name=\"COND\"><block type=\"button_is_pressed\"><field name=\"PIN\">2</field></block></value><statement name=\"DO\"><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">ON</field><next><block type=\"wait_secs\"><field name=\"VAL\">0.2</field><field name=\"UNIT\">SEC</field><next><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">OFF</field></block></block></next></block></next></statement></block></block></next></statement></block></statement></block></xml>",
-                "blocklyGeneratedCode": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    delay(50);\n    if (digitalRead(2) == HIGH) {\n      digitalWrite(13, HIGH);\n      delay(200);\n      digitalWrite(13, LOW);\n    }\n  }\n}\n\n",
-                "useBlocklyCode": true,
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
+                "useBlocklyCode": false,
                 "projectFiles": [],
                 "openCodeTabs": [],
                 "activeCodeFileId": "code.ino",
-                "code": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    delay(50);\n    if (digitalRead(2) == HIGH) {\n      digitalWrite(13, HIGH);\n      delay(200);\n      digitalWrite(13, LOW);\n    }\n  }\n}\n\n",
+                "code": "// Button Debounce (with Internal Pull-Up)\nconst int BTN_PIN = 2;\nconst int LED_PIN = 13;\n\nint ledState = LOW;\nint lastReading = HIGH;\nint buttonState = HIGH;\nunsigned long lastDebounceTime = 0;\nconst unsigned long debounceDelay = 30;\n\nvoid setup() {\n  pinMode(BTN_PIN, INPUT_PULLUP);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, ledState);\n}\n\nvoid loop() {\n  int reading = digitalRead(BTN_PIN);\n\n  if (reading != lastReading) {\n    lastDebounceTime = millis();\n  }\n\n  if ((millis() - lastDebounceTime) > debounceDelay) {\n    if (reading != buttonState) {\n      buttonState = reading;\n      if (buttonState == LOW) {\n        ledState = !ledState;\n        digitalWrite(LED_PIN, ledState);\n      }\n    }\n  }\n\n  lastReading = reading;\n}\n",
                 "name": "Button Debounce",
                 "exportedAt": "2026-06-18T08:48:06.642Z"
               }
             },
-            "blocklyXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><block type=\"on_start\" x=\"20\" y=\"20\"><statement name=\"DO\"><block type=\"button_setup\"><field name=\"PIN\">2</field><field name=\"PULL\">DOWN</field></block></statement></block><block type=\"forever\" x=\"20\" y=\"240\"><statement name=\"DO\"><block type=\"if_then\"><value name=\"COND\"><block type=\"button_is_pressed\"><field name=\"PIN\">2</field></block></value><statement name=\"DO\"><block type=\"wait_secs\"><field name=\"VAL\">0.05</field><field name=\"UNIT\">SEC</field><next><block type=\"if_then\"><value name=\"COND\"><block type=\"button_is_pressed\"><field name=\"PIN\">2</field></block></value><statement name=\"DO\"><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">ON</field><next><block type=\"wait_secs\"><field name=\"VAL\">0.2</field><field name=\"UNIT\">SEC</field><next><block type=\"led_turn\"><field name=\"PIN\">13</field><field name=\"STATE\">OFF</field></block></block></next></block></next></statement></block></block></next></statement></block></statement></block></xml>",
-            "blocklyGeneratedCode": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(13, OUTPUT);\n}\n\nvoid loop() {\n  if (digitalRead(2) == HIGH) {\n    delay(50);\n    if (digitalRead(2) == HIGH) {\n      digitalWrite(13, HIGH);\n      delay(200);\n      digitalWrite(13, LOW);\n    }\n  }\n}\n\n",
-            "useBlocklyCode": true
+            "blocklyXml": "",
+            "blocklyGeneratedCode": "",
+            "useBlocklyCode": false
           },
           {
             "title": "Control RGB LED with 3 Push Buttons",
@@ -1486,7 +1933,7 @@
               "3x 10kΩ Resistors",
               "Arduino Uno"
             ],
-            "code": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(9, OUTPUT);\n  pinMode(3, INPUT);\n  pinMode(10, OUTPUT);\n  pinMode(4, INPUT);\n  pinMode(11, OUTPUT);\n}\n\nvoid loop() {\n  if ((digitalRead(2)==HIGH)) {\n    digitalWrite(9, HIGH);\n  } else {\n    digitalWrite(9, LOW);\n  }\n  if ((digitalRead(3)==HIGH)) {\n    digitalWrite(10, HIGH);\n  } else {\n    digitalWrite(10, LOW);\n  }\n  if ((digitalRead(4)==HIGH)) {\n    digitalWrite(11, HIGH);\n  } else {\n    digitalWrite(11, LOW);\n  }\n  delay(100);\n}\n\n",
+            "code": "// Control RGB LED with 3 Push Buttons (Internal Pull-Up)\nconst int BTN_R = 2, BTN_G = 5, BTN_B = 4;\nconst int LED_R = 9, LED_G = 10, LED_B = 11;\n\nvoid setColor(bool r, bool g, bool b) {\n  digitalWrite(LED_R, r ? HIGH : LOW);\n  digitalWrite(LED_G, g ? HIGH : LOW);\n  digitalWrite(LED_B, b ? HIGH : LOW);\n}\n\nvoid setup() {\n  pinMode(BTN_R, INPUT_PULLUP);\n  pinMode(BTN_G, INPUT_PULLUP);\n  pinMode(BTN_B, INPUT_PULLUP);\n\n  pinMode(LED_R, OUTPUT);\n  pinMode(LED_G, OUTPUT);\n  pinMode(LED_B, OUTPUT);\n\n  setColor(false, false, false);\n}\n\nvoid loop() {\n  if (digitalRead(BTN_R) == LOW) {\n    setColor(true, false, false);\n  } else if (digitalRead(BTN_G) == LOW) {\n    setColor(false, true, false);\n  } else if (digitalRead(BTN_B) == LOW) {\n    setColor(false, false, true);\n  }\n  delay(20);\n}\n",
             "schemas": {
               "arduino": {
                 "schemaVersion": "openhw-project-v2",
@@ -1507,8 +1954,8 @@
                     "id": "rgb1",
                     "type": "openhw-rgb-led",
                     "label": "RGB LED",
-                    "x": 620,
-                    "y": 120,
+                    "x": 860,
+                    "y": 90,
                     "w": 40,
                     "h": 40,
                     "rotation": 0,
@@ -1520,8 +1967,8 @@
                     "id": "r_r",
                     "type": "openhw-resistor",
                     "label": "Resistor R",
-                    "x": 530,
-                    "y": 90,
+                    "x": 740,
+                    "y": 80,
                     "w": 60,
                     "h": 12,
                     "rotation": 0,
@@ -1533,8 +1980,8 @@
                     "id": "r_g",
                     "type": "openhw-resistor",
                     "label": "Resistor G",
-                    "x": 530,
-                    "y": 130,
+                    "x": 740,
+                    "y": 120,
                     "w": 60,
                     "h": 12,
                     "rotation": 0,
@@ -1546,8 +1993,8 @@
                     "id": "r_b",
                     "type": "openhw-resistor",
                     "label": "Resistor B",
-                    "x": 530,
-                    "y": 170,
+                    "x": 740,
+                    "y": 160,
                     "w": 60,
                     "h": 12,
                     "rotation": 0,
@@ -1559,8 +2006,8 @@
                     "id": "btn1",
                     "type": "openhw-pushbutton",
                     "label": "Button Red",
-                    "x": 530,
-                    "y": 240,
+                    "x": 640,
+                    "y": 270,
                     "w": 40,
                     "h": 40,
                     "rotation": 0,
@@ -1572,8 +2019,8 @@
                     "id": "btn2",
                     "type": "openhw-pushbutton",
                     "label": "Button Green",
-                    "x": 590,
-                    "y": 240,
+                    "x": 740,
+                    "y": 270,
                     "w": 40,
                     "h": 40,
                     "rotation": 0,
@@ -1585,8 +2032,8 @@
                     "id": "btn3",
                     "type": "openhw-pushbutton",
                     "label": "Button Blue",
-                    "x": 650,
-                    "y": 240,
+                    "x": 840,
+                    "y": 270,
                     "w": 40,
                     "h": 40,
                     "rotation": 0,
@@ -1643,7 +2090,16 @@
                     "from": "rgb1:COM",
                     "to": "uno1:gnd_1",
                     "color": "black",
-                    "waypoints": []
+                    "waypoints": [
+                      {
+                        "x": 875,
+                        "y": 370
+                      },
+                      {
+                        "x": 415,
+                        "y": 370
+                      }
+                    ]
                   },
                   {
                     "id": "w_b1_sig",
@@ -1662,7 +2118,7 @@
                   {
                     "id": "w_b2_sig",
                     "from": "btn2:1l",
-                    "to": "uno1:3",
+                    "to": "uno1:5",
                     "color": "green",
                     "waypoints": []
                   },
@@ -1688,20 +2144,20 @@
                     "waypoints": []
                   }
                 ],
-                "blocklyXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><block type=\"forever\" x=\"20\" y=\"20\"><statement name=\"DO\"><block type=\"if_then_else\"><value name=\"COND\"><block type=\"digital_pin_is\"><field name=\"PIN\">2</field><field name=\"STATE\">HIGH</field></block></value><statement name=\"DO\"><block type=\"digital_write_pin\"><field name=\"PIN\">9</field><field name=\"STATE\">HIGH</field></block></statement><statement name=\"ELSE\"><block type=\"digital_write_pin\"><field name=\"PIN\">9</field><field name=\"STATE\">LOW</field></block></statement><next><block type=\"if_then_else\"><value name=\"COND\"><block type=\"digital_pin_is\"><field name=\"PIN\">3</field><field name=\"STATE\">HIGH</field></block></value><statement name=\"DO\"><block type=\"digital_write_pin\"><field name=\"PIN\">10</field><field name=\"STATE\">HIGH</field></block></statement><statement name=\"ELSE\"><block type=\"digital_write_pin\"><field name=\"PIN\">10</field><field name=\"STATE\">LOW</field></block></statement><next><block type=\"if_then_else\"><value name=\"COND\"><block type=\"digital_pin_is\"><field name=\"PIN\">4</field><field name=\"STATE\">HIGH</field></block></value><statement name=\"DO\"><block type=\"digital_write_pin\"><field name=\"PIN\">11</field><field name=\"STATE\">HIGH</field></block></statement><statement name=\"ELSE\"><block type=\"digital_write_pin\"><field name=\"PIN\">11</field><field name=\"STATE\">LOW</field></block></statement><next><block type=\"wait_secs\"><field name=\"VAL\">0.1</field><field name=\"UNIT\">SEC</field></block></block></next></block></next></block></next></statement></block></xml>",
-                "blocklyGeneratedCode": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(9, OUTPUT);\n  pinMode(3, INPUT);\n  pinMode(10, OUTPUT);\n  pinMode(4, INPUT);\n  pinMode(11, OUTPUT);\n}\n\nvoid loop() {\n  if ((digitalRead(2)==HIGH)) {\n    digitalWrite(9, HIGH);\n  } else {\n    digitalWrite(9, LOW);\n  }\n  if ((digitalRead(3)==HIGH)) {\n    digitalWrite(10, HIGH);\n  } else {\n    digitalWrite(10, LOW);\n  }\n  if ((digitalRead(4)==HIGH)) {\n    digitalWrite(11, HIGH);\n  } else {\n    digitalWrite(11, LOW);\n  }\n  delay(100);\n}\n\n",
-                "useBlocklyCode": true,
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
+                "useBlocklyCode": false,
                 "projectFiles": [],
                 "openCodeTabs": [],
                 "activeCodeFileId": "code.ino",
-                "code": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(9, OUTPUT);\n  pinMode(3, INPUT);\n  pinMode(10, OUTPUT);\n  pinMode(4, INPUT);\n  pinMode(11, OUTPUT);\n}\n\nvoid loop() {\n  if ((digitalRead(2)==HIGH)) {\n    digitalWrite(9, HIGH);\n  } else {\n    digitalWrite(9, LOW);\n  }\n  if ((digitalRead(3)==HIGH)) {\n    digitalWrite(10, HIGH);\n  } else {\n    digitalWrite(10, LOW);\n  }\n  if ((digitalRead(4)==HIGH)) {\n    digitalWrite(11, HIGH);\n  } else {\n    digitalWrite(11, LOW);\n  }\n  delay(100);\n}\n\n",
+                "code": "// Control RGB LED with 3 Push Buttons (Internal Pull-Up)\nconst int BTN_R = 2, BTN_G = 5, BTN_B = 4;\nconst int LED_R = 9, LED_G = 10, LED_B = 11;\n\nvoid setColor(bool r, bool g, bool b) {\n  digitalWrite(LED_R, r ? HIGH : LOW);\n  digitalWrite(LED_G, g ? HIGH : LOW);\n  digitalWrite(LED_B, b ? HIGH : LOW);\n}\n\nvoid setup() {\n  pinMode(BTN_R, INPUT_PULLUP);\n  pinMode(BTN_G, INPUT_PULLUP);\n  pinMode(BTN_B, INPUT_PULLUP);\n\n  pinMode(LED_R, OUTPUT);\n  pinMode(LED_G, OUTPUT);\n  pinMode(LED_B, OUTPUT);\n\n  setColor(false, false, false);\n}\n\nvoid loop() {\n  if (digitalRead(BTN_R) == LOW) {\n    setColor(true, false, false);\n  } else if (digitalRead(BTN_G) == LOW) {\n    setColor(false, true, false);\n  } else if (digitalRead(BTN_B) == LOW) {\n    setColor(false, false, true);\n  }\n  delay(20);\n}\n",
                 "name": "Control RGB LED with 3 Push Buttons",
                 "exportedAt": "2026-06-18T08:48:06.642Z"
               }
             },
-            "blocklyXml": "<xml xmlns=\"https://developers.google.com/blockly/xml\"><block type=\"forever\" x=\"20\" y=\"20\"><statement name=\"DO\"><block type=\"if_then_else\"><value name=\"COND\"><block type=\"digital_pin_is\"><field name=\"PIN\">2</field><field name=\"STATE\">HIGH</field></block></value><statement name=\"DO\"><block type=\"digital_write_pin\"><field name=\"PIN\">9</field><field name=\"STATE\">HIGH</field></block></statement><statement name=\"ELSE\"><block type=\"digital_write_pin\"><field name=\"PIN\">9</field><field name=\"STATE\">LOW</field></block></statement><next><block type=\"if_then_else\"><value name=\"COND\"><block type=\"digital_pin_is\"><field name=\"PIN\">3</field><field name=\"STATE\">HIGH</field></block></value><statement name=\"DO\"><block type=\"digital_write_pin\"><field name=\"PIN\">10</field><field name=\"STATE\">HIGH</field></block></statement><statement name=\"ELSE\"><block type=\"digital_write_pin\"><field name=\"PIN\">10</field><field name=\"STATE\">LOW</field></block></statement><next><block type=\"if_then_else\"><value name=\"COND\"><block type=\"digital_pin_is\"><field name=\"PIN\">4</field><field name=\"STATE\">HIGH</field></block></value><statement name=\"DO\"><block type=\"digital_write_pin\"><field name=\"PIN\">11</field><field name=\"STATE\">HIGH</field></block></statement><statement name=\"ELSE\"><block type=\"digital_write_pin\"><field name=\"PIN\">11</field><field name=\"STATE\">LOW</field></block></statement><next><block type=\"wait_secs\"><field name=\"VAL\">0.1</field><field name=\"UNIT\">SEC</field></block></block></next></block></next></block></next></statement></block></xml>",
-            "blocklyGeneratedCode": "// Generated by OpenHW Studio Block Editor\n\nvoid setup() {\n  pinMode(2, INPUT);\n  pinMode(9, OUTPUT);\n  pinMode(3, INPUT);\n  pinMode(10, OUTPUT);\n  pinMode(4, INPUT);\n  pinMode(11, OUTPUT);\n}\n\nvoid loop() {\n  if ((digitalRead(2)==HIGH)) {\n    digitalWrite(9, HIGH);\n  } else {\n    digitalWrite(9, LOW);\n  }\n  if ((digitalRead(3)==HIGH)) {\n    digitalWrite(10, HIGH);\n  } else {\n    digitalWrite(10, LOW);\n  }\n  if ((digitalRead(4)==HIGH)) {\n    digitalWrite(11, HIGH);\n  } else {\n    digitalWrite(11, LOW);\n  }\n  delay(100);\n}\n\n",
-            "useBlocklyCode": true
+            "blocklyXml": "",
+            "blocklyGeneratedCode": "",
+            "useBlocklyCode": false
           },
           {
             "title": "Control RGB LED with Serial Monitor",
@@ -2142,7 +2598,7 @@
                   },
                   {
                     "id": "w_led_sig",
-                    "from": "uno1:3",
+                    "from": "uno1:5",
                     "to": "r1:p1",
                     "color": "blue",
                     "waypoints": []
@@ -2407,7 +2863,7 @@
                   {
                     "id": "w_4",
                     "from": "comp_0:d6",
-                    "to": "uno1:3",
+                    "to": "uno1:5",
                     "color": "purple",
                     "waypoints": [],
                     "isBelow": false,
@@ -2525,7 +2981,7 @@
                   },
                   {
                     "id": "w_b",
-                    "from": "uno1:3",
+                    "from": "uno1:5",
                     "to": "seg1:B",
                     "color": "blue",
                     "waypoints": []
@@ -2909,7 +3365,7 @@
                   {
                     "id": "w_dn_sig",
                     "from": "btn_down:1l",
-                    "to": "uno1:3",
+                    "to": "uno1:5",
                     "color": "red",
                     "waypoints": []
                   },
@@ -2989,7 +3445,7 @@
                   },
                   {
                     "id": "w_b",
-                    "from": "uno1:3",
+                    "from": "uno1:5",
                     "to": "seg1:B",
                     "color": "blue",
                     "waypoints": []
@@ -3871,7 +4327,7 @@
                   {
                     "id": "w_auto_comp_1_8",
                     "from": "comp_1:D6",
-                    "to": "uno1:3",
+                    "to": "uno1:5",
                     "color": "green",
                     "waypoints": [],
                     "isBelow": false,
@@ -4228,7 +4684,7 @@
                   {
                     "id": "w_auto_potentiometer_1_2",
                     "from": "potentiometer_1:SIG",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "green",
                     "waypoints": [],
                     "isBelow": false,
@@ -5264,7 +5720,7 @@
                   {
                     "id": "w_pu_SDA_out_lcd1602_i2c_1",
                     "from": "pu_sda_lcd1602_i2c_1:p2",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "red",
                     "waypoints": [],
                     "isBelow": false,
@@ -5290,7 +5746,7 @@
                   {
                     "id": "w_pu_SCL_out_lcd1602_i2c_1",
                     "from": "pu_scl_lcd1602_i2c_1:p2",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "red",
                     "waypoints": [],
                     "isBelow": false,
@@ -5865,7 +6321,7 @@
                   {
                     "id": "w_5",
                     "from": "comp_0:VCC",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "red",
                     "waypoints": [],
                     "isBelow": false,
@@ -5956,7 +6412,7 @@
                   {
                     "id": "w_12",
                     "from": "comp_1:VCC",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "red",
                     "waypoints": [],
                     "isBelow": false,
@@ -6149,7 +6605,7 @@
                   {
                     "id": "w_pu_SDA_out_lcd1602_i2c_1",
                     "from": "pu_sda_lcd1602_i2c_1:p2",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "red",
                     "waypoints": [],
                     "isBelow": false,
@@ -6175,7 +6631,7 @@
                   {
                     "id": "w_pu_SCL_out_lcd1602_i2c_1",
                     "from": "pu_scl_lcd1602_i2c_1:p2",
-                    "to": "uno1:3v3",
+                    "to": "uno1:5v3",
                     "color": "red",
                     "waypoints": [],
                     "isBelow": false,
@@ -6238,8 +6694,7 @@
             "description": "Scan nearby Wi-Fi networks and connect ESP32 in Station mode.",
             "board": "ESP32 DevKit V1",
             "components": [
-              "ESP32 DevKit V1",
-              "Wi-Fi Access Point"
+              "ESP32 DevKit V1"
             ],
             "code": "/*\n * Experiment 7: ESP32 Wi-Fi Station & Network Scanner\n * Target Board: ESP32 DevKit V1\n */\n#include <WiFi.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 07: ESP32 Wi-Fi Station & Scanner   \");\n  Serial.println(\"==========================================\");\n\n  WiFi.mode(WIFI_STA);\n  WiFi.disconnect();\n  delay(100);\n\n  Serial.println(\"[SCAN] Scanning 2.4GHz Wi-Fi channels...\");\n  int n = WiFi.scanNetworks();\n  Serial.printf(\"[SCAN] Completed: Found %d networks.\\n\", n);\n  for (int i = 0; i < n; ++i) {\n    Serial.printf(\"  %2d: %-20s | RSSI: %3d dBm | Ch: %2d | %s\\n\",\n                  i + 1, WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i),\n                  WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? \"Open\" : \"Encrypted\");\n  }\n\n  Serial.printf(\"\\n[WIFI] Associating with '%s'...\\n\", SSID);\n  WiFi.begin(SSID, PASSWORD);\n\n  int retries = 0;\n  while (WiFi.status() != WL_CONNECTED && retries < 25) {\n    delay(400);\n    Serial.print(\".\");\n    retries++;\n  }\n\n  if (WiFi.status() == WL_CONNECTED) {\n    Serial.println(\"\\n[WIFI] Connected Successfully!\");\n    Serial.printf(\"[WIFI] IP Address   : %s\\n\", WiFi.localIP().toString().c_str());\n    Serial.printf(\"[WIFI] Subnet Mask  : %s\\n\", WiFi.subnetMask().toString().c_str());\n    Serial.printf(\"[WIFI] Gateway      : %s\\n\", WiFi.gatewayIP().toString().c_str());\n    Serial.printf(\"[WIFI] MAC Address  : %s\\n\", WiFi.macAddress().c_str());\n    Serial.printf(\"[WIFI] Signal (RSSI): %d dBm\\n\", WiFi.RSSI());\n  } else {\n    Serial.println(\"\\n[WIFI] Connection Failed!\");\n  }\n}\n\nvoid loop() {\n  delay(5000);\n  if (WiFi.status() == WL_CONNECTED) {\n    Serial.printf(\"[HEARTBEAT] Wi-Fi Link Active | RSSI: %d dBm\\n\", WiFi.RSSI());\n  }\n}\n",
             "schemas": {
@@ -6257,20 +6712,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:07"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:07",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   }
                 ],
@@ -6291,8 +6735,7 @@
             "description": "Send HTTP GET and POST requests from ESP32 over Wi-Fi.",
             "board": "ESP32 DevKit V1",
             "components": [
-              "ESP32 DevKit V1",
-              "Wi-Fi Access Point"
+              "ESP32 DevKit V1"
             ],
             "code": "/*\n * Experiment 8: HTTP REST API Client (GET & POST)\n * Target Board: ESP32 DevKit V1\n * Libraries: <WiFi.h>, <HTTPClient.h>, <WiFiClientSecure.h>\n */\n#include <WiFi.h>\n#include <WiFiClientSecure.h>\n#include <HTTPClient.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 08: ESP32 RESTful HTTP Client       \");\n  Serial.println(\"==========================================\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n  Serial.printf(\"\\n[WIFI] Connected! Assigned IP: %s\\n\", WiFi.localIP().toString().c_str());\n}\n\nvoid loop() {\n  if (WiFi.status() == WL_CONNECTED) {\n    WiFiClientSecure client;\n    client.setInsecure(); // Bypass TLS certificate validation for simulation\n\n    HTTPClient http;\n\n    // 1. HTTP GET Request\n    Serial.println(\"\\n--- [1] Executing HTTP GET Request ---\");\n    http.begin(client, \"https://httpbin.org/get\");\n    int httpCode = http.GET();\n    if (httpCode > 0) {\n      Serial.printf(\"[HTTP GET] Status Code: %d\\n\", httpCode);\n      String payload = http.getString();\n      Serial.printf(\"[HTTP GET] Response: %s\\n\", payload.substring(0, 100).c_str());\n    } else {\n      Serial.printf(\"[HTTP GET] Error: %s\\n\", http.errorToString(httpCode).c_str());\n    }\n    http.end();\n\n    delay(2000);\n\n    // 2. HTTP POST Telemetry\n    Serial.println(\"\\n--- [2] Executing HTTP POST Telemetry ---\");\n    http.begin(client, \"https://httpbin.org/post\");\n    http.addHeader(\"Content-Type\", \"application/json\");\n\n    String jsonPayload = String(\"{\\\"nodeId\\\":\\\"esp32-edge\\\",\\\"temp\\\":26.5,\\\"uptime\\\":\") + millis() + \"}\";\n    httpCode = http.POST(jsonPayload);\n    if (httpCode > 0) {\n      Serial.printf(\"[HTTP POST] Status Code: %d\\n\", httpCode);\n      String response = http.getString();\n      Serial.printf(\"[HTTP POST] Server Echo: %s\\n\", response.substring(0, 100).c_str());\n    } else {\n      Serial.printf(\"[HTTP POST] Error: %s\\n\", http.errorToString(httpCode).c_str());\n    }\n    http.end();\n  }\n\n  delay(12000);\n}\n",
             "schemas": {
@@ -6310,20 +6753,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:08"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:08",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   }
                 ],
@@ -6345,11 +6777,10 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Resistor",
               "LED"
             ],
-            "code": "/*\n * Experiment 9: Web-Based IoT: Output Control via Web Server\n * Target Board: ESP32 DevKit V1\n * Outputs: GPIO 4 (Green LED), GPIO 2 (Blue LED)\n */\n#include <WiFi.h>\n#include <WebServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\n\nconst int LED1_PIN = 4;\nconst int LED2_PIN = 2;\nbool led1State = false;\nbool led2State = false;\n\nString getHtmlPage() {\n  String html = \"<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<style>body{font-family:Arial;text-align:center;background:#1e293b;color:#f8fafc;padding:25px;}\";\n  html += \".card{max-width:450px;margin:auto;background:#334155;padding:20px;border-radius:12px;}\";\n  html += \".btn{padding:12px 24px;font-size:16px;margin:10px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;}\";\n  html += \".on{background:#22c55e;color:#fff;} .off{background:#ef4444;color:#fff;}</style></head><body>\";\n  html += \"<div class='card'><h2>⚡ ESP32 Actuator Control</h2>\";\n  html += \"<p>Relay 1 (Green): <b>\" + String(led1State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle1'><button class='btn \" + String(led1State ? \"off\" : \"on\") + \"'>\" + String(led1State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"<p>Relay 2 (Blue): <b>\" + String(led2State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle2'><button class='btn \" + String(led2State ? \"off\" : \"on\") + \"'>\" + String(led2State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getHtmlPage());\n}\n\nvoid handleToggle1() {\n  led1State = !led1State;\n  digitalWrite(LED1_PIN, led1State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 1 -> %s\\n\", led1State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid handleToggle2() {\n  led2State = !led2State;\n  digitalWrite(LED2_PIN, led2State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 2 -> %s\\n\", led2State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(LED1_PIN, OUTPUT);\n  pinMode(LED2_PIN, OUTPUT);\n  digitalWrite(LED1_PIN, LOW);\n  digitalWrite(LED2_PIN, LOW);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n\n  Serial.println(\"\\n[WIFI] Connected!\");\n  Serial.printf(\"[SERVER] Open Web UI at: http://%s\\n\", WiFi.localIP().toString().c_str());\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/toggle1\", handleToggle1);\n  server.on(\"/toggle2\", handleToggle2);\n  server.begin();\n  Serial.println(\"[SERVER] HTTP Server active on port 80.\");\n}\n\nvoid loop() {\n  server.handleClient();\n}\n",
+            "code": "/*\n * Experiment 9: Web-Based IoT: Output Control via Web Server\n * Target Board: ESP32 DevKit V1\n * Outputs: GPIO 4 (Green LED), GPIO 2 (Blue LED)\n */\n#include <WiFi.h>\n#include <WebServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\n\nconst int LED1_PIN = 4;\nconst int LED2_PIN = 2;\nbool led1State = false;\nbool led2State = false;\n\nString getHtmlPage() {\n  String html = \"<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<style>body{font-family:Arial;text-align:center;background:#1e293b;color:#f8fafc;padding:25px;}\";\n  html += \".card{max-width:450px;margin:auto;background:#334155;padding:20px;border-radius:12px;}\";\n  html += \".btn{padding:12px 24px;font-size:16px;margin:10px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;}\";\n  html += \".on{background:#22c55e;color:#fff;} .off{background:#ef4444;color:#fff;}</style></head><body>\";\n  html += \"<div class='card'><h2>⚡ ESP32 Actuator Control</h2>\";\n  html += \"<p>Relay 1 (Green): <b>\" + String(led1State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle1'><button class='btn \" + String(led1State ? \"off\" : \"on\") + \"'>\" + String(led1State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"<p>Relay 2 (Blue): <b>\" + String(led2State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle2'><button class='btn \" + String(led2State ? \"off\" : \"on\") + \"'>\" + String(led2State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getHtmlPage());\n}\n\nvoid handleToggle1() {\n  led1State = !led1State;\n  digitalWrite(LED1_PIN, led1State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 1 -> %s\\n\", led1State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid handleToggle2() {\n  led2State = !led2State;\n  digitalWrite(LED2_PIN, led2State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 2 -> %s\\n\", led2State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(LED1_PIN, OUTPUT);\n  pinMode(LED2_PIN, OUTPUT);\n  digitalWrite(LED1_PIN, LOW);\n  digitalWrite(LED2_PIN, LOW);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n\n  Serial.println(\"\\n[WIFI] Connected!\");\n  Serial.printf(\"[SERVER] Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open Web UI at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/toggle1\", handleToggle1);\n  server.on(\"/toggle2\", handleToggle2);\n  server.begin();\n  Serial.println(\"[SERVER] HTTP Server active on port 80.\");\n}\n\nvoid loop() {\n  server.handleClient();\n}\n",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -6365,20 +6796,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:11"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:11",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -6468,7 +6888,7 @@
                 "projectFiles": [],
                 "openCodeTabs": [],
                 "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 9: Web-Based IoT: Output Control via Web Server\n * Target Board: ESP32 DevKit V1\n * Outputs: GPIO 4 (Green LED), GPIO 2 (Blue LED)\n */\n#include <WiFi.h>\n#include <WebServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\n\nconst int LED1_PIN = 4;\nconst int LED2_PIN = 2;\nbool led1State = false;\nbool led2State = false;\n\nString getHtmlPage() {\n  String html = \"<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<style>body{font-family:Arial;text-align:center;background:#1e293b;color:#f8fafc;padding:25px;}\";\n  html += \".card{max-width:450px;margin:auto;background:#334155;padding:20px;border-radius:12px;}\";\n  html += \".btn{padding:12px 24px;font-size:16px;margin:10px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;}\";\n  html += \".on{background:#22c55e;color:#fff;} .off{background:#ef4444;color:#fff;}</style></head><body>\";\n  html += \"<div class='card'><h2>⚡ ESP32 Actuator Control</h2>\";\n  html += \"<p>Relay 1 (Green): <b>\" + String(led1State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle1'><button class='btn \" + String(led1State ? \"off\" : \"on\") + \"'>\" + String(led1State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"<p>Relay 2 (Blue): <b>\" + String(led2State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle2'><button class='btn \" + String(led2State ? \"off\" : \"on\") + \"'>\" + String(led2State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getHtmlPage());\n}\n\nvoid handleToggle1() {\n  led1State = !led1State;\n  digitalWrite(LED1_PIN, led1State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 1 -> %s\\n\", led1State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid handleToggle2() {\n  led2State = !led2State;\n  digitalWrite(LED2_PIN, led2State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 2 -> %s\\n\", led2State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(LED1_PIN, OUTPUT);\n  pinMode(LED2_PIN, OUTPUT);\n  digitalWrite(LED1_PIN, LOW);\n  digitalWrite(LED2_PIN, LOW);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n\n  Serial.println(\"\\n[WIFI] Connected!\");\n  Serial.printf(\"[SERVER] Open Web UI at: http://%s\\n\", WiFi.localIP().toString().c_str());\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/toggle1\", handleToggle1);\n  server.on(\"/toggle2\", handleToggle2);\n  server.begin();\n  Serial.println(\"[SERVER] HTTP Server active on port 80.\");\n}\n\nvoid loop() {\n  server.handleClient();\n}\n",
+                "code": "/*\n * Experiment 9: Web-Based IoT: Output Control via Web Server\n * Target Board: ESP32 DevKit V1\n * Outputs: GPIO 4 (Green LED), GPIO 2 (Blue LED)\n */\n#include <WiFi.h>\n#include <WebServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\n\nconst int LED1_PIN = 4;\nconst int LED2_PIN = 2;\nbool led1State = false;\nbool led2State = false;\n\nString getHtmlPage() {\n  String html = \"<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<style>body{font-family:Arial;text-align:center;background:#1e293b;color:#f8fafc;padding:25px;}\";\n  html += \".card{max-width:450px;margin:auto;background:#334155;padding:20px;border-radius:12px;}\";\n  html += \".btn{padding:12px 24px;font-size:16px;margin:10px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;}\";\n  html += \".on{background:#22c55e;color:#fff;} .off{background:#ef4444;color:#fff;}</style></head><body>\";\n  html += \"<div class='card'><h2>⚡ ESP32 Actuator Control</h2>\";\n  html += \"<p>Relay 1 (Green): <b>\" + String(led1State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle1'><button class='btn \" + String(led1State ? \"off\" : \"on\") + \"'>\" + String(led1State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"<p>Relay 2 (Blue): <b>\" + String(led2State ? \"ON\" : \"OFF\") + \"</b></p>\";\n  html += \"<a href='/toggle2'><button class='btn \" + String(led2State ? \"off\" : \"on\") + \"'>\" + String(led2State ? \"TURN OFF\" : \"TURN ON\") + \"</button></a>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getHtmlPage());\n}\n\nvoid handleToggle1() {\n  led1State = !led1State;\n  digitalWrite(LED1_PIN, led1State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 1 -> %s\\n\", led1State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid handleToggle2() {\n  led2State = !led2State;\n  digitalWrite(LED2_PIN, led2State);\n  Serial.printf(\"[WEB EVENT] Client switched Relay 2 -> %s\\n\", led2State ? \"ON\" : \"OFF\");\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(LED1_PIN, OUTPUT);\n  pinMode(LED2_PIN, OUTPUT);\n  digitalWrite(LED1_PIN, LOW);\n  digitalWrite(LED2_PIN, LOW);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n\n  Serial.println(\"\\n[WIFI] Connected!\");\n  Serial.printf(\"[SERVER] Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open Web UI at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/toggle1\", handleToggle1);\n  server.on(\"/toggle2\", handleToggle2);\n  server.begin();\n  Serial.println(\"[SERVER] HTTP Server active on port 80.\");\n}\n\nvoid loop() {\n  server.handleClient();\n}\n",
                 "name": "ESP32 Web Server Output Control"
               }
             },
@@ -6477,16 +6897,15 @@
           {
             "title": "ESP32 Ultrasonic Cloud Dashboard",
             "slug": "esp32-sensor-web-dashboard",
-            "description": "Measure distance with HC-SR04 and stream telemetry to a cloud dashboard.",
+            "description": "Measure distance with HC-SR04 and serve a live proximity dashboard on the local ESP32 web server.",
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "HC-SR04 Ultrasonic Sensor",
               "Resistor",
               "LED"
             ],
-            "code": "// ==========================================\n// Blynk IoT Cloud Credentials\n// ==========================================\n#define BLYNK_TEMPLATE_ID   \"TMPL6EHhNB0bz\"\n#define BLYNK_TEMPLATE_NAME \"esp32 sensor dashboard\"\n#define BLYNK_AUTH_TOKEN    \"od62fYn-661pKw8ZPF1I9HTjDxP3y2vT\"\n\n/*\n * Experiment 10: ESP32 Ultrasonic Distance & Proximity Cloud Dashboard (Blynk IoT)\n * Target Board: ESP32 DevKit V1\n * Cloud Platform: https://blynk.cloud (sgp1 regional cluster)\n *\n * Hardware Wiring:\n *   - HC-SR04 VCC   -> ESP32 VIN (5V rail)\n *   - HC-SR04 GND   -> ESP32 GND\n *   - HC-SR04 TRIG  -> ESP32 GPIO 5 (Output)\n *   - HC-SR04 ECHO  -> ESP32 GPIO 18 (Input)\n *   - Alert LED (+) -> 220 Ohm Resistor -> ESP32 GPIO 4\n *   - Alert LED (-) -> ESP32 GND\n *\n * Blynk Cloud Telemetry Mapping:\n *   - V0 : Obstacle Distance (Gauge / Display: 0 - 400 cm)\n *   - V1 : Distance in Meters (Live Chart: 0.00 - 4.00 m)\n *   - V2 : Proximity Warning Alarm (Virtual LED: ON when distance <= 20 cm)\n */\n\n#include <WiFi.h>\n#include <HTTPClient.h>\n\nchar ssid[] = \"Wokwi-GUEST\";\nchar pass[] = \"\";\n\n// Pin Definitions\nconst int TRIG_PIN      = 5;\nconst int ECHO_PIN      = 18;\nconst int ALERT_LED_PIN = 4;\n\n// Thresholds\nconst float PROXIMITY_ALERT_THRESHOLD_CM = 20.0; // Proximity warning if closer than 20 cm\n\n// Telemetry State\nfloat currentDistanceCm = 50.0;\nfloat lastSentDistanceCm = -999.0;\nunsigned long lastSendTime = 0;\nconst unsigned long minSendInterval = 1200;    // Minimum 1.2s between updates (rate limit protection)\nconst unsigned long heartbeatInterval = 5000;  // Periodic keep-alive heartbeat every 5s\n\n// Read distance from HC-SR04 ultrasonic sensor with glitch rejection\nfloat readUltrasonicDistanceCm() {\n  digitalWrite(TRIG_PIN, LOW);\n  delayMicroseconds(2);\n  digitalWrite(TRIG_PIN, HIGH);\n  delayMicroseconds(10);\n  digitalWrite(TRIG_PIN, LOW);\n\n  // 30,000 us timeout corresponds to ~510 cm max distance\n  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000);\n  if (duration == 0) {\n    return -1.0; // Out of range or echo lost\n  }\n  float dist = (float)duration / 58.2;\n  return dist;\n}\n\n// Transmit telemetry to Blynk Cloud REST batch endpoint\nvoid sendTelemetryToBlynk(float distanceCm, float distanceM, bool isAlert) {\n  if (WiFi.status() != WL_CONNECTED) return;\n\n  WiFiClient client;\n  HTTPClient http;\n\n  http.setTimeout(2500);\n  http.setReuse(false);\n\n  // Official Blynk Cloud REST API batch endpoint (Singapore cluster sgp1)\n  String url = String(\"http://sgp1.blynk.cloud/external/api/batch/update?token=\") + BLYNK_AUTH_TOKEN +\n               \"&v0=\" + String((int)round(distanceCm)) +\n               \"&v1=\" + String(distanceM, 2) +\n               \"&v2=\" + String(isAlert ? 255 : 0);\n\n  if (http.begin(client, url)) {\n    // CRITICAL: Tells server to close TCP socket immediately to prevent lwIP socket exhaustion\n    http.addHeader(\"Connection\", \"close\");\n    int httpCode = http.GET();\n\n    if (httpCode == 200) {\n      Serial.printf(\"[BLYNK CLOUD] Synced! Distance: %.1f cm (%.2f m) | Alert: %s (HTTP 200 OK)\\n\",\n                    distanceCm, distanceM, isAlert ? \"PROXIMITY WARNING [ON]\" : \"CLEAR [OFF]\");\n      lastSentDistanceCm = distanceCm;\n    } else {\n      Serial.printf(\"[BLYNK TX] Code: %d | Dist: %.1f cm\\n\", httpCode, distanceCm);\n    }\n\n    http.end();\n  }\n  client.stop();\n  lastSendTime = millis(); // Always update timestamp to prevent rapid retry flood\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(TRIG_PIN, OUTPUT);\n  pinMode(ECHO_PIN, INPUT);\n  pinMode(ALERT_LED_PIN, OUTPUT);\n\n  digitalWrite(TRIG_PIN, LOW);\n  digitalWrite(ALERT_LED_PIN, LOW);\n\n  Serial.println(\"\\n========================================================\");\n  Serial.println(\"  Exp 10: ESP32 Ultrasonic Distance & Cloud Dashboard   \");\n  Serial.println(\"  Template ID : \" BLYNK_TEMPLATE_ID);\n  Serial.println(\"  Device Name : \" BLYNK_TEMPLATE_NAME);\n  Serial.println(\"========================================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(ssid, pass);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n\n  Serial.printf(\"\\n[WIFI] Connected! Assigned IP: %s\\n\", WiFi.localIP().toString().c_str());\n  Serial.println(\"[BLYNK] Sensor ready! Click the HC-SR04 to adjust distance.\");\n\n  // Initial reading\n  float initialReading = readUltrasonicDistanceCm();\n  if (initialReading > 0) {\n    currentDistanceCm = initialReading;\n  }\n  bool initialAlert = (currentDistanceCm <= PROXIMITY_ALERT_THRESHOLD_CM);\n  digitalWrite(ALERT_LED_PIN, initialAlert ? HIGH : LOW);\n  sendTelemetryToBlynk(currentDistanceCm, currentDistanceCm / 100.0, initialAlert);\n}\n\nvoid loop() {\n  // Read sensor\n  float measured = readUltrasonicDistanceCm();\n  if (measured > 0.0) {\n    currentDistanceCm = measured;\n  }\n\n  // Evaluate proximity threshold\n  bool isAlert = (currentDistanceCm <= PROXIMITY_ALERT_THRESHOLD_CM);\n  digitalWrite(ALERT_LED_PIN, isAlert ? HIGH : LOW);\n\n  unsigned long now = millis();\n\n  // Instant trigger: send immediately if distance changes by >= 4 cm\n  bool distanceChanged = (abs(currentDistanceCm - lastSentDistanceCm) >= 4.0) && (now - lastSendTime >= minSendInterval);\n\n  // Heartbeat trigger: send every 5 seconds to keep dashboard alive\n  bool heartbeatDue = (now - lastSendTime >= heartbeatInterval);\n\n  if (distanceChanged || heartbeatDue) {\n    float distanceM = currentDistanceCm / 100.0;\n    sendTelemetryToBlynk(currentDistanceCm, distanceM, isAlert);\n  }\n\n  delay(30); // Yield CPU to FreeRTOS & Wi-Fi background networking\n}\n",
+            "code": "/*\n * Experiment 10: ESP32 Ultrasonic Distance & Proximity Web Dashboard\n * Target Board: ESP32 DevKit V1\n *\n * Hardware Wiring:\n *   - HC-SR04 VCC   -> ESP32 VIN (5V rail)\n *   - HC-SR04 GND   -> ESP32 GND\n *   - HC-SR04 TRIG  -> ESP32 GPIO 5 (Output)\n *   - HC-SR04 ECHO  -> ESP32 GPIO 18 (Input)\n *   - Alert LED (+) -> 220 Ohm Resistor -> ESP32 GPIO 4\n *   - Alert LED (-) -> ESP32 GND\n */\n\n#include <WiFi.h>\n#include <WebServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\n\n// Pin Definitions\nconst int TRIG_PIN      = 5;\nconst int ECHO_PIN      = 18;\nconst int ALERT_LED_PIN = 4;\n\n// Thresholds\nconst float PROXIMITY_ALERT_THRESHOLD_CM = 20.0;\n\n// Telemetry State\nfloat currentDistanceCm = 50.0;\nbool isAlert = false;\nunsigned long lastReadTime = 0;\nunsigned long lastLogTime = 0;\n\nfloat readUltrasonicDistanceCm() {\n  digitalWrite(TRIG_PIN, LOW);\n  delayMicroseconds(2);\n  digitalWrite(TRIG_PIN, HIGH);\n  delayMicroseconds(10);\n  digitalWrite(TRIG_PIN, LOW);\n\n  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000);\n  if (duration == 0) {\n    return -1.0;\n  }\n  return (float)duration / 58.2;\n}\n\nString getDashboardHtml() {\n  float distanceM = currentDistanceCm / 100.0;\n  String statusText = isAlert ? \"PROXIMITY WARNING [ON]\" : \"CLEAR [OFF]\";\n  String statusColor = isAlert ? \"#ef4444\" : \"#22c55e\";\n\n  String html = \"<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<title>ESP32 Ultrasonic Web Dashboard</title>\";\n  html += \"<style>body{font-family:Arial,sans-serif;text-align:center;background:#0f172a;color:#f8fafc;padding:24px;}\";\n  html += \".card{max-width:460px;margin:auto;background:#1e293b;padding:24px;border-radius:14px;border:1px solid #334155;}\";\n  html += \".val{font-size:44px;font-weight:700;margin:12px 0;color:#38bdf8;}\";\n  html += \".sub{font-size:18px;color:#94a3b8;margin-bottom:16px;}\";\n  html += \".badge{display:inline-block;padding:8px 18px;border-radius:999px;font-weight:700;color:#fff;background:\" + statusColor + \";}</style>\";\n  html += \"<script>setInterval(async()=>{try{const r=await fetch('/data');const d=await r.json();\";\n  html += \"document.getElementById('cm').innerText=d.distanceCm.toFixed(1)+' cm';\";\n  html += \"document.getElementById('m').innerText=d.distanceM.toFixed(2)+' m';\";\n  html += \"const b=document.getElementById('alert');b.innerText=d.alert?'PROXIMITY WARNING [ON]':'CLEAR [OFF]';\";\n  html += \"b.style.background=d.alert?'#ef4444':'#22c55e';}catch(e){}},1000);</script></head><body>\";\n  html += \"<div class='card'><h2>ESP32 Ultrasonic Dashboard</h2>\";\n  html += \"<div class='val' id='cm'>\" + String(currentDistanceCm, 1) + \" cm</div>\";\n  html += \"<div class='sub' id='m'>\" + String(distanceM, 2) + \" m</div>\";\n  html += \"<div class='badge' id='alert'>\" + statusText + \"</div>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getDashboardHtml());\n}\n\nvoid handleData() {\n  float distanceM = currentDistanceCm / 100.0;\n  String json = \"{\\\"distanceCm\\\":\" + String(currentDistanceCm, 1) +\n                \",\\\"distanceM\\\":\" + String(distanceM, 2) +\n                \",\\\"alert\\\":\" + String(isAlert ? \"true\" : \"false\") + \"}\";\n  server.send(200, \"application/json\", json);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(TRIG_PIN, OUTPUT);\n  pinMode(ECHO_PIN, INPUT);\n  pinMode(ALERT_LED_PIN, OUTPUT);\n  digitalWrite(TRIG_PIN, LOW);\n  digitalWrite(ALERT_LED_PIN, LOW);\n\n  Serial.println(\"\\n========================================================\");\n  Serial.println(\"  Exp 10: ESP32 Ultrasonic Web Dashboard                \");\n  Serial.println(\"========================================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n\n  Serial.printf(\"\\n[WIFI] Connected! Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open Web Dashboard at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/data\", handleData);\n  server.begin();\n  Serial.println(\"[SERVER] HTTP Server active on port 80.\");\n  Serial.println(\"[SENSOR] Ready! Click the HC-SR04 to adjust distance.\");\n}\n\nvoid loop() {\n  server.handleClient();\n\n  unsigned long now = millis();\n  if (now - lastReadTime >= 150) {\n    lastReadTime = now;\n    float measured = readUltrasonicDistanceCm();\n    if (measured > 0.0) {\n      currentDistanceCm = measured;\n    }\n    isAlert = (currentDistanceCm <= PROXIMITY_ALERT_THRESHOLD_CM);\n    digitalWrite(ALERT_LED_PIN, isAlert ? HIGH : LOW);\n  }\n\n  if (now - lastLogTime >= 2000) {\n    lastLogTime = now;\n    Serial.printf(\"[SENSOR] Distance: %.1f cm (%.2f m) | Alert: %s\\n\",\n                  currentDistanceCm, currentDistanceCm / 100.0,\n                  isAlert ? \"PROXIMITY WARNING [ON]\" : \"CLEAR [OFF]\");\n  }\n}\n",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -6502,20 +6921,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:10"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 520,
-                    "y": 50,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:10",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -6600,7 +7008,7 @@
                 "projectFiles": [],
                 "openCodeTabs": [],
                 "activeCodeFileId": "code.ino",
-                "code": "// ==========================================\n// Blynk IoT Cloud Credentials\n// ==========================================\n#define BLYNK_TEMPLATE_ID   \"TMPL6EHhNB0bz\"\n#define BLYNK_TEMPLATE_NAME \"esp32 sensor dashboard\"\n#define BLYNK_AUTH_TOKEN    \"od62fYn-661pKw8ZPF1I9HTjDxP3y2vT\"\n\n/*\n * Experiment 10: ESP32 Ultrasonic Distance & Proximity Cloud Dashboard (Blynk IoT)\n * Target Board: ESP32 DevKit V1\n * Cloud Platform: https://blynk.cloud (sgp1 regional cluster)\n *\n * Hardware Wiring:\n *   - HC-SR04 VCC   -> ESP32 VIN (5V rail)\n *   - HC-SR04 GND   -> ESP32 GND\n *   - HC-SR04 TRIG  -> ESP32 GPIO 5 (Output)\n *   - HC-SR04 ECHO  -> ESP32 GPIO 18 (Input)\n *   - Alert LED (+) -> 220 Ohm Resistor -> ESP32 GPIO 4\n *   - Alert LED (-) -> ESP32 GND\n *\n * Blynk Cloud Telemetry Mapping:\n *   - V0 : Obstacle Distance (Gauge / Display: 0 - 400 cm)\n *   - V1 : Distance in Meters (Live Chart: 0.00 - 4.00 m)\n *   - V2 : Proximity Warning Alarm (Virtual LED: ON when distance <= 20 cm)\n */\n\n#include <WiFi.h>\n#include <HTTPClient.h>\n\nchar ssid[] = \"Wokwi-GUEST\";\nchar pass[] = \"\";\n\n// Pin Definitions\nconst int TRIG_PIN      = 5;\nconst int ECHO_PIN      = 18;\nconst int ALERT_LED_PIN = 4;\n\n// Thresholds\nconst float PROXIMITY_ALERT_THRESHOLD_CM = 20.0; // Proximity warning if closer than 20 cm\n\n// Telemetry State\nfloat currentDistanceCm = 50.0;\nfloat lastSentDistanceCm = -999.0;\nunsigned long lastSendTime = 0;\nconst unsigned long minSendInterval = 1200;    // Minimum 1.2s between updates (rate limit protection)\nconst unsigned long heartbeatInterval = 5000;  // Periodic keep-alive heartbeat every 5s\n\n// Read distance from HC-SR04 ultrasonic sensor with glitch rejection\nfloat readUltrasonicDistanceCm() {\n  digitalWrite(TRIG_PIN, LOW);\n  delayMicroseconds(2);\n  digitalWrite(TRIG_PIN, HIGH);\n  delayMicroseconds(10);\n  digitalWrite(TRIG_PIN, LOW);\n\n  // 30,000 us timeout corresponds to ~510 cm max distance\n  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000);\n  if (duration == 0) {\n    return -1.0; // Out of range or echo lost\n  }\n  float dist = (float)duration / 58.2;\n  return dist;\n}\n\n// Transmit telemetry to Blynk Cloud REST batch endpoint\nvoid sendTelemetryToBlynk(float distanceCm, float distanceM, bool isAlert) {\n  if (WiFi.status() != WL_CONNECTED) return;\n\n  WiFiClient client;\n  HTTPClient http;\n\n  http.setTimeout(2500);\n  http.setReuse(false);\n\n  // Official Blynk Cloud REST API batch endpoint (Singapore cluster sgp1)\n  String url = String(\"http://sgp1.blynk.cloud/external/api/batch/update?token=\") + BLYNK_AUTH_TOKEN +\n               \"&v0=\" + String((int)round(distanceCm)) +\n               \"&v1=\" + String(distanceM, 2) +\n               \"&v2=\" + String(isAlert ? 255 : 0);\n\n  if (http.begin(client, url)) {\n    // CRITICAL: Tells server to close TCP socket immediately to prevent lwIP socket exhaustion\n    http.addHeader(\"Connection\", \"close\");\n    int httpCode = http.GET();\n\n    if (httpCode == 200) {\n      Serial.printf(\"[BLYNK CLOUD] Synced! Distance: %.1f cm (%.2f m) | Alert: %s (HTTP 200 OK)\\n\",\n                    distanceCm, distanceM, isAlert ? \"PROXIMITY WARNING [ON]\" : \"CLEAR [OFF]\");\n      lastSentDistanceCm = distanceCm;\n    } else {\n      Serial.printf(\"[BLYNK TX] Code: %d | Dist: %.1f cm\\n\", httpCode, distanceCm);\n    }\n\n    http.end();\n  }\n  client.stop();\n  lastSendTime = millis(); // Always update timestamp to prevent rapid retry flood\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(TRIG_PIN, OUTPUT);\n  pinMode(ECHO_PIN, INPUT);\n  pinMode(ALERT_LED_PIN, OUTPUT);\n\n  digitalWrite(TRIG_PIN, LOW);\n  digitalWrite(ALERT_LED_PIN, LOW);\n\n  Serial.println(\"\\n========================================================\");\n  Serial.println(\"  Exp 10: ESP32 Ultrasonic Distance & Cloud Dashboard   \");\n  Serial.println(\"  Template ID : \" BLYNK_TEMPLATE_ID);\n  Serial.println(\"  Device Name : \" BLYNK_TEMPLATE_NAME);\n  Serial.println(\"========================================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(ssid, pass);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n\n  Serial.printf(\"\\n[WIFI] Connected! Assigned IP: %s\\n\", WiFi.localIP().toString().c_str());\n  Serial.println(\"[BLYNK] Sensor ready! Click the HC-SR04 to adjust distance.\");\n\n  // Initial reading\n  float initialReading = readUltrasonicDistanceCm();\n  if (initialReading > 0) {\n    currentDistanceCm = initialReading;\n  }\n  bool initialAlert = (currentDistanceCm <= PROXIMITY_ALERT_THRESHOLD_CM);\n  digitalWrite(ALERT_LED_PIN, initialAlert ? HIGH : LOW);\n  sendTelemetryToBlynk(currentDistanceCm, currentDistanceCm / 100.0, initialAlert);\n}\n\nvoid loop() {\n  // Read sensor\n  float measured = readUltrasonicDistanceCm();\n  if (measured > 0.0) {\n    currentDistanceCm = measured;\n  }\n\n  // Evaluate proximity threshold\n  bool isAlert = (currentDistanceCm <= PROXIMITY_ALERT_THRESHOLD_CM);\n  digitalWrite(ALERT_LED_PIN, isAlert ? HIGH : LOW);\n\n  unsigned long now = millis();\n\n  // Instant trigger: send immediately if distance changes by >= 4 cm\n  bool distanceChanged = (abs(currentDistanceCm - lastSentDistanceCm) >= 4.0) && (now - lastSendTime >= minSendInterval);\n\n  // Heartbeat trigger: send every 5 seconds to keep dashboard alive\n  bool heartbeatDue = (now - lastSendTime >= heartbeatInterval);\n\n  if (distanceChanged || heartbeatDue) {\n    float distanceM = currentDistanceCm / 100.0;\n    sendTelemetryToBlynk(currentDistanceCm, distanceM, isAlert);\n  }\n\n  delay(30); // Yield CPU to FreeRTOS & Wi-Fi background networking\n}\n",
+                "code": "/*\n * Experiment 10: ESP32 Ultrasonic Distance & Proximity Web Dashboard\n * Target Board: ESP32 DevKit V1\n *\n * Hardware Wiring:\n *   - HC-SR04 VCC   -> ESP32 VIN (5V rail)\n *   - HC-SR04 GND   -> ESP32 GND\n *   - HC-SR04 TRIG  -> ESP32 GPIO 5 (Output)\n *   - HC-SR04 ECHO  -> ESP32 GPIO 18 (Input)\n *   - Alert LED (+) -> 220 Ohm Resistor -> ESP32 GPIO 4\n *   - Alert LED (-) -> ESP32 GND\n */\n\n#include <WiFi.h>\n#include <WebServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\n\n// Pin Definitions\nconst int TRIG_PIN      = 5;\nconst int ECHO_PIN      = 18;\nconst int ALERT_LED_PIN = 4;\n\n// Thresholds\nconst float PROXIMITY_ALERT_THRESHOLD_CM = 20.0;\n\n// Telemetry State\nfloat currentDistanceCm = 50.0;\nbool isAlert = false;\nunsigned long lastReadTime = 0;\nunsigned long lastLogTime = 0;\n\nfloat readUltrasonicDistanceCm() {\n  digitalWrite(TRIG_PIN, LOW);\n  delayMicroseconds(2);\n  digitalWrite(TRIG_PIN, HIGH);\n  delayMicroseconds(10);\n  digitalWrite(TRIG_PIN, LOW);\n\n  unsigned long duration = pulseIn(ECHO_PIN, HIGH, 30000);\n  if (duration == 0) {\n    return -1.0;\n  }\n  return (float)duration / 58.2;\n}\n\nString getDashboardHtml() {\n  float distanceM = currentDistanceCm / 100.0;\n  String statusText = isAlert ? \"PROXIMITY WARNING [ON]\" : \"CLEAR [OFF]\";\n  String statusColor = isAlert ? \"#ef4444\" : \"#22c55e\";\n\n  String html = \"<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<title>ESP32 Ultrasonic Web Dashboard</title>\";\n  html += \"<style>body{font-family:Arial,sans-serif;text-align:center;background:#0f172a;color:#f8fafc;padding:24px;}\";\n  html += \".card{max-width:460px;margin:auto;background:#1e293b;padding:24px;border-radius:14px;border:1px solid #334155;}\";\n  html += \".val{font-size:44px;font-weight:700;margin:12px 0;color:#38bdf8;}\";\n  html += \".sub{font-size:18px;color:#94a3b8;margin-bottom:16px;}\";\n  html += \".badge{display:inline-block;padding:8px 18px;border-radius:999px;font-weight:700;color:#fff;background:\" + statusColor + \";}</style>\";\n  html += \"<script>setInterval(async()=>{try{const r=await fetch('/data');const d=await r.json();\";\n  html += \"document.getElementById('cm').innerText=d.distanceCm.toFixed(1)+' cm';\";\n  html += \"document.getElementById('m').innerText=d.distanceM.toFixed(2)+' m';\";\n  html += \"const b=document.getElementById('alert');b.innerText=d.alert?'PROXIMITY WARNING [ON]':'CLEAR [OFF]';\";\n  html += \"b.style.background=d.alert?'#ef4444':'#22c55e';}catch(e){}},1000);</script></head><body>\";\n  html += \"<div class='card'><h2>ESP32 Ultrasonic Dashboard</h2>\";\n  html += \"<div class='val' id='cm'>\" + String(currentDistanceCm, 1) + \" cm</div>\";\n  html += \"<div class='sub' id='m'>\" + String(distanceM, 2) + \" m</div>\";\n  html += \"<div class='badge' id='alert'>\" + statusText + \"</div>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getDashboardHtml());\n}\n\nvoid handleData() {\n  float distanceM = currentDistanceCm / 100.0;\n  String json = \"{\\\"distanceCm\\\":\" + String(currentDistanceCm, 1) +\n                \",\\\"distanceM\\\":\" + String(distanceM, 2) +\n                \",\\\"alert\\\":\" + String(isAlert ? \"true\" : \"false\") + \"}\";\n  server.send(200, \"application/json\", json);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(TRIG_PIN, OUTPUT);\n  pinMode(ECHO_PIN, INPUT);\n  pinMode(ALERT_LED_PIN, OUTPUT);\n  digitalWrite(TRIG_PIN, LOW);\n  digitalWrite(ALERT_LED_PIN, LOW);\n\n  Serial.println(\"\\n========================================================\");\n  Serial.println(\"  Exp 10: ESP32 Ultrasonic Web Dashboard                \");\n  Serial.println(\"========================================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n\n  Serial.printf(\"\\n[WIFI] Connected! Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open Web Dashboard at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/data\", handleData);\n  server.begin();\n  Serial.println(\"[SERVER] HTTP Server active on port 80.\");\n  Serial.println(\"[SENSOR] Ready! Click the HC-SR04 to adjust distance.\");\n}\n\nvoid loop() {\n  server.handleClient();\n\n  unsigned long now = millis();\n  if (now - lastReadTime >= 150) {\n    lastReadTime = now;\n    float measured = readUltrasonicDistanceCm();\n    if (measured > 0.0) {\n      currentDistanceCm = measured;\n    }\n    isAlert = (currentDistanceCm <= PROXIMITY_ALERT_THRESHOLD_CM);\n    digitalWrite(ALERT_LED_PIN, isAlert ? HIGH : LOW);\n  }\n\n  if (now - lastLogTime >= 2000) {\n    lastLogTime = now;\n    Serial.printf(\"[SENSOR] Distance: %.1f cm (%.2f m) | Alert: %s\\n\",\n                  currentDistanceCm, currentDistanceCm / 100.0,\n                  isAlert ? \"PROXIMITY WARNING [ON]\" : \"CLEAR [OFF]\");\n  }\n}\n",
                 "name": "ESP32 Ultrasonic Cloud Dashboard"
               }
             },
@@ -7102,7 +7510,7 @@
                   {
                     "id": "w_drv_en2",
                     "from": "comp_2:EN3,4",
-                    "to": "uno1:3",
+                    "to": "uno1:5",
                     "color": "purple",
                     "waypoints": []
                   },
@@ -7344,7 +7752,7 @@
                   {
                     "id": "w_drv_en2",
                     "from": "comp_2:EN3,4",
-                    "to": "uno1:3",
+                    "to": "uno1:5",
                     "color": "purple",
                     "waypoints": []
                   },
@@ -7418,12 +7826,11 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Potentiometer",
               "Resistor",
               "LED"
             ],
-            "code": "/*\n * Experiment 11: ESP32 MQTT IoT Client (Publish & Subscribe)\n * Target Board: ESP32 DevKit V1\n * Broker: broker.hivemq.com (Port 1883)\n * Library: <PubSubClient.h>\n */\n#include <WiFi.h>\n#include <PubSubClient.h>\n\nconst char* SSID        = \"Wokwi-GUEST\";\nconst char* PASSWORD    = \"\";\nconst char* MQTT_BROKER = \"broker.hivemq.com\";\nconst int   MQTT_PORT   = 1883;\n\nconst char* TOPIC_PUB   = \"openhw/esp32/telemetry\";\nconst char* TOPIC_SUB   = \"openhw/esp32/command\";\n\nWiFiClient espClient;\nPubSubClient mqtt(espClient);\n\nconst int SENSOR_PIN = 34;\nconst int LED_PIN    = 2;\nunsigned long lastPublish = 0;\n\nvoid callback(char* topic, byte* payload, unsigned int length) {\n  String msg = \"\";\n  for (unsigned int i = 0; i < length; i++) {\n    msg += (char)payload[i];\n  }\n  msg.trim();\n  Serial.printf(\"\\n[MQTT RX] Received on %s: \\\"%s\\\"\\n\", topic, msg.c_str());\n\n  if (msg.equalsIgnoreCase(\"ON\") || msg.equalsIgnoreCase(\"1\")) {\n    digitalWrite(LED_PIN, HIGH);\n    Serial.println(\"[ACTUATOR] >>> LED Turned ON via MQTT <<<\");\n  } else if (msg.equalsIgnoreCase(\"OFF\") || msg.equalsIgnoreCase(\"0\")) {\n    digitalWrite(LED_PIN, LOW);\n    Serial.println(\"[ACTUATOR] >>> LED Turned OFF via MQTT <<<\");\n  } else {\n    Serial.printf(\"[ACTUATOR] Unrecognized command: %s (Send ON or OFF)\\n\", msg.c_str());\n  }\n}\n\nvoid reconnect() {\n  while (!mqtt.connected()) {\n    // Generate a unique client ID using millis() to prevent broker collision\n    String clientId = \"ESP32-\" + String(millis(), HEX) + \"-\" + String(random(0xffff), HEX);\n    Serial.printf(\"[MQTT] Connecting to %s as %s...\", MQTT_BROKER, clientId.c_str());\n    \n    if (mqtt.connect(clientId.c_str())) {\n      Serial.println(\" CONNECTED!\");\n      mqtt.subscribe(TOPIC_SUB);\n      Serial.printf(\"[MQTT] Subscribed to topic: %s\\n\", TOPIC_SUB);\n    } else {\n      Serial.printf(\" FAILED (rc=%d). Retrying in 3s...\\n\", mqtt.state());\n      delay(3000);\n    }\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(SENSOR_PIN, INPUT);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\" Exp 11: ESP32 MQTT IoT Client (Pub/Sub)  \");\n  Serial.println(\"==========================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n  Serial.printf(\"\\n[WIFI] Connected! Assigned IP: %s\\n\", WiFi.localIP().toString().c_str());\n\n  mqtt.setServer(MQTT_BROKER, MQTT_PORT);\n  mqtt.setCallback(callback);\n}\n\nvoid loop() {\n  if (!mqtt.connected()) {\n    reconnect();\n  }\n  mqtt.loop();\n\n  // Publish live telemetry every 3 seconds\n  if (millis() - lastPublish >= 3000) {\n    lastPublish = millis();\n    int raw = analogRead(SENSOR_PIN);\n    float volt = raw * (3.3 / 4095.0);\n    String payload = \"{\\\"adc\\\":\" + String(raw) + \",\\\"voltage\\\":\" + String(volt, 2) + \",\\\"uptime\\\":\" + String(millis()) + \"}\";\n    \n    bool ok = mqtt.publish(TOPIC_PUB, payload.c_str());\n    if (ok) {\n      Serial.printf(\"[MQTT TX] Published -> %s\\n\", payload.c_str());\n    } else {\n      Serial.println(\"[MQTT TX] Publish Failed!\");\n    }\n  }\n\n  delay(20); // Essential for FreeRTOS & Wi-Fi background task execution in emulator\n}\n",
+            "code": "/*\n * Experiment 11: ESP32 MQTT IoT Client (Publish & Subscribe + Local Web Monitor)\n * Target Board: ESP32 DevKit V1\n * Broker: broker.hivemq.com (Port 1883)\n * Library: <PubSubClient.h>\n */\n#include <WiFi.h>\n#include <WebServer.h>\n#include <PubSubClient.h>\n\nconst char* SSID        = \"Wokwi-GUEST\";\nconst char* PASSWORD    = \"\";\nconst char* MQTT_BROKER = \"broker.hivemq.com\";\nconst int   MQTT_PORT   = 1883;\n\nconst char* TOPIC_PUB   = \"openhw/esp32/telemetry\";\nconst char* TOPIC_SUB   = \"openhw/esp32/command\";\n\nWiFiClient espClient;\nPubSubClient mqtt(espClient);\nWebServer server(80);\n\nconst int SENSOR_PIN = 34;\nconst int LED_PIN    = 2;\n\nunsigned long lastPublish = 0;\nint lastAdc = 0;\nfloat lastVoltage = 0.0;\nbool ledState = false;\nString lastPayload = \"(none)\";\nString lastRxMsg = \"(none)\";\nString mqttClientId = \"\";\n\nvoid callback(char* topic, byte* payload, unsigned int length) {\n  String msg = \"\";\n  for (unsigned int i = 0; i < length; i++) {\n    msg += (char)payload[i];\n  }\n  msg.trim();\n  lastRxMsg = msg;\n  Serial.printf(\"\\n[MQTT RX] Received on %s: \\\"%s\\\"\\n\", topic, msg.c_str());\n\n  if (msg.equalsIgnoreCase(\"ON\") || msg.equalsIgnoreCase(\"1\")) {\n    ledState = true;\n    digitalWrite(LED_PIN, HIGH);\n    Serial.println(\"[ACTUATOR] LED switched ON\");\n  } else if (msg.equalsIgnoreCase(\"OFF\") || msg.equalsIgnoreCase(\"0\")) {\n    ledState = false;\n    digitalWrite(LED_PIN, LOW);\n    Serial.println(\"[ACTUATOR] LED switched OFF\");\n  }\n}\n\nvoid reconnectMQTT() {\n  while (!mqtt.connected()) {\n    mqttClientId = \"ESP32-\" + String((uint32_t)ESP.getEfuseMac(), HEX);\n    Serial.printf(\"[MQTT] Connecting to %s as %s... \", MQTT_BROKER, mqttClientId.c_str());\n    if (mqtt.connect(mqttClientId.c_str())) {\n      Serial.println(\"CONNECTED!\");\n      mqtt.subscribe(TOPIC_SUB);\n      Serial.printf(\"[MQTT] Subscribed to topic: %s\\n\", TOPIC_SUB);\n    } else {\n      Serial.printf(\"failed (rc=%d), retrying in 3s...\\n\", mqtt.state());\n      delay(3000);\n    }\n  }\n}\n\nString getHtmlPage() {\n  String html = \"<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<title>ESP32 MQTT Monitor</title>\";\n  html += \"<style>body{font-family:Arial,sans-serif;text-align:center;background:#0f172a;color:#f8fafc;padding:24px;}\";\n  html += \".card{max-width:500px;margin:auto;background:#1e293b;padding:24px;border-radius:14px;border:1px solid #334155;}\";\n  html += \".row{margin:10px 0;font-size:15px;color:#cbd5e1;} .code{background:#0f172a;padding:10px;border-radius:8px;font-family:monospace;color:#38bdf8;word-break:break-all;}\";\n  html += \".btn{padding:12px 22px;font-size:15px;margin:8px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;color:#fff;}\";\n  html += \".on{background:#22c55e;} .off{background:#ef4444;}</style>\";\n  html += \"<script>setInterval(async()=>{try{const r=await fetch('/status');const d=await r.json();\";\n  html += \"document.getElementById('tx').innerText=d.lastPayload;\";\n  html += \"document.getElementById('rx').innerText=d.lastRxMsg;\";\n  html += \"document.getElementById('led').innerText=d.led?'ON':'OFF';\";\n  html += \"}catch(e){}},1500);</script></head><body>\";\n  html += \"<div class='card'><h2>ESP32 MQTT IoT Monitor</h2>\";\n  html += \"<div class='row'>Broker: <b>\" + String(MQTT_BROKER) + \"</b> (\" + String(mqtt.connected() ? \"Connected\" : \"Disconnected\") + \")</div>\";\n  html += \"<div class='row'>Pub Topic: <b>\" + String(TOPIC_PUB) + \"</b></div>\";\n  html += \"<div class='code' id='tx'>\" + lastPayload + \"</div>\";\n  html += \"<div class='row'>Sub Topic: <b>\" + String(TOPIC_SUB) + \"</b> | Last RX: <b id='rx'>\" + lastRxMsg + \"</b></div>\";\n  html += \"<div class='row'>Actuator LED (GPIO 2): <b id='led'>\" + String(ledState ? \"ON\" : \"OFF\") + \"</b></div>\";\n  html += \"<a href='/cmd?state=ON'><button class='btn on'>Publish ON</button></a>\";\n  html += \"<a href='/cmd?state=OFF'><button class='btn off'>Publish OFF</button></a>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getHtmlPage());\n}\n\nvoid handleStatus() {\n  String escTx = lastPayload; escTx.replace(\"\\\"\", \"\\\\\\\"\");\n  String escRx = lastRxMsg;   escRx.replace(\"\\\"\", \"\\\\\\\"\");\n  String json = \"{\\\"led\\\":\" + String(ledState ? \"true\" : \"false\") +\n                \",\\\"lastPayload\\\":\\\"\" + escTx +\n                \"\\\",\\\"lastRxMsg\\\":\\\"\" + escRx + \"\\\"}\";\n  server.send(200, \"application/json\", json);\n}\n\nvoid handleCmd() {\n  String state = server.arg(\"state\");\n  state.trim();\n  if (state.equalsIgnoreCase(\"ON\") || state.equalsIgnoreCase(\"OFF\")) {\n    mqtt.publish(TOPIC_SUB, state.c_str());\n    Serial.printf(\"[MQTT TX] Published command to %s -> %s\\n\", TOPIC_SUB, state.c_str());\n  }\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 11: ESP32 MQTT IoT Client (Pub/Sub) \");\n  Serial.println(\"==========================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n  Serial.printf(\"\\n[WIFI] Connected! Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open MQTT Web UI at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/status\", handleStatus);\n  server.on(\"/cmd\", handleCmd);\n  server.begin();\n\n  mqtt.setServer(MQTT_BROKER, MQTT_PORT);\n  mqtt.setCallback(callback);\n}\n\nvoid loop() {\n  if (!mqtt.connected()) {\n    reconnectMQTT();\n  }\n  mqtt.loop();\n  server.handleClient();\n\n  unsigned long now = millis();\n  if (now - lastPublish > 3000) {\n    lastPublish = now;\n    lastAdc = analogRead(SENSOR_PIN);\n    lastVoltage = (lastAdc / 4095.0) * 3.3;\n\n    char payload[100];\n    snprintf(payload, sizeof(payload), \"{\\\"adc\\\":%d,\\\"voltage\\\":%.2f,\\\"uptime\\\":%lu}\", lastAdc, lastVoltage, now);\n    lastPayload = String(payload);\n\n    mqtt.publish(TOPIC_PUB, payload);\n    Serial.printf(\"[MQTT TX] Published -> %s\\n\", payload);\n  }\n}\n",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -7439,20 +7846,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:11"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:11",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -7531,88 +7927,8 @@
                 "projectFiles": [],
                 "openCodeTabs": [],
                 "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 11: ESP32 MQTT IoT Client (Publish & Subscribe)\n * Target Board: ESP32 DevKit V1\n * Broker: broker.hivemq.com (Port 1883)\n * Library: <PubSubClient.h>\n */\n#include <WiFi.h>\n#include <PubSubClient.h>\n\nconst char* SSID        = \"Wokwi-GUEST\";\nconst char* PASSWORD    = \"\";\nconst char* MQTT_BROKER = \"broker.hivemq.com\";\nconst int   MQTT_PORT   = 1883;\n\nconst char* TOPIC_PUB   = \"openhw/esp32/telemetry\";\nconst char* TOPIC_SUB   = \"openhw/esp32/command\";\n\nWiFiClient espClient;\nPubSubClient mqtt(espClient);\n\nconst int SENSOR_PIN = 34;\nconst int LED_PIN    = 2;\nunsigned long lastPublish = 0;\n\nvoid callback(char* topic, byte* payload, unsigned int length) {\n  String msg = \"\";\n  for (unsigned int i = 0; i < length; i++) {\n    msg += (char)payload[i];\n  }\n  msg.trim();\n  Serial.printf(\"\\n[MQTT RX] Received on %s: \\\"%s\\\"\\n\", topic, msg.c_str());\n\n  if (msg.equalsIgnoreCase(\"ON\") || msg.equalsIgnoreCase(\"1\")) {\n    digitalWrite(LED_PIN, HIGH);\n    Serial.println(\"[ACTUATOR] >>> LED Turned ON via MQTT <<<\");\n  } else if (msg.equalsIgnoreCase(\"OFF\") || msg.equalsIgnoreCase(\"0\")) {\n    digitalWrite(LED_PIN, LOW);\n    Serial.println(\"[ACTUATOR] >>> LED Turned OFF via MQTT <<<\");\n  } else {\n    Serial.printf(\"[ACTUATOR] Unrecognized command: %s (Send ON or OFF)\\n\", msg.c_str());\n  }\n}\n\nvoid reconnect() {\n  while (!mqtt.connected()) {\n    // Generate a unique client ID using millis() to prevent broker collision\n    String clientId = \"ESP32-\" + String(millis(), HEX) + \"-\" + String(random(0xffff), HEX);\n    Serial.printf(\"[MQTT] Connecting to %s as %s...\", MQTT_BROKER, clientId.c_str());\n    \n    if (mqtt.connect(clientId.c_str())) {\n      Serial.println(\" CONNECTED!\");\n      mqtt.subscribe(TOPIC_SUB);\n      Serial.printf(\"[MQTT] Subscribed to topic: %s\\n\", TOPIC_SUB);\n    } else {\n      Serial.printf(\" FAILED (rc=%d). Retrying in 3s...\\n\", mqtt.state());\n      delay(3000);\n    }\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(SENSOR_PIN, INPUT);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\" Exp 11: ESP32 MQTT IoT Client (Pub/Sub)  \");\n  Serial.println(\"==========================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n  Serial.printf(\"\\n[WIFI] Connected! Assigned IP: %s\\n\", WiFi.localIP().toString().c_str());\n\n  mqtt.setServer(MQTT_BROKER, MQTT_PORT);\n  mqtt.setCallback(callback);\n}\n\nvoid loop() {\n  if (!mqtt.connected()) {\n    reconnect();\n  }\n  mqtt.loop();\n\n  // Publish live telemetry every 3 seconds\n  if (millis() - lastPublish >= 3000) {\n    lastPublish = millis();\n    int raw = analogRead(SENSOR_PIN);\n    float volt = raw * (3.3 / 4095.0);\n    String payload = \"{\\\"adc\\\":\" + String(raw) + \",\\\"voltage\\\":\" + String(volt, 2) + \",\\\"uptime\\\":\" + String(millis()) + \"}\";\n    \n    bool ok = mqtt.publish(TOPIC_PUB, payload.c_str());\n    if (ok) {\n      Serial.printf(\"[MQTT TX] Published -> %s\\n\", payload.c_str());\n    } else {\n      Serial.println(\"[MQTT TX] Publish Failed!\");\n    }\n  }\n\n  delay(20); // Essential for FreeRTOS & Wi-Fi background task execution in emulator\n}\n",
+                "code": "/*\n * Experiment 11: ESP32 MQTT IoT Client (Publish & Subscribe + Local Web Monitor)\n * Target Board: ESP32 DevKit V1\n * Broker: broker.hivemq.com (Port 1883)\n * Library: <PubSubClient.h>\n */\n#include <WiFi.h>\n#include <WebServer.h>\n#include <PubSubClient.h>\n\nconst char* SSID        = \"Wokwi-GUEST\";\nconst char* PASSWORD    = \"\";\nconst char* MQTT_BROKER = \"broker.hivemq.com\";\nconst int   MQTT_PORT   = 1883;\n\nconst char* TOPIC_PUB   = \"openhw/esp32/telemetry\";\nconst char* TOPIC_SUB   = \"openhw/esp32/command\";\n\nWiFiClient espClient;\nPubSubClient mqtt(espClient);\nWebServer server(80);\n\nconst int SENSOR_PIN = 34;\nconst int LED_PIN    = 2;\n\nunsigned long lastPublish = 0;\nint lastAdc = 0;\nfloat lastVoltage = 0.0;\nbool ledState = false;\nString lastPayload = \"(none)\";\nString lastRxMsg = \"(none)\";\nString mqttClientId = \"\";\n\nvoid callback(char* topic, byte* payload, unsigned int length) {\n  String msg = \"\";\n  for (unsigned int i = 0; i < length; i++) {\n    msg += (char)payload[i];\n  }\n  msg.trim();\n  lastRxMsg = msg;\n  Serial.printf(\"\\n[MQTT RX] Received on %s: \\\"%s\\\"\\n\", topic, msg.c_str());\n\n  if (msg.equalsIgnoreCase(\"ON\") || msg.equalsIgnoreCase(\"1\")) {\n    ledState = true;\n    digitalWrite(LED_PIN, HIGH);\n    Serial.println(\"[ACTUATOR] LED switched ON\");\n  } else if (msg.equalsIgnoreCase(\"OFF\") || msg.equalsIgnoreCase(\"0\")) {\n    ledState = false;\n    digitalWrite(LED_PIN, LOW);\n    Serial.println(\"[ACTUATOR] LED switched OFF\");\n  }\n}\n\nvoid reconnectMQTT() {\n  while (!mqtt.connected()) {\n    mqttClientId = \"ESP32-\" + String((uint32_t)ESP.getEfuseMac(), HEX);\n    Serial.printf(\"[MQTT] Connecting to %s as %s... \", MQTT_BROKER, mqttClientId.c_str());\n    if (mqtt.connect(mqttClientId.c_str())) {\n      Serial.println(\"CONNECTED!\");\n      mqtt.subscribe(TOPIC_SUB);\n      Serial.printf(\"[MQTT] Subscribed to topic: %s\\n\", TOPIC_SUB);\n    } else {\n      Serial.printf(\"failed (rc=%d), retrying in 3s...\\n\", mqtt.state());\n      delay(3000);\n    }\n  }\n}\n\nString getHtmlPage() {\n  String html = \"<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>\";\n  html += \"<title>ESP32 MQTT Monitor</title>\";\n  html += \"<style>body{font-family:Arial,sans-serif;text-align:center;background:#0f172a;color:#f8fafc;padding:24px;}\";\n  html += \".card{max-width:500px;margin:auto;background:#1e293b;padding:24px;border-radius:14px;border:1px solid #334155;}\";\n  html += \".row{margin:10px 0;font-size:15px;color:#cbd5e1;} .code{background:#0f172a;padding:10px;border-radius:8px;font-family:monospace;color:#38bdf8;word-break:break-all;}\";\n  html += \".btn{padding:12px 22px;font-size:15px;margin:8px;border-radius:8px;border:none;cursor:pointer;font-weight:bold;color:#fff;}\";\n  html += \".on{background:#22c55e;} .off{background:#ef4444;}</style>\";\n  html += \"<script>setInterval(async()=>{try{const r=await fetch('/status');const d=await r.json();\";\n  html += \"document.getElementById('tx').innerText=d.lastPayload;\";\n  html += \"document.getElementById('rx').innerText=d.lastRxMsg;\";\n  html += \"document.getElementById('led').innerText=d.led?'ON':'OFF';\";\n  html += \"}catch(e){}},1500);</script></head><body>\";\n  html += \"<div class='card'><h2>ESP32 MQTT IoT Monitor</h2>\";\n  html += \"<div class='row'>Broker: <b>\" + String(MQTT_BROKER) + \"</b> (\" + String(mqtt.connected() ? \"Connected\" : \"Disconnected\") + \")</div>\";\n  html += \"<div class='row'>Pub Topic: <b>\" + String(TOPIC_PUB) + \"</b></div>\";\n  html += \"<div class='code' id='tx'>\" + lastPayload + \"</div>\";\n  html += \"<div class='row'>Sub Topic: <b>\" + String(TOPIC_SUB) + \"</b> | Last RX: <b id='rx'>\" + lastRxMsg + \"</b></div>\";\n  html += \"<div class='row'>Actuator LED (GPIO 2): <b id='led'>\" + String(ledState ? \"ON\" : \"OFF\") + \"</b></div>\";\n  html += \"<a href='/cmd?state=ON'><button class='btn on'>Publish ON</button></a>\";\n  html += \"<a href='/cmd?state=OFF'><button class='btn off'>Publish OFF</button></a>\";\n  html += \"</div></body></html>\";\n  return html;\n}\n\nvoid handleRoot() {\n  server.send(200, \"text/html\", getHtmlPage());\n}\n\nvoid handleStatus() {\n  String escTx = lastPayload; escTx.replace(\"\\\"\", \"\\\\\\\"\");\n  String escRx = lastRxMsg;   escRx.replace(\"\\\"\", \"\\\\\\\"\");\n  String json = \"{\\\"led\\\":\" + String(ledState ? \"true\" : \"false\") +\n                \",\\\"lastPayload\\\":\\\"\" + escTx +\n                \"\\\",\\\"lastRxMsg\\\":\\\"\" + escRx + \"\\\"}\";\n  server.send(200, \"application/json\", json);\n}\n\nvoid handleCmd() {\n  String state = server.arg(\"state\");\n  state.trim();\n  if (state.equalsIgnoreCase(\"ON\") || state.equalsIgnoreCase(\"OFF\")) {\n    mqtt.publish(TOPIC_SUB, state.c_str());\n    Serial.printf(\"[MQTT TX] Published command to %s -> %s\\n\", TOPIC_SUB, state.c_str());\n  }\n  server.sendHeader(\"Location\", \"/\");\n  server.send(303);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 11: ESP32 MQTT IoT Client (Pub/Sub) \");\n  Serial.println(\"==========================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi...\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n  Serial.printf(\"\\n[WIFI] Connected! Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open MQTT Web UI at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", handleRoot);\n  server.on(\"/status\", handleStatus);\n  server.on(\"/cmd\", handleCmd);\n  server.begin();\n\n  mqtt.setServer(MQTT_BROKER, MQTT_PORT);\n  mqtt.setCallback(callback);\n}\n\nvoid loop() {\n  if (!mqtt.connected()) {\n    reconnectMQTT();\n  }\n  mqtt.loop();\n  server.handleClient();\n\n  unsigned long now = millis();\n  if (now - lastPublish > 3000) {\n    lastPublish = now;\n    lastAdc = analogRead(SENSOR_PIN);\n    lastVoltage = (lastAdc / 4095.0) * 3.3;\n\n    char payload[100];\n    snprintf(payload, sizeof(payload), \"{\\\"adc\\\":%d,\\\"voltage\\\":%.2f,\\\"uptime\\\":%lu}\", lastAdc, lastVoltage, now);\n    lastPayload = String(payload);\n\n    mqtt.publish(TOPIC_PUB, payload);\n    Serial.printf(\"[MQTT TX] Published -> %s\\n\", payload);\n  }\n}\n",
                 "name": "ESP32 MQTT IoT Publish & Subscribe"
-              }
-            },
-            "useBlocklyCode": false
-          },
-          {
-            "title": "ESP32 BLE GATT Server",
-            "slug": "esp32-ble-server",
-            "description": "Expose BLE GATT services and characteristics for mobile telemetry.",
-            "board": "ESP32 DevKit V1",
-            "components": [
-              "ESP32 DevKit V1",
-              "Resistor",
-              "LED"
-            ],
-            "code": "/*\n * Experiment 12: BLE GATT Server & Mobile Telemetry\n * Target Board: ESP32 DevKit V1\n * Connect via nRF Connect or LightBlue Mobile App\n */\n#include <BLEDevice.h>\n#include <BLEServer.h>\n#include <BLEUtils.h>\n#include <BLE2902.h>\n\n#define SERVICE_UUID        \"4fafc201-1fb5-459e-8fcc-c5c9c331914b\"\n#define CHARACTERISTIC_UUID \"beb5483e-36e1-4688-b7f5-ea07361b26a8\"\n\nBLEServer* pServer = NULL;\nBLECharacteristic* pCharacteristic = NULL;\nbool deviceConnected = false;\nuint32_t telemetrySeq = 0;\nconst int LED_PIN = 2;\n\nclass MyServerCallbacks: public BLEServerCallbacks {\n    void onConnect(BLEServer* pServer) {\n      deviceConnected = true;\n      digitalWrite(LED_PIN, HIGH);\n      Serial.println(\"[BLE] Central Mobile Client Connected!\");\n    }\n    void onDisconnect(BLEServer* pServer) {\n      deviceConnected = false;\n      digitalWrite(LED_PIN, LOW);\n      Serial.println(\"[BLE] Client Disconnected. Restarting Advertising...\");\n      pServer->getAdvertising()->start();\n    }\n};\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n  pinMode(LED_PIN, OUTPUT);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 12: ESP32 BLE GATT Server           \");\n  Serial.println(\"==========================================\");\n\n  BLEDevice::init(\"OpenHW-ESP32-GATT\");\n  pServer = BLEDevice::createServer();\n  pServer->setCallbacks(new MyServerCallbacks());\n\n  BLEService *pService = pServer->createService(SERVICE_UUID);\n  pCharacteristic = pService->createCharacteristic(\n                      CHARACTERISTIC_UUID,\n                      BLECharacteristic::PROPERTY_READ   |\n                      BLECharacteristic::PROPERTY_WRITE  |\n                      BLECharacteristic::PROPERTY_NOTIFY\n                    );\n  pCharacteristic->addDescriptor(new BLE2902());\n\n  pService->start();\n  BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();\n  pAdvertising->addServiceUUID(SERVICE_UUID);\n  pAdvertising->setScanResponse(true);\n  pAdvertising->start();\n\n  Serial.println(\"[BLE] Advertising active as 'OpenHW-ESP32-GATT'.\");\n}\n\nvoid loop() {\n  if (deviceConnected) {\n    telemetrySeq++;\n    String msg = \"Packet #\" + String(telemetrySeq) + \" (Temp: \" + String(25.0 + (telemetrySeq % 5) * 0.4, 1) + \" C)\";\n    pCharacteristic->setValue(msg.c_str());\n    pCharacteristic->notify();\n    Serial.printf(\"[BLE NOTIFY] Sent to central: %s\\n\", msg.c_str());\n    delay(2000);\n  }\n  delay(400);\n}\n",
-            "schemas": {
-              "esp32": {
-                "schemaVersion": "openhw-project-v2",
-                "board": "openhw-esp32",
-                "components": [
-                  {
-                    "id": "esp32",
-                    "type": "openhw-esp32",
-                    "label": "ESP32 DevKit",
-                    "x": 250,
-                    "y": 150,
-                    "w": 156.25,
-                    "h": 312.5,
-                    "rotation": 0,
-                    "attrs": {}
-                  },
-                  {
-                    "id": "r1",
-                    "type": "openhw-resistor",
-                    "label": "220Ω Resistor",
-                    "x": 450,
-                    "y": 240,
-                    "rotation": 0,
-                    "attrs": {
-                      "value": "220"
-                    }
-                  },
-                  {
-                    "id": "led1",
-                    "type": "openhw-led",
-                    "label": "BLE Status LED",
-                    "x": 550,
-                    "y": 230,
-                    "rotation": 0,
-                    "attrs": {
-                      "color": "blue"
-                    }
-                  }
-                ],
-                "connections": [
-                  {
-                    "id": "w1",
-                    "from": "esp32:2",
-                    "to": "r1:p1",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "w2",
-                    "from": "r1:p2",
-                    "to": "led1:A",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "w3",
-                    "from": "led1:K",
-                    "to": "esp32:GND.1",
-                    "color": "black"
-                  }
-                ],
-                "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 12: BLE GATT Server & Mobile Telemetry\n * Target Board: ESP32 DevKit V1\n * Connect via nRF Connect or LightBlue Mobile App\n */\n#include <BLEDevice.h>\n#include <BLEServer.h>\n#include <BLEUtils.h>\n#include <BLE2902.h>\n\n#define SERVICE_UUID        \"4fafc201-1fb5-459e-8fcc-c5c9c331914b\"\n#define CHARACTERISTIC_UUID \"beb5483e-36e1-4688-b7f5-ea07361b26a8\"\n\nBLEServer* pServer = NULL;\nBLECharacteristic* pCharacteristic = NULL;\nbool deviceConnected = false;\nuint32_t telemetrySeq = 0;\nconst int LED_PIN = 2;\n\nclass MyServerCallbacks: public BLEServerCallbacks {\n    void onConnect(BLEServer* pServer) {\n      deviceConnected = true;\n      digitalWrite(LED_PIN, HIGH);\n      Serial.println(\"[BLE] Central Mobile Client Connected!\");\n    }\n    void onDisconnect(BLEServer* pServer) {\n      deviceConnected = false;\n      digitalWrite(LED_PIN, LOW);\n      Serial.println(\"[BLE] Client Disconnected. Restarting Advertising...\");\n      pServer->getAdvertising()->start();\n    }\n};\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n  pinMode(LED_PIN, OUTPUT);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 12: ESP32 BLE GATT Server           \");\n  Serial.println(\"==========================================\");\n\n  BLEDevice::init(\"OpenHW-ESP32-GATT\");\n  pServer = BLEDevice::createServer();\n  pServer->setCallbacks(new MyServerCallbacks());\n\n  BLEService *pService = pServer->createService(SERVICE_UUID);\n  pCharacteristic = pService->createCharacteristic(\n                      CHARACTERISTIC_UUID,\n                      BLECharacteristic::PROPERTY_READ   |\n                      BLECharacteristic::PROPERTY_WRITE  |\n                      BLECharacteristic::PROPERTY_NOTIFY\n                    );\n  pCharacteristic->addDescriptor(new BLE2902());\n\n  pService->start();\n  BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();\n  pAdvertising->addServiceUUID(SERVICE_UUID);\n  pAdvertising->setScanResponse(true);\n  pAdvertising->start();\n\n  Serial.println(\"[BLE] Advertising active as 'OpenHW-ESP32-GATT'.\");\n}\n\nvoid loop() {\n  if (deviceConnected) {\n    telemetrySeq++;\n    String msg = \"Packet #\" + String(telemetrySeq) + \" (Temp: \" + String(25.0 + (telemetrySeq % 5) * 0.4, 1) + \" C)\";\n    pCharacteristic->setValue(msg.c_str());\n    pCharacteristic->notify();\n    Serial.printf(\"[BLE NOTIFY] Sent to central: %s\\n\", msg.c_str());\n    delay(2000);\n  }\n  delay(400);\n}\n",
-                "name": "ESP32 BLE GATT Server"
               }
             },
             "useBlocklyCode": false
@@ -7624,11 +7940,10 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Resistor",
               "LED"
             ],
-            "code": "/*\n * Experiment 13: Real-Time IoT Control via WebSockets\n * Target Board: ESP32 DevKit V1\n * WebServer on port 80, WebSocketsServer on port 81\n */\n#include <WiFi.h>\n#include <WebServer.h>\n#include <WebSocketsServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\nWebSocketsServer webSocket = WebSocketsServer(81);\n\nconst int LED_PIN = 4;\nbool ledState = false;\n\nString getHtml() {\n  return \"<!DOCTYPE html><html><body style='font-family:Arial;text-align:center;background:#1e293b;color:#fff;padding:40px;'>\"\n         \"<h2>⚡ ESP32 Real-Time WebSocket Control</h2>\"\n         \"<button onclick='sendToggle()' style='padding:15px 30px;font-size:20px;border-radius:10px;background:#38bdf8;border:none;cursor:pointer;font-weight:bold;'>TOGGLE LED</button>\"\n         \"<p id='st' style='font-size:18px;margin-top:20px;'>State: Waiting for connection...</p>\"\n         \"<script>\"\n         \"var ws = new WebSocket('ws://' + location.hostname + ':81/');\"\n         \"ws.onmessage = function(e){ document.getElementById('st').innerText = 'Server Response: ' + e.data; };\"\n         \"function sendToggle(){ ws.send('TOGGLE'); }\"\n         \"</script></body></html>\";\n}\n\nvoid webSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length) {\n  if (type == WStype_CONNECTED) {\n    Serial.printf(\"[WS] Client #%u connected\\n\", num);\n    webSocket.sendTXT(num, ledState ? \"LED_IS_ON\" : \"LED_IS_OFF\");\n  } else if (type == WStype_TEXT) {\n    String msg = \"\";\n    for (size_t i = 0; i < length; i++) msg += (char)payload[i];\n    Serial.printf(\"[WS RX] From #%u: %s\\n\", num, msg.c_str());\n\n    if (msg == \"TOGGLE\") {\n      ledState = !ledState;\n      digitalWrite(LED_PIN, ledState);\n      String status = ledState ? \"LED_IS_ON\" : \"LED_IS_OFF\";\n      webSocket.broadcastTXT(status);\n      Serial.printf(\"[WS BROADCAST] Updated State -> %s\\n\", status.c_str());\n    }\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(LED_PIN, OUTPUT);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n  Serial.printf(\"\\n[WIFI] Connected! Open: http://%s\\n\", WiFi.localIP().toString().c_str());\n\n  server.on(\"/\", []() { server.send(200, \"text/html\", getHtml()); });\n  server.begin();\n\n  webSocket.begin();\n  webSocket.onEvent(webSocketEvent);\n  Serial.println(\"[WS] WebSocket Server active on port 81.\");\n}\n\nvoid loop() {\n  webSocket.loop();\n  server.handleClient();\n  delay(10);\n}\n",
+            "code": "/*\n * Experiment 13: Real-Time IoT Control via WebSockets\n * Target Board: ESP32 DevKit V1\n * WebServer on port 80, WebSocketsServer on port 81\n */\n#include <WiFi.h>\n#include <WebServer.h>\n#include <WebSocketsServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\nWebSocketsServer webSocket = WebSocketsServer(81);\n\nconst int LED_PIN = 4;\nbool ledState = false;\n\nString getHtml() {\n  return \"<!DOCTYPE html><html><body style='font-family:Arial;text-align:center;background:#1e293b;color:#fff;padding:40px;'>\"\n         \"<h2>⚡ ESP32 Real-Time WebSocket Control</h2>\"\n         \"<button onclick='sendToggle()' style='padding:15px 30px;font-size:20px;border-radius:10px;background:#38bdf8;border:none;cursor:pointer;font-weight:bold;'>TOGGLE LED</button>\"\n         \"<p id='st' style='font-size:18px;margin-top:20px;'>State: \" + String(ledState ? \"ON\" : \"OFF\") + \"</p>\"\n         \"<script>\"\n         \"var wsReady=false;try{var ws=new WebSocket('ws://'+location.hostname+':81/');\"\n         \"ws.onopen=function(){wsReady=true;};\"\n         \"ws.onmessage=function(e){document.getElementById('st').innerText='State: '+e.data;};}catch(e){}\"\n         \"function sendToggle(){if(wsReady){ws.send('TOGGLE');}else{fetch('/toggle').then(r=>r.text()).then(t=>{document.getElementById('st').innerText='State: '+t;});}}\"\n         \"setInterval(function(){if(!wsReady){fetch('/state').then(r=>r.text()).then(t=>{document.getElementById('st').innerText='State: '+t;}).catch(function(){});}},1500);\"\n         \"</script></body></html>\";\n}\n\nvoid webSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length) {\n  if (type == WStype_CONNECTED) {\n    Serial.printf(\"[WS] Client #%u Connected!\\n\", num);\n    webSocket.sendTXT(num, ledState ? \"ON\" : \"OFF\");\n  } else if (type == WStype_TEXT) {\n    String cmd = String((char*)payload);\n    if (cmd == \"TOGGLE\") {\n      ledState = !ledState;\n      digitalWrite(LED_PIN, ledState);\n      Serial.printf(\"[WS] LED Toggled -> %s\\n\", ledState ? \"ON\" : \"OFF\");\n      webSocket.broadcastTXT(ledState ? \"ON\" : \"OFF\");\n    }\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n\n  Serial.printf(\"\\n[WIFI] Connected! Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open WebSocket UI at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", []() { server.send(200, \"text/html\", getHtml()); });\n  server.on(\"/toggle\", []() {\n    ledState = !ledState;\n    digitalWrite(LED_PIN, ledState);\n    Serial.printf(\"[HTTP/WS] LED Toggled -> %s\\n\", ledState ? \"ON\" : \"OFF\");\n    webSocket.broadcastTXT(ledState ? \"ON\" : \"OFF\");\n    server.send(200, \"text/plain\", ledState ? \"ON\" : \"OFF\");\n  });\n  server.on(\"/state\", []() {\n    server.send(200, \"text/plain\", ledState ? \"ON\" : \"OFF\");\n  });\n  server.begin();\n\n  webSocket.begin();\n  webSocket.onEvent(webSocketEvent);\n  Serial.println(\"[WS] WebSocket & HTTP Servers Active!\");\n}\n\nvoid loop() {\n  server.handleClient();\n  webSocket.loop();\n}\n",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -7644,20 +7959,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:13"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:13",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -7707,310 +8011,8 @@
                 "projectFiles": [],
                 "openCodeTabs": [],
                 "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 13: Real-Time IoT Control via WebSockets\n * Target Board: ESP32 DevKit V1\n * WebServer on port 80, WebSocketsServer on port 81\n */\n#include <WiFi.h>\n#include <WebServer.h>\n#include <WebSocketsServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\nWebSocketsServer webSocket = WebSocketsServer(81);\n\nconst int LED_PIN = 4;\nbool ledState = false;\n\nString getHtml() {\n  return \"<!DOCTYPE html><html><body style='font-family:Arial;text-align:center;background:#1e293b;color:#fff;padding:40px;'>\"\n         \"<h2>⚡ ESP32 Real-Time WebSocket Control</h2>\"\n         \"<button onclick='sendToggle()' style='padding:15px 30px;font-size:20px;border-radius:10px;background:#38bdf8;border:none;cursor:pointer;font-weight:bold;'>TOGGLE LED</button>\"\n         \"<p id='st' style='font-size:18px;margin-top:20px;'>State: Waiting for connection...</p>\"\n         \"<script>\"\n         \"var ws = new WebSocket('ws://' + location.hostname + ':81/');\"\n         \"ws.onmessage = function(e){ document.getElementById('st').innerText = 'Server Response: ' + e.data; };\"\n         \"function sendToggle(){ ws.send('TOGGLE'); }\"\n         \"</script></body></html>\";\n}\n\nvoid webSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length) {\n  if (type == WStype_CONNECTED) {\n    Serial.printf(\"[WS] Client #%u connected\\n\", num);\n    webSocket.sendTXT(num, ledState ? \"LED_IS_ON\" : \"LED_IS_OFF\");\n  } else if (type == WStype_TEXT) {\n    String msg = \"\";\n    for (size_t i = 0; i < length; i++) msg += (char)payload[i];\n    Serial.printf(\"[WS RX] From #%u: %s\\n\", num, msg.c_str());\n\n    if (msg == \"TOGGLE\") {\n      ledState = !ledState;\n      digitalWrite(LED_PIN, ledState);\n      String status = ledState ? \"LED_IS_ON\" : \"LED_IS_OFF\";\n      webSocket.broadcastTXT(status);\n      Serial.printf(\"[WS BROADCAST] Updated State -> %s\\n\", status.c_str());\n    }\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(LED_PIN, OUTPUT);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n  Serial.printf(\"\\n[WIFI] Connected! Open: http://%s\\n\", WiFi.localIP().toString().c_str());\n\n  server.on(\"/\", []() { server.send(200, \"text/html\", getHtml()); });\n  server.begin();\n\n  webSocket.begin();\n  webSocket.onEvent(webSocketEvent);\n  Serial.println(\"[WS] WebSocket Server active on port 81.\");\n}\n\nvoid loop() {\n  webSocket.loop();\n  server.handleClient();\n  delay(10);\n}\n",
+                "code": "/*\n * Experiment 13: Real-Time IoT Control via WebSockets\n * Target Board: ESP32 DevKit V1\n * WebServer on port 80, WebSocketsServer on port 81\n */\n#include <WiFi.h>\n#include <WebServer.h>\n#include <WebSocketsServer.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nWebServer server(80);\nWebSocketsServer webSocket = WebSocketsServer(81);\n\nconst int LED_PIN = 4;\nbool ledState = false;\n\nString getHtml() {\n  return \"<!DOCTYPE html><html><body style='font-family:Arial;text-align:center;background:#1e293b;color:#fff;padding:40px;'>\"\n         \"<h2>⚡ ESP32 Real-Time WebSocket Control</h2>\"\n         \"<button onclick='sendToggle()' style='padding:15px 30px;font-size:20px;border-radius:10px;background:#38bdf8;border:none;cursor:pointer;font-weight:bold;'>TOGGLE LED</button>\"\n         \"<p id='st' style='font-size:18px;margin-top:20px;'>State: \" + String(ledState ? \"ON\" : \"OFF\") + \"</p>\"\n         \"<script>\"\n         \"var wsReady=false;try{var ws=new WebSocket('ws://'+location.hostname+':81/');\"\n         \"ws.onopen=function(){wsReady=true;};\"\n         \"ws.onmessage=function(e){document.getElementById('st').innerText='State: '+e.data;};}catch(e){}\"\n         \"function sendToggle(){if(wsReady){ws.send('TOGGLE');}else{fetch('/toggle').then(r=>r.text()).then(t=>{document.getElementById('st').innerText='State: '+t;});}}\"\n         \"setInterval(function(){if(!wsReady){fetch('/state').then(r=>r.text()).then(t=>{document.getElementById('st').innerText='State: '+t;}).catch(function(){});}},1500);\"\n         \"</script></body></html>\";\n}\n\nvoid webSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length) {\n  if (type == WStype_CONNECTED) {\n    Serial.printf(\"[WS] Client #%u Connected!\\n\", num);\n    webSocket.sendTXT(num, ledState ? \"ON\" : \"OFF\");\n  } else if (type == WStype_TEXT) {\n    String cmd = String((char*)payload);\n    if (cmd == \"TOGGLE\") {\n      ledState = !ledState;\n      digitalWrite(LED_PIN, ledState);\n      Serial.printf(\"[WS] LED Toggled -> %s\\n\", ledState ? \"ON\" : \"OFF\");\n      webSocket.broadcastTXT(ledState ? \"ON\" : \"OFF\");\n    }\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n  pinMode(LED_PIN, OUTPUT);\n  digitalWrite(LED_PIN, LOW);\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print(\".\"); }\n\n  Serial.printf(\"\\n[WIFI] Connected! Board IP: %s\\n\", WiFi.localIP().toString().c_str());\n  int fwdPort = 8080 + (WiFi.localIP()[3] >= 2 ? WiFi.localIP()[3] - 2 : 0);\n  Serial.printf(\"[SERVER] Open WebSocket UI at: http://127.0.0.1:%d\\n\", fwdPort);\n\n  server.on(\"/\", []() { server.send(200, \"text/html\", getHtml()); });\n  server.on(\"/toggle\", []() {\n    ledState = !ledState;\n    digitalWrite(LED_PIN, ledState);\n    Serial.printf(\"[HTTP/WS] LED Toggled -> %s\\n\", ledState ? \"ON\" : \"OFF\");\n    webSocket.broadcastTXT(ledState ? \"ON\" : \"OFF\");\n    server.send(200, \"text/plain\", ledState ? \"ON\" : \"OFF\");\n  });\n  server.on(\"/state\", []() {\n    server.send(200, \"text/plain\", ledState ? \"ON\" : \"OFF\");\n  });\n  server.begin();\n\n  webSocket.begin();\n  webSocket.onEvent(webSocketEvent);\n  Serial.println(\"[WS] WebSocket & HTTP Servers Active!\");\n}\n\nvoid loop() {\n  server.handleClient();\n  webSocket.loop();\n}\n",
                 "name": "ESP32 Real-Time WebSocket Control"
-              }
-            },
-            "useBlocklyCode": false
-          },
-          {
-            "title": "ESP32 ESP-NOW P2P & Mesh",
-            "slug": "esp32-esp-now-mesh",
-            "description": "Router-free peer-to-peer wireless communication using ESP-NOW.",
-            "board": "ESP32 DevKit V1",
-            "components": [
-              "ESP32 DevKit V1",
-              "Push Button",
-              "Resistor",
-              "LED"
-            ],
-            "code": "/*\n * Experiment 14: Router-Free Mesh & P2P Broadcast (ESP-NOW)\n * Target Board: ESP32 DevKit V1\n * Connectionless 5ms transmission without Wi-Fi router\n */\n#include <WiFi.h>\n#include <esp_now.h>\n\nuint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};\n\ntypedef struct struct_message {\n  uint32_t nodeId;\n  float temperature;\n  float humidity;\n  uint32_t packetSeq;\n} struct_message;\n\nstruct_message telemetryPacket;\nuint32_t seq = 0;\n\nvoid onDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {\n  Serial.printf(\"[ESP-NOW TX] Delivery Status: %s\\n\", status == ESP_NOW_SEND_SUCCESS ? \"SUCCESS\" : \"FAIL\");\n}\n\nvoid onDataRecv(const esp_now_recv_info *recv_info, const uint8_t *data, int len) {\n  struct_message incoming;\n  memcpy(&incoming, data, sizeof(incoming));\n  Serial.printf(\"[ESP-NOW RX] Received Node: %u | Temp: %.1f C | Hum: %.1f %% | Seq: %u\\n\",\n                incoming.nodeId, incoming.temperature, incoming.humidity, incoming.packetSeq);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 14: ESP-NOW Ultra-Fast Mesh Link    \");\n  Serial.println(\"==========================================\");\n\n  WiFi.mode(WIFI_STA);\n  Serial.printf(\"[WIFI] STA MAC Address: %s\\n\", WiFi.macAddress().c_str());\n\n  if (esp_now_init() != ESP_OK) {\n    Serial.println(\"[ERROR] Failed to initialize ESP-NOW!\");\n    return;\n  }\n  Serial.println(\"[ESP-NOW] Subsystem initialized.\");\n\n  esp_now_register_send_cb(onDataSent);\n  esp_now_register_recv_cb(onDataRecv);\n\n  esp_now_peer_info_t peerInfo = {};\n  memcpy(peerInfo.peer_addr, broadcastAddress, 6);\n  peerInfo.channel = 0;\n  peerInfo.encrypt = false;\n\n  if (esp_now_add_peer(&peerInfo) != ESP_OK) {\n    Serial.println(\"[ERROR] Failed to add broadcast peer!\");\n    return;\n  }\n  Serial.println(\"[ESP-NOW] Broadcast peer registered.\");\n}\n\nvoid loop() {\n  seq++;\n  telemetryPacket.nodeId = 101;\n  telemetryPacket.temperature = 25.0 + (seq % 10) * 0.5;\n  telemetryPacket.humidity = 55.0 + (seq % 8) * 1.0;\n  telemetryPacket.packetSeq = seq;\n\n  Serial.printf(\"\\n[ESP-NOW TX] Broadcasting Packet #%u (Temp: %.1f C, Hum: %.1f %%)...\\n\",\n                seq, telemetryPacket.temperature, telemetryPacket.humidity);\n\n  esp_now_send(broadcastAddress, (uint8_t *) &telemetryPacket, sizeof(telemetryPacket));\n  delay(3000);\n}\n",
-            "schemas": {
-              "esp32": {
-                "schemaVersion": "openhw-project-v2",
-                "board": "openhw-esp32",
-                "components": [
-                  {
-                    "id": "esp32",
-                    "type": "openhw-esp32",
-                    "label": "ESP32 DevKit",
-                    "x": 250,
-                    "y": 150,
-                    "w": 156.25,
-                    "h": 312.5,
-                    "rotation": 0,
-                    "attrs": {
-                      "macAddress": "24:6F:28:00:00:14"
-                    }
-                  },
-                  {
-                    "id": "btn1",
-                    "type": "openhw-pushbutton",
-                    "label": "Trigger Button",
-                    "x": 80,
-                    "y": 260,
-                    "rotation": 0,
-                    "attrs": {
-                      "color": "blue"
-                    }
-                  },
-                  {
-                    "id": "r_pullup",
-                    "type": "openhw-resistor",
-                    "label": "10kΩ Pull-Up",
-                    "x": 150,
-                    "y": 200,
-                    "rotation": 0,
-                    "attrs": {
-                      "value": "10000"
-                    }
-                  },
-                  {
-                    "id": "r1",
-                    "type": "openhw-resistor",
-                    "label": "220Ω Resistor",
-                    "x": 450,
-                    "y": 240,
-                    "rotation": 0,
-                    "attrs": {
-                      "value": "220"
-                    }
-                  },
-                  {
-                    "id": "led1",
-                    "type": "openhw-led",
-                    "label": "Mesh Indicator LED",
-                    "x": 550,
-                    "y": 230,
-                    "rotation": 0,
-                    "attrs": {
-                      "color": "yellow"
-                    }
-                  }
-                ],
-                "connections": [
-                  {
-                    "id": "w_btn_sig",
-                    "from": "btn1:1l",
-                    "to": "esp32:15",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "w_btn_gnd",
-                    "from": "btn1:2l",
-                    "to": "esp32:GND.2",
-                    "color": "black"
-                  },
-                  {
-                    "id": "w_pullup_vcc",
-                    "from": "r_pullup:p1",
-                    "to": "esp32:3V3",
-                    "color": "red"
-                  },
-                  {
-                    "id": "w_pullup_sig",
-                    "from": "r_pullup:p2",
-                    "to": "btn1:1l",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "w_led_res",
-                    "from": "esp32:2",
-                    "to": "r1:p1",
-                    "color": "yellow"
-                  },
-                  {
-                    "id": "w_res_led",
-                    "from": "r1:p2",
-                    "to": "led1:A",
-                    "color": "yellow"
-                  },
-                  {
-                    "id": "w_led_gnd",
-                    "from": "led1:K",
-                    "to": "esp32:GND.1",
-                    "color": "black"
-                  }
-                ],
-                "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 14: Router-Free Mesh & P2P Broadcast (ESP-NOW)\n * Target Board: ESP32 DevKit V1\n * Connectionless 5ms transmission without Wi-Fi router\n */\n#include <WiFi.h>\n#include <esp_now.h>\n\nuint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};\n\ntypedef struct struct_message {\n  uint32_t nodeId;\n  float temperature;\n  float humidity;\n  uint32_t packetSeq;\n} struct_message;\n\nstruct_message telemetryPacket;\nuint32_t seq = 0;\n\nvoid onDataSent(const uint8_t *mac_addr, esp_now_send_status_t status) {\n  Serial.printf(\"[ESP-NOW TX] Delivery Status: %s\\n\", status == ESP_NOW_SEND_SUCCESS ? \"SUCCESS\" : \"FAIL\");\n}\n\nvoid onDataRecv(const esp_now_recv_info *recv_info, const uint8_t *data, int len) {\n  struct_message incoming;\n  memcpy(&incoming, data, sizeof(incoming));\n  Serial.printf(\"[ESP-NOW RX] Received Node: %u | Temp: %.1f C | Hum: %.1f %% | Seq: %u\\n\",\n                incoming.nodeId, incoming.temperature, incoming.humidity, incoming.packetSeq);\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 14: ESP-NOW Ultra-Fast Mesh Link    \");\n  Serial.println(\"==========================================\");\n\n  WiFi.mode(WIFI_STA);\n  Serial.printf(\"[WIFI] STA MAC Address: %s\\n\", WiFi.macAddress().c_str());\n\n  if (esp_now_init() != ESP_OK) {\n    Serial.println(\"[ERROR] Failed to initialize ESP-NOW!\");\n    return;\n  }\n  Serial.println(\"[ESP-NOW] Subsystem initialized.\");\n\n  esp_now_register_send_cb(onDataSent);\n  esp_now_register_recv_cb(onDataRecv);\n\n  esp_now_peer_info_t peerInfo = {};\n  memcpy(peerInfo.peer_addr, broadcastAddress, 6);\n  peerInfo.channel = 0;\n  peerInfo.encrypt = false;\n\n  if (esp_now_add_peer(&peerInfo) != ESP_OK) {\n    Serial.println(\"[ERROR] Failed to add broadcast peer!\");\n    return;\n  }\n  Serial.println(\"[ESP-NOW] Broadcast peer registered.\");\n}\n\nvoid loop() {\n  seq++;\n  telemetryPacket.nodeId = 101;\n  telemetryPacket.temperature = 25.0 + (seq % 10) * 0.5;\n  telemetryPacket.humidity = 55.0 + (seq % 8) * 1.0;\n  telemetryPacket.packetSeq = seq;\n\n  Serial.printf(\"\\n[ESP-NOW TX] Broadcasting Packet #%u (Temp: %.1f C, Hum: %.1f %%)...\\n\",\n                seq, telemetryPacket.temperature, telemetryPacket.humidity);\n\n  esp_now_send(broadcastAddress, (uint8_t *) &telemetryPacket, sizeof(telemetryPacket));\n  delay(3000);\n}\n",
-                "name": "ESP32 ESP-NOW P2P & Mesh"
-              }
-            },
-            "useBlocklyCode": false
-          },
-          {
-            "title": "ESP32 Cloud IoT (Blynk)",
-            "slug": "esp32-blynk-iot",
-            "description": "Connect ESP32 with potentiometer, button, and LED to Blynk cloud IoT.",
-            "board": "ESP32 DevKit V1",
-            "components": [
-              "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
-              "Potentiometer",
-              "Push Button",
-              "Resistor",
-              "LED"
-            ],
-            "code": "/*\n * Experiment 15: ESP32 Cloud IoT with Blynk.io (Blynk IoT)\n * Target Board: ESP32 DevKit V1\n * Cloud Platform: https://blynk.cloud\n *\n * Virtual Pins:\n *   V0 -> Mobile Switch to control Green LED (GPIO 4)\n *   V1 -> Cloud Gauge / Graph displaying Sensor Telemetry (GPIO 34 ADC)\n *   V2 -> Cloud LED Widget reflecting Hardware Push Button state (GPIO 15)\n */\n\n#define BLYNK_TEMPLATE_ID   \"TMPLxxxxxx\"\n#define BLYNK_TEMPLATE_NAME \"ESP32 Smart Home IoT\"\n#define BLYNK_AUTH_TOKEN    \"Your_Blynk_Auth_Token_Here\"\n\n#define BLYNK_PRINT Serial\n\n#include <WiFi.h>\n#include <BlynkSimpleEsp32.h>\n\nchar ssid[] = \"Wokwi-GUEST\";\nchar pass[] = \"\";\n\nconst int ACTUATOR_LED_PIN = 4;\nconst int SENSOR_ADC_PIN   = 34;\nconst int HARDWARE_BTN_PIN = 15;\n\nBlynkTimer timer;\nint lastBtnState = HIGH;\n\nBLYNK_WRITE(V0) {\n  int switchVal = param.asInt();\n  digitalWrite(ACTUATOR_LED_PIN, switchVal);\n  Serial.printf(\"[BLYNK CLOUD] Virtual Pin V0 Updated -> %s (GPIO %d set %s)\\n\",\n                switchVal ? \"ON\" : \"OFF\", ACTUATOR_LED_PIN, switchVal ? \"HIGH\" : \"LOW\");\n}\n\nvoid sendSensorTelemetry() {\n  int rawAdc = analogRead(SENSOR_ADC_PIN);\n  float simulatedTemp = (rawAdc / 4095.0) * 50.0;\n\n  Blynk.virtualWrite(V1, simulatedTemp);\n  Serial.printf(\"[BLYNK TX] Telemetry Sent to V1 -> %.2f °C (Raw ADC: %4d) | Uptime: %lu ms\\n\",\n                simulatedTemp, rawAdc, millis());\n}\n\nvoid checkHardwareButton() {\n  int btnReading = digitalRead(HARDWARE_BTN_PIN);\n  if (btnReading != lastBtnState) {\n    lastBtnState = btnReading;\n    bool isPressed = (btnReading == LOW);\n    Blynk.virtualWrite(V2, isPressed ? 1 : 0);\n    Serial.printf(\"[HARDWARE EVENT] Button is now %s -> Synced to Blynk V2\\n\",\n                  isPressed ? \"PRESSED [1]\" : \"RELEASED [0]\");\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(ACTUATOR_LED_PIN, OUTPUT);\n  pinMode(HARDWARE_BTN_PIN, INPUT_PULLUP);\n  pinMode(SENSOR_ADC_PIN, INPUT);\n  digitalWrite(ACTUATOR_LED_PIN, LOW);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 15: ESP32 Cloud IoT with Blynk.io   \");\n  Serial.println(\"==========================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi and Blynk Cloud...\");\n\n  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);\n\n  timer.setInterval(2000L, sendSensorTelemetry);\n  timer.setInterval(100L,  checkHardwareButton);\n\n  Serial.println(\"[SYSTEM] Ready! Control device from mobile app or blynk.cloud.\");\n}\n\nvoid loop() {\n  Blynk.run();\n  timer.run();\n}\n",
-            "schemas": {
-              "esp32": {
-                "schemaVersion": "openhw-project-v2",
-                "board": "openhw-esp32",
-                "components": [
-                  {
-                    "id": "esp32",
-                    "type": "openhw-esp32",
-                    "label": "ESP32 DevKit",
-                    "x": 250,
-                    "y": 150,
-                    "w": 156.25,
-                    "h": 312.5,
-                    "rotation": 0,
-                    "attrs": {
-                      "macAddress": "24:6F:28:00:00:15"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 50,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
-                    }
-                  },
-                  {
-                    "id": "pot1",
-                    "type": "openhw-potentiometer",
-                    "label": "Sensor Potentiometer (V1)",
-                    "x": 60,
-                    "y": 180,
-                    "rotation": 0,
-                    "attrs": {
-                      "value": "50"
-                    }
-                  },
-                  {
-                    "id": "btn1",
-                    "type": "openhw-pushbutton",
-                    "label": "Push Button (V2)",
-                    "x": 60,
-                    "y": 320,
-                    "rotation": 0,
-                    "attrs": {
-                      "color": "blue"
-                    }
-                  },
-                  {
-                    "id": "r_pullup",
-                    "type": "openhw-resistor",
-                    "label": "10kΩ Pull-Up Resistor",
-                    "x": 140,
-                    "y": 280,
-                    "rotation": 0,
-                    "attrs": {
-                      "value": "10000"
-                    }
-                  },
-                  {
-                    "id": "r1",
-                    "type": "openhw-resistor",
-                    "label": "220Ω Resistor",
-                    "x": 450,
-                    "y": 240,
-                    "rotation": 0,
-                    "attrs": {
-                      "value": "220"
-                    }
-                  },
-                  {
-                    "id": "led1",
-                    "type": "openhw-led",
-                    "label": "Blynk Controlled LED (V0)",
-                    "x": 550,
-                    "y": 230,
-                    "rotation": 0,
-                    "attrs": {
-                      "color": "green"
-                    }
-                  }
-                ],
-                "connections": [
-                  {
-                    "id": "wire_led_sig",
-                    "from": "esp32:4",
-                    "to": "r1:p1",
-                    "color": "green"
-                  },
-                  {
-                    "id": "wire_r_led",
-                    "from": "r1:p2",
-                    "to": "led1:A",
-                    "color": "green"
-                  },
-                  {
-                    "id": "wire_led_gnd",
-                    "from": "led1:K",
-                    "to": "esp32:GND.1",
-                    "color": "black"
-                  },
-                  {
-                    "id": "wire_pot_gnd",
-                    "from": "pot1:1",
-                    "to": "esp32:GND.2",
-                    "color": "black"
-                  },
-                  {
-                    "id": "wire_pot_vcc",
-                    "from": "pot1:2",
-                    "to": "esp32:3V3",
-                    "color": "red"
-                  },
-                  {
-                    "id": "wire_pot_sig",
-                    "from": "pot1:SIG",
-                    "to": "esp32:34",
-                    "color": "orange"
-                  },
-                  {
-                    "id": "wire_btn_sig",
-                    "from": "btn1:1l",
-                    "to": "esp32:15",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "wire_btn_gnd",
-                    "from": "btn1:2l",
-                    "to": "esp32:GND.2",
-                    "color": "black"
-                  },
-                  {
-                    "id": "wire_pullup_vcc",
-                    "from": "r_pullup:p1",
-                    "to": "esp32:3V3",
-                    "color": "red"
-                  },
-                  {
-                    "id": "wire_pullup_sig",
-                    "from": "r_pullup:p2",
-                    "to": "btn1:1l",
-                    "color": "blue"
-                  }
-                ],
-                "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 15: ESP32 Cloud IoT with Blynk.io (Blynk IoT)\n * Target Board: ESP32 DevKit V1\n * Cloud Platform: https://blynk.cloud\n *\n * Virtual Pins:\n *   V0 -> Mobile Switch to control Green LED (GPIO 4)\n *   V1 -> Cloud Gauge / Graph displaying Sensor Telemetry (GPIO 34 ADC)\n *   V2 -> Cloud LED Widget reflecting Hardware Push Button state (GPIO 15)\n */\n\n#define BLYNK_TEMPLATE_ID   \"TMPLxxxxxx\"\n#define BLYNK_TEMPLATE_NAME \"ESP32 Smart Home IoT\"\n#define BLYNK_AUTH_TOKEN    \"Your_Blynk_Auth_Token_Here\"\n\n#define BLYNK_PRINT Serial\n\n#include <WiFi.h>\n#include <BlynkSimpleEsp32.h>\n\nchar ssid[] = \"Wokwi-GUEST\";\nchar pass[] = \"\";\n\nconst int ACTUATOR_LED_PIN = 4;\nconst int SENSOR_ADC_PIN   = 34;\nconst int HARDWARE_BTN_PIN = 15;\n\nBlynkTimer timer;\nint lastBtnState = HIGH;\n\nBLYNK_WRITE(V0) {\n  int switchVal = param.asInt();\n  digitalWrite(ACTUATOR_LED_PIN, switchVal);\n  Serial.printf(\"[BLYNK CLOUD] Virtual Pin V0 Updated -> %s (GPIO %d set %s)\\n\",\n                switchVal ? \"ON\" : \"OFF\", ACTUATOR_LED_PIN, switchVal ? \"HIGH\" : \"LOW\");\n}\n\nvoid sendSensorTelemetry() {\n  int rawAdc = analogRead(SENSOR_ADC_PIN);\n  float simulatedTemp = (rawAdc / 4095.0) * 50.0;\n\n  Blynk.virtualWrite(V1, simulatedTemp);\n  Serial.printf(\"[BLYNK TX] Telemetry Sent to V1 -> %.2f °C (Raw ADC: %4d) | Uptime: %lu ms\\n\",\n                simulatedTemp, rawAdc, millis());\n}\n\nvoid checkHardwareButton() {\n  int btnReading = digitalRead(HARDWARE_BTN_PIN);\n  if (btnReading != lastBtnState) {\n    lastBtnState = btnReading;\n    bool isPressed = (btnReading == LOW);\n    Blynk.virtualWrite(V2, isPressed ? 1 : 0);\n    Serial.printf(\"[HARDWARE EVENT] Button is now %s -> Synced to Blynk V2\\n\",\n                  isPressed ? \"PRESSED [1]\" : \"RELEASED [0]\");\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(ACTUATOR_LED_PIN, OUTPUT);\n  pinMode(HARDWARE_BTN_PIN, INPUT_PULLUP);\n  pinMode(SENSOR_ADC_PIN, INPUT);\n  digitalWrite(ACTUATOR_LED_PIN, LOW);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 15: ESP32 Cloud IoT with Blynk.io   \");\n  Serial.println(\"==========================================\");\n  Serial.println(\"[INIT] Connecting to Wi-Fi and Blynk Cloud...\");\n\n  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);\n\n  timer.setInterval(2000L, sendSensorTelemetry);\n  timer.setInterval(100L,  checkHardwareButton);\n\n  Serial.println(\"[SYSTEM] Ready! Control device from mobile app or blynk.cloud.\");\n}\n\nvoid loop() {\n  Blynk.run();\n  timer.run();\n}\n",
-                "name": "ESP32 Cloud IoT (Blynk)"
               }
             },
             "useBlocklyCode": false

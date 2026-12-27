@@ -801,7 +801,11 @@ export abstract class ArmRunnerBase implements BoardRunner {
         const out = new Set<string>([raw]);
         if (/^D\d+$/.test(raw)) out.add(raw.slice(1));
         else if (/^\d+$/.test(raw)) out.add(`D${raw}`);
-        if (/^GPIO\d+$/.test(raw)) out.add(raw.replace(/^GPIO/, 'GP'));
+        if (/^GPIO\d+$/.test(raw)) {
+            out.add(raw.replace(/^GPIO/, 'GP'));
+            out.add(raw.replace(/^GPIO/, ''));
+            out.add(raw.replace(/^GPIO/, 'D'));
+        }
         if (/^GP\d+$/.test(raw)) out.add(raw.replace(/^GP/, 'GPIO'));
         if (/^PA\d+$/.test(raw) || /^PB\d+$/.test(raw) || /^PC\d+$/.test(raw) || /^PD\d+$/.test(raw)) {
             out.add(raw.slice(1)); // PA9 → A9
