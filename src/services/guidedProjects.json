@@ -729,14 +729,16 @@
           {
             "title": "ESP32 PWM Fan Speed Control",
             "slug": "esp32-pwm-fan-control",
-            "description": "Control DC motor fan speed via LEDC PWM using a potentiometer on GPIO 34.",
+            "description": "Control DC motor fan speed via LEDC PWM and motor driver using a potentiometer on GPIO 34.",
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
               "Potentiometer",
-              "DC Motor"
+              "DC Motor",
+              "Power Supply",
+              "Motor Driver"
             ],
-            "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 34 (ADC1_CH6, 0 - 3.3V)\n * Output: GPIO 18 (LEDC PWM to DC Motor/Fan)\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 18;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES  = 8; // 8-bit (0 - 255)\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // ESP32 Arduino Core 3.x unified LEDC API\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 03: ESP32 PWM Fan Speed Control     \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(POT_PIN);\n  int dutyCycle = map(rawAdc, 0, 4095, 0, 255);\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"[PWM] ADC Raw: %4d | Duty: %3d/255 | Fan Speed: %5.1f %%\\n\",\n                rawAdc, dutyCycle, dutyPercent);\n  delay(300);\n}\n",
+            "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n *\n * Potentiometer: GPIO 34\n * Motor PWM: GPIO 5\n * Motor IN1: GPIO 15\n * Motor IN2: GPIO 2\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 5;\nconst int IN1 = 15;\nconst int IN2 = 2;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES = 8;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(IN1, OUTPUT);\n  pinMode(IN2, OUTPUT);\n\n  // ESP32 Arduino Core 3.x PWM configuration\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  // Set motor direction\n  digitalWrite(IN1, HIGH);\n  digitalWrite(IN2, LOW);\n\n  Serial.println(\"ESP32 PWM Fan Speed Control Started\");\n}\n\nvoid loop() {\n  int rawADC = analogRead(POT_PIN);\n\n  int dutyCycle = map(rawADC, 0, 4095, 0, 255);\n\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  // Apply PWM to motor driver\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"ADC: %4d | PWM: %3d/255 | Speed: %.1f%%\\n\",\n                rawADC, dutyCycle, dutyPercent);\n\n  delay(300);\n}",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -757,21 +759,64 @@
                     "id": "pot1",
                     "type": "openhw-potentiometer",
                     "label": "Rotary Potentiometer",
-                    "x": 80,
-                    "y": 200,
+                    "x": 45,
+                    "y": 147,
+                    "w": 120,
+                    "h": 120,
                     "rotation": 0,
                     "attrs": {
-                      "value": "50"
+                      "value": 67
                     }
                   },
                   {
                     "id": "motor1",
                     "type": "openhw-motor",
                     "label": "DC Fan Motor",
-                    "x": 480,
-                    "y": 220,
+                    "x": 675,
+                    "y": 305,
+                    "w": 200,
+                    "h": 100,
+                    "rotation": 90,
+                    "attrs": {
+                      "targetBoard": "esp32"
+                    }
+                  },
+                  {
+                    "id": "powersupply",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 675,
+                    "y": 425,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "5.0"
+                    }
+                  },
+                  {
+                    "id": "motor-driver_motor1",
+                    "type": "openhw-motor-driver",
+                    "label": "Motor Driver",
+                    "x": 1075,
+                    "y": 305,
+                    "w": 80,
+                    "h": 80,
                     "rotation": 0,
                     "attrs": {}
+                  },
+                  {
+                    "id": "power-supply_motor1",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 1175,
+                    "y": 305,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "12.0"
+                    }
                   }
                 ],
                 "connections": [
@@ -779,38 +824,177 @@
                     "id": "w_pot_gnd",
                     "from": "pot1:1",
                     "to": "esp32:GND.2",
-                    "color": "black"
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "1",
+                    "toLabel": "GND.2"
                   },
                   {
                     "id": "w_pot_vcc",
                     "from": "pot1:2",
                     "to": "esp32:3V3",
-                    "color": "red"
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "2",
+                    "toLabel": "3V3"
                   },
                   {
                     "id": "w_pot_sig",
                     "from": "pot1:SIG",
                     "to": "esp32:34",
-                    "color": "orange"
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "SIG",
+                    "toLabel": "34"
                   },
                   {
-                    "id": "w_pwm_out",
-                    "from": "esp32:18",
-                    "to": "motor1:1",
-                    "color": "blue"
+                    "id": "w_ps_gnd_motor1",
+                    "from": "powersupply:GND",
+                    "to": "esp32:GND:1",
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_motor_gnd",
+                    "id": "w_auto_motor1_0",
+                    "from": "motor1:1",
+                    "to": "motor-driver_motor1:OUT1",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_1",
                     "from": "motor1:2",
-                    "to": "esp32:GND.1",
-                    "color": "black"
+                    "to": "motor-driver_motor1:OUT2",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_2",
+                    "from": "motor-driver_motor1:IN1",
+                    "to": "esp32:15",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_3",
+                    "from": "motor-driver_motor1:IN2",
+                    "to": "esp32:2",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_4",
+                    "from": "motor-driver_motor1:ENA",
+                    "to": "esp32:5",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_5",
+                    "from": "motor-driver_motor1:12V",
+                    "to": "power-supply_motor1:5V",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_6",
+                    "from": "motor-driver_motor1:5V",
+                    "to": "esp32:22",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   }
                 ],
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
                 "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 34 (ADC1_CH6, 0 - 3.3V)\n * Output: GPIO 18 (LEDC PWM to DC Motor/Fan)\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 18;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES  = 8; // 8-bit (0 - 255)\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // ESP32 Arduino Core 3.x unified LEDC API\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 03: ESP32 PWM Fan Speed Control     \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(POT_PIN);\n  int dutyCycle = map(rawAdc, 0, 4095, 0, 255);\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"[PWM] ADC Raw: %4d | Duty: %3d/255 | Fan Speed: %5.1f %%\\n\",\n                rawAdc, dutyCycle, dutyPercent);\n  delay(300);\n}\n",
+                "projectFiles": [
+                  {
+                    "id": "project/esp32/esp32.ino",
+                    "path": "project/esp32/esp32.ino",
+                    "name": "esp32.ino",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n *\n * Potentiometer: GPIO 34\n * Motor PWM: GPIO 5\n * Motor IN1: GPIO 15\n * Motor IN2: GPIO 2\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 5;\nconst int IN1 = 15;\nconst int IN2 = 2;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES = 8;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(IN1, OUTPUT);\n  pinMode(IN2, OUTPUT);\n\n  // ESP32 Arduino Core 3.x PWM configuration\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  // Set motor direction\n  digitalWrite(IN1, HIGH);\n  digitalWrite(IN2, LOW);\n\n  Serial.println(\"ESP32 PWM Fan Speed Control Started\");\n}\n\nvoid loop() {\n  int rawADC = analogRead(POT_PIN);\n\n  int dutyCycle = map(rawADC, 0, 4095, 0, 255);\n\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  // Apply PWM to motor driver\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"ADC: %4d | PWM: %3d/255 | Speed: %.1f%%\\n\",\n                rawADC, dutyCycle, dutyPercent);\n\n  delay(300);\n}",
+                    "dirty": true,
+                    "language": "arduino"
+                  },
+                  {
+                    "id": "project/esp32/library.txt",
+                    "path": "project/esp32/library.txt",
+                    "name": "library.txt",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "# Add your libraries here (one per line, e.g. ArduinoJson@6.21.3)\n",
+                    "dirty": false
+                  }
+                ],
+                "openCodeTabs": [
+                  "project/esp32/esp32.ino"
+                ],
+                "activeCodeFileId": "project/esp32/esp32.ino",
+                "code": "/*\n * Experiment 3: PWM – Fan Speed Control using Potentiometer\n * Target Board: ESP32 DevKit V1\n *\n * Potentiometer: GPIO 34\n * Motor PWM: GPIO 5\n * Motor IN1: GPIO 15\n * Motor IN2: GPIO 2\n */\n\nconst int POT_PIN = 34;\nconst int PWM_PIN = 5;\nconst int IN1 = 15;\nconst int IN2 = 2;\n\nconst int PWM_FREQ = 5000;\nconst int PWM_RES = 8;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(IN1, OUTPUT);\n  pinMode(IN2, OUTPUT);\n\n  // ESP32 Arduino Core 3.x PWM configuration\n  ledcAttach(PWM_PIN, PWM_FREQ, PWM_RES);\n\n  // Set motor direction\n  digitalWrite(IN1, HIGH);\n  digitalWrite(IN2, LOW);\n\n  Serial.println(\"ESP32 PWM Fan Speed Control Started\");\n}\n\nvoid loop() {\n  int rawADC = analogRead(POT_PIN);\n\n  int dutyCycle = map(rawADC, 0, 4095, 0, 255);\n\n  float dutyPercent = (dutyCycle / 255.0) * 100.0;\n\n  // Apply PWM to motor driver\n  ledcWrite(PWM_PIN, dutyCycle);\n\n  Serial.printf(\"ADC: %4d | PWM: %3d/255 | Speed: %.1f%%\\n\",\n                rawADC, dutyCycle, dutyPercent);\n\n  delay(300);\n}",
                 "name": "ESP32 PWM Fan Speed Control"
               }
             },
