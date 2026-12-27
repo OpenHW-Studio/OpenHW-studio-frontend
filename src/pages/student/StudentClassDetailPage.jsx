@@ -40,6 +40,7 @@ import { pickAttachments, pickLinks } from '../../components/teacher/class-detai
 import { uploadClassroomFiles } from '../../components/teacher/class-detail/uploadUtils.js'
 import StudentAssignmentModal from '../../components/teacher/class-detail/StudentAssignmentModal.jsx'
 import { fetchAdventureMaps } from '../../services/adventureMapService.js'
+import { fetchActiveClassLiveSimulation } from '../../services/simulatorService.js'
 
 const tabs = [
   { key: 'stream', label: 'Stream' },
@@ -505,8 +506,8 @@ export default function StudentClassDetailPage() {
     navigate(`/simulator/share/${encodeURIComponent(templateShareId)}/assignment/${encodeURIComponent(classId)}/${encodeURIComponent(assignment._id)}`)
   }
 
-  const handleJoinLiveSimulation = () => {
-    const normalizedCode = String(liveMeetingCode || '').trim().toUpperCase()
+  const handleJoinLiveSimulation = (codeOverride) => {
+    const normalizedCode = String(codeOverride || liveMeetingCode || '').trim().toUpperCase()
     if (!normalizedCode) {
       setError('Enter the live simulation code shared by your teacher.')
       return
@@ -515,6 +516,28 @@ export default function StudentClassDetailPage() {
     setError('')
     navigate(`/simulator/live/${encodeURIComponent(normalizedCode)}?role=student`)
   }
+
+  const [activeLiveSession, setActiveLiveSession] = useState(null)
+
+  useEffect(() => {
+    if (!classId) return
+    let cancelled = false
+    const checkActive = async () => {
+      try {
+        const session = await fetchActiveClassLiveSimulation(classId)
+        if (!cancelled) setActiveLiveSession(session || null)
+      } catch {
+        /* ignore */
+      }
+    }
+    checkActive()
+    const onFocus = () => checkActive()
+    window.addEventListener('focus', onFocus)
+    return () => {
+      cancelled = true
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [classId])
 
   if (loading) {
     return <ClassDetailSkeleton />
@@ -843,9 +866,24 @@ export default function StudentClassDetailPage() {
             <section className="student-live-join">
               <div>
                 <strong>Join live simulation</strong>
-                <p>Enter the code from your teacher to open the shared simulator and watch changes in real time.</p>
+                {activeLiveSession?.sessionCode ? (
+                  <p style={{ color: '#15803d', fontWeight: 600 }}>
+                    Live meeting active right now (Code: {activeLiveSession.sessionCode})
+                  </p>
+                ) : (
+                  <p>Enter the code from your teacher to open the shared simulator and watch changes in real time.</p>
+                )}
               </div>
               <div className="student-live-join__actions">
+                {activeLiveSession?.sessionCode && (
+                  <button
+                    type="button"
+                    onClick={() => handleJoinLiveSimulation(activeLiveSession.sessionCode)}
+                    style={{ background: '#16a34a', color: '#fff' }}
+                  >
+                    Join Active ({activeLiveSession.sessionCode})
+                  </button>
+                )}
                 <input
                   type="text"
                   value={liveMeetingCode}
@@ -853,7 +891,7 @@ export default function StudentClassDetailPage() {
                   placeholder="Enter code"
                   maxLength={12}
                 />
-                <button type="button" onClick={handleJoinLiveSimulation}>
+                <button type="button" onClick={() => handleJoinLiveSimulation()}>
                   Join
                 </button>
               </div>

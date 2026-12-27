@@ -36,7 +36,11 @@ import {
   removeClassroomStudent,
   updateClassroom,
 } from "../../services/classroomService.js";
-import { createLiveSimulationSession } from "../../services/simulatorService.js";
+import {
+  createLiveSimulationSession,
+  endLiveSimulationSession,
+  fetchActiveClassLiveSimulation,
+} from "../../services/simulatorService.js";
 import {
   getClassAdventureConfig,
   getClassAdventureStudentProgress,
@@ -86,6 +90,8 @@ export default function TeacherClassDetailPage() {
   const [activeTab, setActiveTab] = useState("stream");
   const [showComposer, setShowComposer] = useState(false);
   const [composerMode, setComposerMode] = useState("assignment");
+  const [activeLiveSession, setActiveLiveSession] = useState(null);
+  const [endingLiveSession, setEndingLiveSession] = useState(false);
 
   const [showClassMenu, setShowClassMenu] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -787,13 +793,30 @@ export default function TeacherClassDetailPage() {
     }
   };
 
+  const refreshActiveLiveSession = useCallback(async () => {
+    if (!classId) return;
+    try {
+      const session = await fetchActiveClassLiveSimulation(classId);
+      setActiveLiveSession(session || null);
+    } catch {
+      /* non-fatal */
+    }
+  }, [classId]);
+
+  useEffect(() => {
+    refreshActiveLiveSession();
+    const onFocus = () => refreshActiveLiveSession();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshActiveLiveSession]);
+
   const handleOpenLiveMeeting = async () => {
     if (!classroom?._id) return;
 
     const popup = window.open("about:blank", "_blank");
     if (popup) {
       popup.opener = null;
-      popup.document.title = "Starting live meeting";
+      popup.document.title = activeLiveSession?.sessionCode ? "Opening live meeting" : "Starting live meeting";
       popup.document.body.style.margin = "0";
       popup.document.body.style.fontFamily = "Inter, system-ui, sans-serif";
       popup.document.body.style.display = "grid";
@@ -801,26 +824,29 @@ export default function TeacherClassDetailPage() {
       popup.document.body.style.placeItems = "center";
       popup.document.body.style.background = "#f8fafc";
       popup.document.body.style.color = "#0f172a";
-      popup.document.body.textContent = "Starting live meeting...";
+      popup.document.body.textContent = activeLiveSession?.sessionCode ? "Opening live meeting..." : "Starting live meeting...";
     }
 
     try {
-      const session = await createLiveSimulationSession({
-        classId: classroom._id,
-        name: `${classroom.name || "Class"} Live Simulation`,
-        board: "arduino_uno",
-        components: [],
-        connections: [],
-        code: "",
-        projectFiles: [],
-        openCodeTabs: [],
-        activeCodeFileId: "",
-      });
+      const session = activeLiveSession?.sessionCode
+        ? activeLiveSession
+        : await createLiveSimulationSession({
+            classId: classroom._id,
+            name: `${classroom.name || "Class"} Live Simulation`,
+            board: "arduino_uno",
+            components: [],
+            connections: [],
+            code: "",
+            projectFiles: [],
+            openCodeTabs: [],
+            activeCodeFileId: "",
+          });
 
       if (!session?.sessionCode) {
         throw new Error("Live session code was not generated.");
       }
 
+      setActiveLiveSession(session);
       const liveMeetingUrl = `${window.location.origin}/simulator/live/${encodeURIComponent(session.sessionCode)}?role=teacher`;
       if (popup) {
         popup.location.href = liveMeetingUrl;
@@ -830,13 +856,28 @@ export default function TeacherClassDetailPage() {
 
       try {
         await navigator.clipboard.writeText(session.sessionCode);
-        setInfo(`Live simulator started. Join code ${session.sessionCode} copied.`);
+        setInfo(`Live simulator active. Join code ${session.sessionCode} copied.`);
       } catch (e) {
-        setInfo(`Live simulator started. Share join code ${session.sessionCode} with students.`);
+        setInfo(`Live simulator active. Share join code ${session.sessionCode} with students.`);
       }
     } catch (liveMeetingError) {
       if (popup) popup.close();
       setError(liveMeetingError.message || "Failed to start live meeting.");
+    }
+  };
+
+  const handleEndLiveMeeting = async () => {
+    if (!activeLiveSession?.sessionCode || endingLiveSession) return;
+    setEndingLiveSession(true);
+    setError("");
+    try {
+      await endLiveSimulationSession(activeLiveSession.sessionCode);
+      setActiveLiveSession(null);
+      setInfo("Live meeting ended.");
+    } catch (err) {
+      setError(err?.response?.data?.message || err.message || "Failed to stop live meeting.");
+    } finally {
+      setEndingLiveSession(false);
     }
   };
 
@@ -1195,6 +1236,9 @@ export default function TeacherClassDetailPage() {
                 onCopyClassCode={handleCopyClassCode}
                 onShareClass={handleShareClass}
                 onOpenLiveMeeting={handleOpenLiveMeeting}
+                onEndLiveMeeting={handleEndLiveMeeting}
+                activeLiveSession={activeLiveSession}
+                endingLiveSession={endingLiveSession}
                 classroom={classroom}
                 assignments={assignments}
               />

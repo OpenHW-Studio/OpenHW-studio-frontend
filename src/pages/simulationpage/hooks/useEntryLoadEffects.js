@@ -46,6 +46,11 @@ export function useEntryLoadEffects({
   setLiveMeetingShareCode,
   setLiveMeetingMeta,
   setLiveMeetingParticipantCounts,
+  setLiveParticipants,
+  setLiveChatMessages,
+  setLiveUnreadChatCount,
+  setLiveMeetingEnded,
+  livePanelTabRef,
   setLiveGrantedEditorIds,
   setLiveGrantedEditors,
   setLivePendingEditRequests,
@@ -185,24 +190,36 @@ export function useEntryLoadEffects({
               others: 0,
             },
           );
+          setLiveParticipants?.(Array.isArray(session.participants) ? session.participants : []);
+          setLiveChatMessages?.(Array.isArray(session.chatMessages) ? session.chatMessages : []);
+          setLiveMeetingEnded?.(session.status === "ended");
           setLiveGrantedEditorIds(session.permissions?.grantedEditorIds || []);
           setLiveGrantedEditors(session.permissions?.grantedEditors || []);
           setLivePendingEditRequests(
             session.permissions?.pendingEditRequests || [],
           );
           setLiveMeetingStatus(
-            isLiveTeacher ? "Hosting live session" : "Connected to live session",
+            session.status === "ended"
+              ? "Meeting ended"
+              : isLiveTeacher
+                ? "Hosting live session"
+                : "Connected to live session",
           );
           applyLiveMeetingSnapshot(session.snapshot || {});
         } catch (error) {
           console.error("Failed to load live simulation", error);
           if (!cancelled) {
-            setLiveMeetingStatus("Connection failed");
-            alert(
-              error?.response?.data?.message ||
-              error.message ||
-              "Failed to load live simulation.",
-            );
+            if (error?.response?.status === 410) {
+              setLiveMeetingEnded?.(true);
+              setLiveMeetingStatus("Meeting ended");
+            } else {
+              setLiveMeetingStatus("Connection failed");
+              alert(
+                error?.response?.data?.message ||
+                error.message ||
+                "Failed to load live simulation.",
+              );
+            }
           }
         }
       };
@@ -248,6 +265,17 @@ export function useEntryLoadEffects({
                 others: 0,
               },
             );
+            setLiveParticipants?.(
+              Array.isArray(payload.session.participants)
+                ? payload.session.participants
+                : [],
+            );
+            setLiveChatMessages?.(
+              Array.isArray(payload.session.chatMessages)
+                ? payload.session.chatMessages
+                : [],
+            );
+            setLiveMeetingEnded?.(payload.session.status === "ended");
             setLiveGrantedEditorIds(
               payload.session.permissions?.grantedEditorIds || [],
             );
@@ -282,6 +310,9 @@ export function useEntryLoadEffects({
                 others: 0,
               },
             );
+            if (Array.isArray(payload.participants)) {
+              setLiveParticipants?.(payload.participants);
+            }
           }
 
           if (payload.type === "permissions:update") {
@@ -290,6 +321,9 @@ export function useEntryLoadEffects({
             setLivePendingEditRequests(
               payload.permissions?.pendingEditRequests || [],
             );
+            if (Array.isArray(payload.participants)) {
+              setLiveParticipants?.(payload.participants);
+            }
             if (
               !isLiveTeacher &&
               String(payload.userId || "") === currentLiveUserId
@@ -297,12 +331,29 @@ export function useEntryLoadEffects({
               setLiveEditRequestPending(false);
               setLiveMeetingStatus(
                 payload.decision === "approve"
-                  ? "Edit access granted"
-                  : payload.decision === "deny"
-                    ? "Edit request declined"
-                    : liveMeetingStatus,
+                  ? "Teacher granted you screen control"
+                  : payload.decision === "revoke"
+                    ? "Teacher revoked your screen control"
+                    : payload.decision === "deny"
+                      ? "Edit request declined"
+                      : liveMeetingStatus,
               );
             }
+          }
+
+          if (payload.type === "session:chat" && payload.message) {
+            setLiveChatMessages?.((prev) => {
+              if (prev.some((m) => m.id === payload.message.id)) return prev;
+              return [...prev, payload.message];
+            });
+            if (livePanelTabRef?.current !== "chat") {
+              setLiveUnreadChatCount?.((count) => count + 1);
+            }
+          }
+
+          if (payload.type === "session:ended") {
+            setLiveMeetingEnded?.(true);
+            setLiveMeetingStatus("Meeting ended");
           }
         } catch (error) {
           console.error("Failed to parse live simulation message", error);

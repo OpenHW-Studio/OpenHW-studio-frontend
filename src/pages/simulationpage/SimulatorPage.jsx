@@ -183,6 +183,7 @@ import { GamificationGuidePanel } from "./components/GamificationGuidePanel";
 import { SimulatorDialogsGroup } from "./components/SimulatorDialogsGroup";
 import { SimulatorChromeOverlays } from "./components/SimulatorChromeOverlays";
 import { SimulatorStatusBanners } from "./components/SimulatorStatusBanners";
+import LiveMeetingPanel from "./components/LiveMeetingPanel";
 import { SimulatorRuntimePanel } from "./components/SimulatorRuntimePanel";
 import { CanvasBottomControls } from "./components/CanvasBottomControls";
 import { F1MenuOverlay } from "./components/F1MenuOverlay";
@@ -1996,6 +1997,21 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
   const [liveGrantedEditors, setLiveGrantedEditors] = useState([]);
   const [livePendingEditRequests, setLivePendingEditRequests] = useState([]);
   const [liveEditRequestPending, setLiveEditRequestPending] = useState(false);
+  const [liveParticipants, setLiveParticipants] = useState([]);
+  const [liveChatMessages, setLiveChatMessages] = useState([]);
+  const [livePanelTab, setLivePanelTab] = useState(null);
+  const [liveUnreadChatCount, setLiveUnreadChatCount] = useState(0);
+  const [liveMeetingEnded, setLiveMeetingEnded] = useState(false);
+  const livePanelTabRef = useRef(null);
+  useEffect(() => {
+    livePanelTabRef.current = livePanelTab;
+    if (livePanelTab === "chat") {
+      setLiveUnreadChatCount(0);
+    }
+  }, [livePanelTab]);
+  const handleToggleLivePanel = useCallback((tab) => {
+    setLivePanelTab((current) => (current === tab ? null : tab));
+  }, []);
   const [myProjects, setMyProjects] = useState([]);
   const [isSharingSimulation, setIsSharingSimulation] = useState(false);
   const [showProjectsDropdown, setShowProjectsDropdown] = useState(false);
@@ -2426,6 +2442,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     handleRequestLiveEditAccess,
     handleRespondToLiveEditRequest,
     handleEndLiveEditAccess,
+    handleSendLiveChat,
+    handleEndLiveMeeting,
   } = useLiveMeeting({
     currentProjectName,
     board,
@@ -2452,6 +2470,9 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     liveApplyingRemoteRef,
     liveSyncTimerRef,
     liveMeetingMode,
+    liveSessionCode,
+    liveMeetingEnded,
+    setLiveMeetingEnded,
     isLiveTeacher,
     liveGrantedEditorIds,
     currentLiveUserId,
@@ -3932,6 +3953,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     setLiveMeetingShareCode,
     setLiveMeetingMeta,
     setLiveMeetingParticipantCounts,
+    setLiveParticipants,
+    setLiveChatMessages,
+    setLiveUnreadChatCount,
+    setLiveMeetingEnded,
+    livePanelTabRef,
     setLiveGrantedEditorIds,
     setLiveGrantedEditors,
     setLivePendingEditRequests,
@@ -6028,7 +6054,33 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
             liveGrantedEditors={liveGrantedEditors}
             handleRespondToLiveEditRequest={handleRespondToLiveEditRequest}
             livePendingEditRequests={livePendingEditRequests}
+            liveParticipants={liveParticipants}
+            livePanelTab={livePanelTab}
+            onToggleLivePanel={handleToggleLivePanel}
+            liveUnreadChatCount={liveUnreadChatCount}
+            liveMeetingEnded={liveMeetingEnded}
+            handleEndLiveMeeting={handleEndLiveMeeting}
           />
+
+          {liveMeetingMode && livePanelTab && (
+            <LiveMeetingPanel
+              activeTab={livePanelTab}
+              onChangeTab={setLivePanelTab}
+              onClose={() => setLivePanelTab(null)}
+              isLiveTeacher={isLiveTeacher}
+              liveCanEdit={liveCanEdit}
+              liveEditRequestPending={liveEditRequestPending}
+              currentUserId={currentLiveUserId}
+              participants={liveParticipants}
+              chatMessages={liveChatMessages}
+              unreadChatCount={liveUnreadChatCount}
+              meetingEnded={liveMeetingEnded}
+              onRespondEditRequest={handleRespondToLiveEditRequest}
+              onRequestEditAccess={handleRequestLiveEditAccess}
+              onEndEditAccess={handleEndLiveEditAccess}
+              onSendChat={handleSendLiveChat}
+            />
+          )}
 
           {(() => {
             const experimental = components.filter(
