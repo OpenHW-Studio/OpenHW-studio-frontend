@@ -21,53 +21,19 @@ import {
   UserPlus,
   Archive,
 } from 'lucide-react';
+import './OrgGraphExplorer.css';
 
 const NODE_TYPE_META = {
-  institute: {
-    label: 'Institute',
-    icon: Building2,
-    border: 'border-blue-500/50',
-    badge: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
-    accent: '#3b82f6',
-    column: 0,
-  },
-  manager: {
-    label: 'Manager',
-    icon: ShieldCheck,
-    border: 'border-violet-500/50',
-    badge: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
-    accent: '#8b5cf6',
-    column: 1,
-  },
-  teacher: {
-    label: 'Teacher',
-    icon: Users,
-    border: 'border-cyan-500/50',
-    badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
-    accent: '#06b6d4',
-    column: 1,
-  },
-  classroom: {
-    label: 'Classroom',
-    icon: BookOpen,
-    border: 'border-amber-500/50',
-    badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-    accent: '#f59e0b',
-    column: 2,
-  },
-  student: {
-    label: 'Student',
-    icon: GraduationCap,
-    border: 'border-emerald-500/50',
-    badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-    accent: '#10b981',
-    column: 3,
-  },
+  institute: { label: 'Institute', icon: Building2, accent: '#3b82f6', column: 0 },
+  manager:   { label: 'Manager',   icon: ShieldCheck, accent: '#8b5cf6', column: 1 },
+  teacher:   { label: 'Teacher',   icon: Users, accent: '#06b6d4', column: 1 },
+  classroom: { label: 'Classroom', icon: BookOpen, accent: '#f59e0b', column: 2 },
+  student:   { label: 'Student',   icon: GraduationCap, accent: '#10b981', column: 3 },
 };
 
-const NODE_WIDTH = 224;
-const NODE_HEIGHT = 76;
-const COL_GAP = 86;
+const NODE_WIDTH = 236;
+const NODE_HEIGHT = 82;
+const COL_GAP = 84;
 const ROW_GAP = 22;
 const PADDING = 28;
 
@@ -88,15 +54,11 @@ const getNodeStatus = (node) => {
   return String(node.status || node.meta?.status || node.data?.status || 'active').toLowerCase();
 };
 
-const statusPillClass = (status) => {
-  if (status === 'active' || status === 'online' || status === 'approved') {
-    return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
-  }
-  if (status === 'pending') return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
-  if (status === 'suspended' || status === 'blocked' || status === 'archived') {
-    return 'bg-red-500/15 text-red-300 border-red-500/30';
-  }
-  return 'bg-slate-700/60 text-slate-300 border-slate-600';
+const statusPillModifier = (status) => {
+  if (status === 'active' || status === 'online' || status === 'approved') return 'og-status-pill--ok';
+  if (status === 'pending') return 'og-status-pill--pending';
+  if (status === 'suspended' || status === 'blocked' || status === 'archived') return 'og-status-pill--bad';
+  return 'og-status-pill--neutral';
 };
 
 const normalizeNode = (raw) => {
@@ -110,7 +72,10 @@ const normalizeNode = (raw) => {
     type,
     label: raw.label || raw.name || meta.name || meta.email || id,
     subtitle: raw.subtitle || meta.email || meta.joinCode || meta.code || '',
-    instituteId: raw.instituteId || meta.instituteId || (type === 'institute' ? String(raw.entityId || raw.rawId || id.replace(/^institute:/, '')) : ''),
+    instituteId:
+      raw.instituteId ||
+      meta.instituteId ||
+      (type === 'institute' ? String(raw.entityId || raw.rawId || id.replace(/^institute:/, '')) : ''),
     status: getNodeStatus({ ...raw, type, meta }),
     meta,
   };
@@ -119,7 +84,7 @@ const normalizeNode = (raw) => {
 export default function OrgGraphExplorer({
   graph = { nodes: [], edges: [], summary: {} },
   loading = false,
-  mode = 'admin', // 'admin' | 'institute'
+  mode = 'admin',
   onRefresh,
   onNodeAction,
   onCreateMember,
@@ -135,7 +100,6 @@ export default function OrgGraphExplorer({
   const [actionBusy, setActionBusy] = useState(false);
   const [paneMessage, setPaneMessage] = useState(null);
 
-  // Contextual pane inputs
   const [lanUrlDraft, setLanUrlDraft] = useState('');
   const [newPasswordDraft, setNewPasswordDraft] = useState('');
   const [reassignTeacherId, setReassignTeacherId] = useState('');
@@ -152,7 +116,7 @@ export default function OrgGraphExplorer({
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const edges = rawEdges
       .map((e, i) => ({
-        id: e.id || `${e.source}->${e.target}-${i}`,
+        id: e.id || `${e.source || e.from}->${e.target || e.to}-${i}`,
         source: String(e.source || e.from),
         target: String(e.target || e.to),
         label: e.label || '',
@@ -160,15 +124,12 @@ export default function OrgGraphExplorer({
       .filter((e) => byId.has(e.source) && byId.has(e.target));
 
     const childrenByParent = new Map();
-    const parentsByChild = new Map();
     for (const edge of edges) {
       if (!childrenByParent.has(edge.source)) childrenByParent.set(edge.source, []);
       childrenByParent.get(edge.source).push(edge.target);
-      if (!parentsByChild.has(edge.target)) parentsByChild.set(edge.target, []);
-      parentsByChild.get(edge.target).push(edge.source);
     }
 
-    return { nodes, byId, edges, childrenByParent, parentsByChild };
+    return { nodes, byId, edges, childrenByParent };
   }, [graph]);
 
   const toggleCollapse = (nodeId, e) => {
@@ -188,7 +149,13 @@ export default function OrgGraphExplorer({
     setLanUrlDraft(node.meta?.lanServerUrl || node.lanServerUrl || '');
     setReassignTeacherId(String(node.meta?.teacherId || node.teacherId || ''));
     setQuickMemberClassId(node.type === 'classroom' ? node.entityId : '');
-    setQuickMemberRole(node.type === 'classroom' || node.type === 'teacher' ? 'student' : mode === 'admin' ? 'manager' : 'teacher');
+    setQuickMemberRole(
+      node.type === 'classroom' || node.type === 'teacher'
+        ? 'student'
+        : mode === 'admin'
+          ? 'manager'
+          : 'teacher',
+    );
     setQuickMemberName('');
     setQuickMemberEmail('');
     setQuickMemberPassword('');
@@ -216,15 +183,12 @@ export default function OrgGraphExplorer({
         }
       }
     };
-    for (const cid of collapsedIds) {
-      markDescendantsHidden(cid);
-    }
+    for (const cid of collapsedIds) markDescendantsHidden(cid);
 
     const visibleNodes = normalized.nodes.filter((n) => !hiddenByCollapse.has(n.id) && matchesFilter(n));
     const visibleSet = new Set(visibleNodes.map((n) => n.id));
     const visibleEdges = normalized.edges.filter((e) => visibleSet.has(e.source) && visibleSet.has(e.target));
 
-    // Group into columns by hierarchy level
     const cols = [[], [], [], []];
     for (const node of visibleNodes) {
       const colIdx = NODE_TYPE_META[node.type]?.column ?? 3;
@@ -241,10 +205,7 @@ export default function OrgGraphExplorer({
       const startY = Math.max(PADDING, (totalHeight - colHeight) / 2);
       const x = PADDING + colIdx * (NODE_WIDTH + COL_GAP);
       colNodes.forEach((node, rowIdx) => {
-        positions.set(node.id, {
-          x,
-          y: startY + rowIdx * (NODE_HEIGHT + ROW_GAP),
-        });
+        positions.set(node.id, { x, y: startY + rowIdx * (NODE_HEIGHT + ROW_GAP) });
       });
     });
 
@@ -252,8 +213,8 @@ export default function OrgGraphExplorer({
       visibleNodes,
       visibleEdges,
       positions,
-      width: Math.max(totalWidth, 960),
-      height: Math.max(totalHeight, 340),
+      width: Math.max(totalWidth, 1000),
+      height: Math.max(totalHeight, 460),
     };
   }, [normalized, search, roleFilter, statusFilter, collapsedIds]);
 
@@ -318,19 +279,19 @@ export default function OrgGraphExplorer({
   const summary = graph?.summary || {};
 
   return (
-    <div data-testid="org-graph-explorer" className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+    <div data-testid="org-graph-explorer" className="og-root">
       {/* Toolbar */}
-      <div className="p-4 border-b border-slate-800 flex flex-wrap items-center gap-3 justify-between">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
-          <div className="relative flex-1 max-w-xs">
-            <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="og-toolbar">
+        <div className="og-toolbar-left">
+          <div className="og-search-wrap">
+            <Search className="og-search-icon" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search nodes..."
               data-testid="graph-search-input"
-              className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              className="og-input og-search-input"
             />
           </div>
 
@@ -339,7 +300,7 @@ export default function OrgGraphExplorer({
             onChange={(e) => setRoleFilter(e.target.value)}
             aria-label="Filter by role"
             data-testid="graph-role-filter"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            className="og-select"
           >
             <option value="all">All types</option>
             <option value="institute">Institutes</option>
@@ -354,7 +315,7 @@ export default function OrgGraphExplorer({
             onChange={(e) => setStatusFilter(e.target.value)}
             aria-label="Filter by status"
             data-testid="graph-status-filter"
-            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+            className="og-select"
           >
             <option value="all">All statuses</option>
             <option value="active">Active</option>
@@ -366,8 +327,8 @@ export default function OrgGraphExplorer({
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="hidden xl:flex items-center gap-2 text-[11px] text-slate-400 mr-2">
+        <div className="og-toolbar-right">
+          <div className="og-stats">
             <span>{summary.institutes ?? normalized.nodes.filter((n) => n.type === 'institute').length} inst</span>
             <span>•</span>
             <span>{summary.teachers ?? normalized.nodes.filter((n) => n.type === 'teacher').length} teachers</span>
@@ -381,18 +342,18 @@ export default function OrgGraphExplorer({
             type="button"
             onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
             aria-label="Zoom out"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+            className="og-icon-btn"
           >
-            <ZoomOut className="w-3.5 h-3.5" />
+            <ZoomOut size={15} />
           </button>
-          <span className="text-xs font-mono text-slate-400 w-10 text-center">{Math.round(zoom * 100)}%</span>
+          <span className="og-zoom-label">{Math.round(zoom * 100)}%</span>
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}
             aria-label="Zoom in"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+            className="og-icon-btn"
           >
-            <ZoomIn className="w-3.5 h-3.5" />
+            <ZoomIn size={15} />
           </button>
           <button
             type="button"
@@ -401,9 +362,9 @@ export default function OrgGraphExplorer({
               setCollapsedIds(new Set());
             }}
             aria-label="Reset view"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+            className="og-icon-btn"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <RotateCcw size={15} />
           </button>
           {onRefresh && (
             <button
@@ -411,19 +372,19 @@ export default function OrgGraphExplorer({
               onClick={onRefresh}
               disabled={loading}
               aria-label="Refresh graph"
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+              className="og-icon-btn"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw size={15} className={loading ? 'ad-spin' : ''} />
             </button>
           )}
         </div>
       </div>
 
-      {/* Main split: Graph Canvas + Expandable Inspector Side Pane */}
-      <div className="flex flex-col lg:flex-row min-h-[420px]">
-        <div className="flex-1 overflow-auto bg-[#060a12] relative">
+      {/* Main split */}
+      <div className="og-body">
+        <div className="og-canvas">
           {layout.visibleNodes.length === 0 ? (
-            <div className="h-[360px] flex items-center justify-center text-sm text-slate-500">
+            <div className="og-empty">
               {loading ? 'Loading relationship graph...' : 'No nodes match the current filters.'}
             </div>
           ) : (
@@ -443,11 +404,10 @@ export default function OrgGraphExplorer({
                   position: 'relative',
                 }}
               >
-                {/* SVG Bezier Edges */}
                 <svg
                   width={layout.width}
                   height={layout.height}
-                  className="absolute inset-0 pointer-events-none"
+                  style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}
                   aria-hidden="true"
                 >
                   {layout.visibleEdges.map((edge) => {
@@ -459,22 +419,21 @@ export default function OrgGraphExplorer({
                     const x2 = to.x;
                     const y2 = to.y + NODE_HEIGHT / 2;
                     const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
-                    const highlighted = selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId);
-                    const strokeColor = highlighted ? '#60a5fa' : '#334155';
+                    const highlighted =
+                      selectedNodeId && (edge.source === selectedNodeId || edge.target === selectedNodeId);
                     return (
                       <path
                         key={edge.id}
                         d={`M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`}
                         fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={highlighted ? 2.2 : 1.4}
-                        strokeOpacity={highlighted ? 0.95 : 0.75}
+                        stroke={highlighted ? '#60a5fa' : '#334155'}
+                        strokeWidth={highlighted ? 2.4 : 1.5}
+                        strokeOpacity={highlighted ? 0.95 : 0.72}
                       />
                     );
                   })}
                 </svg>
 
-                {/* Node Cards */}
                 {layout.visibleNodes.map((node) => {
                   const pos = layout.positions.get(node.id);
                   if (!pos) return null;
@@ -503,30 +462,24 @@ export default function OrgGraphExplorer({
                         width: NODE_WIDTH,
                         height: NODE_HEIGHT,
                       }}
-                      className={`absolute rounded-xl border bg-slate-900/95 px-3 py-2.5 flex flex-col justify-between transition-all cursor-pointer select-none ${
-                        isSelected
-                          ? 'ring-2 ring-blue-500 border-blue-400 shadow-lg shadow-blue-950/50'
-                          : `${meta.border} hover:bg-slate-800/90`
-                      }`}
+                      className={`og-node og-node--${node.type} ${isSelected ? 'is-selected' : ''}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <Icon className="w-3.5 h-3.5 shrink-0" style={{ color: meta.accent }} />
-                          <span className={`text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded border ${meta.badge}`}>
+                      <div className="og-node-top">
+                        <div className="og-node-type-wrap">
+                          <Icon size={14} style={{ color: meta.accent, flexShrink: 0 }} />
+                          <span className={`og-type-badge og-type-badge--${node.type}`}>
                             {meta.label}
                           </span>
                         </div>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${statusPillClass(node.status)}`}>
+                        <span className={`og-status-pill ${statusPillModifier(node.status)}`}>
                           {node.status}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">{node.label}</div>
-                          {node.subtitle && (
-                            <div className="text-[10px] text-slate-400 truncate">{node.subtitle}</div>
-                          )}
+                      <div className="og-node-bottom">
+                        <div className="og-node-titles">
+                          <div className="og-node-title">{node.label}</div>
+                          {node.subtitle && <div className="og-node-subtitle">{node.subtitle}</div>}
                         </div>
                         {childCount > 0 && (
                           <button
@@ -534,9 +487,9 @@ export default function OrgGraphExplorer({
                             data-testid={`graph-toggle-${node.id}`}
                             onClick={(e) => toggleCollapse(node.id, e)}
                             aria-label={isCollapsed ? `Expand ${node.label}` : `Collapse ${node.label}`}
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-slate-300 shrink-0 cursor-pointer"
+                            className="og-toggle-btn"
                           >
-                            {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                            {isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                             {childCount}
                           </button>
                         )}
@@ -551,35 +504,31 @@ export default function OrgGraphExplorer({
 
         {/* Right-Hand Expandable Inspector & Actions Side Pane */}
         {selectedNode && (
-          <aside
-            data-testid="graph-inspector-pane"
-            className="w-full lg:w-80 xl:w-96 border-t lg:border-t-0 lg:border-l border-slate-800 bg-slate-950/95 p-4 flex flex-col gap-4 overflow-y-auto max-h-[640px]"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <span className={`inline-block text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded border mb-1.5 ${NODE_TYPE_META[selectedNode.type]?.badge}`}>
+          <aside data-testid="graph-inspector-pane" className="og-inspector">
+            <div className="og-inspector-head">
+              <div style={{ minWidth: 0 }}>
+                <span className={`og-type-badge og-type-badge--${selectedNode.type}`}>
                   {NODE_TYPE_META[selectedNode.type]?.label}
                 </span>
-                <h3 className="text-sm font-bold text-white truncate">{selectedNode.label}</h3>
-                {selectedNode.subtitle && (
-                  <p className="text-xs text-slate-400 truncate">{selectedNode.subtitle}</p>
-                )}
+                <h3 className="og-inspector-title">{selectedNode.label}</h3>
+                {selectedNode.subtitle && <p className="og-inspector-sub">{selectedNode.subtitle}</p>}
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedNodeId(null)}
                 aria-label="Close inspector"
-                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                className="og-icon-btn"
+                style={{ width: 30, height: 30 }}
               >
-                <X className="w-4 h-4" />
+                <X size={15} />
               </button>
             </div>
 
-            <div className="flex items-center gap-2 text-xs">
-              <span className="text-slate-400">Status:</span>
-              <span className={`px-2 py-0.5 rounded-full border font-medium ${statusPillClass(selectedNode.status)}`}>
-                {selectedNode.status === 'online' && <Wifi className="w-3 h-3 inline mr-1" />}
-                {selectedNode.status === 'offline' && <WifiOff className="w-3 h-3 inline mr-1" />}
+            <div className="og-row" style={{ fontSize: 12 }}>
+              <span style={{ color: 'var(--ad-text-2, #94a3b8)' }}>Status:</span>
+              <span className={`og-status-pill ${statusPillModifier(selectedNode.status)}`}>
+                {selectedNode.status === 'online' && <Wifi size={11} style={{ marginRight: 4, verticalAlign: '-2px' }} />}
+                {selectedNode.status === 'offline' && <WifiOff size={11} style={{ marginRight: 4, verticalAlign: '-2px' }} />}
                 {selectedNode.status}
               </span>
             </div>
@@ -587,36 +536,31 @@ export default function OrgGraphExplorer({
             {paneMessage && (
               <div
                 data-testid="graph-pane-message"
-                className={`px-3 py-2 rounded-lg text-xs border ${
-                  paneMessage.ok
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-red-500/10 border-red-500/30 text-red-300'
-                }`}
+                className={`og-msg ${paneMessage.ok ? 'og-msg--ok' : 'og-msg--err'}`}
               >
                 {paneMessage.text}
               </div>
             )}
 
-            {/* ── INSTITUTE ACTIONS ── */}
+            {/* Institute actions */}
             {selectedNode.type === 'institute' && (
-              <div className="space-y-4">
-                <div className="space-y-2 border-t border-slate-800 pt-3">
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    LAN Server URL
-                  </label>
+              <>
+                <div className="og-inspector-section">
+                  <label className="og-section-label">LAN Server URL</label>
                   <input
                     type="url"
                     value={lanUrlDraft}
                     onChange={(e) => setLanUrlDraft(e.target.value)}
                     placeholder="http://openhw-campus.local:5000"
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                    className="og-input"
+                    style={{ width: '100%' }}
                   />
-                  <div className="flex flex-wrap gap-2">
+                  <div className="og-btn-row">
                     <button
                       type="button"
                       disabled={actionBusy}
                       onClick={() => runAction({ lanServerUrl: lanUrlDraft.trim() }, 'LAN server URL updated.')}
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                      className="og-btn og-btn--primary"
                     >
                       Save URL
                     </button>
@@ -624,7 +568,7 @@ export default function OrgGraphExplorer({
                       type="button"
                       disabled={actionBusy}
                       onClick={() => runAction({ rotateJoinCode: true }, 'Campus join code rotated.')}
-                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs cursor-pointer"
+                      className="og-btn og-btn--secondary"
                     >
                       Rotate Join Code
                     </button>
@@ -632,15 +576,15 @@ export default function OrgGraphExplorer({
                 </div>
 
                 {onCreateMember && (
-                  <form onSubmit={handleQuickCreateMember} className="space-y-2 border-t border-slate-800 pt-3">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      <UserPlus className="w-3.5 h-3.5" />
-                      Add Member
+                  <form onSubmit={handleQuickCreateMember} className="og-inspector-section">
+                    <div className="og-section-label">
+                      <UserPlus size={14} /> Add Member
                     </div>
                     <select
                       value={quickMemberRole}
                       onChange={(e) => setQuickMemberRole(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-select"
+                      style={{ width: '100%' }}
                     >
                       {mode === 'admin' && <option value="manager">Manager (institute_admin)</option>}
                       <option value="teacher">Teacher</option>
@@ -651,7 +595,8 @@ export default function OrgGraphExplorer({
                       value={quickMemberName}
                       onChange={(e) => setQuickMemberName(e.target.value)}
                       placeholder="Full name"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                       required
                     />
                     <input
@@ -659,7 +604,8 @@ export default function OrgGraphExplorer({
                       value={quickMemberEmail}
                       onChange={(e) => setQuickMemberEmail(e.target.value)}
                       placeholder="email@school.edu"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                       required
                     />
                     <input
@@ -667,13 +613,15 @@ export default function OrgGraphExplorer({
                       value={quickMemberPassword}
                       onChange={(e) => setQuickMemberPassword(e.target.value)}
                       placeholder="Temp password (optional)"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                     />
                     {quickMemberRole === 'student' && classroomOptions.length > 0 && (
                       <select
                         value={quickMemberClassId}
                         onChange={(e) => setQuickMemberClassId(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                        className="og-select"
+                        style={{ width: '100%' }}
                       >
                         <option value="">No classroom yet</option>
                         {classroomOptions.map((c) => (
@@ -681,86 +629,82 @@ export default function OrgGraphExplorer({
                         ))}
                       </select>
                     )}
-                    <button
-                      type="submit"
-                      disabled={actionBusy}
-                      className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer"
-                    >
+                    <button type="submit" disabled={actionBusy} className="og-btn og-btn--success">
                       Add {quickMemberRole}
                     </button>
                   </form>
                 )}
-              </div>
+              </>
             )}
 
-            {/* ── MANAGER / TEACHER / STUDENT ACTIONS ── */}
+            {/* Manager / Teacher / Student actions */}
             {(selectedNode.type === 'manager' || selectedNode.type === 'teacher' || selectedNode.type === 'student') && (
-              <div className="space-y-4 border-t border-slate-800 pt-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Account Actions
+              <>
+                <div className="og-inspector-section">
+                  <div className="og-section-label">Account Actions</div>
+                  <div className="og-btn-row">
+                    {selectedNode.type === 'teacher' && selectedNode.status === 'pending' && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => runAction({ status: 'active', isBlocked: false }, 'Teacher approved.')}
+                        className="og-btn og-btn--success"
+                      >
+                        Approve
+                      </button>
+                    )}
+
+                    {selectedNode.status !== 'suspended' && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        data-testid="graph-action-suspend"
+                        onClick={() => runAction({ status: 'suspended' }, `${selectedNode.type} suspended.`)}
+                        className="og-btn og-btn--warn"
+                      >
+                        <Lock size={13} /> Suspend
+                      </button>
+                    )}
+
+                    {selectedNode.status !== 'blocked' && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        onClick={() => runAction({ isBlocked: true, status: 'blocked' }, `${selectedNode.type} blocked.`)}
+                        className="og-btn og-btn--danger"
+                      >
+                        Block
+                      </button>
+                    )}
+
+                    {(selectedNode.status === 'suspended' || selectedNode.status === 'blocked') && (
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        data-testid="graph-action-unlock"
+                        onClick={() =>
+                          runAction({ status: 'active', isBlocked: false, unlock: true }, `${selectedNode.type} reactivated.`)
+                        }
+                        className="og-btn og-btn--success"
+                      >
+                        <Unlock size={13} /> Reactivate / Unlock
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {selectedNode.type === 'teacher' && selectedNode.status === 'pending' && (
-                    <button
-                      type="button"
-                      disabled={actionBusy}
-                      onClick={() => runAction({ status: 'active', isBlocked: false }, 'Teacher approved.')}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs cursor-pointer"
-                    >
-                      Approve
-                    </button>
-                  )}
 
-                  {selectedNode.status !== 'suspended' && (
-                    <button
-                      type="button"
-                      disabled={actionBusy}
-                      data-testid="graph-action-suspend"
-                      onClick={() => runAction({ status: 'suspended' }, `${selectedNode.type} suspended.`)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/30 text-amber-300 text-xs cursor-pointer"
-                    >
-                      <Lock className="w-3 h-3" />
-                      Suspend
-                    </button>
-                  )}
-
-                  {selectedNode.status !== 'blocked' && (
-                    <button
-                      type="button"
-                      disabled={actionBusy}
-                      onClick={() => runAction({ isBlocked: true, status: 'blocked' }, `${selectedNode.type} blocked.`)}
-                      className="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-red-300 text-xs cursor-pointer"
-                    >
-                      Block
-                    </button>
-                  )}
-
-                  {(selectedNode.status === 'suspended' || selectedNode.status === 'blocked') && (
-                    <button
-                      type="button"
-                      disabled={actionBusy}
-                      data-testid="graph-action-unlock"
-                      onClick={() => runAction({ status: 'active', isBlocked: false, unlock: true }, `${selectedNode.type} reactivated.`)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs cursor-pointer"
-                    >
-                      <Unlock className="w-3 h-3" />
-                      Reactivate / Unlock
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-2 border-t border-slate-800 pt-3">
-                  <label className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    <KeyRound className="w-3.5 h-3.5" />
-                    Reset Password
+                <div className="og-inspector-section">
+                  <label className="og-section-label">
+                    <KeyRound size={14} /> Reset Password
                   </label>
-                  <div className="flex gap-2">
+                  <div className="og-row">
                     <input
                       type="text"
                       value={newPasswordDraft}
                       onChange={(e) => setNewPasswordDraft(e.target.value)}
                       placeholder="New temp password"
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ flex: 1, minWidth: 0 }}
                     />
                     <button
                       type="button"
@@ -769,7 +713,7 @@ export default function OrgGraphExplorer({
                         const pw = newPasswordDraft.trim() || `OHW-${Math.random().toString(36).slice(2, 10)}`;
                         runAction({ newPassword: pw }, `Password reset to: ${pw}`);
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                      className="og-btn og-btn--primary"
                     >
                       Reset
                     </button>
@@ -777,16 +721,15 @@ export default function OrgGraphExplorer({
                 </div>
 
                 {selectedNode.type === 'teacher' && onCreateMember && (
-                  <form onSubmit={handleQuickCreateMember} className="space-y-2 border-t border-slate-800 pt-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Add Student to Institute
-                    </div>
+                  <form onSubmit={handleQuickCreateMember} className="og-inspector-section">
+                    <div className="og-section-label">Add Student to Institute</div>
                     <input
                       type="text"
                       value={quickMemberName}
                       onChange={(e) => setQuickMemberName(e.target.value)}
                       placeholder="Student name"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                       required
                     />
                     <input
@@ -794,14 +737,16 @@ export default function OrgGraphExplorer({
                       value={quickMemberEmail}
                       onChange={(e) => setQuickMemberEmail(e.target.value)}
                       placeholder="student@school.edu"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                       required
                     />
                     {classroomOptions.length > 0 && (
                       <select
                         value={quickMemberClassId}
                         onChange={(e) => setQuickMemberClassId(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                        className="og-select"
+                        style={{ width: '100%' }}
                       >
                         <option value="">Select classroom (optional)</option>
                         {classroomOptions.map((c) => (
@@ -813,27 +758,26 @@ export default function OrgGraphExplorer({
                       type="submit"
                       disabled={actionBusy}
                       onClick={() => setQuickMemberRole('student')}
-                      className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer"
+                      className="og-btn og-btn--success"
                     >
                       Add Student
                     </button>
                   </form>
                 )}
-              </div>
+              </>
             )}
 
-            {/* ── CLASSROOM ACTIONS ── */}
+            {/* Classroom actions */}
             {selectedNode.type === 'classroom' && (
-              <div className="space-y-4 border-t border-slate-800 pt-3">
-                <div className="space-y-2">
-                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Reassign Teacher
-                  </label>
-                  <div className="flex gap-2">
+              <>
+                <div className="og-inspector-section">
+                  <label className="og-section-label">Reassign Teacher</label>
+                  <div className="og-row">
                     <select
                       value={reassignTeacherId}
                       onChange={(e) => setReassignTeacherId(e.target.value)}
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-select"
+                      style={{ flex: 1, minWidth: 0 }}
                     >
                       <option value="">Unassigned</option>
                       {teacherOptions.map((t) => (
@@ -844,39 +788,37 @@ export default function OrgGraphExplorer({
                       type="button"
                       disabled={actionBusy}
                       onClick={() => runAction({ teacherId: reassignTeacherId || null }, 'Classroom teacher updated.')}
-                      className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium cursor-pointer"
+                      className="og-btn og-btn--primary"
                     >
                       Save
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      runAction(
+                        { archived: selectedNode.status !== 'archived' },
+                        selectedNode.status === 'archived' ? 'Classroom restored.' : 'Classroom archived.',
+                      )
+                    }
+                    className="og-btn og-btn--secondary"
+                  >
+                    <Archive size={14} />
+                    {selectedNode.status === 'archived' ? 'Restore Classroom' : 'Archive Classroom'}
+                  </button>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() =>
-                    runAction(
-                      { archived: selectedNode.status !== 'archived' },
-                      selectedNode.status === 'archived' ? 'Classroom restored.' : 'Classroom archived.',
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs cursor-pointer"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  {selectedNode.status === 'archived' ? 'Restore Classroom' : 'Archive Classroom'}
-                </button>
-
                 {onCreateMember && (
-                  <form onSubmit={handleQuickCreateMember} className="space-y-2 border-t border-slate-800 pt-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Enroll New Student
-                    </div>
+                  <form onSubmit={handleQuickCreateMember} className="og-inspector-section">
+                    <div className="og-section-label">Enroll New Student</div>
                     <input
                       type="text"
                       value={quickMemberName}
                       onChange={(e) => setQuickMemberName(e.target.value)}
                       placeholder="Student name"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                       required
                     />
                     <input
@@ -884,7 +826,8 @@ export default function OrgGraphExplorer({
                       value={quickMemberEmail}
                       onChange={(e) => setQuickMemberEmail(e.target.value)}
                       placeholder="student@school.edu"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white"
+                      className="og-input"
+                      style={{ width: '100%' }}
                       required
                     />
                     <button
@@ -894,13 +837,13 @@ export default function OrgGraphExplorer({
                         setQuickMemberRole('student');
                         setQuickMemberClassId(selectedNode.entityId);
                       }}
-                      className="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium cursor-pointer"
+                      className="og-btn og-btn--success"
                     >
                       Enroll Student
                     </button>
                   </form>
                 )}
-              </div>
+              </>
             )}
           </aside>
         )}

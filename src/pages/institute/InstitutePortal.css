@@ -1,0 +1,524 @@
+/* ═══════════════════════════════════════════════════════════════════
+   Institute Portal & Admin Institutes Tab — Explicit CSS
+   Immune to global index.css `* { margin: 0; padding: 0; }` reset.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.inst-page {
+  min-height: 100vh;
+  background: #070c18;
+  color: #f1f5f9;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+/* ── Shared Forms, Inputs & Buttons ─────────────────────────────────── */
+.inst-card {
+  background: var(--ad-surface, #0e1626);
+  border: 1px solid var(--ad-border, #1e2d47);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: var(--ad-shadow, 0 4px 24px rgba(0, 0, 0, 0.32));
+}
+
+.inst-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ad-text, #f8fafc);
+  margin: 0 0 14px;
+}
+
+.inst-muted {
+  font-size: 12.5px;
+  color: var(--ad-text-2, #94a3b8);
+  line-height: 1.5;
+}
+
+.inst-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ad-text-2, #94a3b8);
+  margin-bottom: 6px;
+}
+
+.inst-input,
+.inst-select,
+.inst-textarea {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ad-border-2, #2a3d5a);
+  background: var(--ad-surface-2, #141e33);
+  color: var(--ad-text, #f1f5f9);
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.inst-textarea {
+  height: auto;
+  min-height: 92px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.inst-input::placeholder,
+.inst-textarea::placeholder {
+  color: var(--ad-text-3, #64748b);
+}
+
+.inst-input:focus,
+.inst-select:focus,
+.inst-textarea:focus {
+  border-color: var(--ad-accent, #3b82f6);
+  box-shadow: 0 0 0 3px var(--ad-accent-glow, rgba(59, 130, 246, 0.18));
+}
+
+.inst-input-icon-wrap {
+  position: relative;
+}
+
+.inst-input-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 16px;
+  color: #64748b;
+  pointer-events: none;
+}
+
+.inst-input--with-icon {
+  padding-left: 38px;
+}
+
+.inst-btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  white-space: nowrap;
+}
+
+.inst-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.inst-btn--primary {
+  background: #2563eb;
+  color: #ffffff;
+}
+.inst-btn--primary:hover:not(:disabled) { background: #1d4ed8; }
+
+.inst-btn--success {
+  background: #059669;
+  color: #ffffff;
+}
+.inst-btn--success:hover:not(:disabled) { background: #047857; }
+
+.inst-btn--secondary {
+  background: var(--ad-surface-2, #141e33);
+  border-color: var(--ad-border-2, #2a3d5a);
+  color: var(--ad-text, #f1f5f9);
+}
+.inst-btn--secondary:hover:not(:disabled) { background: var(--ad-surface-3, #1a2540); }
+
+.inst-btn--danger {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.38);
+  color: #f87171;
+}
+.inst-btn--danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.24); }
+
+.inst-btn--sm {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.inst-btn--full {
+  width: 100%;
+  height: 42px;
+}
+
+/* ── Alerts & Badges ────────────────────────────────────────────────── */
+.inst-alert {
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inst-alert--err {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+}
+
+.inst-alert--ok {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.inst-alert--info {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: rgba(59, 130, 246, 0.35);
+  color: #93c5fd;
+}
+
+.inst-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.inst-badge--ok {
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.inst-badge--pending {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.inst-badge--bad {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.inst-badge--neutral {
+  background: var(--ad-surface-3, #1e293b);
+  color: var(--ad-text-2, #94a3b8);
+  border-color: var(--ad-border-2, #334155);
+}
+
+/* ── Admin InstitutesTab Layout ─────────────────────────────────────── */
+.inst-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.inst-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1100px) {
+  .inst-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.inst-form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.inst-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 680px) {
+  .inst-form-grid-3,
+  .inst-form-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.inst-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1100px) {
+  .inst-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .inst-summary-grid { grid-template-columns: 1fr; }
+}
+
+.inst-summary-card {
+  text-align: left;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--ad-border, #1e2d47);
+  background: var(--ad-surface-2, #141e33);
+  color: var(--ad-text, #f1f5f9);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.inst-summary-card:hover {
+  border-color: var(--ad-border-2, #2a3d5a);
+  background: var(--ad-surface-3, #1a2540);
+}
+
+.inst-summary-card.is-active {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.1);
+}
+
+/* ── Institute Login Page ───────────────────────────────────────────── */
+.inst-login-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 15% 20%, rgba(37, 99, 235, 0.14), transparent 40%),
+              radial-gradient(circle at 85% 80%, rgba(6, 182, 212, 0.12), transparent 40%),
+              #070c18;
+  color: #f1f5f9;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+}
+
+.inst-login-card {
+  width: 100%;
+  max-width: 440px;
+  background: #0e1626;
+  border: 1px solid #1e2d47;
+  border-radius: 18px;
+  padding: 32px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  box-sizing: border-box;
+}
+
+.inst-login-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: rgba(59, 130, 246, 0.14);
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 16px;
+  color: #60a5fa;
+}
+
+.inst-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0;
+  color: #64748b;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.inst-divider::before,
+.inst-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #1e2d47;
+}
+
+.inst-otp-input {
+  height: 54px;
+  text-align: center;
+  letter-spacing: 0.45em;
+  font-size: 22px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* ── Institute Dashboard Header, Tabs & Tables ──────────────────────── */
+.inst-header {
+  background: #0e1626;
+  border-bottom: 1px solid #1e2d47;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.inst-header-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.inst-tabs {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.inst-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.inst-tab-btn:hover {
+  color: #f1f5f9;
+}
+
+.inst-tab-btn.is-active {
+  color: #60a5fa;
+  border-bottom-color: #3b82f6;
+}
+
+.inst-main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.inst-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .inst-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 560px) {
+  .inst-stat-grid { grid-template-columns: 1fr; }
+}
+
+.inst-stat-value {
+  font-size: 32px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin: 8px 0 4px;
+  line-height: 1.1;
+}
+
+.inst-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: #1a2540;
+  overflow: hidden;
+}
+
+.inst-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.inst-table-wrap {
+  background: #0e1626;
+  border: 1px solid #1e2d47;
+  border-radius: 14px;
+  overflow-x: auto;
+}
+
+.inst-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+
+.inst-table thead th {
+  padding: 12px 16px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+  background: #0b1220;
+  border-bottom: 1px solid #1e2d47;
+}
+
+.inst-table tbody td {
+  padding: 13px 16px;
+  border-bottom: 1px solid #162238;
+  color: #e2e8f0;
+}
+
+.inst-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.inst-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.inst-code-box {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #070c18;
+  border: 1px solid #2a3d5a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 18px;
+  letter-spacing: 0.3em;
+  color: #f8fafc;
+}
+
+.inst-policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid #1e2d47;
+  cursor: pointer;
+}

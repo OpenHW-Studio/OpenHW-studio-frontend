@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Building2, Plus, UserPlus, Wifi, WifiOff, RefreshCw } from 'lucide-react';
+import AdminCard from './AdminCard.jsx';
 import OrgGraphExplorer from '../../../components/institute/OrgGraphExplorer.jsx';
+import '../../institute/InstitutePortal.css';
 import {
   getAdminInstitutes,
   createAdminInstitute,
@@ -18,7 +20,6 @@ export default function InstitutesTab({ showToast }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Create Institute + Manager form
   const [instForm, setInstForm] = useState({
     name: '',
     code: '',
@@ -28,7 +29,6 @@ export default function InstitutesTab({ showToast }) {
     adminPassword: '',
   });
 
-  // Add Member form
   const [memberForm, setMemberForm] = useState({
     instituteId: '',
     role: 'manager',
@@ -128,159 +128,166 @@ export default function InstitutesTab({ showToast }) {
   };
 
   return (
-    <div data-testid="admin-institutes-tab" className="space-y-6">
+    <div data-testid="admin-institutes-tab" className="inst-tab-stack">
       {error && (
-        <div role="alert" className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-sm">
+        <div role="alert" className="inst-alert inst-alert--err">
           {error}
         </div>
       )}
 
-      {/* Top Forms: Create Institute + Add Member */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <form onSubmit={handleCreateInstitute} className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Plus className="w-4 h-4 text-blue-400" />
-            Create Institute &amp; Manager
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <input
-              type="text"
-              value={instForm.name}
-              onChange={(e) => setInstForm((p) => ({ ...p, name: e.target.value }))}
-              placeholder="Institute name"
-              data-testid="create-inst-name"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-              required
-            />
-            <input
-              type="text"
-              value={instForm.code}
-              onChange={(e) => setInstForm((p) => ({ ...p, code: e.target.value }))}
-              placeholder="CODE (e.g. NORTH1)"
-              data-testid="create-inst-code"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white uppercase"
-              required
-            />
-            <input
-              type="text"
-              value={instForm.domain}
-              onChange={(e) => setInstForm((p) => ({ ...p, domain: e.target.value }))}
-              placeholder="Domain (school.edu)"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <input
-              type="text"
-              value={instForm.adminName}
-              onChange={(e) => setInstForm((p) => ({ ...p, adminName: e.target.value }))}
-              placeholder="Manager name"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-            />
-            <input
-              type="email"
-              value={instForm.adminEmail}
-              onChange={(e) => setInstForm((p) => ({ ...p, adminEmail: e.target.value }))}
-              placeholder="Manager email"
-              data-testid="create-inst-admin-email"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-            />
-            <input
-              type="password"
-              value={instForm.adminPassword}
-              onChange={(e) => setInstForm((p) => ({ ...p, adminPassword: e.target.value }))}
-              placeholder="Manager password"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-            />
-          </div>
-          <button
-            type="submit"
-            data-testid="create-inst-submit"
-            className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold cursor-pointer"
-          >
-            Create Institute
-          </button>
-        </form>
+      {/* Top Forms */}
+      <div className="inst-two-col">
+        <AdminCard className="inst-card">
+          <form onSubmit={handleCreateInstitute}>
+            <div className="inst-card-title">
+              <Plus size={16} style={{ color: '#3b82f6' }} />
+              Create Institute &amp; Manager
+            </div>
+            <div className="inst-form-grid-3">
+              <input
+                type="text"
+                value={instForm.name}
+                onChange={(e) => setInstForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Institute name"
+                data-testid="create-inst-name"
+                className="inst-input"
+                required
+              />
+              <input
+                type="text"
+                value={instForm.code}
+                onChange={(e) => setInstForm((p) => ({ ...p, code: e.target.value }))}
+                placeholder="CODE (e.g. NORTH1)"
+                data-testid="create-inst-code"
+                className="inst-input"
+                style={{ textTransform: 'uppercase' }}
+                required
+              />
+              <input
+                type="text"
+                value={instForm.domain}
+                onChange={(e) => setInstForm((p) => ({ ...p, domain: e.target.value }))}
+                placeholder="Domain (school.edu)"
+                className="inst-input"
+              />
+            </div>
+            <div className="inst-form-grid-3">
+              <input
+                type="text"
+                value={instForm.adminName}
+                onChange={(e) => setInstForm((p) => ({ ...p, adminName: e.target.value }))}
+                placeholder="Manager name"
+                className="inst-input"
+              />
+              <input
+                type="email"
+                value={instForm.adminEmail}
+                onChange={(e) => setInstForm((p) => ({ ...p, adminEmail: e.target.value }))}
+                placeholder="Manager email"
+                data-testid="create-inst-admin-email"
+                className="inst-input"
+              />
+              <input
+                type="password"
+                value={instForm.adminPassword}
+                onChange={(e) => setInstForm((p) => ({ ...p, adminPassword: e.target.value }))}
+                placeholder="Manager password"
+                className="inst-input"
+              />
+            </div>
+            <button type="submit" data-testid="create-inst-submit" className="inst-btn inst-btn--primary">
+              Create Institute
+            </button>
+          </form>
+        </AdminCard>
 
-        <form onSubmit={handleAddMemberSubmit} className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <UserPlus className="w-4 h-4 text-emerald-400" />
-            Add Manager / Teacher / Student
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <select
-              value={memberForm.instituteId}
-              onChange={(e) => setMemberForm((p) => ({ ...p, instituteId: e.target.value }))}
-              aria-label="Target institute"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-              required
-            >
-              <option value="">Select institute</option>
-              {institutes.map((inst) => (
-                <option key={inst._id} value={inst._id}>
-                  {inst.name} ({inst.code})
-                </option>
-              ))}
-            </select>
-            <select
-              value={memberForm.role}
-              onChange={(e) => setMemberForm((p) => ({ ...p, role: e.target.value }))}
-              aria-label="Member role"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-            >
-              <option value="manager">Manager (institute_admin)</option>
-              <option value="teacher">Teacher</option>
-              <option value="student">Student</option>
-            </select>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <input
-              type="text"
-              value={memberForm.name}
-              onChange={(e) => setMemberForm((p) => ({ ...p, name: e.target.value }))}
-              placeholder="Full name"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-              required
-            />
-            <input
-              type="email"
-              value={memberForm.email}
-              onChange={(e) => setMemberForm((p) => ({ ...p, email: e.target.value }))}
-              placeholder="email@school.edu"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-              required
-            />
-            <input
-              type="password"
-              value={memberForm.password}
-              onChange={(e) => setMemberForm((p) => ({ ...p, password: e.target.value }))}
-              placeholder="Temp password"
-              className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white"
-            />
-          </div>
-          <button
-            type="submit"
-            data-testid="add-member-submit"
-            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-          >
-            Add Member
-          </button>
-        </form>
+        <AdminCard className="inst-card">
+          <form onSubmit={handleAddMemberSubmit}>
+            <div className="inst-card-title">
+              <UserPlus size={16} style={{ color: '#10b981' }} />
+              Add Manager / Teacher / Student
+            </div>
+            <div className="inst-form-grid-2">
+              <select
+                value={memberForm.instituteId}
+                onChange={(e) => setMemberForm((p) => ({ ...p, instituteId: e.target.value }))}
+                aria-label="Target institute"
+                className="inst-select"
+                required
+              >
+                <option value="">Select institute</option>
+                {institutes.map((inst) => (
+                  <option key={inst._id} value={inst._id}>
+                    {inst.name} ({inst.code})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={memberForm.role}
+                onChange={(e) => setMemberForm((p) => ({ ...p, role: e.target.value }))}
+                aria-label="Member role"
+                className="inst-select"
+              >
+                <option value="manager">Manager (institute_admin)</option>
+                <option value="teacher">Teacher</option>
+                <option value="student">Student</option>
+              </select>
+            </div>
+            <div className="inst-form-grid-3">
+              <input
+                type="text"
+                value={memberForm.name}
+                onChange={(e) => setMemberForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Full name"
+                className="inst-input"
+                required
+              />
+              <input
+                type="email"
+                value={memberForm.email}
+                onChange={(e) => setMemberForm((p) => ({ ...p, email: e.target.value }))}
+                placeholder="email@school.edu"
+                className="inst-input"
+                required
+              />
+              <input
+                type="password"
+                value={memberForm.password}
+                onChange={(e) => setMemberForm((p) => ({ ...p, password: e.target.value }))}
+                placeholder="Temp password"
+                className="inst-input"
+              />
+            </div>
+            <button type="submit" data-testid="add-member-submit" className="inst-btn inst-btn--success">
+              Add Member
+            </button>
+          </form>
+        </AdminCard>
       </div>
 
-      {/* Institutes Summary Cards */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
-            <Building2 className="w-4 h-4 text-blue-400" />
+      {/* Institutes Summary */}
+      <AdminCard className="inst-card">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            marginBottom: 14,
+          }}
+        >
+          <div className="inst-card-title" style={{ margin: 0 }}>
+            <Building2 size={16} style={{ color: '#3b82f6' }} />
             Institutes ({institutes.length})
           </div>
-          <div className="flex items-center gap-2">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <select
               value={selectedInstituteId}
               onChange={(e) => setSelectedInstituteId(e.target.value)}
               aria-label="Filter graph by institute"
-              className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+              className="inst-select"
+              style={{ width: 'auto', minWidth: 200, height: 36 }}
             >
               <option value="">All institutes in graph</option>
               {institutes.map((inst) => (
@@ -292,17 +299,18 @@ export default function InstitutesTab({ showToast }) {
             <button
               type="button"
               onClick={() => loadAll(selectedInstituteId)}
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+              className="inst-btn inst-btn--secondary"
+              style={{ width: 36, height: 36, padding: 0 }}
               aria-label="Refresh institutes"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw size={14} className={loading ? 'ad-spin' : ''} />
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        <div className="inst-summary-grid">
           {institutes.length === 0 ? (
-            <div className="col-span-full text-xs text-slate-500 py-4 text-center">
+            <div className="inst-muted" style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 0' }}>
               No institutes created yet. Use the form above to add the first school or institute.
             </div>
           ) : (
@@ -311,27 +319,19 @@ export default function InstitutesTab({ showToast }) {
                 key={inst._id}
                 type="button"
                 onClick={() => setSelectedInstituteId((prev) => (prev === inst._id ? '' : inst._id))}
-                className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
-                  selectedInstituteId === inst._id
-                    ? 'bg-blue-500/10 border-blue-500/50'
-                    : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
-                }`}
+                className={`inst-summary-card ${selectedInstituteId === inst._id ? 'is-active' : ''}`}
               >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-sm font-semibold text-white truncate">{inst.name}</span>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${
-                      inst.campusOnline
-                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                        : 'bg-slate-800 text-slate-400 border-slate-700'
-                    }`}
-                  >
-                    {inst.campusOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                  <span style={{ fontSize: 14, fontWeight: 700 }}>{inst.name}</span>
+                  <span className={`inst-badge ${inst.campusOnline ? 'inst-badge--ok' : 'inst-badge--neutral'}`}>
+                    {inst.campusOnline ? <Wifi size={11} /> : <WifiOff size={11} />}
                     {inst.campusOnline ? 'Online' : 'Offline'}
                   </span>
                 </div>
-                <div className="text-[11px] font-mono text-blue-300 mb-2">{inst.code}</div>
-                <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
+                <div style={{ fontSize: 11, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', color: '#60a5fa', marginBottom: 8 }}>
+                  {inst.code}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12, color: 'var(--ad-text-2, #94a3b8)' }}>
                   <span>{inst.counts?.managers ?? 0} mgrs</span>
                   <span>•</span>
                   <span>{inst.counts?.teachers ?? 0} teachers</span>
@@ -344,7 +344,7 @@ export default function InstitutesTab({ showToast }) {
             ))
           )}
         </div>
-      </div>
+      </AdminCard>
 
       {/* Interactive Cross-Institute Relationship Graph */}
       <OrgGraphExplorer
