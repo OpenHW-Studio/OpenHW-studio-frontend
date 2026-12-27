@@ -711,9 +711,18 @@ export default function StudentClassDetailPage() {
           <div className="student-db-sidebar__top">
             {/* Workstation Profile Card */}
             <div className="student-db-profile-card">
-              <div className="student-db-profile-card__monogram">
-                {avatarInitials}
-              </div>
+              {user?.image ? (
+                <img
+                  src={user.image}
+                  alt={user?.name || 'Profile'}
+                  className="student-db-profile-card__monogram"
+                  style={{ objectFit: 'cover' }}
+                />
+              ) : (
+                <div className="student-db-profile-card__monogram">
+                  {avatarInitials}
+                </div>
+              )}
               <div className="student-db-profile-card__info">
                 <span className="student-db-profile-card__title">
                   {user?.name || "Kernel v4.2"}
@@ -866,6 +875,7 @@ export default function StudentClassDetailPage() {
                             key={`${item.type}-${item.id}`}
                             item={item}
                             avatarInitials={avatarInitials}
+                            userImage={user?.image}
                             teacherName={classroom.teacher?.name || 'Teacher'}
                             classId={classId}
                             showCommentInput={item.type === 'notice'}
