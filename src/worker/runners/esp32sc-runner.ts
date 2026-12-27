@@ -488,6 +488,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
     private i2cBridge: any = null;
     private spiBridge: any = null;
     private spiDcEntries: Array<{ inst: any; dcGpios: Set<number>; csGpios: Set<number> }> = [];
+    private hasPulseComp = false;
     private spiEdgeStash: Array<{ gpio: number; high: boolean }> = [];
     private spiDcCarry = false;
     private spiDcApplied: boolean | null = null;
@@ -2164,6 +2165,15 @@ export class Esp32ScRunner extends ArmRunnerBase {
     /** Install the shared host bus bridges for the wired component models and
      *  pre-stage neutral reply bytes before the guest's first instruction. */
     private wireBusBridges(): void {
+        try {
+            this.hasPulseComp = false;
+            for (const inst of this.instances.values()) {
+                if (typeof (inst as any).onPulseReceived === 'function') {
+                    this.hasPulseComp = true;
+                    break;
+                }
+            }
+        } catch { /* ignore */ }
         if (!this.w || !this.emu) return;
         const self = this;
         const ctx: any = {
@@ -2752,18 +2762,30 @@ export class Esp32ScRunner extends ArmRunnerBase {
                 let ran = 0;
                 // Bounded slices: esp32sim_run takes a u32 cycle count and the
                 // proven harnesses use 1 M per call (pacing.mjs cap).
-                while (want > 0 && !self.runRc) {
-                    // SPI-bridged runs also take micro-slices: replies are
-                    // exchanged between slices, so a 1M-cycle slice lets the
-                    // guest exhaust its poll timeouts on stale/empty replies
-                    // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
-                    const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
-                    const slice = Math.min(maxSlice, want);
-                    try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
-                    catch { self.runRc = 1; break; }
-                    if (self.spiBridge || self.i2cBridge) self.tickBridge();
-                    ran += slice;
-                    want -= slice;
+                try {
+                    while (want > 0 && !self.runRc) {
+                        // SPI-bridged or pulse-coupled (e.g. HC-SR04) runs take micro-slices:
+                        // replies/ECHO edges are exchanged between slices so guest poll/pulseIn
+                        // timeouts see accurate microsecond transitions.
+                        const maxSlice = (self.spiDcEntries.length > 0 || self.spiBridge || self.hasPulseComp) ? 4_000 : RUN_SLICE;
+                        let slice = Math.min(maxSlice, want);
+                        if (self.hasPulseComp) {
+                            const nextDue = self.nextScheduledTarget();
+                            const cur = self.simCycleCount + ran;
+                            if (nextDue !== null && nextDue > cur) {
+                                slice = Math.min(slice, Math.max(1, nextDue - cur));
+                            }
+                        }
+                        try { self.runRc = Number(w.esp32sim_run(self.emu, slice, Date.now())) || 0; }
+                        catch { self.runRc = 1; break; }
+                        ran += slice;
+                        want -= slice;
+                        self.schedCursor = ran;
+                        if (self.spiBridge || self.i2cBridge || self.hasPulseComp) self.tickBridge();
+                        if (self.hasPulseComp) self.drainDueAt(self.simCycleCount + ran);
+                    }
+                } finally {
+                    self.schedCursor = 0;
                 }
                 self.drainOut();
                 if (self.isMicroPython) self.pumpPythonInject();
