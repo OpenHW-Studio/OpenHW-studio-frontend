@@ -182,7 +182,7 @@ function IslandNode({ project, index, isActive, isCompleted, isLocked, onClick, 
       }}
     >
       {/* Island image container */}
-      <div style={{ position: 'relative', width: 230, height: 200 }}>
+      <div className="island-node__art" style={{ position: 'relative', width: 230, height: 200 }}>
         {/* Active glow ring */}
         {isActive && (
           <div style={{
@@ -1460,6 +1460,17 @@ export default function AdventureMapPage() {
 
   // Dynamic responsive node layout based on current world project count
   const getNodeLayout = (count) => {
+    if (isMobile) {
+      const points = Array.from({ length: count }, (_, index) => [
+        count === 1 ? 50 : index % 2 === 0 ? 30 : 70,
+        ((index + 0.5) / count) * 100,
+      ])
+      return {
+        positions: points.map(([left, top]) => ({ left: `${left}%`, top: `${top}%` })),
+        points,
+      }
+    }
+
     if (count === 1) {
       return {
         positions: [{ top: '50%', left: '50%' }],
@@ -1521,8 +1532,8 @@ export default function AdventureMapPage() {
 
   return (
     <div style={{
-      height: '100vh',
-      width: '100vw',
+      height: '100dvh',
+      width: '100%',
       fontFamily: "'Inter', system-ui, sans-serif",
       display: 'flex',
       flexDirection: 'column',
@@ -1550,6 +1561,16 @@ export default function AdventureMapPage() {
         }
         .island-node:hover { transform: translate(-50%, -55%); transition: transform 0.2s ease; }
         .island-node { transition: transform 0.2s ease; }
+        .island-node--compact { width: min(42vw, 160px); }
+        .island-node--compact .island-node__art,
+        .island-node--compact .island-node__art img {
+          width: min(30vw, 116px) !important;
+          height: 74px !important;
+        }
+        .island-node--compact .island-node__art + div > div:first-child {
+          white-space: normal !important;
+          overflow-wrap: anywhere;
+        }
         .stat-pill:hover { transform: scale(1.04); transition: transform 0.15s; }
         .stat-pill { transition: transform 0.15s; }
         .glass-panel {
@@ -1736,6 +1757,7 @@ export default function AdventureMapPage() {
       {/* ── MAIN MAP AREA ─────────────────────────────────────────────────── */}
       {/* Perf (images): WebP bg (0.5MB) instead of 8MB PNG. <link> must not
           render inside <main> — preload lives in index.html. */}
+      <div style={isMobile ? { order: 1, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' } : { display: 'contents' }}>
       <main
         onClick={(e) => {
           if (e.target === e.currentTarget) {
@@ -1743,10 +1765,10 @@ export default function AdventureMapPage() {
           }
         }}
         style={{
-          position: 'absolute',
+          position: isMobile ? 'relative' : 'absolute',
           inset: 0,
           width: '100%',
-          height: '100%',
+          height: isMobile ? `max(100%, ${currentWorldProjects.length * 120}px)` : '100%',
           zIndex: 1,
           backgroundImage: "image-set(url('/gamification_images/adventure_map_bg.webp') type('image/webp'), url('/gamification_images/adventure_map_bg.png') type('image/png'))",
           backgroundSize: 'cover',
@@ -1800,7 +1822,7 @@ export default function AdventureMapPage() {
           return (
             <div
               key={project.slug}
-              className="island-node"
+              className={isMobile ? 'island-node island-node--compact' : 'island-node'}
               style={{
                 position: 'absolute',
                 top: pos.top,
@@ -1829,13 +1851,16 @@ export default function AdventureMapPage() {
           )
         })}
       </main>
+      </div>
 
       {/* ── TOP HEADER / FLOATING CONTROLS ───────────────────────────────────── */}
       <div style={{
-        position: 'absolute',
-        top: isMobile ? 8 : 20,
-        left: isMobile ? 8 : 20,
-        right: isMobile ? 8 : 20,
+        position: isMobile ? 'relative' : 'absolute',
+        margin: isMobile ? '8px 8px 0' : undefined,
+        flexShrink: 0,
+        top: isMobile ? 'auto' : 20,
+        left: isMobile ? 'auto' : 20,
+        right: isMobile ? 'auto' : 20,
         height: isMobile ? 'auto' : 56,
         display: 'flex',
         flexDirection: isMobile ? 'column' : 'row',
@@ -1853,7 +1878,7 @@ export default function AdventureMapPage() {
         {isMobile ? (
           <>
             {/* ROW 1: Profile + Journey Switcher + Actions */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
               {/* User Profile */}
               <div style={{
                 display: 'flex', alignItems: 'center', gap: 6,
@@ -1943,7 +1968,7 @@ export default function AdventureMapPage() {
             </div>
 
             {/* ROW 2: World Switcher + Stats Row */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8 }}>
               {/* World Switcher */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
@@ -2301,10 +2326,13 @@ export default function AdventureMapPage() {
 
       {/* ── BOTTOM NAV TAB BAR (APPLE DESIGN) ────────────────────────────────── */}
       <div className="glass-panel" style={{
-        position: 'absolute',
-        bottom: isMobile ? 12 : 20,
-        left: isMobile ? 12 : '50%',
-        right: isMobile ? 12 : 'auto',
+        position: isMobile ? 'relative' : 'absolute',
+        order: 2,
+        flexShrink: 0,
+        margin: isMobile ? '0 8px max(8px, env(safe-area-inset-bottom))' : undefined,
+        bottom: isMobile ? 'auto' : 20,
+        left: isMobile ? 'auto' : '50%',
+        right: 'auto',
         transform: isMobile ? 'none' : 'translateX(-50%)',
         width: isMobile ? 'auto' : 480,
         height: 60,
@@ -2313,7 +2341,7 @@ export default function AdventureMapPage() {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: '0 20px',
+        padding: isMobile ? '0 8px' : '0 20px',
         border: '1px solid rgba(255,255,255,0.3)',
       }}>
         <button onClick={() => navigate(getDashboardPath())} className="nav-tab-btn">
@@ -2336,7 +2364,7 @@ export default function AdventureMapPage() {
             background: 'linear-gradient(135deg, #fbbf24, #f59e0b)',
             border: 'none',
             borderRadius: 20,
-            padding: '8px 24px',
+            padding: isMobile ? '8px 10px' : '8px 24px',
             color: '#1f2937',
             cursor: 'pointer',
             display: 'flex',
@@ -2345,7 +2373,7 @@ export default function AdventureMapPage() {
             fontWeight: 800,
             fontSize: 12,
             boxShadow: '0 4px 14px rgba(245,158,11,0.4)',
-            transform: 'scale(1.15) translateY(-4px)',
+            transform: isMobile ? 'none' : 'scale(1.15) translateY(-4px)',
             transition: 'transform 0.2s',
           }}
         >
@@ -2384,15 +2412,15 @@ export default function AdventureMapPage() {
         <aside className="glass-panel" style={{
           position: 'absolute',
           top: isMobile ? 'auto' : 96,
-          bottom: isMobile ? 84 : 96,
+          bottom: isMobile ? 'calc(72px + env(safe-area-inset-bottom))' : 96,
           right: isMobile ? 12 : 24,
           left: isMobile ? 12 : 'auto',
-          height: isMobile ? 380 : 'auto',
+          height: isMobile ? 'min(380px, calc(100dvh - 96px))' : 'auto',
           width: isMobile ? 'auto' : 320,
           borderRadius: 28,
           display: 'flex',
           flexDirection: 'column',
-          zIndex: 30,
+          zIndex: 40,
           overflow: 'hidden',
           overflowY: isMobile ? 'auto' : 'hidden',
           boxShadow: '0 24px 60px rgba(15, 23, 42, 0.18)',

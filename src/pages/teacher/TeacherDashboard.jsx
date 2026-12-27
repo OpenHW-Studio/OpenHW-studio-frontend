@@ -1024,7 +1024,7 @@ export default function TeacherDashboard() {
               {/* Dynamic Campaign Grid */}
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(285px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 285px), 1fr))',
                 gap: '24px',
                 maxWidth: '1000px',
                 margin: '0 auto',
