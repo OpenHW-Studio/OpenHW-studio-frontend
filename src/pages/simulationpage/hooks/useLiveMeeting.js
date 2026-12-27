@@ -1,4 +1,5 @@
 import { useCallback, useEffect } from "react";
+import { endLiveSimulationSession } from "../../../services/simulatorService";
 import { normalizeProjectFiles } from "../../../utils/projectCompilerUtils";
 import {
   normalizeImportedCircuitData,
@@ -44,6 +45,9 @@ export function useLiveMeeting({
   liveApplyingRemoteRef,
   liveSyncTimerRef,
   liveMeetingMode,
+  liveSessionCode,
+  liveMeetingEnded,
+  setLiveMeetingEnded,
   isLiveTeacher,
   liveGrantedEditorIds,
   currentLiveUserId,
@@ -137,8 +141,8 @@ export function useLiveMeeting({
     }, []);
     const liveCanEdit =
       !liveMeetingMode ||
-      isLiveTeacher ||
-      liveGrantedEditorIds.includes(currentLiveUserId);
+      (!liveMeetingEnded &&
+        (isLiveTeacher || liveGrantedEditorIds.includes(currentLiveUserId)));
     const liveEditingDisabled = (liveMeetingMode && !liveCanEdit) || readOnly;
     // Keep stable-callback mirrors current (refs declared near top to avoid TDZ).
     useEffect(() => {
@@ -193,6 +197,38 @@ export function useLiveMeeting({
       setLiveMeetingStatus("Edit access ended");
     }, [isLiveTeacher, liveCanEdit]);
 
+    const handleSendLiveChat = useCallback(
+      (text) => {
+        const trimmed = String(text || "").trim();
+        if (!liveMeetingMode || liveMeetingEnded || !trimmed) return;
+        if (
+          !liveSocketRef.current ||
+          liveSocketRef.current.readyState !== WebSocket.OPEN
+        )
+          return;
+        liveSocketRef.current.send(
+          JSON.stringify({ type: "session:chat", text: trimmed }),
+        );
+      },
+      [liveMeetingEnded, liveMeetingMode],
+    );
+
+    const handleEndLiveMeeting = useCallback(async () => {
+      if (!isLiveTeacher || !liveSessionCode || liveMeetingEnded) return;
+      try {
+        if (liveSocketRef.current?.readyState === WebSocket.OPEN) {
+          liveSocketRef.current.send(
+            JSON.stringify({ type: "teacher:end-meeting" }),
+          );
+        }
+        await endLiveSimulationSession(liveSessionCode);
+        setLiveMeetingEnded?.(true);
+        setLiveMeetingStatus("Meeting ended");
+      } catch (error) {
+        console.error("Failed to end live meeting", error);
+      }
+    }, [isLiveTeacher, liveMeetingEnded, liveSessionCode, setLiveMeetingEnded, setLiveMeetingStatus]);
+
 
   return {
     buildLiveMeetingSnapshot,
@@ -203,5 +239,7 @@ export function useLiveMeeting({
     handleRequestLiveEditAccess,
     handleRespondToLiveEditRequest,
     handleEndLiveEditAccess,
+    handleSendLiveChat,
+    handleEndLiveMeeting,
   };
 }

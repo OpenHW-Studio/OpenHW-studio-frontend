@@ -1,5 +1,6 @@
+import MyCertificates from '../../components/certification/MyCertificates.jsx'
 import { useEffect, useMemo, useState } from 'react'
-import { BookOpenCheck, Building2, CalendarDays, GraduationCap, Home, Loader2, Mail, MapPin, Monitor, PenSquare, Settings, UserCircle2, X } from 'lucide-react'
+import { Award, BookOpenCheck, Building2, CalendarDays, GraduationCap, Home, Loader2, Mail, MapPin, Monitor, PenSquare, Settings, UserCircle2, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import ClassroomSidebar from '../../components/common/ClassroomSidebar.jsx'
 import { useAuth } from '../../context/AuthContext.jsx'
@@ -8,6 +9,15 @@ import { updateProfile } from '../../services/authService.js'
 import { uploadClassroomFiles } from '../../components/teacher/class-detail/uploadUtils.js'
 import { getMyClassrooms } from '../../services/classroomService.js'
 import DeleteAccountModal from '../../components/DeleteAccountModal.jsx'
+import { getDiceBearAvatarUrl } from '../auth/SignupPage.jsx'
+
+const AVATAR_STYLES = [
+  { id: 'bottts', label: 'Robots' },
+  { id: 'avataaars', label: 'Avatars' },
+  { id: 'adventurer', label: 'Adventurer' },
+  { id: 'micah', label: 'Micah' },
+]
+const AVATAR_SEEDS = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta']
 
 const buildFormState = (user) => ({
   name: user?.name || '',
@@ -21,7 +31,10 @@ const buildFormState = (user) => ({
 export default function TeacherProfilePage() {
   const navigate = useNavigate()
   const { user, logout, updateUserSession } = useAuth()
+  const [showCertificates, setShowCertificates] = useState(false)
   const [form, setForm] = useState(() => buildFormState(user))
+  const [avatarStyle, setAvatarStyle] = useState('bottts')
+  const [uploadCooldownAt, setUploadCooldownAt] = useState(null)
   const [saving, setSaving] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [error, setError] = useState('')
@@ -55,7 +68,8 @@ export default function TeacherProfilePage() {
   const sidebarLinks = [
     { key: 'home', label: 'Home', icon: Home, isActive: false, onClick: () => navigate('/teacher/dashboard') },
     { key: 'simulator', label: 'Open Simulator', icon: Monitor, isActive: false, onClick: () => navigate('/simulator') },
-    { key: 'settings', label: 'Settings', icon: Settings, isActive: false, onClick: () => navigate('/teacher/dashboard') }
+    { key: 'settings', label: 'Settings', icon: Settings, isActive: false, onClick: () => navigate('/teacher/dashboard') },
+    { key: 'certificates', label: 'My Certificates', icon: Award, isActive: showCertificates, onClick: () => setShowCertificates(true) }
   ]
 
   const handleLogout = async () => {
@@ -108,10 +122,15 @@ export default function TeacherProfilePage() {
           ...current,
           image
         }))
+        setUploadCooldownAt(Date.now())
       }
       setError('')
     } catch (uploadError) {
-      setError(uploadError.message || 'Failed to upload profile image')
+      const msg = uploadError.message || 'Failed to upload profile image'
+      setError(msg)
+      if (msg.toLowerCase().includes('12 hours')) {
+        setUploadCooldownAt(Date.now())
+      }
     } finally {
       setUploadingImage(false)
       event.target.value = ''
@@ -165,6 +184,11 @@ export default function TeacherProfilePage() {
       />
 
       <main className="teacher-dashboard-main teacher-dashboard-main--with-fixed-sidebar">
+        {showCertificates ? (
+          <div className="student-profile-shell">
+            <MyCertificates user={user} onBack={() => setShowCertificates(false)} />
+          </div>
+        ) : (
         <section className="student-profile-shell">
           <section className="student-profile-hero">
             <div className="student-profile-hero__media">
@@ -343,6 +367,7 @@ export default function TeacherProfilePage() {
             </div>
           </section>
         </section>
+        )}
       </main>
 
       {isEditOpen ? (
@@ -360,10 +385,38 @@ export default function TeacherProfilePage() {
             </header>
 
             <form className="student-profile-form" onSubmit={handleSubmit}>
+              {error && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '10px',
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                  }}
+                >
+                  {error}
+                </div>
+              )}
               <div className="student-profile-upload">
                 <div className="student-profile-upload__copy">
                   <strong>Profile Image</strong>
                   <small>Upload a clear professional image for your institutional profile. Supported: JPG, PNG (Max 2MB).</small>
+                  {(() => {
+                    const last = uploadCooldownAt || (user?.lastProfilePhotoUploadAt ? new Date(user.lastProfilePhotoUploadAt).getTime() : 0)
+                    const rem = last ? (12 * 60 * 60 * 1000) - (Date.now() - last) : 0
+                    if (rem <= 0) return null
+                    const h = Math.floor(rem / (60 * 60 * 1000))
+                    const m = Math.ceil((rem % (60 * 60 * 1000)) / (60 * 1000))
+                    return (
+                      <small style={{ display: 'block', marginTop: 6, color: '#b45309', fontWeight: 600 }}>
+                        Upload cooldown: You can upload a new custom photo in {h}h {m}m (preset avatars remain available).
+                      </small>
+                    )
+                  })()}
                 </div>
                 <label className="teacher-upload-dropzone teacher-upload-dropzone--image student-profile-upload__dropzone">
                   <input type="file" accept="image/*" onChange={handleImageUpload} disabled={uploadingImage} />
@@ -398,6 +451,41 @@ export default function TeacherProfilePage() {
                     <X size={14} />
                   </button>
                 ) : null}
+              </div>
+
+              <div className="teacher-profile-avatar-picker">
+                <div className="teacher-profile-avatar-picker__header">
+                  <span>Or choose a preset avatar</span>
+                  <div className="teacher-profile-avatar-picker__styles">
+                    {AVATAR_STYLES.map((style) => (
+                      <button
+                        key={style.id}
+                        type="button"
+                        className={`teacher-profile-avatar-picker__style-btn ${avatarStyle === style.id ? 'is-active' : ''}`}
+                        onClick={() => setAvatarStyle(style.id)}
+                      >
+                        {style.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="teacher-profile-avatar-picker__grid">
+                  {AVATAR_SEEDS.map((seed) => {
+                    const url = getDiceBearAvatarUrl(avatarStyle, seed)
+                    const isSelected = form.image === url
+                    return (
+                      <button
+                        key={seed}
+                        type="button"
+                        className={`teacher-profile-avatar-picker__item ${isSelected ? 'is-selected' : ''}`}
+                        onClick={() => setForm((prev) => ({ ...prev, image: url }))}
+                        title={`Select ${seed} avatar`}
+                      >
+                        <img src={url} alt={`${seed} avatar`} />
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               <div className="student-profile-form__grid">

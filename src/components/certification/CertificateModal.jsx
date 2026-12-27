@@ -1,3 +1,4 @@
+import DOMPurify from 'dompurify';
 import React, { useRef, useState, useEffect } from 'react';
 import {
   Award,
@@ -9,12 +10,11 @@ import {
   FileCode
 } from 'lucide-react';
 import {
-  generateCertificateId,
   buildLinkedInCertUrl
 } from '../../services/certification/certificateService';
 import { getToken } from '../../services/authService';
 import { claimAdventureCertificate } from '../../services/adventureMapService';
-import { renderCustomCertificateSvg, buildVerificationUrl } from '../../utils/certificateSvgUtils';
+import { buildVerificationUrl, renderCustomCertificateSvg } from '../../utils/certificateSvgUtils';
 import SvgCertificate from './SvgCertificate';
 
 export default function CertificateModal({
@@ -22,78 +22,78 @@ export default function CertificateModal({
   onClose,
   user,
   track = 'arduino',
-  trackTitle = 'Certified Embedded Systems Specialist — Arduino Architecture',
-  completedProjects = [],
-  totalLabs: totalLabsProp,
-  issueDate = new Date(),
-  customSvg = '',
-  issuerName = '',
-  description = '',
-  accentColor = '#6366f1',
   adventureMapId = null,
-  certIdOverride = ''
+  verifiedCertificate = null
 }) {
   const svgRef = useRef(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
   const [downloadingSvg, setDownloadingSvg] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [claimedCertId, setClaimedCertId] = useState('');
-  const [claimedIssuedAt, setClaimedIssuedAt] = useState(null);
+  const [claim, setClaim] = useState(null);
+  const claimKey = JSON.stringify([user?._id || user?.id || user?.email, adventureMapId, track]);
 
   useEffect(() => {
-    if (!isOpen || !user) return;
+    if (!isOpen || verifiedCertificate) return;
+    let cancelled = false;
+    setClaim(null);
 
-    if (certIdOverride) {
-      setClaimedCertId(certIdOverride);
-      return;
-    }
-
-    if (adventureMapId) {
-      let cancelled = false;
-      claimAdventureCertificate(adventureMapId)
-        .then(data => {
-          if (!cancelled && data?.certificate?.certId) {
-            setClaimedCertId(data.certificate.certId);
-            if (data.certificate.issuedAt) {
-              setClaimedIssuedAt(data.certificate.issuedAt);
-            }
+    async function loadCertificate() {
+      try {
+        if (!user) throw new Error('Sign in to view your certificate.');
+        let record;
+        if (adventureMapId) {
+          const result = await claimAdventureCertificate(adventureMapId);
+          record = result.certificate;
+        } else {
+          const token = getToken();
+          const response = await fetch('/api/certificates/claim', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({ track })
+          });
+          const result = await response.json();
+          if (!response.ok || !result.success) {
+            throw new Error(result.error || 'Could not claim this certificate.');
           }
-        })
-        .catch(err => {
-          console.warn('Adventure certificate claim note:', err.message);
-        });
-      return () => { cancelled = true; };
+          record = result.data;
+        }
+        if (!record?.certId) throw new Error('The server did not return an issued certificate.');
+        if (!cancelled) setClaim({ key: claimKey, record });
+      } catch (error) {
+        if (!cancelled) setClaim({ key: claimKey, error: error.message });
+      }
     }
 
-    const token = getToken();
-    const API_BASE = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:5001/api' : '/api');
-    fetch(`${API_BASE}/certificates/claim`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({ track })
-    })
-      .then(res => res.json())
-      .then(data => {
-        if (!data.success) {
-          console.warn('Certificate ledger sync note:', data.error);
-        }
-      })
-      .catch(err => {
-        console.error('Failed to register certificate in public ledger:', err);
-      });
-  }, [isOpen, user, track, adventureMapId, certIdOverride]);
+    loadCertificate();
+    return () => { cancelled = true; };
+  }, [isOpen, user, track, adventureMapId, verifiedCertificate, claimKey]);
 
   if (!isOpen) return null;
 
-  const recipientName = (user?.name || user?.username || 'OpenHW Studio Engineer').trim();
-  const recipientSchool = (user?.school || '').trim();
-  const trackCode = track === 'esp32' ? 'ESP' : 'ARD';
-  const certId = certIdOverride || claimedCertId || generateCertificateId(user?._id || user?.id, user?.email, trackCode);
-  const effectiveIssueDate = claimedIssuedAt ? new Date(claimedIssuedAt) : issueDate;
-  const totalLabs = totalLabsProp || (adventureMapId && completedProjects.length > 0 ? completedProjects.length : (track === 'esp32' ? 12 : 22));
+  const currentClaim = claim?.key === claimKey ? claim : null;
+  const certificate = verifiedCertificate || currentClaim?.record;
+  if (!certificate) {
+    return (
+      <div role="dialog" aria-modal="true" aria-label="Certificate" style={{
+        position: 'fixed', inset: 0, zIndex: 10000, display: 'grid',
+        placeItems: 'center', padding: 16, background: 'rgba(15, 23, 42, 0.65)'
+      }}>
+        <div style={{ background: '#fff', color: '#0f172a', padding: 24, borderRadius: 12 }}>
+          <p role={currentClaim?.error ? 'alert' : 'status'}>
+            {currentClaim?.error || 'Loading your certificate…'}
+          </p>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    );
+  }
+
+  const { certId, trackTitle, recipientName, recipientSchool, trackCode, issuerName } = certificate;
+  const effectiveIssueDate = new Date(certificate.issuedAt);
+  const totalLabs = certificate.totalProjectsRequired;
 
   const verificationUrl = buildVerificationUrl(certId);
 
@@ -191,7 +191,7 @@ export default function CertificateModal({
 
   const dateObj = effectiveIssueDate instanceof Date ? effectiveIssueDate : new Date(effectiveIssueDate);
   const linkedInUrl = buildLinkedInCertUrl({
-    certName: trackTitle || "Certified Embedded Systems Specialist - Arduino Architecture",
+    certName: trackTitle,
     certId: certId,
     issueYear: dateObj.getFullYear(),
     issueMonth: dateObj.getMonth() + 1
@@ -264,7 +264,7 @@ export default function CertificateModal({
                 OFFICIAL HARDWARE CREDENTIAL
               </div>
               <div style={{ fontSize: '11px', color: '#64748b', fontFamily: 'monospace' }}>
-                ID: <span style={{ color: '#0284c7', fontWeight: 'bold' }}>{certId}</span> • VERIFIED & SIGNED
+                ID: <span style={{ color: '#0284c7', fontWeight: 'bold' }}>{certId}</span> • ISSUED
               </div>
             </div>
           </div>
@@ -393,35 +393,33 @@ export default function CertificateModal({
             background: '#ffffff'
           }}
         >
-          {customSvg ? (
-            <div
-              ref={svgRef}
-              style={{ width: '100%', height: 'auto', display: 'block' }}
-              dangerouslySetInnerHTML={{
-                __html: renderCustomCertificateSvg(customSvg, {
-                  studentName: recipientName,
-                  schoolName: recipientSchool,
-                  certTitle: trackTitle,
-                  issuerName: issuerName || 'OpenHW Community Studio',
-                  description: description || 'Awarded for exceptional mastery and successful completion of all world missions.',
-                  accentColor: accentColor || '#6366f1',
-                  date: new Date(effectiveIssueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-                  serialNo: certId,
-                  verificationUrl
-                })
-              }}
-            />
+          {certificate.customSvg ? (
+            <div ref={svgRef} dangerouslySetInnerHTML={{
+              __html: DOMPurify.sanitize(renderCustomCertificateSvg(certificate.customSvg, {
+                studentName: recipientName,
+                schoolName: recipientSchool,
+                certTitle: trackTitle,
+                issuerName,
+                description: certificate.description,
+                accentColor: certificate.accentColor,
+                date: effectiveIssueDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+                serialNo: certId,
+                verificationUrl
+              }), { USE_PROFILES: { svg: true, svgFilters: true } })
+            }} />
           ) : (
             <SvgCertificate
               ref={svgRef}
               recipientName={recipientName}
               recipientSchool={recipientSchool}
               certId={certId}
-              track={track}
+              track={certificate.track}
               trackTitle={trackTitle}
               issueDate={effectiveIssueDate}
               verificationUrl={verificationUrl}
               totalLabs={totalLabs}
+              isCommunity={trackCode === 'COMM'}
+              issuerName={issuerName}
             />
           )}
         </div>

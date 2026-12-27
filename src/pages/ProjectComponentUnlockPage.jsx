@@ -44,7 +44,7 @@ export default function ProjectComponentUnlockPage() {
   const goBackToMap = () => navigate(mapPath, { state: { openProject: projectName } })
   const { unlockComponentTypes } = useGamification()
 
-  const baseProject = PROJECTS.find(p => p.slug === projectName)
+  const baseProject = mapId ? null : PROJECTS.find(p => p.slug === projectName)
   const [customProject, setCustomProject] = useState(null)
   const [classRewardComponents, setClassRewardComponents] = useState(null)
   const [loadingContent, setLoadingContent] = useState(() => !baseProject)
@@ -118,13 +118,14 @@ export default function ProjectComponentUnlockPage() {
     if (unlockedComponents.size >= total && total > 0) {
       setAllUnlocked(true)
       markAdventureStepComplete({
+        mapId,
         classId,
         projectSlug: projectName,
         stepKey: 'unlock',
         stepOrder: 3,
       }).catch(() => {})
     }
-  }, [unlockedComponents, total, projectName, classId])
+  }, [unlockedComponents, total, projectName, classId, mapId])
 
   const handleUnlock = async (index) => {
     if (!unlockedComponents.has(index)) {
