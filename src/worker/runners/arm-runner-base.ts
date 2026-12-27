@@ -83,10 +83,8 @@ export async function importEngine(bundlerSpec: string, vendorUrl: string): Prom
                 // .wasm twin is fetched explicitly by the runner (bytes win
                 // over locateFile), so no relative-URL fragility.
                 return await import('../engines/pico-emu-fork/picoemu.wasm.js');
-            case 'stm32f1-emu/pkg/stm32f1.js':
-                return await import('stm32f1-emu');
-            case 'stm32f1-emu/pkg/emulator.js':
-                return await import('stm32f1-emu/emulator');
+            // (stm32f1-emu cases removed: all STM32F1/GD32F1 boards now run
+            // on the unified stm32f4-emu engine via Stm32f4Runner.)
             case 'stm32f4-emu/site/stm32f4.js':
                 return await import('stm32f4-emu/stm32f4');
             case 'uno-r4-emulator':

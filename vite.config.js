@@ -65,9 +65,8 @@ export default defineConfig(({ mode }) => {
     : (engineFromOwner && fs.existsSync(path.join(stm32f4Folder, 'emulator.js'))
       ? stm32f4Folder
       : path.resolve(__dirname, 'src/engines/stm32f4-emu'));
-  // Engine bytes committed in THIS repo (dev + build + deploy + runtime
-  // fallback all resolve the same files) — see the alias block below.
-  const f1EngineDir = path.resolve(__dirname, 'src/engines/stm32f1-emu');
+  // Engine bytes committed in THIS repo (stm32f1-emu retired — all F1/GD32F1
+  // boards now run on the unified stm32f4-emu engine via Stm32f4Runner).
   const picoEngineDir = engineFromOwner
     ? picoFolder
     : path.resolve(__dirname, 'src/engines/pico-emu');
@@ -154,7 +153,6 @@ export default defineConfig(({ mode }) => {
             /^assets\/arm-runner-.*\.js$/,
             /^assets\/pico-runner-.*\.js$/,
             /^assets\/esp32-runner-.*\.js$/,
-            /^assets\/stm32f1-runner-.*\.js$/,
             /^assets\/stm32f4-runner-.*\.js$/,
             /^assets\/rp2040-runner-.*\.js$/,
             /^assets\/execute-.*\.js$/,
@@ -247,21 +245,8 @@ export default defineConfig(({ mode }) => {
         //  2. the container build (Dockerfile / CI, .github/workflows/
         //     deploy.yml) checks out ONLY this repo + openhw-studio-emulator
         //     — the owner folders do not exist there, and an alias to a
-        //     missing path is a HARD BUILD FAILURE ("Could not load …").
-        // So the bytes are committed here, copied verbatim from the owner's
-        // build (see src/engines/stm32f1-emu/README.md for provenance +
-        // the refresh recipe), and dev/deploy/fallback all read them.
-        //
-        // The wasm-bindgen glue resolves its wasm relative to ITSELF
-        // (new URL('stm32_bluepill_wasm_bg.wasm', import.meta.url)), so the
-        // glue and the wasm must sit side by side — they do, in pkg/.
-        // Aliased per specifier (most specific first): an alias to a
-        // directory does NOT carry the package "exports" map, so the
-        // subpaths the runner imports must be listed explicitly.
-        { find: 'stm32f1-emu/pkg/emulator.js', replacement: path.join(f1EngineDir, 'pkg/emulator.js') },
-        { find: 'stm32f1-emu/pkg/stm32f1.js', replacement: path.join(f1EngineDir, 'pkg/stm32f1.js') },
-        { find: 'stm32f1-emu/emulator', replacement: path.join(f1EngineDir, 'pkg/emulator.js') },
-        { find: 'stm32f1-emu', replacement: path.join(f1EngineDir, 'pkg/stm32f1.js') },
+        // (stm32f1-emu aliases removed: all STM32F1/GD32F1 boards now run
+        // on the unified stm32f4-emu engine via Stm32f4Runner.)
         // UNO R4 (@danish9661/uno-r4-emulator): committed mirror of the
         // dual-engine package (RA4M1 + ESP32-S3 workers). The session
         // facade spawns its own workers from the vendor mirror paths
@@ -302,7 +287,7 @@ export default defineConfig(({ mode }) => {
       // relative URLs. (Pico works pre-bundled today; excluding it too
       // keeps all four engines on one predictable path.)
       include: useAlias ? [] : ['@openhw/emulator'],
-      exclude: ['@openhw/emulator', 'pico-emu', 'stm32f1-emu', 'stm32f4-emu', 'esp32-emu'],
+      exclude: ['@openhw/emulator', 'pico-emu', 'stm32f4-emu', 'esp32-emu'],
       esbuildOptions: {
          plugins: [
            {
