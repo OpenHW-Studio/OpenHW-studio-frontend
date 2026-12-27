@@ -1003,16 +1003,18 @@
           {
             "title": "ESP32 Temperature Fan Control",
             "slug": "esp32-temp-fan-control",
-            "description": "Monitor NTC temperature sensor on GPIO 35 to drive a fan and warning LED.",
+            "description": "Monitor NTC temperature sensor on GPIO 35 to drive a fan via motor driver and warning LED.",
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
               "NTC Temperature Sensor",
               "DC Motor",
               "Resistor",
-              "LED"
+              "LED",
+              "Power Supply",
+              "Motor Driver"
             ],
-            "code": "/*\n * Experiment 4: Analog Inputs – Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 35 (NTC Temperature Sensor ADC)\n * Output: GPIO 18 (PWM Fan Control), GPIO 2 (Overheat Warning LED)\n */\n\nconst int NTC_PIN = 35;\nconst int FAN_PWM_PIN = 18;\nconst int WARN_LED_PIN = 2;\n\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0; // Fan kicks in above 30°C\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 04: Temperature-Driven Fan Control  \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(NTC_PIN);\n  float voltage = rawAdc * (3.3 / 4095.0);\n\n  float resistance = 10000.0 * (3.3 / max(0.01f, voltage) - 1.0);\n  float tempC = (1.0 / ((log(max(1.0f, resistance) / 10000.0) / BETA) + (1.0 / 298.15))) - 273.15;\n\n  int fanDuty = 0;\n  if (tempC > TEMP_TRIGGER) {\n    fanDuty = constrain(map((int)tempC, TEMP_TRIGGER, 50, 90, 255), 90, 255);\n    digitalWrite(WARN_LED_PIN, HIGH);\n  } else {\n    digitalWrite(WARN_LED_PIN, LOW);\n  }\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  Serial.printf(\"[THERMAL] Temp: %5.2f °C | Voltage: %4.2f V | Fan Duty: %3d/255 | Warn: %s\\n\",\n                tempC, voltage, fanDuty, fanDuty > 0 ? \"ALERT [ON]\" : \"NORMAL [OFF]\");\n  delay(1000);\n}\n",
+            "code": "/*\n * Experiment 4: Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n *\n * NTC Sensor       : GPIO 35\n * Motor PWM (ENA)  : GPIO 5\n * Motor IN1        : GPIO 15\n * Motor IN2        : GPIO 13\n * Warning LED      : GPIO 14\n */\n\n#include <math.h>\n\n// Pin configuration\nconst int NTC_PIN = 35;\n\nconst int FAN_PWM_PIN = 5;\nconst int MOTOR_IN1 = 15;\nconst int MOTOR_IN2 = 13;\n\nconst int WARN_LED_PIN = 14;\n\n// Temperature sensor parameters\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0;\n\nconst float R_FIXED = 10000.0;\nconst float R0 = 10000.0;\nconst float TEMP_REF_K = 298.15;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // Configure motor pins\n  pinMode(MOTOR_IN1, OUTPUT);\n  pinMode(MOTOR_IN2, OUTPUT);\n\n  // Configure warning LED\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  // Configure PWM\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  Serial.println(\"======================================\");\n  Serial.println(\" Temperature-Based Fan Speed Control \");\n  Serial.println(\"======================================\");\n}\n\nvoid loop() {\n  // Read NTC sensor\n  int rawADC = analogRead(NTC_PIN);\n\n  // Convert ADC reading into voltage\n  float voltage = rawADC * (3.3 / 4095.0);\n\n  float tempC = NAN;\n  int fanDuty = 0;\n\n  // Check for valid sensor reading\n  if (rawADC > 0 && rawADC < 4095) {\n    // Calculate NTC resistance (low-side NTC with 5.0V pull-up)\n    float resistance = R_FIXED * voltage / (5.0 - voltage);\n\n    // Calculate temperature in Celsius\n    tempC = (1.0 /\n      ((log(resistance / R0) / BETA) +\n      (1.0 / TEMP_REF_K))) - 273.15;\n\n    // Automatic fan speed control\n    if (tempC > TEMP_TRIGGER) {\n      fanDuty = constrain(\n        map((int)tempC, 30, 50, 90, 255),\n        90, 255\n      );\n\n      // Turn ON warning LED\n      digitalWrite(WARN_LED_PIN, HIGH);\n    } else {\n      fanDuty = 0;\n\n      // Turn OFF warning LED\n      digitalWrite(WARN_LED_PIN, LOW);\n    }\n  } else {\n    // Sensor error / out of ADC range\n    fanDuty = 0;\n    digitalWrite(WARN_LED_PIN, HIGH);\n  }\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  // Apply PWM to fan\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  // Display sensor information\n  if (!isnan(tempC)) {\n    Serial.printf(\n      \"Temperature: %.2f C | ADC: %d | Voltage: %.2f V | Fan PWM: %d/255 | Warning: %s\\n\",\n      tempC,\n      rawADC,\n      voltage,\n      fanDuty,\n      tempC > TEMP_TRIGGER ? \"ON\" : \"OFF\"\n    );\n  } else {\n    Serial.println(\"NTC Sensor Error! Check connections.\");\n  }\n\n  delay(1000);\n}",
             "schemas": {
               "esp32": {
                 "schemaVersion": "openhw-project-v2",
@@ -1035,17 +1037,25 @@
                     "label": "NTC Temperature Sensor",
                     "x": 70,
                     "y": 200,
+                    "w": 135.4,
+                    "h": 71.8,
                     "rotation": 0,
-                    "attrs": {}
+                    "attrs": {
+                      "value": 125
+                    }
                   },
                   {
                     "id": "motor1",
                     "type": "openhw-motor",
                     "label": "Cooling Fan Motor",
-                    "x": 480,
-                    "y": 220,
+                    "x": 510,
+                    "y": 30,
+                    "w": 200,
+                    "h": 100,
                     "rotation": 0,
-                    "attrs": {}
+                    "attrs": {
+                      "targetBoard": "esp32"
+                    }
                   },
                   {
                     "id": "r1",
@@ -1053,6 +1063,8 @@
                     "label": "220Ω Resistor",
                     "x": 450,
                     "y": 320,
+                    "w": 60,
+                    "h": 15,
                     "rotation": 0,
                     "attrs": {
                       "value": "220"
@@ -1062,11 +1074,64 @@
                     "id": "led_warn",
                     "type": "openhw-led",
                     "label": "Warning LED",
-                    "x": 550,
-                    "y": 310,
+                    "x": 649.2,
+                    "y": 422.6,
+                    "w": 65.3,
+                    "h": 65.3,
                     "rotation": 0,
                     "attrs": {
-                      "color": "red"
+                      "color": "red",
+                      "targetBoard": "esp32"
+                    }
+                  },
+                  {
+                    "id": "powersupply",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 480,
+                    "y": 340,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "5.0"
+                    }
+                  },
+                  {
+                    "id": "motor-driver_motor1",
+                    "type": "openhw-motor-driver",
+                    "label": "Motor Driver",
+                    "x": 880,
+                    "y": 220,
+                    "w": 80,
+                    "h": 80,
+                    "rotation": 0,
+                    "attrs": {}
+                  },
+                  {
+                    "id": "power-supply_motor1",
+                    "type": "openhw-power-supply",
+                    "label": "Power Supply",
+                    "x": 980,
+                    "y": 220,
+                    "w": 60,
+                    "h": 60,
+                    "rotation": 0,
+                    "attrs": {
+                      "voltage": "12.0"
+                    }
+                  },
+                  {
+                    "id": "via_A_led_warn_0",
+                    "type": "openhw-resistor",
+                    "label": "Resistor",
+                    "x": 724.2000122070312,
+                    "y": 422.6000061035156,
+                    "w": 70,
+                    "h": 32,
+                    "rotation": 0,
+                    "attrs": {
+                      "value": "220"
                     }
                   }
                 ],
@@ -1075,56 +1140,229 @@
                     "id": "w_ntc_gnd",
                     "from": "ntc1:GND",
                     "to": "esp32:GND.2",
-                    "color": "black"
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "GND",
+                    "toLabel": "GND.2"
                   },
                   {
                     "id": "w_ntc_vcc",
                     "from": "ntc1:VCC",
                     "to": "esp32:3V3",
-                    "color": "red"
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "VCC",
+                    "toLabel": "3V3"
                   },
                   {
                     "id": "w_ntc_sig",
                     "from": "ntc1:OUT",
                     "to": "esp32:35",
-                    "color": "orange"
-                  },
-                  {
-                    "id": "w_fan_pwm",
-                    "from": "esp32:18",
-                    "to": "motor1:1",
-                    "color": "blue"
-                  },
-                  {
-                    "id": "w_fan_gnd",
-                    "from": "motor1:2",
-                    "to": "esp32:GND.1",
-                    "color": "black"
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "OUT",
+                    "toLabel": "35"
                   },
                   {
                     "id": "w_led_res",
                     "from": "esp32:2",
                     "to": "r1:p1",
-                    "color": "red"
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "2",
+                    "toLabel": "p1"
                   },
                   {
-                    "id": "w_res_led",
-                    "from": "r1:p2",
-                    "to": "led_warn:A",
-                    "color": "red"
+                    "id": "w_ps_gnd_motor1",
+                    "from": "powersupply:GND",
+                    "to": "esp32:GND:1",
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   },
                   {
-                    "id": "w_led_gnd",
+                    "id": "w_auto_motor1_0",
+                    "from": "motor1:1",
+                    "to": "motor-driver_motor1:OUT1",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_1",
+                    "from": "motor1:2",
+                    "to": "motor-driver_motor1:OUT2",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_2",
+                    "from": "motor-driver_motor1:IN1",
+                    "to": "esp32:15",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_3",
+                    "from": "motor-driver_motor1:IN2",
+                    "to": "esp32:13",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_4",
+                    "from": "motor-driver_motor1:ENA",
+                    "to": "esp32:5",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_5",
+                    "from": "motor-driver_motor1:12V",
+                    "to": "power-supply_motor1:5V",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_motor1_6",
+                    "from": "motor-driver_motor1:5V",
+                    "to": "esp32:22",
+                    "color": "red",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_via_in_led_warn_0",
+                    "from": "led_warn:A",
+                    "to": "via_A_led_warn_0:p1",
+                    "color": "orange",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_via_out_led_warn_0",
+                    "from": "via_A_led_warn_0:p2",
+                    "to": "esp32:14",
+                    "color": "green",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
+                  },
+                  {
+                    "id": "w_auto_led_warn_1",
                     "from": "led_warn:K",
-                    "to": "esp32:GND.1",
-                    "color": "black"
+                    "to": "esp32:GND:1",
+                    "color": "black",
+                    "waypoints": [],
+                    "isBelow": false,
+                    "isSocket": false,
+                    "isHidden": false,
+                    "isHelp": false,
+                    "fromLabel": "",
+                    "toLabel": ""
                   }
                 ],
+                "blocklyXml": "",
+                "blocklyGeneratedCode": "",
                 "useBlocklyCode": false,
-                "projectFiles": [],
-                "openCodeTabs": [],
-                "activeCodeFileId": "code.ino",
-                "code": "/*\n * Experiment 4: Analog Inputs – Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n * Input: GPIO 35 (NTC Temperature Sensor ADC)\n * Output: GPIO 18 (PWM Fan Control), GPIO 2 (Overheat Warning LED)\n */\n\nconst int NTC_PIN = 35;\nconst int FAN_PWM_PIN = 18;\nconst int WARN_LED_PIN = 2;\n\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0; // Fan kicks in above 30°C\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 04: Temperature-Driven Fan Control  \");\n  Serial.println(\"==========================================\");\n}\n\nvoid loop() {\n  int rawAdc = analogRead(NTC_PIN);\n  float voltage = rawAdc * (3.3 / 4095.0);\n\n  float resistance = 10000.0 * (3.3 / max(0.01f, voltage) - 1.0);\n  float tempC = (1.0 / ((log(max(1.0f, resistance) / 10000.0) / BETA) + (1.0 / 298.15))) - 273.15;\n\n  int fanDuty = 0;\n  if (tempC > TEMP_TRIGGER) {\n    fanDuty = constrain(map((int)tempC, TEMP_TRIGGER, 50, 90, 255), 90, 255);\n    digitalWrite(WARN_LED_PIN, HIGH);\n  } else {\n    digitalWrite(WARN_LED_PIN, LOW);\n  }\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  Serial.printf(\"[THERMAL] Temp: %5.2f °C | Voltage: %4.2f V | Fan Duty: %3d/255 | Warn: %s\\n\",\n                tempC, voltage, fanDuty, fanDuty > 0 ? \"ALERT [ON]\" : \"NORMAL [OFF]\");\n  delay(1000);\n}\n",
+                "projectFiles": [
+                  {
+                    "id": "project/esp32/esp32.ino",
+                    "path": "project/esp32/esp32.ino",
+                    "name": "esp32.ino",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "/*\n * Experiment 4: Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n *\n * NTC Sensor       : GPIO 35\n * Motor PWM (ENA)  : GPIO 5\n * Motor IN1        : GPIO 15\n * Motor IN2        : GPIO 13\n * Warning LED      : GPIO 14\n */\n\n#include <math.h>\n\n// Pin configuration\nconst int NTC_PIN = 35;\n\nconst int FAN_PWM_PIN = 5;\nconst int MOTOR_IN1 = 15;\nconst int MOTOR_IN2 = 13;\n\nconst int WARN_LED_PIN = 14;\n\n// Temperature sensor parameters\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0;\n\nconst float R_FIXED = 10000.0;\nconst float R0 = 10000.0;\nconst float TEMP_REF_K = 298.15;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // Configure motor pins\n  pinMode(MOTOR_IN1, OUTPUT);\n  pinMode(MOTOR_IN2, OUTPUT);\n\n  // Configure warning LED\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  // Configure PWM\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  Serial.println(\"======================================\");\n  Serial.println(\" Temperature-Based Fan Speed Control \");\n  Serial.println(\"======================================\");\n}\n\nvoid loop() {\n  // Read NTC sensor\n  int rawADC = analogRead(NTC_PIN);\n\n  // Convert ADC reading into voltage\n  float voltage = rawADC * (3.3 / 4095.0);\n\n  float tempC = NAN;\n  int fanDuty = 0;\n\n  // Check for valid sensor reading\n  if (rawADC > 0 && rawADC < 4095) {\n    // Calculate NTC resistance (low-side NTC with 5.0V pull-up)\n    float resistance = R_FIXED * voltage / (5.0 - voltage);\n\n    // Calculate temperature in Celsius\n    tempC = (1.0 /\n      ((log(resistance / R0) / BETA) +\n      (1.0 / TEMP_REF_K))) - 273.15;\n\n    // Automatic fan speed control\n    if (tempC > TEMP_TRIGGER) {\n      fanDuty = constrain(\n        map((int)tempC, 30, 50, 90, 255),\n        90, 255\n      );\n\n      // Turn ON warning LED\n      digitalWrite(WARN_LED_PIN, HIGH);\n    } else {\n      fanDuty = 0;\n\n      // Turn OFF warning LED\n      digitalWrite(WARN_LED_PIN, LOW);\n    }\n  } else {\n    // Sensor error / out of ADC range\n    fanDuty = 0;\n    digitalWrite(WARN_LED_PIN, HIGH);\n  }\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  // Apply PWM to fan\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  // Display sensor information\n  if (!isnan(tempC)) {\n    Serial.printf(\n      \"Temperature: %.2f C | ADC: %d | Voltage: %.2f V | Fan PWM: %d/255 | Warning: %s\\n\",\n      tempC,\n      rawADC,\n      voltage,\n      fanDuty,\n      tempC > TEMP_TRIGGER ? \"ON\" : \"OFF\"\n    );\n  } else {\n    Serial.println(\"NTC Sensor Error! Check connections.\");\n  }\n\n  delay(1000);\n}",
+                    "dirty": true,
+                    "language": "arduino"
+                  },
+                  {
+                    "id": "project/esp32/library.txt",
+                    "path": "project/esp32/library.txt",
+                    "name": "library.txt",
+                    "kind": "code",
+                    "boardId": "esp32",
+                    "boardKind": "esp32",
+                    "content": "# Add your libraries here (one per line, e.g. ArduinoJson@6.21.3)\n",
+                    "dirty": false
+                  }
+                ],
+                "openCodeTabs": [
+                  "project/esp32/esp32.ino"
+                ],
+                "activeCodeFileId": "project/esp32/esp32.ino",
+                "code": "/*\n * Experiment 4: Temperature Sensor with Fan Control\n * Target Board: ESP32 DevKit V1\n *\n * NTC Sensor       : GPIO 35\n * Motor PWM (ENA)  : GPIO 5\n * Motor IN1        : GPIO 15\n * Motor IN2        : GPIO 13\n * Warning LED      : GPIO 14\n */\n\n#include <math.h>\n\n// Pin configuration\nconst int NTC_PIN = 35;\n\nconst int FAN_PWM_PIN = 5;\nconst int MOTOR_IN1 = 15;\nconst int MOTOR_IN2 = 13;\n\nconst int WARN_LED_PIN = 14;\n\n// Temperature sensor parameters\nconst float BETA = 3950.0;\nconst float TEMP_TRIGGER = 30.0;\n\nconst float R_FIXED = 10000.0;\nconst float R0 = 10000.0;\nconst float TEMP_REF_K = 298.15;\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  // Configure motor pins\n  pinMode(MOTOR_IN1, OUTPUT);\n  pinMode(MOTOR_IN2, OUTPUT);\n\n  // Configure warning LED\n  pinMode(WARN_LED_PIN, OUTPUT);\n  digitalWrite(WARN_LED_PIN, LOW);\n\n  // Configure PWM\n  ledcAttach(FAN_PWM_PIN, 5000, 8);\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  Serial.println(\"======================================\");\n  Serial.println(\" Temperature-Based Fan Speed Control \");\n  Serial.println(\"======================================\");\n}\n\nvoid loop() {\n  // Read NTC sensor\n  int rawADC = analogRead(NTC_PIN);\n\n  // Convert ADC reading into voltage\n  float voltage = rawADC * (3.3 / 4095.0);\n\n  float tempC = NAN;\n  int fanDuty = 0;\n\n  // Check for valid sensor reading\n  if (rawADC > 0 && rawADC < 4095) {\n    // Calculate NTC resistance (low-side NTC with 5.0V pull-up)\n    float resistance = R_FIXED * voltage / (5.0 - voltage);\n\n    // Calculate temperature in Celsius\n    tempC = (1.0 /\n      ((log(resistance / R0) / BETA) +\n      (1.0 / TEMP_REF_K))) - 273.15;\n\n    // Automatic fan speed control\n    if (tempC > TEMP_TRIGGER) {\n      fanDuty = constrain(\n        map((int)tempC, 30, 50, 90, 255),\n        90, 255\n      );\n\n      // Turn ON warning LED\n      digitalWrite(WARN_LED_PIN, HIGH);\n    } else {\n      fanDuty = 0;\n\n      // Turn OFF warning LED\n      digitalWrite(WARN_LED_PIN, LOW);\n    }\n  } else {\n    // Sensor error / out of ADC range\n    fanDuty = 0;\n    digitalWrite(WARN_LED_PIN, HIGH);\n  }\n\n  // Set motor direction\n  digitalWrite(MOTOR_IN1, HIGH);\n  digitalWrite(MOTOR_IN2, LOW);\n\n  // Apply PWM to fan\n  ledcWrite(FAN_PWM_PIN, fanDuty);\n\n  // Display sensor information\n  if (!isnan(tempC)) {\n    Serial.printf(\n      \"Temperature: %.2f C | ADC: %d | Voltage: %.2f V | Fan PWM: %d/255 | Warning: %s\\n\",\n      tempC,\n      rawADC,\n      voltage,\n      fanDuty,\n      tempC > TEMP_TRIGGER ? \"ON\" : \"OFF\"\n    );\n  } else {\n    Serial.println(\"NTC Sensor Error! Check connections.\");\n  }\n\n  delay(1000);\n}",
                 "name": "ESP32 Temperature Fan Control"
               }
             },
