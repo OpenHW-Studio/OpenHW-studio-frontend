@@ -123,7 +123,21 @@ export default function SigninPage() {
         {/* Right Panel: Sign-in Form */}
         <section className="auth-hardware-panel">
           <div className="hardware-panel-container">
-            <div className="hardware-switch-wrapper">
+            <div className="hardware-switch-wrapper" style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                type="button"
+                onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/"))}
+                className="hardware-switch-btn"
+              >
+                <span>← BACK</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/")}
+                className="hardware-switch-btn"
+              >
+                <span>HOME</span>
+              </button>
               <button
                 type="button"
                 onClick={() =>

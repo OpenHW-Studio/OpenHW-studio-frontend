@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Building2, Mail, Lock, ShieldCheck, ArrowLeft, RefreshCw } from 'lucide-react';
+import { Building2, Mail, Lock, ShieldCheck, ArrowLeft, RefreshCw, Home } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
 import {
   loginInstitute,
@@ -147,6 +147,27 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
   return (
     <div className="inst-login-wrap">
       <div className="inst-login-card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
+            className="inst-btn inst-btn-secondary"
+            style={{ padding: '6px 12px', fontSize: 12 }}
+          >
+            <ArrowLeft size={14} />
+            Back
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="inst-btn inst-btn-secondary"
+            style={{ padding: '6px 12px', fontSize: 12 }}
+          >
+            <Home size={14} />
+            Home
+          </button>
+        </div>
+
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <div className="inst-login-logo">
             <Building2 size={28} />

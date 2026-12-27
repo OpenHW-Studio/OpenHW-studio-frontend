@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
+import { ArrowLeft, Home } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext.jsx'
 // import { googleLogin } from '../../services/authService.js'
 
@@ -28,6 +29,24 @@ export default function AdminLoginPage() {
     return (
         <div className="auth-page">
             <div className="auth-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', gap: '8px' }}>
+                    <button
+                        type="button"
+                        onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', border: '1px solid #374151', background: 'rgba(255,255,255,0.05)', color: '#d1d5db', fontSize: '12px', cursor: 'pointer' }}
+                    >
+                        <ArrowLeft size={14} />
+                        Back
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => navigate('/')}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', border: '1px solid #374151', background: 'rgba(255,255,255,0.05)', color: '#d1d5db', fontSize: '12px', cursor: 'pointer' }}
+                    >
+                        <Home size={14} />
+                        Home
+                    </button>
+                </div>
                 <div className="auth-logo">
                     <img src="/logo-Photoroom.png" alt="OpenHW-Studio" className="brand-logo brand-logo--admin" />
                 </div>
