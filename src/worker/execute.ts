@@ -128,14 +128,9 @@ export async function createRunnerForBoard(
         const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
         return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
-    // STM32F1 Blue Pill + variants over stm32f1-emu (chip opt: c8/cb/rc,
-    // maple_mini, nucleo_f103rb, gd32_*). maple/nucleo/gd32 aliases included.
-    if (t.includes('stm32') && (t.includes('f1') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('103') || t.includes('maple') || t.includes('nucleo') || t.includes('gd32'))) {
-        const { Stm32f1Runner } = await import('./runners/stm32f1-runner.ts');
-        return new Stm32f1Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
-    }
-    // STM32F4 Discovery + STM32WB55 / Flipper Zero + variants over stm32f4-emu.
-    if (t.includes('stm32') || t.includes('wb55') || t.includes('flipper') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
+    // All STM32 boards (F1/GD32F1, F4, WB55 / Flipper Zero) run on the
+    // unified stm32f4-emu (stm32-periph-wasm) engine via Stm32f4Runner.
+    if (t.includes('stm32') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('maple') || t.includes('nucleo') || t.includes('gd32') || t.includes('wb55') || t.includes('flipper') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
         const { Stm32f4Runner } = await import('./runners/stm32f4-runner.ts');
         return new Stm32f4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }

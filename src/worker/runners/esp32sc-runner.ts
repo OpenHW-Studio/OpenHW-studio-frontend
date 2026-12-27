@@ -4334,9 +4334,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 if (typeof inst?.onSPIByte === 'function' || typeof inst?.onSPIByteExchange === 'function') slaves.push(inst);
                             }
                         } catch { /* ignore */ }
-                        if (slaves.length === 1) {
+                        for (const inst of slaves) {
                             try {
-                                const inst = slaves[0];
                                 // Mid-transaction slaves (SD block write / partial
                                 // command frame) must not see a synthesized CS
                                 // deassert+reassert between tick batches: the
@@ -4355,7 +4354,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                                 // ST7735 writeCount stayed 0). If the edge
                                 // stash shows a real CS rise this slice, repeat
                                 // the deassert after the exchange regardless.
-                                const dcEnt = this.spiDcEntries.length === 1 ? this.spiDcEntries[0] : null;
+                                const dcEnt = this.spiDcEntries.find((e) => e.inst === inst) ?? null;
                                 const csRose = !!dcEnt && this.spiEdgeStash.some((e) => dcEnt.csGpios.has(e.gpio) && e.high);
                                 if ((!midTxn || csRose) && (dcEnt ? csRose : (inst.csActive ?? inst.state?.csActive)) && typeof inst.onPinStateChange === 'function') {
                                     let pin = 'CS';

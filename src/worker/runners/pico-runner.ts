@@ -40,7 +40,6 @@
 import { ArmRunnerBase, importEngine } from './arm-runner-base.ts';
 import { AVRRunnerOptions } from '../registries/component-registry.ts';
 import { createSPIBridge, levelPassiveNets } from '../bus-bridge.ts';
-import { pollPicoPioNeopixel } from './pico-pio-pump.ts';
 import { GatewayLink, GATEWAY_DEFAULT_URL, resolveGatewayUrl } from '../net/gateway-link.ts';
 import { matchBoardFamily } from '../boards-registry.ts';
 // Folder-first engine bytes (owner `rp2350/Pico-emu`, aliased in
@@ -1987,7 +1986,40 @@ export class PicoRunner extends ArmRunnerBase {
                 }
                 try { self.pollPicoPWM(); } catch { /* drain never breaks tick */ }
                 try { self.pollPicoWDT(); } catch { /* drain never breaks tick */ }
-                try { pollPicoPioNeopixel(self.mod, self.instances); } catch { /* never breaks tick */ }
+                try {
+                    const mod = self.mod;
+                    if (mod && typeof mod._picoemu_pio_drain_ws2812 === 'function' && typeof mod._malloc === 'function' && typeof mod._free === 'function') {
+                        const sinks: any[] = [];
+                        for (const inst of self.instances.values()) {
+                            if (inst && typeof (inst as any).onNeoPixelFrame === 'function') sinks.push(inst);
+                        }
+                        if (sinks.length > 0) {
+                            const maxPx = 16;
+                            const ptr = mod._malloc(maxPx * 4);
+                            try {
+                                const n = mod._picoemu_pio_drain_ws2812(0, 0, ptr, maxPx);
+                                if (n > 0) {
+                                    const b = mod.HEAPU8;
+                                    const buf: number[] = (self as any).__picoPioBuf || ((self as any).__picoPioBuf = []);
+                                    for (let i = 0; i < n; i++) {
+                                        const off = ptr + i * 4;
+                                        const px = ((b[off] || 0) | ((b[off + 1] || 0) << 8) | ((b[off + 2] || 0) << 16) | ((b[off + 3] || 0) << 24)) >>> 0;
+                                        buf.push(px);
+                                    }
+                                    const complete = Math.floor(buf.length / 3) * 3;
+                                    if (complete > 0) {
+                                        const frame = buf.splice(0, complete);
+                                        for (const sink of sinks) {
+                                            try { sink.onNeoPixelFrame(frame.slice()); } catch { /* ignore */ }
+                                        }
+                                    }
+                                }
+                            } finally {
+                                try { mod._free(ptr); } catch { /* ignore */ }
+                            }
+                        }
+                    }
+                } catch { /* never breaks tick */ }
                 try { self.pollPicoUsb(); } catch { /* drain never breaks tick */ }
                 try { levelPassiveNets(self.boardId, (self as any).pinToNet, self.instances as any); } catch { /* ignore */ }
             },

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-const ARTIFACT_DIR = '/home/danish1075/.gemini/antigravity/brain/20e0979f-2665-48de-b5cc-63efcab364a6';
+const ARTIFACT_DIR = '/home/danish1075/.gemini/antigravity/brain/937b2e27-72e2-479e-ac20-6b3ca5e48ad1';
 
 const FLIPPER_FIRMWARES = [
   { id: 'flipper-zero', label: 'Official 1.5.1', url: '/api/firmware/flipper-zero' },
@@ -85,6 +85,8 @@ test.describe('Flipper Zero multi-firmware support', () => {
 
       const getLcdPath = () => page.evaluate(() => {
         const host = document.querySelector('#comp-master-flipper1:not([data-thumb-id])') || document.querySelector('#comp-master-flipper1');
+        const canvas = host?.querySelector('canvas[data-flipper-lcd-canvas="true"]');
+        if (canvas) return canvas.toDataURL('image/png');
         const paths = host ? Array.from(host.querySelectorAll('svg path')) : [];
         let best = '';
         for (const p of paths) {
@@ -93,33 +95,50 @@ test.describe('Flipper Zero multi-firmware support', () => {
         }
         return best;
       });
-      const lcdBefore = await getLcdPath();
-
-      // Click & hold [data-flipper-btn="BACK"] (dismisses "No Factory Keys Found" if shown) then [data-flipper-btn="OK"]
-      for (const btnName of ['BACK', 'OK']) {
-        const box = await page.evaluate((b) => {
+      const clickBtn = async (b, waitMs = 1500) => {
+        const box = await page.evaluate((name) => {
           const host = document.querySelector('#comp-master-flipper1:not([data-thumb-id])') || document.querySelector('#comp-master-flipper1');
-          const el = host?.querySelector(`[data-flipper-btn="${b}"]`);
+          const el = host?.querySelector(`[data-flipper-btn="${name}"]`);
           if (!el) return null;
           const r = el.getBoundingClientRect();
           return { x: r.x, y: r.y, width: r.width, height: r.height };
-        }, btnName);
+        }, b);
         expect(box).not.toBeNull();
+        // Quick tap (40ms) to verify the runner's 120ms minimum hold queue handles rapid clicks
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
-        await page.waitForTimeout(300);
+        await page.waitForTimeout(40);
         await page.mouse.up();
-        await page.waitForTimeout(1200);
-      }
-      const lcdAfter = await getLcdPath();
-      const lcdChanged = lcdBefore !== lcdAfter;
+        await page.waitForTimeout(waitMs);
+      };
+
+      // Capture boot screen (after SD card mount)
+      await page.screenshot({ path: `${ARTIFACT_DIR}/flipper-fw-${fw.id}.png`, fullPage: true, animations: 'disabled', timeout: 15000 });
+
+      // Dismiss "No Factory Keys Found" with BACK -> lands on Desktop
+      const lcdDesktop = await getLcdPath();
+      await clickBtn('BACK', 1500);
+      const lcdAfterBack = await getLcdPath();
+      const backChanged = lcdDesktop !== lcdAfterBack;
+      await page.screenshot({ path: `${ARTIFACT_DIR}/flipper-fw-${fw.id}-menu.png`, fullPage: true, animations: 'disabled', timeout: 15000 });
+
+      // Consecutive second click: DOWN
+      await clickBtn('DOWN', 1200);
+      const lcdAfterDown = await getLcdPath();
+      const downChanged = lcdAfterBack !== lcdAfterDown;
+
+      // Consecutive third click: OK
+      await clickBtn('OK', 1200);
+      const lcdAfterOk = await getLcdPath();
+      const okChanged = lcdAfterDown !== lcdAfterOk;
+
+      const lcdChanged = backChanged && (downChanged || okChanged);
 
       const fLive = verdict.liveOop?.flipper1 || {};
       const speedBadge = await page.evaluate(() => {
         const m = (document.body?.innerText || '').match(/flipper1:\s*(\d+)%/i);
         return m ? Number(m[1]) : null;
       });
-      await page.screenshot({ path: `${ARTIFACT_DIR}/flipper-fw-${fw.id}.png`, fullPage: true, animations: 'disabled', timeout: 15000 });
 
       const row = {
         id: fw.id,
@@ -127,12 +146,16 @@ test.describe('Flipper Zero multi-firmware support', () => {
         vramFillPercent: Number(fLive.vramFillPercent ?? 0),
         serialLines: Number(verdict.serialLines ?? 0),
         speedPct: speedBadge,
+        backChanged,
+        downChanged,
+        okChanged,
         lcdChanged,
       };
       results.push(row);
       console.log('FLIPPER_FW_RESULT:', JSON.stringify(row));
       expect(row.displayOn).toBe(true);
       expect(row.vramFillPercent).toBeGreaterThan(0);
+      expect(row.backChanged).toBe(true);
       expect(row.lcdChanged).toBe(true);
 
       await page.evaluate(() => window.OpenHWE2E.stop());
