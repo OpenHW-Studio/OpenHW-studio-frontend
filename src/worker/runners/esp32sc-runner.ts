@@ -132,59 +132,59 @@ const RUN_SLICE = 1_000_000;
  */
 type Esp32ChipKey = 'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp32cam';
 interface Esp32ChipConfig {
-  board: string;
-  romUrl: string;
-  flashMb: number;
-  psramMb: number;
-  cpuHz: number;
-  family: string;
-  /** GPIO numbers wired to ADC1/ADC2 on this chip (host potentiometer cells). */
-  adcPins: number[];
+    board: string;
+    romUrl: string;
+    flashMb: number;
+    psramMb: number;
+    cpuHz: number;
+    family: string;
+    /** GPIO numbers wired to ADC1/ADC2 on this chip (host potentiometer cells). */
+    adcPins: number[];
 }
 const CHIP_CONFIG: Record<Esp32ChipKey, Esp32ChipConfig> = {
-  esp32: {
-    board: 'esp32', romUrl: '/firmware/esp32sc_rev300_rom.elf',
-    flashMb: 4, psramMb: 0, cpuHz: 240_000_000, family: 'esp32sc',
-    adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
-  },
-  esp32s3: {
-    board: 'none', romUrl: '/firmware/esp32s3_rev0_rom.elf',
-    flashMb: 4, psramMb: 2, cpuHz: 240_000_000, family: 'esp32s3',
-    adcPins: Array.from({ length: 20 }, (_, i) => i + 1),
-  },
-  esp32c3: {
-    board: 'esp32c3', romUrl: '/firmware/esp32c3_rev3_rom.elf',
-    flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c3',
-    adcPins: Array.from({ length: 11 }, (_, i) => i),
-  },
-  esp32c6: {
-    board: 'esp32c6', romUrl: '/firmware/esp32c6_rev0_rom.elf',
-    flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c6',
-    adcPins: Array.from({ length: 8 }, (_, i) => i),
-  },
-  // AI-Thinker ESP32-CAM: same classic LX6 silicon + mask ROM as esp32,
-  // 4 MB flash + 4 MB PSRAM, but board arg 'ai-thinker-cam' so the engine
-  // attaches its OV2640 SCCB + DVP/I2S DMA camera model (board arg 'esp32'
-  // is the bare dev board: no sensor, esp_camera_init fails 0x106). The
-  // host still is loaded with esp32sim_load(kind=7) in loadFirmware; frame
-  // limits (fixed ~10 FPS, raw RGB565/YUV422 or host baseline JPEG) are the
-  // engine's, see OPENHW_INTEGRATION.md §14 in the esp32sim clone.
-  esp32cam: {
-    board: 'ai-thinker-cam', romUrl: '/firmware/esp32sc_rev300_rom.elf',
-    flashMb: 4, psramMb: 4, cpuHz: 240_000_000, family: 'esp32_cam',
-    adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
-  },
+    esp32: {
+        board: 'esp32', romUrl: '/firmware/esp32sc_rev300_rom.elf',
+        flashMb: 4, psramMb: 0, cpuHz: 240_000_000, family: 'esp32sc',
+        adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
+    },
+    esp32s3: {
+        board: 'none', romUrl: '/firmware/esp32s3_rev0_rom.elf',
+        flashMb: 4, psramMb: 2, cpuHz: 240_000_000, family: 'esp32s3',
+        adcPins: Array.from({ length: 20 }, (_, i) => i + 1),
+    },
+    esp32c3: {
+        board: 'esp32c3', romUrl: '/firmware/esp32c3_rev3_rom.elf',
+        flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c3',
+        adcPins: Array.from({ length: 11 }, (_, i) => i),
+    },
+    esp32c6: {
+        board: 'esp32c6', romUrl: '/firmware/esp32c6_rev0_rom.elf',
+        flashMb: 4, psramMb: 0, cpuHz: 160_000_000, family: 'esp32c6',
+        adcPins: Array.from({ length: 8 }, (_, i) => i),
+    },
+    // AI-Thinker ESP32-CAM: same classic LX6 silicon + mask ROM as esp32,
+    // 4 MB flash + 4 MB PSRAM, but board arg 'ai-thinker-cam' so the engine
+    // attaches its OV2640 SCCB + DVP/I2S DMA camera model (board arg 'esp32'
+    // is the bare dev board: no sensor, esp_camera_init fails 0x106). The
+    // host still is loaded with esp32sim_load(kind=7) in loadFirmware; frame
+    // limits (fixed ~10 FPS, raw RGB565/YUV422 or host baseline JPEG) are the
+    // engine's, see OPENHW_INTEGRATION.md §14 in the esp32sim clone.
+    esp32cam: {
+        board: 'ai-thinker-cam', romUrl: '/firmware/esp32sc_rev300_rom.elf',
+        flashMb: 4, psramMb: 4, cpuHz: 240_000_000, family: 'esp32_cam',
+        adcPins: [0, 2, 4, 12, 13, 14, 15, 25, 26, 27, 32, 33, 34, 35, 36, 37, 38, 39],
+    },
 };
 
 /** The board type / chip attr chooses the engine chip. Classic stays the
  *  default so no existing esp32sc circuit or test changes behavior. */
 function resolveChip(options: any): Esp32ChipKey {
-  const raw = String(options?.chip || options?.boardType || '').toLowerCase();
-  if (raw.includes('esp32s3') || raw === 's3') return 'esp32s3';
-  if (raw.includes('esp32c3') || raw === 'c3') return 'esp32c3';
-  if (raw.includes('esp32c6') || raw === 'c6') return 'esp32c6';
-  if (raw.includes('esp32-cam') || raw.includes('esp32_cam') || raw.includes('esp32cam')) return 'esp32cam';
-  return 'esp32';
+    const raw = String(options?.chip || options?.boardType || '').toLowerCase();
+    if (raw.includes('esp32s3') || raw === 's3') return 'esp32s3';
+    if (raw.includes('esp32c3') || raw === 'c3') return 'esp32c3';
+    if (raw.includes('esp32c6') || raw === 'c6') return 'esp32c6';
+    if (raw.includes('esp32-cam') || raw.includes('esp32_cam') || raw.includes('esp32cam')) return 'esp32cam';
+    return 'esp32';
 }
 
 /** Board attr `threadPending`: comma-separated short addresses (`0x..` hex
@@ -792,14 +792,16 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
     /** Host truth from the built-in controller, published with the board state. */
     private publishBleState(): void {
-        const state = { ble: {
-            enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-            forward: this.bleForward, forwardRc: this.bleForwardRc,
-            connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
-            relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
-            hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
-            lines: this.bleLines.slice(-12),
-        } };
+        const state = {
+            ble: {
+                enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
+                forward: this.bleForward, forwardRc: this.bleForwardRc,
+                connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+                relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
+                hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
+                lines: this.bleLines.slice(-12),
+            }
+        };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
@@ -926,16 +928,18 @@ export class Esp32ScRunner extends ArmRunnerBase {
 
     /** Thread state + frame-pending counters, published like BLE state. */
     private publishThreadState(): void {
-        const state = { thread: {
-            enabled: this.threadEnabled, up: this.threadUp,
-            url: this.threadUrl, room: this.threadRoom,
-            framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects,
-            pendingSet: this.threadPendingSet, pendingClear: this.threadPendingClear,
-            pendingRejects: this.threadPendingRejects,
-            pendingLastRc: this.threadPendingLastRc,
-            pendingLastAddr: this.threadPendingLastAddr,
-            pendingLastPending: this.threadPendingLastPending,
-        } };
+        const state = {
+            thread: {
+                enabled: this.threadEnabled, up: this.threadUp,
+                url: this.threadUrl, room: this.threadRoom,
+                framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects,
+                pendingSet: this.threadPendingSet, pendingClear: this.threadPendingClear,
+                pendingRejects: this.threadPendingRejects,
+                pendingLastRc: this.threadPendingLastRc,
+                pendingLastAddr: this.threadPendingLastAddr,
+                pendingLastPending: this.threadPendingLastPending,
+            }
+        };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
@@ -1051,12 +1055,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const now = Date.now();
         if (!force && now - this.canPublishAt < 500) return;
         this.canPublishAt = now;
-        const state = { can: {
-            enabled: this.canEnabled, up: this.canUp, url: this.canUrl, room: this.canRoom,
-            ctrl: this.canCtrlDefault,
-            framesOut: this.canFramesOut, framesIn: this.canFramesIn, rejects: this.canRejects,
-            last: this.canLast,
-        } };
+        const state = {
+            can: {
+                enabled: this.canEnabled, up: this.canUp, url: this.canUrl, room: this.canRoom,
+                ctrl: this.canCtrlDefault,
+                framesOut: this.canFramesOut, framesIn: this.canFramesIn, rejects: this.canRejects,
+                last: this.canLast,
+            }
+        };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
@@ -1069,7 +1075,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (!w || !this.emu || typeof w.esp32sim_can_receive !== 'function') return 1;
         const data = frame?.data instanceof Uint8Array ? frame.data
             : frame?.data instanceof ArrayBuffer ? new Uint8Array(frame.data)
-            : Array.isArray(frame?.data) ? Uint8Array.from(frame.data) : new Uint8Array(0);
+                : Array.isArray(frame?.data) ? Uint8Array.from(frame.data) : new Uint8Array(0);
         const flags = typeof frame?.flags === 'number' ? (frame.flags >>> 0)
             : canFlagsOf(frame);
         const ctrl = Number.isInteger(frame?.ctrl) ? Number(frame!.ctrl) : this.canCtrlDefault;
@@ -1229,12 +1235,14 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const now = Date.now();
         if (!force && now - this.radiusPublishAt < 500) return;
         this.radiusPublishAt = now;
-        const state = { radius: {
-            enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
-            enableRc: this.radiusEnableRc,
-            eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
-            rejects: this.radiusRejects, last: this.radiusLast,
-        } };
+        const state = {
+            radius: {
+                enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
+                enableRc: this.radiusEnableRc,
+                eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
+                rejects: this.radiusRejects, last: this.radiusLast,
+            }
+        };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
@@ -1370,17 +1378,19 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (!force && now - this.usbPublishAt < 500) return;
         this.usbPublishAt = now;
         const hex4 = (v: number | null) => v == null ? null : `0x${v.toString(16).padStart(4, '0')}`;
-        const state = { usb: {
-            enabled: this.usbEnabled, attached: this.usbAttached, enumerated: this.usbEnumerated,
-            state: this.usbState, attachRc: this.usbAttachRc,
-            vid: this.usbVid, pid: this.usbPid, vidHex: hex4(this.usbVid), pidHex: hex4(this.usbPid),
-            mps0: this.usbMps0, port: this.usbPortStatus, config: this.usbConfigValue,
-            cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
-            control: this.usbControl, bulkOut: this.usbBulkOut, bulkIn: this.usbBulkIn,
-            bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
-            echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
-            lines: this.usbLines.slice(-12), last: this.usbLast,
-        } };
+        const state = {
+            usb: {
+                enabled: this.usbEnabled, attached: this.usbAttached, enumerated: this.usbEnumerated,
+                state: this.usbState, attachRc: this.usbAttachRc,
+                vid: this.usbVid, pid: this.usbPid, vidHex: hex4(this.usbVid), pidHex: hex4(this.usbPid),
+                mps0: this.usbMps0, port: this.usbPortStatus, config: this.usbConfigValue,
+                cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
+                control: this.usbControl, bulkOut: this.usbBulkOut, bulkIn: this.usbBulkIn,
+                bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
+                echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
+                lines: this.usbLines.slice(-12), last: this.usbLast,
+            }
+        };
         try { (this.instances.get(this.boardId) as any)?.setState?.(state); } catch { /* telemetry never breaks the sim */ }
     }
 
@@ -1794,9 +1804,9 @@ export class Esp32ScRunner extends ArmRunnerBase {
             onStatus: (s) => {
                 this.netUp = !!s.up;
                 if (s.ip) this.netIp = s.ip;
-                console.log('[Esp32ScRunner] gateway status', JSON.stringify({ room: s.room, ip: s.ip, up: s.up }));
+                console.log('[Esp32ScRunner] gateway status', JSON.stringify({ room: s.room, ip: s.ip, up: s.up, portForward: s.portForward }));
                 const inst = this.instances.get(this.boardId) as any;
-                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room, txBytes: s.txBytes || 0, rxBytes: s.rxBytes || 0 }); } catch { /* status never breaks the sim */ }
+                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room, portForward: s.portForward || '', txBytes: s.txBytes || 0, rxBytes: s.rxBytes || 0 }); } catch { /* status never breaks the sim */ }
                 try {
                     (self as any).postMessage?.({
                         type: 'NET_STATUS',
@@ -1805,6 +1815,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             up: this.netUp,
                             ip: this.netIp,
                             room: s.room || '',
+                            portForward: s.portForward || '',
                             txBytes: s.txBytes || 0,
                             rxBytes: s.rxBytes || 0,
                             txPackets: s.txPackets || 0,
@@ -1997,7 +2008,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
         try { n = Number(w.esp32sim_out_take(this.emu)) || 0; } catch { return; }
         if (this.bleEnabled && typeof w.esp32sim_ble_virtual_take === 'function' && typeof w.esp32sim_ble_ptr === 'function') {
             try {
-                for (;;) {
+                for (; ;) {
                     const c = Number(w.esp32sim_ble_virtual_take(this.emu)) || 0;
                     if (!c) break;
                     const bp = Number(w.esp32sim_ble_ptr(this.emu)) || 0;
@@ -2896,39 +2907,51 @@ export class Esp32ScRunner extends ArmRunnerBase {
             outMessages: this.outMessages,
             jit: { ...this.jit.stats },
             bridge: { ...this.bridgeStats, i2c: !!this.i2cBridge, spi: !!this.spiBridge },
-            gateway: { enabled: !!this.netLink, up: this.netUp, ip: this.netIp, room: this.netRoom,
-                       url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn,
-                       apClaim: this.netApClaimToken },
-            thread: { enabled: this.threadEnabled, up: this.threadUp, url: this.threadUrl, room: this.threadRoom,
-                      framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects,
-                      pendingSet: this.threadPendingSet, pendingClear: this.threadPendingClear,
-                      pendingRejects: this.threadPendingRejects,
-                      pendingLastRc: this.threadPendingLastRc,
-                      pendingLastAddr: this.threadPendingLastAddr,
-                      pendingLastPending: this.threadPendingLastPending },
-            can: { enabled: this.canEnabled, up: this.canUp, url: this.canUrl, room: this.canRoom,
-                   ctrl: this.canCtrlDefault,
-                   framesOut: this.canFramesOut, framesIn: this.canFramesIn, rejects: this.canRejects,
-                   last: this.canLast },
-            usb: { enabled: this.usbEnabled, attached: this.usbAttached, enumerated: this.usbEnumerated,
-                   state: this.usbState, attachRc: this.usbAttachRc,
-                   vid: this.usbVid, pid: this.usbPid, mps0: this.usbMps0,
-                   port: this.usbPortStatus, config: this.usbConfigValue,
-                   cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
-                   control: this.usbControl, bulkOut: this.usbBulkOut, bulkIn: this.usbBulkIn,
-                   bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
-                   echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
-                   lines: this.usbLines.slice(-12), last: this.usbLast },
-            radius: { enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
-                      enableRc: this.radiusEnableRc,
-                      eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
-                      rejects: this.radiusRejects, last: this.radiusLast },
-            ble: { enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
-                   forward: this.bleForward, forwardRc: this.bleForwardRc,
-                   connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
-                   relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
-                   hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
-                   lines: this.bleLines.slice(-12) },
+            gateway: {
+                enabled: !!this.netLink, up: this.netUp, ip: this.netIp, room: this.netRoom,
+                url: this.netLink?.url || '', framesOut: this.netFramesOut, framesIn: this.netFramesIn,
+                apClaim: this.netApClaimToken
+            },
+            thread: {
+                enabled: this.threadEnabled, up: this.threadUp, url: this.threadUrl, room: this.threadRoom,
+                framesOut: this.threadOut, framesIn: this.threadIn, rejects: this.threadRejects,
+                pendingSet: this.threadPendingSet, pendingClear: this.threadPendingClear,
+                pendingRejects: this.threadPendingRejects,
+                pendingLastRc: this.threadPendingLastRc,
+                pendingLastAddr: this.threadPendingLastAddr,
+                pendingLastPending: this.threadPendingLastPending
+            },
+            can: {
+                enabled: this.canEnabled, up: this.canUp, url: this.canUrl, room: this.canRoom,
+                ctrl: this.canCtrlDefault,
+                framesOut: this.canFramesOut, framesIn: this.canFramesIn, rejects: this.canRejects,
+                last: this.canLast
+            },
+            usb: {
+                enabled: this.usbEnabled, attached: this.usbAttached, enumerated: this.usbEnumerated,
+                state: this.usbState, attachRc: this.usbAttachRc,
+                vid: this.usbVid, pid: this.usbPid, mps0: this.usbMps0,
+                port: this.usbPortStatus, config: this.usbConfigValue,
+                cdcCommIface: this.usbCdcCommIface, cdcInEp: this.usbCdcInEp, cdcOutEp: this.usbCdcOutEp,
+                control: this.usbControl, bulkOut: this.usbBulkOut, bulkIn: this.usbBulkIn,
+                bulkInBytes: this.usbBulkInBytes, rejects: this.usbRejects,
+                echoSent: this.usbEchoSent, scriptLines: this.usbScriptLines,
+                lines: this.usbLines.slice(-12), last: this.usbLast
+            },
+            radius: {
+                enabled: this.radiusEnabled, up: this.radiusUp, url: this.radiusUrl, room: this.radiusRoom,
+                enableRc: this.radiusEnableRc,
+                eapOut: this.radiusEapOut, eapIn: this.radiusEapIn, pmkIn: this.radiusPmkIn,
+                rejects: this.radiusRejects, last: this.radiusLast
+            },
+            ble: {
+                enabled: this.bleEnabled, elfRc: this.bleElfRc, nearbyRc: this.bleNearbyRc,
+                forward: this.bleForward, forwardRc: this.bleForwardRc,
+                connect: this.bleConnectCmd, connectRc: this.bleConnectRc,
+                relay: this.bleRelayState, relayUrl: this.bleRelayUrl,
+                hciTx: this.bleHciTxCount, hciRx: this.bleHciRxCount, hciRejects: this.bleHciRxRejects,
+                lines: this.bleLines.slice(-12)
+            },
             logs: this.logs.slice(-6),
         };
     }
