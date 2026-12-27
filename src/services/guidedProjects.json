@@ -6660,8 +6660,7 @@
             "description": "Scan nearby Wi-Fi networks and connect ESP32 in Station mode.",
             "board": "ESP32 DevKit V1",
             "components": [
-              "ESP32 DevKit V1",
-              "Wi-Fi Access Point"
+              "ESP32 DevKit V1"
             ],
             "code": "/*\n * Experiment 7: ESP32 Wi-Fi Station & Network Scanner\n * Target Board: ESP32 DevKit V1\n */\n#include <WiFi.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 07: ESP32 Wi-Fi Station & Scanner   \");\n  Serial.println(\"==========================================\");\n\n  WiFi.mode(WIFI_STA);\n  WiFi.disconnect();\n  delay(100);\n\n  Serial.println(\"[SCAN] Scanning 2.4GHz Wi-Fi channels...\");\n  int n = WiFi.scanNetworks();\n  Serial.printf(\"[SCAN] Completed: Found %d networks.\\n\", n);\n  for (int i = 0; i < n; ++i) {\n    Serial.printf(\"  %2d: %-20s | RSSI: %3d dBm | Ch: %2d | %s\\n\",\n                  i + 1, WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i),\n                  WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? \"Open\" : \"Encrypted\");\n  }\n\n  Serial.printf(\"\\n[WIFI] Associating with '%s'...\\n\", SSID);\n  WiFi.begin(SSID, PASSWORD);\n\n  int retries = 0;\n  while (WiFi.status() != WL_CONNECTED && retries < 25) {\n    delay(400);\n    Serial.print(\".\");\n    retries++;\n  }\n\n  if (WiFi.status() == WL_CONNECTED) {\n    Serial.println(\"\\n[WIFI] Connected Successfully!\");\n    Serial.printf(\"[WIFI] IP Address   : %s\\n\", WiFi.localIP().toString().c_str());\n    Serial.printf(\"[WIFI] Subnet Mask  : %s\\n\", WiFi.subnetMask().toString().c_str());\n    Serial.printf(\"[WIFI] Gateway      : %s\\n\", WiFi.gatewayIP().toString().c_str());\n    Serial.printf(\"[WIFI] MAC Address  : %s\\n\", WiFi.macAddress().c_str());\n    Serial.printf(\"[WIFI] Signal (RSSI): %d dBm\\n\", WiFi.RSSI());\n  } else {\n    Serial.println(\"\\n[WIFI] Connection Failed!\");\n  }\n}\n\nvoid loop() {\n  delay(5000);\n  if (WiFi.status() == WL_CONNECTED) {\n    Serial.printf(\"[HEARTBEAT] Wi-Fi Link Active | RSSI: %d dBm\\n\", WiFi.RSSI());\n  }\n}\n",
             "schemas": {
@@ -6679,20 +6678,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:07"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:07",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   }
                 ],
@@ -6713,8 +6701,7 @@
             "description": "Send HTTP GET and POST requests from ESP32 over Wi-Fi.",
             "board": "ESP32 DevKit V1",
             "components": [
-              "ESP32 DevKit V1",
-              "Wi-Fi Access Point"
+              "ESP32 DevKit V1"
             ],
             "code": "/*\n * Experiment 8: HTTP REST API Client (GET & POST)\n * Target Board: ESP32 DevKit V1\n * Libraries: <WiFi.h>, <HTTPClient.h>, <WiFiClientSecure.h>\n */\n#include <WiFi.h>\n#include <WiFiClientSecure.h>\n#include <HTTPClient.h>\n\nconst char* SSID     = \"Wokwi-GUEST\";\nconst char* PASSWORD = \"\";\n\nvoid setup() {\n  Serial.begin(115200);\n  delay(500);\n\n  Serial.println(\"\\n==========================================\");\n  Serial.println(\"  Exp 08: ESP32 RESTful HTTP Client       \");\n  Serial.println(\"==========================================\");\n\n  WiFi.begin(SSID, PASSWORD);\n  while (WiFi.status() != WL_CONNECTED) {\n    delay(500);\n    Serial.print(\".\");\n  }\n  Serial.printf(\"\\n[WIFI] Connected! Assigned IP: %s\\n\", WiFi.localIP().toString().c_str());\n}\n\nvoid loop() {\n  if (WiFi.status() == WL_CONNECTED) {\n    WiFiClientSecure client;\n    client.setInsecure(); // Bypass TLS certificate validation for simulation\n\n    HTTPClient http;\n\n    // 1. HTTP GET Request\n    Serial.println(\"\\n--- [1] Executing HTTP GET Request ---\");\n    http.begin(client, \"https://httpbin.org/get\");\n    int httpCode = http.GET();\n    if (httpCode > 0) {\n      Serial.printf(\"[HTTP GET] Status Code: %d\\n\", httpCode);\n      String payload = http.getString();\n      Serial.printf(\"[HTTP GET] Response: %s\\n\", payload.substring(0, 100).c_str());\n    } else {\n      Serial.printf(\"[HTTP GET] Error: %s\\n\", http.errorToString(httpCode).c_str());\n    }\n    http.end();\n\n    delay(2000);\n\n    // 2. HTTP POST Telemetry\n    Serial.println(\"\\n--- [2] Executing HTTP POST Telemetry ---\");\n    http.begin(client, \"https://httpbin.org/post\");\n    http.addHeader(\"Content-Type\", \"application/json\");\n\n    String jsonPayload = String(\"{\\\"nodeId\\\":\\\"esp32-edge\\\",\\\"temp\\\":26.5,\\\"uptime\\\":\") + millis() + \"}\";\n    httpCode = http.POST(jsonPayload);\n    if (httpCode > 0) {\n      Serial.printf(\"[HTTP POST] Status Code: %d\\n\", httpCode);\n      String response = http.getString();\n      Serial.printf(\"[HTTP POST] Server Echo: %s\\n\", response.substring(0, 100).c_str());\n    } else {\n      Serial.printf(\"[HTTP POST] Error: %s\\n\", http.errorToString(httpCode).c_str());\n    }\n    http.end();\n  }\n\n  delay(12000);\n}\n",
             "schemas": {
@@ -6732,20 +6719,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:08"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:08",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   }
                 ],
@@ -6767,7 +6743,6 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Resistor",
               "LED"
             ],
@@ -6787,20 +6762,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:11"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:11",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -6903,7 +6867,6 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "HC-SR04 Ultrasonic Sensor",
               "Resistor",
               "LED"
@@ -6924,20 +6887,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:10"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 520,
-                    "y": 50,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:10",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -7840,7 +7792,6 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Potentiometer",
               "Resistor",
               "LED"
@@ -7861,20 +7812,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:11"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:11",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -8046,7 +7986,6 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Resistor",
               "LED"
             ],
@@ -8066,20 +8005,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:13"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 60,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:13",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
@@ -8271,7 +8199,6 @@
             "board": "ESP32 DevKit V1",
             "components": [
               "ESP32 DevKit V1",
-              "Wi-Fi Access Point",
               "Potentiometer",
               "Push Button",
               "Resistor",
@@ -8293,20 +8220,9 @@
                     "h": 312.5,
                     "rotation": 0,
                     "attrs": {
-                      "macAddress": "24:6F:28:00:00:15"
-                    }
-                  },
-                  {
-                    "id": "wifi_ap",
-                    "type": "openhw-wifi-ap",
-                    "label": "Virtual Wi-Fi Access Point",
-                    "x": 480,
-                    "y": 50,
-                    "rotation": 0,
-                    "attrs": {
-                      "ssid": "Wokwi-GUEST",
-                      "channel": "6",
-                      "internet": "1"
+                      "macAddress": "24:6F:28:00:00:15",
+                      "gateway": "1",
+                      "ssid": "Wokwi-GUEST"
                     }
                   },
                   {
