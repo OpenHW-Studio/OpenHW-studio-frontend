@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { ImagePlus, Upload, X } from "lucide-react";
+import { probeCampusHealth } from "../../../config/serverRouting";
 
 export default function TeacherEditClassModal({
   editForm,
@@ -10,6 +12,29 @@ export default function TeacherEditClassModal({
   editError,
   updatingClass,
 }) {
+  const [campusTestState, setCampusTestState] = useState(null);
+
+  const handleTestCampus = async () => {
+    const target = String(editForm.lanServerUrl || "").trim();
+    if (!target) {
+      setCampusTestState({ ok: false, message: "Enter a Campus Server URL first." });
+      return;
+    }
+    setCampusTestState({ ok: null, message: "Testing connection…" });
+    const res = await probeCampusHealth(target);
+    if (res.ok) {
+      setCampusTestState({
+        ok: true,
+        message: `Connected (${res.latencyMs} ms)${res.campusMode ? " — Campus Mode active" : ""}.`,
+      });
+    } else {
+      setCampusTestState({
+        ok: false,
+        message: res.error || "Campus server unreachable.",
+      });
+    }
+  };
+
   return (
     <div
       className="teacher-modal"
@@ -96,6 +121,49 @@ export default function TeacherEditClassModal({
               )}
             </label>
           </div>
+
+          <label>
+            <span>School Campus Server URL (Optional)</span>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+              <input
+                type="url"
+                name="lanServerUrl"
+                value={editForm.lanServerUrl || ""}
+                onChange={onEditInputChange}
+                placeholder="https://openhw.local or http://192.168.1.50:5000"
+                style={{ flex: 1 }}
+              />
+              <button
+                type="button"
+                className="teacher-button teacher-button--ghost"
+                onClick={handleTestCampus}
+                style={{ whiteSpace: "nowrap" }}
+              >
+                Test Connection
+              </button>
+            </div>
+            <small style={{ display: "block", marginTop: "4px", opacity: 0.78 }}>
+              {editForm.campusJoinCode
+                ? `6-digit school code: ${editForm.campusJoinCode}`
+                : "A 6-digit school code is generated automatically when saved."}
+            </small>
+            {campusTestState ? (
+              <small
+                style={{
+                  display: "block",
+                  marginTop: "4px",
+                  color:
+                    campusTestState.ok === true
+                      ? "#10b981"
+                      : campusTestState.ok === false
+                        ? "#f59e0b"
+                        : "inherit",
+                }}
+              >
+                {campusTestState.message}
+              </small>
+            ) : null}
+          </label>
 
           {editError ? (
             <p className="teacher-inline-state teacher-inline-state--error">

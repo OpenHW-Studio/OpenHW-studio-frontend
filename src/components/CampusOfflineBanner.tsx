@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   DEFAULT_PROBE_TIMEOUT_MS,
   probeCampusHealth,
+  resolveCampusJoinCode,
   setManualCampusUrl,
 } from '../config/serverRouting';
 
@@ -44,6 +45,8 @@ export function CampusOfflineBanner({
   onDismiss,
 }: CampusOfflineBannerProps) {
   const [retrying, setRetrying] = useState(false);
+  const [schoolCode, setSchoolCode] = useState('');
+  const [resolvingCode, setResolvingCode] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const handleRetry = async () => {
@@ -84,6 +87,33 @@ export function CampusOfflineBanner({
       onWorkOffline();
     } else if (typeof window !== 'undefined') {
       window.location.assign('/simulator?offline=1');
+    }
+  };
+
+  const handleResolveCode = async () => {
+    if (resolvingCode) return;
+    setResolvingCode(true);
+    setStatusMessage('Looking up school code…');
+    try {
+      const resolved = await resolveCampusJoinCode(schoolCode, {
+        cloudUrl: `${cloudUrl.replace(/\/+$/, '')}/api`,
+        fetchImpl,
+      });
+      if (!resolved.ok || !resolved.lanServerUrl) {
+        setStatusMessage(resolved.error || 'Could not resolve school code.');
+        return;
+      }
+      setManualCampusUrl(resolved.lanServerUrl);
+      setStatusMessage(
+        resolved.classroomName
+          ? `Connected to ${resolved.classroomName} (${resolved.lanServerUrl}).`
+          : `Saved school server ${resolved.lanServerUrl}.`,
+      );
+      if (onRetrySuccess) {
+        onRetrySuccess(resolved.lanServerUrl);
+      }
+    } finally {
+      setResolvingCode(false);
     }
   };
 
@@ -235,6 +265,57 @@ export function CampusOfflineBanner({
           }}
         >
           Work Offline (Simulator Only)
+        </button>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '8px',
+          marginTop: '10px',
+          alignItems: 'center',
+        }}
+      >
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={6}
+          data-testid="campus-code-input"
+          aria-label="6-digit school code"
+          placeholder="6-digit school code"
+          value={schoolCode}
+          onChange={(e) => setSchoolCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          style={{
+            flex: '1 1 150px',
+            minWidth: '140px',
+            padding: '7px 10px',
+            borderRadius: '8px',
+            border: '1px solid rgba(148, 163, 184, 0.35)',
+            background: 'rgba(15, 23, 42, 0.7)',
+            color: '#f8fafc',
+            fontSize: '12px',
+            letterSpacing: '0.08em',
+          }}
+        />
+        <button
+          type="button"
+          data-testid="campus-code-submit-btn"
+          onClick={handleResolveCode}
+          disabled={resolvingCode || schoolCode.length !== 6}
+          style={{
+            padding: '7px 12px',
+            borderRadius: '8px',
+            border: '1px solid rgba(56, 189, 248, 0.45)',
+            background: 'rgba(14, 165, 233, 0.18)',
+            color: '#e0f2fe',
+            fontSize: '12px',
+            fontWeight: 600,
+            cursor: resolvingCode || schoolCode.length !== 6 ? 'not-allowed' : 'pointer',
+            opacity: resolvingCode || schoolCode.length !== 6 ? 0.6 : 1,
+          }}
+        >
+          {resolvingCode ? 'Joining…' : 'Use Code'}
         </button>
       </div>
 

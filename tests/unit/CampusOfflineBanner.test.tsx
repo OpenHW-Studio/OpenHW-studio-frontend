@@ -88,4 +88,35 @@ describe('CampusOfflineBanner', () => {
     fireEvent.click(screen.getByTestId('campus-offline-btn'));
     expect(onWorkOffline).toHaveBeenCalledTimes(1);
   });
+
+  it('resolves a 6-digit school code and saves lanServerUrl to localStorage', async () => {
+    const onRetrySuccess = vi.fn();
+    const fetchCode = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        lanServerUrl: 'https://openhw.local',
+        classroomName: 'Robotics Lab',
+      }),
+    })) as unknown as typeof fetch;
+
+    render(
+      <CampusOfflineBanner
+        serverUrl="http://old.local:5000"
+        cloudUrl="https://cloud.openhw.test"
+        fetchImpl={fetchCode}
+        onRetrySuccess={onRetrySuccess}
+      />,
+    );
+
+    const input = screen.getByTestId('campus-code-input');
+    fireEvent.change(input, { target: { value: '654321' } });
+    fireEvent.click(screen.getByTestId('campus-code-submit-btn'));
+
+    await waitFor(() => {
+      expect(onRetrySuccess).toHaveBeenCalledWith('https://openhw.local');
+    });
+    expect(window.localStorage.getItem(CAMPUS_STORAGE_KEY)).toBe('https://openhw.local');
+    expect(screen.getByTestId('campus-offline-status').textContent).toContain('Robotics Lab');
+  });
 });

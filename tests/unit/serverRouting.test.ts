@@ -1,13 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  CAMPUS_CLASSROOM_STORAGE_KEY,
   CAMPUS_STORAGE_KEY,
   buildCampusHealthUrl,
+  getCachedClassroomLanUrl,
   getManualCampusUrl,
   normalizeServerUrl,
   probeCampusHealth,
   resolveActiveServer,
+  resolveCampusJoinCode,
   resolveServerUrl,
   setManualCampusUrl,
+  syncClassroomLanServerUrl,
   type StorageLike,
 } from '../../src/config/serverRouting';
 
@@ -199,5 +203,56 @@ describe('serverRouting', () => {
     expect(resolution.fallbackUsed).toBe(false);
     expect(resolution.probe).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('syncs and falls back to cached classroom lanServerUrl in storage', () => {
+    const storage = createMemoryStorage();
+    expect(syncClassroomLanServerUrl('https://school-box.local/', storage)).toBe(
+      'https://school-box.local',
+    );
+    expect(getCachedClassroomLanUrl(storage)).toBe('https://school-box.local');
+    expect(storage.getItem(CAMPUS_CLASSROOM_STORAGE_KEY)).toBe('https://school-box.local');
+
+    expect(
+      resolveServerUrl({
+        search: '',
+        storage,
+        cloudUrl: 'https://cloud.openhw.test/api',
+      }),
+    ).toEqual({
+      baseUrl: 'https://school-box.local',
+      source: 'classroom',
+      isCampus: true,
+    });
+
+    syncClassroomLanServerUrl(null, storage);
+    expect(getCachedClassroomLanUrl(storage)).toBeNull();
+  });
+
+  it('resolveCampusJoinCode validates 6-digit code and resolves lanServerUrl', async () => {
+    const bad = await resolveCampusJoinCode('12ab');
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain('6-digit');
+
+    const fetchOk = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        lanServerUrl: 'https://openhw.local/',
+        classroomName: 'Embedded Lab 101',
+      }),
+    })) as unknown as typeof fetch;
+
+    const ok = await resolveCampusJoinCode('482910', {
+      cloudUrl: 'https://cloud.openhw.test/api',
+      fetchImpl: fetchOk,
+    });
+    expect(ok.ok).toBe(true);
+    expect(ok.lanServerUrl).toBe('https://openhw.local');
+    expect(ok.classroomName).toBe('Embedded Lab 101');
+    expect(fetchOk).toHaveBeenCalledWith(
+      'https://cloud.openhw.test/api/campus/resolve/482910',
+      expect.any(Object),
+    );
   });
 });

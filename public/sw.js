@@ -16,12 +16,15 @@
  * compiled hex.
  */
 
-const CACHE_NAME = 'openhw-studio-v2';
+const CACHE_NAME = 'openhw-studio-v3';
 const CAMPUS_OFFLINE_PAGE = '/campus-offline.html';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
   CAMPUS_OFFLINE_PAGE,
+  '/manifest.webmanifest',
+  '/pwa-192.png',
+  '/pwa-512.png',
   '/wokwi-elements.bundle.js',
   '/title-logo.png',
   '/favicon.ico',

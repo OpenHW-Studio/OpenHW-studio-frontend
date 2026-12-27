@@ -9,8 +9,10 @@
  */
 
 export const CAMPUS_STORAGE_KEY = 'openhw_campus_server_url';
+export const CAMPUS_CLASSROOM_STORAGE_KEY = 'openhw_campus_classroom_url';
 export const CAMPUS_QUERY_PARAM = 'campus';
 export const DEFAULT_PROBE_TIMEOUT_MS = 1500;
+const SIX_DIGIT_CODE_RE = /^\d{6}$/;
 
 export type ServerRouteSource = 'query' | 'manual' | 'classroom' | 'cloud';
 
@@ -185,6 +187,136 @@ export function setManualCampusUrl(
 }
 
 /**
+ * Read the cached classroom `lanServerUrl` synced from the Cloud.
+ */
+export function getCachedClassroomLanUrl(storage?: StorageLike | null): string | null {
+  const store = storage === undefined ? getDefaultStorage() : storage;
+  if (!store) return null;
+  try {
+    return normalizeServerUrl(store.getItem(CAMPUS_CLASSROOM_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persist or clear the classroom `lanServerUrl` synced from Cloud metadata.
+ */
+export function syncClassroomLanServerUrl(
+  url: string | null | undefined,
+  storage?: StorageLike | null,
+): string | null {
+  const store = storage === undefined ? getDefaultStorage() : storage;
+  const normalized = normalizeServerUrl(url);
+  if (!store) return normalized;
+
+  try {
+    if (normalized) {
+      store.setItem(CAMPUS_CLASSROOM_STORAGE_KEY, normalized);
+    } else {
+      store.removeItem(CAMPUS_CLASSROOM_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore quota / security errors.
+  }
+  return normalized;
+}
+
+export interface ResolveCampusCodeResult {
+  ok: boolean;
+  code: string;
+  lanServerUrl: string | null;
+  classroomName?: string;
+  campusBoxId?: string | null;
+  error?: string;
+}
+
+/**
+ * Resolve a 6-digit school/class join code via `/api/campus/resolve/:code`.
+ */
+export async function resolveCampusJoinCode(
+  rawCode: string,
+  options: { cloudUrl?: string | null; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<ResolveCampusCodeResult> {
+  const code = String(rawCode || '').trim();
+  if (!SIX_DIGIT_CODE_RE.test(code)) {
+    return {
+      ok: false,
+      code,
+      lanServerUrl: null,
+      error: 'Enter a valid 6-digit school code.',
+    };
+  }
+
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== 'function') {
+    return { ok: false, code, lanServerUrl: null, error: 'fetch is unavailable' };
+  }
+
+  const base =
+    typeof options.cloudUrl === 'string' && options.cloudUrl.trim()
+      ? options.cloudUrl.trim().replace(/\/+$/, '')
+      : getCloudBaseUrl();
+  const resolveUrl = `${base}/campus/resolve/${encodeURIComponent(code)}`;
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' && options.timeoutMs > 0
+      ? options.timeoutMs
+      : 4000;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const res = await fetchImpl(resolveUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller ? controller.signal : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        code,
+        lanServerUrl: null,
+        error:
+          typeof data?.message === 'string'
+            ? data.message
+            : `No school server found (HTTP ${res.status}).`,
+      };
+    }
+
+    const normalized = normalizeServerUrl(data?.lanServerUrl);
+    if (!normalized) {
+      return {
+        ok: false,
+        code,
+        lanServerUrl: null,
+        error: 'Cloud returned an invalid school server URL.',
+      };
+    }
+
+    return {
+      ok: true,
+      code,
+      lanServerUrl: normalized,
+      classroomName: typeof data?.classroomName === 'string' ? data.classroomName : undefined,
+      campusBoxId: typeof data?.campusBoxId === 'string' ? data.campusBoxId : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code,
+      lanServerUrl: null,
+      error: err instanceof Error ? err.message : 'Failed to reach OpenHW Cloud.',
+    };
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+/**
  * Synchronously resolve the preferred server URL without probing health.
  *
  * Priority:
@@ -204,7 +336,9 @@ export function resolveServerUrl(options: ResolveServerOptions = {}): ResolvedSe
     return { baseUrl: fromManual, source: 'manual', isCampus: true };
   }
 
-  const fromClassroom = normalizeServerUrl(options.lanServerUrl);
+  const fromClassroom =
+    normalizeServerUrl(options.lanServerUrl) ||
+    (options.lanServerUrl === undefined ? getCachedClassroomLanUrl(options.storage) : null);
   if (fromClassroom) {
     return { baseUrl: fromClassroom, source: 'classroom', isCampus: true };
   }

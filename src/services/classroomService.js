@@ -1,4 +1,5 @@
 import { getToken } from './authService.js'
+import { syncClassroomLanServerUrl } from '../config/serverRouting'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -52,6 +53,9 @@ export const getClassroomById = async (classId) => {
   })
 
   const data = await parseResponse(response, 'Failed to fetch class details')
+  if (data.classroom?.lanServerUrl) {
+    syncClassroomLanServerUrl(data.classroom.lanServerUrl)
+  }
   return data.classroom
 }
 
@@ -77,6 +81,22 @@ export const updateClassroom = async (classId, classroomData) => {
   return data.classroom
 }
 
+export const updateClassroomCampus = async (classId, campusData) => {
+  const response = await fetch(`${BASE_URL}/classroom/${classId}/campus`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify(campusData)
+  })
+
+  const data = await parseResponse(response, 'Failed to update campus settings')
+  if (data.classroom?.lanServerUrl) {
+    syncClassroomLanServerUrl(data.classroom.lanServerUrl)
+  } else if (campusData?.lanServerUrl === '') {
+    syncClassroomLanServerUrl(null)
+  }
+  return data.classroom
+}
+
 export const deleteClassroom = async (classId) => {
   const response = await fetch(`${BASE_URL}/classroom/${classId}`, {
     method: 'DELETE',
@@ -94,6 +114,9 @@ export const joinClassroomByCode = async (joinCode) => {
   })
 
   const data = await parseResponse(response, 'Failed to join classroom')
+  if (data.classroom?.lanServerUrl) {
+    syncClassroomLanServerUrl(data.classroom.lanServerUrl)
+  }
   return data.classroom
 }
 
