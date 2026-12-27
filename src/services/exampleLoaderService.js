@@ -61,7 +61,6 @@ export const CIRCUIT_IMAGE_MAP = {
   'esp32-web-server-output-control': { folder: 'esp32-web-server-output-control', file: 'circuit.png', localAsset: '/examples/esp32-web-server-output-control/circuit.png' },
   'esp32-sensor-web-dashboard':      { folder: 'esp32-sensor-web-dashboard',      file: 'circuit.png', localAsset: '/examples/esp32-sensor-web-dashboard/circuit.png' },
   'esp32-mqtt-iot':                  { folder: 'esp32-mqtt-iot',                  file: 'circuit.png', localAsset: '/examples/esp32-mqtt-iot/circuit.png' },
-  'esp32-ble-server':                { folder: 'esp32-ble-server',                file: 'circuit.png', localAsset: '/examples/esp32-ble-server/circuit.png' },
   'esp32-websocket-control':         { folder: 'esp32-websocket-control',         file: 'circuit.png', localAsset: '/examples/esp32-websocket-control/circuit.png' },
   'esp32-esp-now-mesh':              { folder: 'esp32-esp-now-mesh',              file: 'circuit.png', localAsset: '/examples/esp32-esp-now-mesh/circuit.png' },
   'esp32-blynk-iot':                 { folder: 'esp32-blynk-iot',                 file: 'circuit.png', localAsset: '/examples/esp32-blynk-iot/circuit.png' },
