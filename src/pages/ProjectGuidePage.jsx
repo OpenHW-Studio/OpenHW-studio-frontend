@@ -80,13 +80,14 @@ export default function ProjectGuidePage() {
   useEffect(() => {
     if (projectName) {
       markAdventureStepComplete({
+        mapId,
         classId,
         projectSlug: projectName,
         stepKey: 'guide',
         stepOrder: 4,
       }).catch(() => {});
     }
-  }, [projectName, classId]);
+  }, [projectName, classId, mapId]);
 
   const [customProject, setCustomProject] = useState(null);
 

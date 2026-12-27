@@ -44,34 +44,9 @@ export default function ProjectTheoryPage() {
   const [classTheoryCards, setClassTheoryCards] = useState(null)
   const { awardXP } = useGamification()
 
-  const baseProject = PROJECTS.find(p => p.slug === projectName)
+  const baseProject = mapId ? null : PROJECTS.find(p => p.slug === projectName)
   const [customProject, setCustomProject] = useState(null)
   const [loadingCustom, setLoadingCustom] = useState(() => !baseProject)
-
-  // Load custom project metadata from class adventure if needed
-  useEffect(() => {
-    if (baseProject) {
-      setCustomProject(null)
-      setLoadingCustom(false)
-      return
-    }
-    let cancelled = false
-    setLoadingCustom(true)
-    const load = async () => {
-      try {
-        const { project: classProject } = await getAdventureProjectContent(classId, projectName, mapId)
-        if (cancelled) return
-        setCustomProject(toProjectDisplayMeta(classProject))
-      } catch (err) {
-        console.error('Failed to load custom project:', err)
-        setCustomProject(null)
-      } finally {
-        if (!cancelled) setLoadingCustom(false)
-      }
-    }
-    load()
-    return () => { cancelled = true }
-  }, [classId, projectName, baseProject, mapId])
 
   const project = baseProject || customProject
   const loading = loadingCustom && !baseProject
@@ -113,9 +88,12 @@ export default function ProjectTheoryPage() {
       try {
         const { project: projectContent } = await getAdventureProjectContent(classId, projectName, mapId)
         if (cancelled) return
+        setCustomProject(toProjectDisplayMeta(projectContent))
         setClassTheoryCards(Array.isArray(projectContent?.theory) && projectContent.theory.length ? projectContent.theory : null)
       } catch {
         if (!cancelled) setClassTheoryCards(null)
+      } finally {
+        if (!cancelled) setLoadingCustom(false)
       }
     }
     load()
@@ -124,15 +102,16 @@ export default function ProjectTheoryPage() {
 
   const flashcards = (classTheoryCards && classTheoryCards.length > 0)
     ? classTheoryCards
-    : (getProjectFlashcards(projectName) || DEFAULT_FLASHCARDS)
+    : mapId ? [] : getProjectFlashcards(projectName)
   const total = flashcards ? flashcards.length : 0
-  const card = (flashcards && flashcards[currentIdx]) || DEFAULT_FLASHCARDS[0]
+  const card = flashcards[currentIdx] || flashcards[0]
 
 
   useEffect(() => {
     if (doneCount >= total && total > 0) {
       setAllDone(true)
       markAdventureStepComplete({
+        mapId,
         classId,
         projectSlug: projectName,
         stepKey: 'read',
@@ -140,7 +119,7 @@ export default function ProjectTheoryPage() {
       }).catch(() => { })
       awardXP?.(25, 'Briefing reviewed! 📖')
     }
-  }, [doneCount, total, projectName, classId, awardXP])
+  }, [doneCount, total, projectName, classId, mapId, awardXP])
 
   const handleNext = () => {
     setDoneCount(d => Math.max(d, currentIdx + 1))
@@ -169,7 +148,7 @@ export default function ProjectTheoryPage() {
     )
   }
 
-  if (!project) {
+  if (!project || !total) {
     return (
       <div style={{
         height: '100vh', width: '100vw', display: 'flex', flexDirection: 'column',
@@ -517,7 +496,7 @@ export default function ProjectTheoryPage() {
             </div>
 
             {/* Pro Tip/Fun Fact */}
-            <div style={{
+            {card.funFact && <div style={{
               background: isDarkMode
                 ? 'linear-gradient(135deg, rgba(251,191,36,0.08), rgba(245,158,11,0.02))'
                 : 'linear-gradient(135deg, rgba(251,191,36,0.08), rgba(251,191,36,0.03))',
@@ -537,7 +516,7 @@ export default function ProjectTheoryPage() {
               }}>
                 {card.funFact}
               </div>
-            </div>
+            </div>}
           </div>
 
           {/* Footer Controls */}

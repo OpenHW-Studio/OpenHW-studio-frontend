@@ -1,3 +1,4 @@
+import { adventureStorageKey } from '../../services/adventureService';
 import React, {
   useState,
   useRef,
@@ -430,12 +431,13 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
         wires,
         code,
       };
-      sessionStorage.setItem(`openhw_assessment_submission:${assessmentName}`, JSON.stringify(payload));
       // Preserve classId, mapId, and journey when navigating to assessment page to maintain class context
       const sp = new URLSearchParams();
       if (classId) sp.set('classId', classId);
       const urlParams = new URLSearchParams(window.location.search);
       const urlMapId = urlParams.get('mapId');
+      const submissionKey = adventureStorageKey('openhw_assessment_submission', assessmentName, urlMapId);
+      sessionStorage.setItem(submissionKey, JSON.stringify(payload));
       const urlJourney = urlParams.get('journey');
       if (urlMapId) sp.set('mapId', urlMapId);
       if (urlJourney) sp.set('journey', urlJourney);
