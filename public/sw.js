@@ -17,9 +17,11 @@
  */
 
 const CACHE_NAME = 'openhw-studio-v2';
+const CAMPUS_OFFLINE_PAGE = '/campus-offline.html';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
+  CAMPUS_OFFLINE_PAGE,
   '/wokwi-elements.bundle.js',
   '/title-logo.png',
   '/favicon.ico',
@@ -110,8 +112,16 @@ self.addEventListener('fetch', (event) => {
           return networkResponse;
         })
         .catch(async () => {
+          const isCampusHost = url.hostname.endsWith('.local');
+          const cachedOfflinePage = await caches.match(CAMPUS_OFFLINE_PAGE);
           const cachedHtml = (await caches.match('/index.html')) || (await caches.match('/'));
-          return cachedHtml || Response.error();
+          // On a school LAN (.local) host, surface the explicit School Server
+          // Offline recovery page so students can retry, switch to Cloud, or
+          // jump straight into offline simulator mode.
+          if (isCampusHost && cachedOfflinePage) {
+            return cachedOfflinePage;
+          }
+          return cachedHtml || cachedOfflinePage || Response.error();
         })
     );
     return;
