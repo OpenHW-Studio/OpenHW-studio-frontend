@@ -3381,7 +3381,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
         // headroom (1x guest time needs only ~168K/72K instr/ms; a 3x
         // request lets the engine recover from short CPU stalls), then
         // modulate with the pace error.
-        const steady = Math.max(0, deltaMs) * 500000 * speed;
+        // Scale steady headroom proportionally to the chip's clock (3× real-time
+        // headroom on F1/72 MHz as well as F4/168 MHz) so F1 never spirals into
+        // 60M-instruction mega-ticks blocking the drain/pace loop.
+        const steady = Math.max(0, deltaMs) * Math.min(500000, instrPerGuestMs * 3) * speed;
         const correction = errMs * instrPerGuestMs * 0.1;
         return Math.floor(Math.max(0, steady + correction));
     }
@@ -3404,9 +3407,11 @@ export class Stm32f4Runner extends ArmRunnerBase {
 
     protected maxBudgetPerTick(): number {
         // Flipper Zero (STM32WB55 @ 64 MHz, tb:false interpreter) stays responsive
-        // with bounded per-tick bursts; other F4/H7 TB guests use 60M.
+        // with bounded per-tick bursts; F1 (72 MHz) caps at 2M (~28ms guest)
+        // to avoid 256-slice runaway blocks; other F4/H7 TB guests use 60M.
         const fs = (this as any).flipperState;
         if (fs) return fs.phase === 'boot' ? 8_000_000 : 2_000_000;
+        if (this.isF1Chip()) return 2_000_000;
         return 60_000_000;
     }
 }
