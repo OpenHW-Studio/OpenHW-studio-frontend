@@ -275,4 +275,85 @@ describe('Live Meeting WS & Play/Stop Sync', () => {
     expect(remoteRun).toHaveBeenCalledTimes(1);
     expect(ws.sent).toHaveLength(1);
   });
+
+  it('syncs Play/Stop across 2 participants (teacher & student), skips self-echo, and resumes after reconnect', () => {
+    const teacherOnSimState = vi.fn();
+    const studentOnSimState = vi.fn();
+
+    render(
+      <>
+        <LiveWsHarness
+          clientId="tab-teacher-1"
+          isLiveTeacher
+          onStatus={vi.fn()}
+          onSnapshot={vi.fn()}
+          onSimState={teacherOnSimState}
+        />
+        <LiveWsHarness
+          clientId="tab-student-2"
+          isLiveTeacher={false}
+          onStatus={vi.fn()}
+          onSnapshot={vi.fn()}
+          onSimState={studentOnSimState}
+        />
+      </>,
+    );
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+    const [teacherWs, studentWs] = MockWebSocket.instances;
+    act(() => {
+      teacherWs.onopen?.();
+      studentWs.onopen?.();
+    });
+
+    const broadcast = (payload) => {
+      const raw = JSON.stringify(payload);
+      MockWebSocket.instances
+        .filter((sock) => sock.readyState === MockWebSocket.OPEN)
+        .forEach((sock) => sock.onmessage?.({ data: raw }));
+    };
+
+    // 1. Teacher sends Play -> student receives, teacher ignores self-echo
+    act(() => {
+      broadcast({
+        type: 'simulation_control',
+        action: 'start',
+        isRunning: true,
+        sourceClientId: 'tab-teacher-1',
+      });
+    });
+    expect(studentOnSimState).toHaveBeenLastCalledWith({ isRunning: true, isPaused: false });
+    expect(teacherOnSimState).not.toHaveBeenCalled();
+
+    // 2. Teacher sends Stop -> student receives
+    act(() => {
+      broadcast({
+        type: 'simulation_control',
+        action: 'stop',
+        isRunning: false,
+        sourceClientId: 'tab-teacher-1',
+      });
+    });
+    expect(studentOnSimState).toHaveBeenLastCalledWith({ isRunning: false, isPaused: false });
+    expect(studentOnSimState).toHaveBeenCalledTimes(2);
+
+    // 3. Student drops unexpectedly and reconnects, then receives next Play
+    act(() => studentWs.close(1006, 'wifi drop'));
+    act(() => vi.advanceTimersByTime(2_000));
+    expect(MockWebSocket.instances).toHaveLength(3);
+    const studentReconnectedWs = MockWebSocket.instances[2];
+    act(() => studentReconnectedWs.onopen?.());
+
+    act(() => {
+      broadcast({
+        type: 'simulation_control',
+        action: 'start',
+        isRunning: true,
+        sourceClientId: 'tab-teacher-1',
+      });
+    });
+    expect(studentOnSimState).toHaveBeenCalledTimes(3);
+    expect(studentOnSimState).toHaveBeenLastCalledWith({ isRunning: true, isPaused: false });
+    expect(teacherOnSimState).not.toHaveBeenCalled();
+  });
 });
