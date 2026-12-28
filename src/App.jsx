@@ -117,6 +117,8 @@ const ResponsiveSimulatorRoute = ({ desktopElement, mobileElement }) => {
 const MaintenanceGuard = ({ children }) => {
   const [maintenance, setMaintenance] = React.useState(false);
   const [checking, setChecking] = React.useState(true);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = React.useState(false);
+  const sessionNoticeTimerRef = React.useRef(null);
   const location = useLocation();
   const isAdminPath = location.pathname.startsWith("/admin");
 
@@ -181,7 +183,13 @@ const MaintenanceGuard = ({ children }) => {
 
               if (!window.__sessionExpiredAlertShown) {
                 window.__sessionExpiredAlertShown = true;
-                alert("Your session has expired. Please log in again.");
+                setSessionExpiredNotice(true);
+                if (sessionNoticeTimerRef.current) {
+                  clearTimeout(sessionNoticeTimerRef.current);
+                }
+                sessionNoticeTimerRef.current = setTimeout(() => {
+                  setSessionExpiredNotice(false);
+                }, 5000);
                 setTimeout(() => { window.__sessionExpiredAlertShown = false; }, 3000);
               }
               navigate(isAdm ? "/admin/login" : isInstitute ? "/institute/login" : "/login");
@@ -204,6 +212,9 @@ const MaintenanceGuard = ({ children }) => {
     return () => {
       isMounted = false;
       clearInterval(interval);
+      if (sessionNoticeTimerRef.current) {
+        clearTimeout(sessionNoticeTimerRef.current);
+      }
       axios.interceptors.response.eject(interceptor);
     };
   }, []);
@@ -212,7 +223,54 @@ const MaintenanceGuard = ({ children }) => {
     return <MaintenancePage />;
   }
 
-  return children;
+  return (
+    <>
+      {sessionExpiredNotice && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          data-testid="session-expired-toast"
+          style={{
+            position: "fixed",
+            top: "16px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 10000,
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            padding: "10px 16px",
+            borderRadius: "10px",
+            background: "#1e293b",
+            color: "#f8fafc",
+            border: "1px solid #f59e0b",
+            boxShadow: "0 10px 25px rgba(0, 0, 0, 0.35)",
+            fontSize: "13.5px",
+            fontWeight: 500,
+          }}
+        >
+          <span>Your session has expired. Please log in again.</span>
+          <button
+            type="button"
+            aria-label="Dismiss session expired notice"
+            onClick={() => setSessionExpiredNotice(false)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#94a3b8",
+              cursor: "pointer",
+              fontSize: "16px",
+              lineHeight: 1,
+              padding: "0 2px",
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {children}
+    </>
+  );
 };
 
 function ThemeToggleButton() {

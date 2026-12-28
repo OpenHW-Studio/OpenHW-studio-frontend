@@ -125,6 +125,16 @@ describe('OrgGraphExplorer', () => {
     expect(screen.getByTestId('graph-node-classroom:c1')).toBeTruthy();
     expect(screen.getByTestId('graph-node-student:s1')).toBeTruthy();
   });
+
+  it('closes the inspector pane when pressing Escape', () => {
+    render(<OrgGraphExplorer graph={SAMPLE_GRAPH} mode="admin" />);
+
+    fireEvent.click(screen.getByTestId('graph-node-student:s1'));
+    expect(screen.getByTestId('graph-inspector-pane')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('graph-inspector-pane')).toBeNull();
+  });
 });
 
 describe('InstitutesTab', () => {

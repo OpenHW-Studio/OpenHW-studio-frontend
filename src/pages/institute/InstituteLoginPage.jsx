@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
-import { Building2, Mail, Lock, ShieldCheck, ArrowLeft, RefreshCw, Home } from 'lucide-react';
+import { Building2, Mail, Lock, ShieldCheck, ArrowLeft, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.jsx';
+import AuthNavBar from '../../components/auth/AuthNavBar.jsx';
 import {
   loginInstitute,
   googleLoginInstitute,
@@ -173,27 +174,8 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
 
   return (
     <div className="inst-login-wrap">
-      <div className="inst-login-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 16 }}>
-          <button
-            type="button"
-            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/'))}
-            className="inst-btn inst-btn-secondary"
-            style={{ padding: '6px 12px', fontSize: 12 }}
-          >
-            <ArrowLeft size={14} />
-            Back
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="inst-btn inst-btn-secondary"
-            style={{ padding: '6px 12px', fontSize: 12 }}
-          >
-            <Home size={14} />
-            Home
-          </button>
-        </div>
+      <div className="inst-login-card" role="region" aria-label="Institute IT Portal Login">
+        <AuthNavBar variant="dark" marginBottom="16px" buttonClassName="inst-btn inst-btn-secondary" />
 
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <div className="inst-login-logo">
@@ -216,13 +198,13 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
         )}
 
         {info && (
-          <div data-testid="institute-login-info" className="inst-alert inst-alert--info" style={{ marginBottom: 16 }}>
+          <div role="status" aria-live="polite" data-testid="institute-login-info" className="inst-alert inst-alert--info" style={{ marginBottom: 16 }}>
             {info}
           </div>
         )}
 
         {step === 'credentials' ? (
-          <form onSubmit={handleCredentialsSubmit} data-testid="institute-login-form" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <form onSubmit={handleCredentialsSubmit} aria-label="Institute credentials sign-in" data-testid="institute-login-form" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div>
               <label htmlFor="institute-email" className="inst-label">
                 Institute Email
@@ -277,6 +259,7 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
               type="button"
               onClick={handleGoogleSignIn}
               disabled={loading}
+              aria-label="Sign in with Google"
               data-testid="institute-google-btn"
               className="inst-btn inst-btn--secondary inst-btn--full"
             >
@@ -290,7 +273,7 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
             </button>
           </form>
         ) : (
-          <form onSubmit={handleOtpSubmit} data-testid="institute-otp-form" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <form onSubmit={handleOtpSubmit} aria-label="Two-step OTP verification" data-testid="institute-otp-form" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div className="inst-alert inst-alert--ok">
               <ShieldCheck size={16} style={{ flexShrink: 0 }} />
               <span>Enter the 6-digit code sent to {emailMasked}.</span>
@@ -328,21 +311,23 @@ export default function InstituteLoginPage({ onGoogleCredential } = {}) {
               <button
                 type="button"
                 onClick={handleBackToCredentials}
+                aria-label="Back to credentials"
                 data-testid="institute-otp-back"
                 className="inst-btn inst-btn--secondary inst-btn--sm"
               >
-                <ArrowLeft size={13} />
+                <ArrowLeft size={13} aria-hidden="true" />
                 Back
               </button>
               <button
                 type="button"
                 onClick={handleResendOtp}
                 disabled={loading}
+                aria-label="Resend verification code"
                 data-testid="institute-otp-resend"
                 className="inst-btn inst-btn--secondary inst-btn--sm"
                 style={{ color: '#60a5fa' }}
               >
-                <RefreshCw size={13} />
+                <RefreshCw size={13} aria-hidden="true" />
                 Resend OTP
               </button>
             </div>

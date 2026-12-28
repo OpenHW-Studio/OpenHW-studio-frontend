@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -98,6 +98,42 @@ export default function InstituteDashboardPage() {
   const [studentStatusFilter, setStudentStatusFilter] = useState('all');
   const [csvText, setCsvText] = useState('');
   const [importSummary, setImportSummary] = useState('');
+
+  const csvPreview = useMemo(() => {
+    const rawLines = String(csvText || '').split(/\r?\n/);
+    const nonEmpty = rawLines
+      .map((raw, idx) => ({ lineNumber: idx + 1, raw: raw.trim() }))
+      .filter((entry) => entry.raw.length > 0);
+    if (nonEmpty.length === 0) {
+      return { validRows: [], invalidRows: [] };
+    }
+
+    const firstCells = nonEmpty[0].raw.split(',').map((c) => c.trim().toLowerCase());
+    const hasHeader = firstCells.includes('email') || firstCells.includes('name');
+    const dataEntries = hasHeader ? nonEmpty.slice(1) : nonEmpty;
+    const nameIdx = hasHeader && firstCells.indexOf('name') !== -1 ? firstCells.indexOf('name') : 0;
+    const emailIdx = hasHeader && firstCells.indexOf('email') !== -1 ? firstCells.indexOf('email') : 1;
+    const gradeIdx = hasHeader ? firstCells.indexOf('grade') : -1;
+
+    const validRows = [];
+    const invalidRows = [];
+    for (const entry of dataEntries) {
+      const cols = entry.raw.split(',').map((c) => c.trim());
+      const name = cols[nameIdx] || '';
+      const email = (cols[emailIdx] || '').toLowerCase();
+      const grade = gradeIdx >= 0 ? cols[gradeIdx] || '' : '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        invalidRows.push({
+          lineNumber: entry.lineNumber,
+          raw: entry.raw,
+          reason: email ? `Invalid email "${email}"` : 'Missing email',
+        });
+      } else {
+        validRows.push({ lineNumber: entry.lineNumber, name, email, grade });
+      }
+    }
+    return { validRows, invalidRows };
+  }, [csvText]);
 
   const [classrooms, setClassrooms] = useState([]);
   const [orgGraph, setOrgGraph] = useState({ nodes: [], edges: [], summary: {} });
@@ -846,9 +882,81 @@ export default function InstituteDashboardPage() {
                 value={csvText}
                 onChange={(e) => setCsvText(e.target.value)}
                 placeholder={'name,email,password,grade\nGrace Hopper,grace@school.edu,TempPass123,10'}
+                aria-label="Bulk student CSV input"
                 data-testid="student-csv-input"
                 className="inst-textarea"
               />
+              {(csvPreview.validRows.length > 0 || csvPreview.invalidRows.length > 0) && (
+                <div
+                  data-testid="student-csv-preview"
+                  style={{
+                    border: '1px solid #334155',
+                    borderRadius: 8,
+                    padding: '10px 12px',
+                    background: 'rgba(15, 23, 42, 0.45)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    fontSize: 12.5,
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+                    <span style={{ color: '#34d399', fontWeight: 600 }}>
+                      {csvPreview.validRows.length} valid row(s) ready
+                    </span>
+                    {csvPreview.invalidRows.length > 0 && (
+                      <span data-testid="student-csv-invalid-summary" style={{ color: '#fbbf24', fontWeight: 600 }}>
+                        {csvPreview.invalidRows.length} invalid row(s) will be skipped
+                      </span>
+                    )}
+                  </div>
+                  {csvPreview.validRows.length > 0 && (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead>
+                          <tr style={{ color: '#94a3b8', textAlign: 'left', borderBottom: '1px solid #1e293b' }}>
+                            <th style={{ padding: '4px 8px' }}>Line</th>
+                            <th style={{ padding: '4px 8px' }}>Name</th>
+                            <th style={{ padding: '4px 8px' }}>Email</th>
+                            {csvPreview.validRows.some((r) => r.grade) && (
+                              <th style={{ padding: '4px 8px' }}>Grade</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {csvPreview.validRows.slice(0, 5).map((row) => (
+                            <tr key={row.lineNumber} style={{ borderBottom: '1px solid rgba(30, 41, 59, 0.6)' }}>
+                              <td style={{ padding: '4px 8px', color: '#64748b' }}>{row.lineNumber}</td>
+                              <td style={{ padding: '4px 8px', color: '#e2e8f0' }}>{row.name || '—'}</td>
+                              <td style={{ padding: '4px 8px', color: '#cbd5e1' }}>{row.email}</td>
+                              {csvPreview.validRows.some((r) => r.grade) && (
+                                <td style={{ padding: '4px 8px', color: '#94a3b8' }}>{row.grade || '—'}</td>
+                              )}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {csvPreview.validRows.length > 5 && (
+                        <div style={{ color: '#94a3b8', fontSize: 11.5, marginTop: 4 }}>
+                          …and {csvPreview.validRows.length - 5} more valid row(s).
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {csvPreview.invalidRows.length > 0 && (
+                    <ul style={{ margin: 0, paddingLeft: 18, color: '#fcd34d', fontSize: 11.5 }}>
+                      {csvPreview.invalidRows.slice(0, 5).map((bad) => (
+                        <li key={bad.lineNumber}>
+                          Line {bad.lineNumber}: {bad.reason}
+                        </li>
+                      ))}
+                      {csvPreview.invalidRows.length > 5 && (
+                        <li>…and {csvPreview.invalidRows.length - 5} more invalid row(s).</li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )}
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                 <button type="submit" data-testid="student-import-btn" className="inst-btn inst-btn--primary">
                   Import Students

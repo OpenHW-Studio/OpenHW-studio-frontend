@@ -303,8 +303,10 @@ describe('InstituteDashboardPage', () => {
       expect(screen.getByText('Grace Hopper')).toBeTruthy();
     });
     fireEvent.change(screen.getByTestId('student-csv-input'), {
-      target: { value: 'name,email\nAlan Turing,alan@school.edu' },
+      target: { value: 'name,email\nAlan Turing,alan@school.edu\nBad Row,not-an-email' },
     });
+    expect(screen.getByTestId('student-csv-preview').textContent).toContain('1 valid row(s) ready');
+    expect(screen.getByTestId('student-csv-invalid-summary').textContent).toContain('1 invalid row(s) will be skipped');
     fireEvent.click(screen.getByTestId('student-import-btn'));
     await waitFor(() => {
       expect(screen.getByText(/Imported 1 student row/)).toBeTruthy();

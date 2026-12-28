@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { loginUser } from "../../services/authService.js";
 import { Mail, Lock, Eye, EyeOff, ChevronLeft } from "lucide-react";
 import AuthLeftShowcase from "./AuthLeftShowcase.jsx";
+import AuthNavBar from "../../components/auth/AuthNavBar.jsx";
 
 const lastUsedLogin = localStorage.getItem("lastUsedLogin");
 
@@ -119,46 +120,7 @@ export default function UserLoginPage() {
         {/* Right Panel: User Login Form */}
         <section className="auth-hardware-panel">
           <div className="hardware-panel-container">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", marginBottom: "20px" }}>
-              <button
-                type="button"
-                onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/"))}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "6px 10px",
-                  borderRadius: "8px",
-                  border: "1px solid rgba(148, 163, 184, 0.35)",
-                  background: "transparent",
-                  color: "#64748b",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                <span>← Back</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate("/")}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "6px",
-                  padding: "6px 10px",
-                  borderRadius: "8px",
-                  border: "1px solid rgba(148, 163, 184, 0.35)",
-                  background: "transparent",
-                  color: "#64748b",
-                  fontSize: "12px",
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                <span>Home</span>
-              </button>
-            </div>
+            <AuthNavBar variant="subtle" marginBottom="20px" showIcons={false} />
 
             <header className="hardware-panel__header">
               <h2>USER NODE LOGIN</h2>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   ShieldCheck,
@@ -98,6 +98,17 @@ export default function OrgGraphExplorer({
   const [collapsedIds, setCollapsedIds] = useState(() => new Set());
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
+
+  useEffect(() => {
+    if (!selectedNodeId) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setSelectedNodeId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedNodeId]);
   const [paneMessage, setPaneMessage] = useState(null);
 
   const [lanUrlDraft, setLanUrlDraft] = useState('');
@@ -279,17 +290,18 @@ export default function OrgGraphExplorer({
   const summary = graph?.summary || {};
 
   return (
-    <div data-testid="org-graph-explorer" className="og-root">
+    <div data-testid="org-graph-explorer" role="region" aria-label="Organization relationship graph" className="og-root">
       {/* Toolbar */}
-      <div className="og-toolbar">
+      <div className="og-toolbar" role="toolbar" aria-label="Graph controls">
         <div className="og-toolbar-left">
           <div className="og-search-wrap">
-            <Search className="og-search-icon" />
+            <Search className="og-search-icon" aria-hidden="true" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search nodes..."
+              aria-label="Search graph nodes"
               data-testid="graph-search-input"
               className="og-input og-search-input"
             />
@@ -504,7 +516,7 @@ export default function OrgGraphExplorer({
 
         {/* Right-Hand Expandable Inspector & Actions Side Pane */}
         {selectedNode && (
-          <aside data-testid="graph-inspector-pane" className="og-inspector">
+          <aside data-testid="graph-inspector-pane" aria-label="Node inspector" className="og-inspector">
             <div className="og-inspector-head">
               <div style={{ minWidth: 0 }}>
                 <span className={`og-type-badge og-type-badge--${selectedNode.type}`}>
@@ -552,6 +564,7 @@ export default function OrgGraphExplorer({
                     value={lanUrlDraft}
                     onChange={(e) => setLanUrlDraft(e.target.value)}
                     placeholder="http://openhw-campus.local:5000"
+                    aria-label="LAN server URL"
                     className="og-input"
                     style={{ width: '100%' }}
                   />
@@ -703,6 +716,7 @@ export default function OrgGraphExplorer({
                       value={newPasswordDraft}
                       onChange={(e) => setNewPasswordDraft(e.target.value)}
                       placeholder="New temp password"
+                      aria-label="New temporary password"
                       className="og-input"
                       style={{ flex: 1, minWidth: 0 }}
                     />
@@ -781,6 +795,7 @@ export default function OrgGraphExplorer({
                     <select
                       value={reassignTeacherId}
                       onChange={(e) => setReassignTeacherId(e.target.value)}
+                      aria-label="Reassign classroom teacher"
                       className="og-select"
                       style={{ flex: 1, minWidth: 0 }}
                     >
