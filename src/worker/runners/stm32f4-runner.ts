@@ -1595,13 +1595,40 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                     if (typeof (inst as any)?.onPWM === 'function'
                                         && typeof (inst as any)?.getPWMPinNames !== 'function') pwmInsts.push(inst);
                                 } catch { /* ignore */ }
+                                const isNeo = typeof (inst as any)?.onNeoPixelFrame === 'function';
+                                let neoWired = false;
+                                if (isNeo) {
+                                    try {
+                                        const pinName = String((typeof (inst as any)?.getNeoPixelPinName === 'function'
+                                            ? (inst as any).getNeoPixelPinName()
+                                            : 'DIN') || 'DIN');
+                                        const cid = String(instId || (inst as any)?.id || '');
+                                        const p2n = (self as any).pinToNet as Map<string, number> | undefined;
+                                        if (cid && p2n) {
+                                            const net = p2n.get(`${cid}:${pinName}`);
+                                            if (net !== undefined) {
+                                                for (const [node, netId] of p2n) {
+                                                    if (netId !== net) continue;
+                                                    const sep = node.indexOf(':');
+                                                    if (sep >= 0 && node.slice(0, sep) === (self as any).boardId) {
+                                                        neoWired = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } catch { neoWired = false; }
+                                }
                                 try {
-                                    if (typeof (inst as any)?.isTransactionActive === 'function') dhtPresent = true;
+                                    if ((!isNeo || neoWired) && typeof (inst as any)?.isTransactionActive === 'function') dhtPresent = true;
                                 } catch { /* ignore */ }
                                 try {
                                     const anyFn = (...ns: string[]) => ns.some((n) => typeof (inst as any)?.[n] === 'function');
-                                    if (anyFn('getPWMPinNames', 'onOneWireReset', 'onNeoPixelFrame', 'onI2CStart', 'onSPIByte', 'onSPIByteExchange')) finePresent = true;
-                                    if (typeof (inst as any)?.onNeoPixelFrame === 'function') neoPresent = true;
+                                    if (anyFn('getPWMPinNames', 'onOneWireReset', 'onI2CStart', 'onSPIByte', 'onSPIByteExchange')) finePresent = true;
+                                    if (neoWired) {
+                                        finePresent = true;
+                                        neoPresent = true;
+                                    }
                                     if (t.includes('usb-device')) finePresent = true;
                                     // Pin-timing parts with no protocol hooks:
                                     // HC-SR04 echo widths, TM1637 half-bits and
