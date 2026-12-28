@@ -1584,9 +1584,32 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         // any timing-sensitive model class on the board.
                         let finePresent = false;
                         let neoPresent = false;
-                        for (const inst of self.instances.values()) {
+                        const boardWiredComps = new Set<string>();
+                        try {
+                            const p2n = (self as any).pinToNet as Map<string, number> | undefined;
+                            const bid = String((self as any).boardId || '');
+                            if (p2n && bid) {
+                                const boardNets = new Set<number>();
+                                for (const [node, netId] of p2n) {
+                                    const sep = node.indexOf(':');
+                                    if (sep >= 0 && node.slice(0, sep) === bid) boardNets.add(netId);
+                                }
+                                if (boardNets.size > 0) {
+                                    for (const [node, netId] of p2n) {
+                                        if (!boardNets.has(netId)) continue;
+                                        const sep = node.indexOf(':');
+                                        if (sep < 0) continue;
+                                        const owner = node.slice(0, sep);
+                                        if (owner && owner !== bid) boardWiredComps.add(owner);
+                                    }
+                                }
+                            }
+                        } catch { /* fallback: keep set empty */ }
+                        for (const [instId, inst] of self.instances.entries()) {
                             try {
                                 const t = String((inst as any)?.type || '').toLowerCase();
+                                const cid = String(instId || (inst as any)?.id || '');
+                                const compWired = cid ? boardWiredComps.has(cid) : false;
                                 if (t === 'openhw-ltdc-display' && !ltdcSink) ltdcSink = inst;
                                 else if (t === 'openhw-usb-device' && !usbSink) usbSink = inst;
                                 else if ((t === 'openhw-ds1307-rtc' || t === 'wokwi-ds1307-rtc') && !rtcMirror
@@ -2201,19 +2224,19 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // ADDR phase and DR reads (512 still loses that race:
                     // BMP_ID stayed FF cold-first-byte at 512).
                     try {
-                        if ((self as any).f4I2cBusy) return (self as any).stepDhtFine(total, 64);
+                        if ((self as any).f4I2cBusy) return (self as any).stepDhtFine(total, 256);
                     } catch { /* gate never breaks stepping */ }
                     // Unified fine gate (see f4FineEngaged): NeoPixel bitbang
                     // slices at 16, active DHT/OneWire at 128 (F1) / 512 (F4),
-                    // and I2C/SPI tap-only boards at 4096 so they don't burn
-                    // 8000 slices/tick on unused 128-cycle polling.
+                    // and idle I2C/SPI tap-only boards at 32768 (F1) / 16384 (F4)
+                    // (active I2C START..STOP is already sliced at 256 above).
                     try {
                         if ((self as any).f4FineEngaged?.()) {
                             const sl = (self as any).f4NeoPresent
                                 ? 16
                                 : ((self as any).dhtFineEngaged?.()
                                     ? (self.isF1Chip() ? 128 : 512)
-                                    : (self.isF1Chip() ? 16384 : 4096));
+                                    : (self.isF1Chip() ? 32768 : 16384));
                             return (self as any).stepDhtFine(total, sl);
                         }
                     } catch { /* gate never breaks stepping */ }
