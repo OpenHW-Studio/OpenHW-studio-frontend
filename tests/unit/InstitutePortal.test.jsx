@@ -276,6 +276,7 @@ describe('InstituteDashboardPage', () => {
       expect(screen.getByText('Oakridge Academy')).toBeTruthy();
     });
     expect(screen.getByTestId('campus-status-badge').textContent).toContain('Online');
+    expect(screen.getByTestId('institute-mode-pill').textContent).toContain('School LAN');
 
     // Tab 2: Campus Box & LAN Server
     fireEvent.click(screen.getByTestId('institute-tab-campus'));
@@ -327,5 +328,51 @@ describe('InstituteDashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('institute-dashboard-toast').textContent).toContain('saved');
     });
+  });
+
+  it('paginates the Students table when more than 25 students are returned', async () => {
+    const manyStudents = Array.from({ length: 30 }, (_, i) => ({
+      _id: `s${i + 1}`,
+      name: `Student ${i + 1}`,
+      email: `student${i + 1}@school.edu`,
+      status: 'active',
+    }));
+
+    mockFetch.mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes('/institute/overview')) {
+        return jsonResponse({
+          institute: { _id: 'inst-1', name: 'Big School', code: 'BIG01', campusOnline: false },
+          counts: { teachers: 2, students: 30, classrooms: 1 },
+        });
+      }
+      if (u.includes('/institute/students')) {
+        return jsonResponse({ students: manyStudents });
+      }
+      return jsonResponse({});
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/institute/dashboard']}>
+        <AuthProvider>
+          <InstituteDashboardPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('institute-mode-pill').textContent).toContain('OpenHW Cloud');
+    });
+
+    fireEvent.click(screen.getByTestId('institute-tab-students'));
+    await waitFor(() => {
+      expect(screen.getByTestId('students-pagination').textContent).toContain('Showing 1–25 of 30');
+    });
+    expect(screen.getByText('Student 1')).toBeTruthy();
+    expect(screen.queryByText('Student 26')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByTestId('students-pagination').textContent).toContain('Showing 26–30 of 30');
+    expect(screen.getByText('Student 26')).toBeTruthy();
   });
 });

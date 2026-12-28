@@ -22,6 +22,12 @@ const ReactiveComponentUI = React.memo(({ comp, COMPONENT_REGISTRY, getComponent
 
 ReactiveComponentUI.displayName = 'ReactiveComponentUI';
 
+const CUSTOM_ELEMENT_TAG_RE = /^[a-zA-Z][a-zA-Z0-9._-]*$/;
+
+export function isValidCustomElementTag(type) {
+  return typeof type === 'string' && CUSTOM_ELEMENT_TAG_RE.test(type);
+}
+
 const ReactiveFallbackComponentUI = React.memo(({ comp, getComponentStateAttrs, getLiveOopStateSnapshot, subscribeLiveOopState, neopixelRefs }) => {
   const liveState = useSyncExternalStore(
     useCallback((onStoreChange) => subscribeLiveOopState(comp.id, onStoreChange), [comp.id, subscribeLiveOopState]),
@@ -38,7 +44,9 @@ const ReactiveFallbackComponentUI = React.memo(({ comp, getComponentStateAttrs, 
         }
       }}
     >
-      {React.createElement(comp.type, getComponentStateAttrs(comp, liveState))}
+      {isValidCustomElementTag(comp.type)
+        ? React.createElement(comp.type, getComponentStateAttrs(comp, liveState))
+        : null}
     </div>
   );
 });

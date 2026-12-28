@@ -43,6 +43,8 @@ import {
   parseStudentCsv,
 } from '../../services/instituteService.js';
 
+const PAGE_SIZE = 25;
+
 const TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'graph', label: 'Org Graph', icon: GitBranch },
@@ -91,11 +93,27 @@ export default function InstituteDashboardPage() {
   const [testingConn, setTestingConn] = useState(false);
 
   const [teachers, setTeachers] = useState([]);
+  const [teachersPage, setTeachersPage] = useState(1);
   const [newTeacher, setNewTeacher] = useState({ name: '', email: '', password: '' });
 
   const [students, setStudents] = useState([]);
+  const [studentsPage, setStudentsPage] = useState(1);
   const [studentSearch, setStudentSearch] = useState('');
   const [studentStatusFilter, setStudentStatusFilter] = useState('all');
+  const [isBrowserOnline, setIsBrowserOnline] = useState(
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsBrowserOnline(true);
+    const onOffline = () => setIsBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
   const [csvText, setCsvText] = useState('');
   const [importSummary, setImportSummary] = useState('');
 
@@ -504,6 +522,36 @@ export default function InstituteDashboardPage() {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span
+              data-testid="institute-mode-pill"
+              role="status"
+              aria-live="polite"
+              className={`inst-badge ${
+                !isBrowserOnline
+                  ? 'inst-badge--bad'
+                  : campusOnline
+                    ? 'inst-badge--ok'
+                    : 'inst-badge--neutral'
+              }`}
+              title="Current connection mode"
+            >
+              {!isBrowserOnline ? (
+                <>
+                  <WifiOff size={12} aria-hidden="true" />
+                  Offline
+                </>
+              ) : campusOnline ? (
+                <>
+                  <Wifi size={12} aria-hidden="true" />
+                  School LAN
+                </>
+              ) : (
+                <>
+                  <Server size={12} aria-hidden="true" />
+                  OpenHW Cloud
+                </>
+              )}
+            </span>
             <button
               type="button"
               onClick={() => refreshActiveTab(activeTab)}
@@ -815,7 +863,12 @@ export default function InstituteDashboardPage() {
                       </td>
                     </tr>
                   ) : (
-                    teachers.map((t) => {
+                    teachers
+                      .slice(
+                        (Math.min(teachersPage, Math.max(1, Math.ceil(teachers.length / PAGE_SIZE))) - 1) * PAGE_SIZE,
+                        Math.min(teachersPage, Math.max(1, Math.ceil(teachers.length / PAGE_SIZE))) * PAGE_SIZE,
+                      )
+                      .map((t) => {
                       const id = t._id || t.id;
                       const status = t.status || (t.isBlocked ? 'suspended' : 'active');
                       return (
@@ -861,6 +914,47 @@ export default function InstituteDashboardPage() {
                   )}
                 </tbody>
               </table>
+              {teachers.length > PAGE_SIZE && (() => {
+                const totalPages = Math.max(1, Math.ceil(teachers.length / PAGE_SIZE));
+                const page = Math.min(teachersPage, totalPages);
+                const start = (page - 1) * PAGE_SIZE + 1;
+                const end = Math.min(page * PAGE_SIZE, teachers.length);
+                return (
+                  <div
+                    data-testid="teachers-pagination"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      borderTop: '1px solid #1e2d47',
+                      fontSize: 12,
+                      color: '#94a3b8',
+                    }}
+                  >
+                    <span>Showing {start}–{end} of {teachers.length}</span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        disabled={page <= 1}
+                        onClick={() => setTeachersPage((p) => Math.max(1, p - 1))}
+                        className="inst-btn inst-btn--secondary inst-btn--sm"
+                      >
+                        Prev
+                      </button>
+                      <span>Page {page} / {totalPages}</span>
+                      <button
+                        type="button"
+                        disabled={page >= totalPages}
+                        onClick={() => setTeachersPage((p) => Math.min(totalPages, p + 1))}
+                        className="inst-btn inst-btn--secondary inst-btn--sm"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </section>
         )}
@@ -1008,7 +1102,12 @@ export default function InstituteDashboardPage() {
                       </td>
                     </tr>
                   ) : (
-                    students.map((s) => {
+                    students
+                      .slice(
+                        (Math.min(studentsPage, Math.max(1, Math.ceil(students.length / PAGE_SIZE))) - 1) * PAGE_SIZE,
+                        Math.min(studentsPage, Math.max(1, Math.ceil(students.length / PAGE_SIZE))) * PAGE_SIZE,
+                      )
+                      .map((s) => {
                       const id = s._id || s.id;
                       const status = s.status || (s.isBlocked ? 'suspended' : 'active');
                       return (
@@ -1054,6 +1153,47 @@ export default function InstituteDashboardPage() {
                   )}
                 </tbody>
               </table>
+              {students.length > PAGE_SIZE && (() => {
+                const totalPages = Math.max(1, Math.ceil(students.length / PAGE_SIZE));
+                const page = Math.min(studentsPage, totalPages);
+                const start = (page - 1) * PAGE_SIZE + 1;
+                const end = Math.min(page * PAGE_SIZE, students.length);
+                return (
+                  <div
+                    data-testid="students-pagination"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '10px 14px',
+                      borderTop: '1px solid #1e2d47',
+                      fontSize: 12,
+                      color: '#94a3b8',
+                    }}
+                  >
+                    <span>Showing {start}–{end} of {students.length}</span>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        disabled={page <= 1}
+                        onClick={() => setStudentsPage((p) => Math.max(1, p - 1))}
+                        className="inst-btn inst-btn--secondary inst-btn--sm"
+                      >
+                        Prev
+                      </button>
+                      <span>Page {page} / {totalPages}</span>
+                      <button
+                        type="button"
+                        disabled={page >= totalPages}
+                        onClick={() => setStudentsPage((p) => Math.min(totalPages, p + 1))}
+                        className="inst-btn inst-btn--secondary inst-btn--sm"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </section>
         )}
