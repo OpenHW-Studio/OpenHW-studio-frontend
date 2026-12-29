@@ -119,7 +119,7 @@ export const BleTabContent = ({ comp, sharedBleNetworkComp, isRunning, updateCom
       updateComponentAttr?.(comp.id, 'bleForwardMode', nextMode === 'off' ? '0' : '1');
     }
     if (nextMode === 'hci' && !attrs.bleGatewayUrl) {
-      updateComponentAttr?.(comp.id, 'bleGatewayUrl', 'ws://127.0.0.1:5099/api/ble-gateway');
+      updateComponentAttr?.(comp.id, 'bleGatewayUrl', 'ws://127.0.0.1:5030/api/ble-gateway');
     }
   };
 
@@ -227,7 +227,7 @@ export const BleTabContent = ({ comp, sharedBleNetworkComp, isRunning, updateCom
       schema: 'openhw-ble-network-v1',
       bleAirMode: attrs.bleAirMode || 'virtual',
       bleWorkerEngine: attrs.bleWorkerEngine || 'hub',
-      bleGatewayUrl: attrs.bleGatewayUrl || 'ws://127.0.0.1:5099/api/ble-gateway',
+      bleGatewayUrl: attrs.bleGatewayUrl || 'ws://127.0.0.1:5030/api/ble-gateway',
       bleVirtualDevices: virtualDevices,
       gattDb: gattRows,
     };
@@ -455,7 +455,7 @@ export const BleTabContent = ({ comp, sharedBleNetworkComp, isRunning, updateCom
                 <input
                   data-testid={`ble-gateway-url-${comp.id}`}
                   type="text"
-                  value={isMicrobit ? (attrs.bleBridge ?? 'ws://127.0.0.1:8765') : (attrs.bleGatewayUrl ?? 'ws://127.0.0.1:5099/api/ble-gateway')}
+                  value={isMicrobit ? (attrs.bleBridge ?? 'ws://127.0.0.1:8765') : (attrs.bleGatewayUrl ?? 'ws://127.0.0.1:5030/api/ble-gateway')}
                   onChange={(e) =>
                     updateComponentAttr?.(comp.id, isMicrobit ? 'bleBridge' : 'bleGatewayUrl', e.target.value)
                   }

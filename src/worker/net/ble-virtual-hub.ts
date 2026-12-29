@@ -56,7 +56,7 @@ export interface BlePcapRecord {
   data: Uint8Array;
 }
 
-export const BLE_GATEWAY_DEFAULT_URL = 'ws://127.0.0.1:5099/api/ble-gateway';
+export const BLE_GATEWAY_DEFAULT_URL = 'ws://127.0.0.1:5030/api/ble-gateway';
 const BLE_PCAP_MAX_PACKETS = 4096;
 const BLE_MAX_RANGE_PX = 1400;
 

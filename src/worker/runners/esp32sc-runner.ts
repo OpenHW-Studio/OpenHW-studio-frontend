@@ -175,6 +175,8 @@ const WASM_URL = '/wasm/esp32sim-bridge.wasm';
 const MICROPYTHON_BASE_URL = '/firmware/micropython_esp32.bin';
 /** Max cycles per esp32sim_run call. The worker entry uses the same 1 M slice. */
 const RUN_SLICE = 1_000_000;
+/** Adaptive idle slice when no SPI/I2C/thread/pulse/scheduled event is active. */
+const IDLE_RUN_SLICE = 4_000_000;
 
 /**
  * Chip config for every board that shares this runner. The board argument is
@@ -481,7 +483,7 @@ export function parseCanCtrlAttr(raw: unknown): number {
 
 /** Derive a sibling gateway endpoint (`/api/can-gateway`, `/api/radius-gateway`)
  *  from the resolved network-gateway URL, mirroring startThread: replace the
- *  `/api/network-gateway` suffix when present, else the :5099 fallback host. */
+ *  `/api/network-gateway` suffix when present, else the :5030 fallback host. */
 export function deriveSiblingGatewayUrl(netUrl: string, sibling: string): string {
     const u = String(netUrl || '').trim();
     if (u.includes('/api/network-gateway')) return u.replace('/api/network-gateway', sibling);
@@ -1368,10 +1370,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
         if (!optIn) return;
         let url = explicit;
         if (!url) {
-            const netUrl = resolveGatewayUrl(attrs.gatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
+            const netUrl = resolveGatewayUrl(attrs.gatewayUrl || attrs.netGatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
             url = netUrl.includes('/api/network-gateway')
                 ? netUrl.replace('/api/network-gateway', '/api/thread-gateway')
-                : 'ws://127.0.0.1:5099/api/thread-gateway';
+                : 'ws://127.0.0.1:5030/api/thread-gateway';
         }
         // Distinct per-board MAC (the listen address peers filter on); idempotent
         // with startGateway's own apply when both relays run.
@@ -1575,8 +1577,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
         let url = explicit;
         if (!url) {
-            const netUrl = resolveGatewayUrl(attrs.gatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
-            url = deriveSiblingGatewayUrl(netUrl, '/api/can-gateway') || 'ws://127.0.0.1:5099/api/can-gateway';
+            const netUrl = resolveGatewayUrl(attrs.gatewayUrl || attrs.netGatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
+            url = deriveSiblingGatewayUrl(netUrl, '/api/can-gateway') || 'ws://127.0.0.1:5030/api/can-gateway';
         }
         this.canRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
         this.canUrl = url + '?sessionId=' + encodeURIComponent(this.canRoom);
@@ -1783,8 +1785,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
         let url = explicit;
         if (!url) {
-            const netUrl = resolveGatewayUrl(attrs.gatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
-            url = deriveSiblingGatewayUrl(netUrl, '/api/radius-gateway') || 'ws://127.0.0.1:5099/api/radius-gateway';
+            const netUrl = resolveGatewayUrl(attrs.gatewayUrl || attrs.netGatewayUrl, String(attrs.privateGateway ?? '') === 'true', this.netGatewayUrl);
+            url = deriveSiblingGatewayUrl(netUrl, '/api/radius-gateway') || 'ws://127.0.0.1:5030/api/radius-gateway';
         }
         this.radiusRoom = String(attrs.room || attrs.sessionId || '').trim() || this.netRoom || String(this.boardId || 'esp32sc');
         this.radiusUrl = url + '?sessionId=' + encodeURIComponent(this.radiusRoom);
@@ -2656,8 +2658,8 @@ export class Esp32ScRunner extends ArmRunnerBase {
         const attrs: any = this.compAttrById.get(this.boardId) || {};
         const isPrivate = String(attrs.privateGateway ?? '') === 'true';
         const optIn = String(attrs.gateway ?? attrs.gatewayEnabled ?? '') === '1' || isPrivate;
-        const url = resolveGatewayUrl(attrs.gatewayUrl, isPrivate, this.netGatewayUrl);
-        if (!optIn && !String(attrs.gatewayUrl ?? '').trim() && !this.netGatewayUrl && !String(attrs.wifiAp || '').trim()) return;
+        const url = resolveGatewayUrl(attrs.gatewayUrl || attrs.netGatewayUrl, isPrivate, this.netGatewayUrl);
+        if (!optIn && !String(attrs.gatewayUrl ?? attrs.netGatewayUrl ?? '').trim() && !this.netGatewayUrl && !String(attrs.wifiAp || '').trim()) return;
         const staSpec = String(attrs.wifiSta || '').trim();
         // EMAC presence marker: with eth/ethernet:1 the wired relay + PHY
         // must not be gated on Wi-Fi AP-config success — radio-less EMAC
@@ -4912,7 +4914,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // exchanged between slices, so a 1M-cycle slice lets the
                     // guest exhaust its poll timeouts on stale/empty replies
                     // (live-verified: ESP32 SD-SPI CMD0/CMD17 never landed).
-                    const maxSlice0 = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : RUN_SLICE;
+                    let hasScheduled = false;
+                    try { hasScheduled = self.nextScheduledTarget() !== null; } catch { /* ignore */ }
+                    const isIdle = !fineWanted && self.spiDcEntries.length === 0 && !self.spiBridge && !self.threadEnabled && !hasScheduled;
+                    const maxSlice0 = (self.spiDcEntries.length > 0 || self.spiBridge) ? 8_000 : (isIdle ? IDLE_RUN_SLICE : RUN_SLICE);
                     let maxSlice = maxSlice0;
                     // 802.15.4 peer relays (Thread, Zigbee) see frames at the
                     // pumpThread boundary after each slice: a 1M-cycle slice puts

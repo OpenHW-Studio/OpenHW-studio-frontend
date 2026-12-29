@@ -85,9 +85,9 @@ const NetworkPanel = ({
   };
   const [detectMsg, setDetectMsg] = useState('');
 
-  const currentUrl = String(comp.attrs?.netGatewayUrl || gatewayAddress || 'ws://127.0.0.1:5099/api/network-gateway');
+  const currentUrl = String(comp.attrs?.gatewayUrl || comp.attrs?.netGatewayUrl || gatewayAddress || 'ws://127.0.0.1:5030/api/network-gateway');
   const portMatch = currentUrl.match(/:(\d+)/);
-  const currentPort = portMatch ? portMatch[1] : '5099';
+  const currentPort = portMatch ? portMatch[1] : '5030';
 
   const applyPortOrUrl = (raw) => {
     const val = String(raw || '').trim();
@@ -95,21 +95,24 @@ const NetworkPanel = ({
     const nextUrl = /^\d+$/.test(val)
       ? `ws://127.0.0.1:${val}/api/network-gateway`
       : val;
+    updateComponentAttr?.(comp.id, 'gatewayUrl', nextUrl);
     updateComponentAttr?.(comp.id, 'netGatewayUrl', nextUrl);
   };
 
   const handleDetectGateway = async () => {
     setDetectMsg('Scanning...');
-    const candidates = ['5099', '5030', '5031', '5032', '5033', '5034', '5035'];
+    const candidates = ['5030', '5099', '5031', '5032', '5033', '5034', '5035'];
     for (const p of candidates) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${p}/api/status`, { signal: AbortSignal.timeout(600) });
-        if (res.ok) {
-          applyPortOrUrl(p);
-          setDetectMsg(`Found :${p}`);
-          return;
-        }
-      } catch { /* try next */ }
+      for (const path of ['/api/status', '/health']) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${p}${path}`, { signal: AbortSignal.timeout(600) });
+          if (res.ok) {
+            applyPortOrUrl(p);
+            setDetectMsg(`Found :${p}`);
+            return;
+          }
+        } catch { /* try next */ }
+      }
     }
     setDetectMsg('Not found');
   };
@@ -362,7 +365,7 @@ const NetworkPanel = ({
                 type="text"
                 data-testid={`network-private-port-${comp.id}`}
                 value={currentPort}
-                placeholder="5099"
+                placeholder="5030"
                 onChange={(e) => applyPortOrUrl(e.target.value)}
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -586,9 +589,21 @@ export const NetworkComponentOverlay = React.memo(({
 
   if (networkCapableComps.length === 0 && programmableComps.length === 0) return null;
 
+  const isLoopbackUrl = (u) => /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(String(u || '').trim());
+
   const handleToggleGateway = (compId, isPrivate) => {
+    const comp = (components || []).find((c) => c.id === compId);
+    const existingUrl = String(comp?.attrs?.gatewayUrl || comp?.attrs?.netGatewayUrl || '').trim();
     updateComponentAttr?.(compId, 'privateGateway', isPrivate ? 'true' : 'false');
-    updateComponentAttr?.(compId, 'gateway', isPrivate ? '1' : '0');
+    updateComponentAttr?.(compId, 'gateway', '1');
+    if (isPrivate) {
+      const nextUrl = existingUrl || 'ws://127.0.0.1:5030/api/network-gateway';
+      updateComponentAttr?.(compId, 'gatewayUrl', nextUrl);
+      updateComponentAttr?.(compId, 'netGatewayUrl', nextUrl);
+    } else if (isLoopbackUrl(existingUrl)) {
+      updateComponentAttr?.(compId, 'gatewayUrl', '');
+      updateComponentAttr?.(compId, 'netGatewayUrl', '');
+    }
   };
 
   const handleDownloadPcap = (compId) => {
@@ -600,7 +615,7 @@ export const NetworkComponentOverlay = React.memo(({
 
   const resolveGatewayAddress = (isPrivate) => {
     if (isPrivate) {
-      return 'ws://127.0.0.1:5099/api/network-gateway';
+      return 'ws://127.0.0.1:5030/api/network-gateway';
     }
     const envUrl = import.meta.env?.VITE_PUBLIC_GATEWAY_URL || import.meta.env?.VITE_GATEWAY_URL;
     if (envUrl) return envUrl;
@@ -608,14 +623,16 @@ export const NetworkComponentOverlay = React.memo(({
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       return `${proto}//${window.location.host}/api/network-gateway`;
     }
-    return 'ws://127.0.0.1:5099/api/network-gateway';
+    return 'ws://127.0.0.1:5030/api/network-gateway';
   };
 
   return (
     <>
       {networkCapableComps.map((comp) => {
         const isMenuOpen = activeMenuCompId === comp.id;
-        const isPrivate = comp.attrs?.privateGateway === 'true' || comp.attrs?.gateway === '1';
+        // Single source of truth matching the worker runners: `gateway: "1"` only
+        // opts the board into networking; `privateGateway: "true"` selects Private mode.
+        const isPrivate = String(comp.attrs?.privateGateway ?? '') === 'true';
         const st = boardStats[comp.id] || {};
         const gearAnchor = isProgrammableBoardType(comp.type) ? findVisibleAnchor(comp, components, 10) : null;
         const anchor = isMenuOpen

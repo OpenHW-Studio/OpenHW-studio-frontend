@@ -60,7 +60,7 @@ RUN npm run docs:build
 FROM node:20 AS compile-assets-builder
 WORKDIR /app/assets
 COPY OpenHW-studio-frontend/scripts/bundle-compile-assets.mjs ./bundle-compile-assets.mjs
-COPY . /tmp/build-ctx
+COPY wasm-compiler /tmp/build-ctx/wasm-compiler
 RUN ALLOW_MISSING_WASM_COMPILER=1 node ./bundle-compile-assets.mjs /tmp/build-ctx/wasm-compiler /app/assets/compile-assets && rm -rf /tmp/build-ctx
 
 # Stage 4: Production Nginx
