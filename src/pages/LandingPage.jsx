@@ -38,7 +38,7 @@ const CIRCUIT_IMAGE_MAP = {
   'dc-motor-pwm':            { folder: 'dc-motor-pwm',            file: 'circuit.png' },
   'led-strip':               { folder: 'led-strip',               file: 'circuit.png' },
   'ldr-automatic-light':     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
-  'gas-sensor-led':          { folder: 'gas-sensor-led',          file: 'circuit.png' },
+  'gas-sensor-led':          { folder: 'gas-sensor-led',          file: 'circuit.png', localAsset: '/examples/gas-sensor-led/circuit.png' },
   'motion-sensor-alarm':     { folder: 'motion-sensor-alarm',     file: 'circuit.png', localAsset: '/examples/motion-sensor-alarm/circuit.png' },
   'obstacle-avoiding-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
   'smart-dustbin':           { folder: 'smart-dustbin',           file: 'circuit.png' },
