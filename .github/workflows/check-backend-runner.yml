@@ -1,0 +1,37 @@
+name: Check/Restart Backend Runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      restart:
+        description: 'Restart backend runner service if found'
+        type: boolean
+        default: false
+
+jobs:
+  check_runner:
+    runs-on: self-hosted
+    steps:
+      - name: Inspect runners
+        run: |
+          echo "=== User & host ==="
+          whoami; hostname; uptime
+          echo "=== Runner processes ==="
+          ps -ef | grep -E 'Runner\.(Listener|Worker)' | grep -v grep || true
+          echo "=== Systemd units ==="
+          systemctl list-units --all 'actions.runner.*' --no-pager || true
+          echo "=== Disk ==="
+          df -h
+
+      - name: Restart backend runner
+        if: ${{ inputs.restart == true }}
+        run: |
+          UNIT=$(systemctl list-units --all 'actions.runner.*backend*' --no-legend --plain | awk '{print $1}' | head -n1)
+          if [ -n "$UNIT" ]; then
+            echo "Restarting $UNIT"
+            sudo -n systemctl restart "$UNIT"
+            sudo -n systemctl status "$UNIT" --no-pager -l | head -n 25
+          else
+            echo "No systemd unit matching *backend* found (may not be installed as systemd or different host)"
+            exit 1
+          fi
