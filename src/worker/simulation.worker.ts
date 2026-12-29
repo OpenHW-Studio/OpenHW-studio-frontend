@@ -1057,7 +1057,6 @@ function postRunnerState(stateObj: any, boardId: string) {
             const ids = Object.keys(watched);
             if (Array.isArray(resolvedComponents)) {
                 const set = new Set(ids.map(String));
-                const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
                 const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines) || Array.isArray(c?.state?.digitSegments)));
                 if (rich.length > 0) msg.components = rich;
             }
