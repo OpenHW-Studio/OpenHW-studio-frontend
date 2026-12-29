@@ -32,7 +32,7 @@ const CIRCUIT_IMAGE_MAP = {
   'potentiometer-led':       { folder: 'potentiometer-led',       file: 'circuit.png' },
   'servo-motor':             { folder: 'servo-motor',             file: 'circuit.png' },
   'servo-potentiometer':     { folder: 'servo-potentiometer',     file: 'circuit.png' },
-  'temperature-sensor':      { folder: 'temperature-sensor',      file: 'circuit.png' },
+  'temperature-sensor':      { folder: 'temperature-sensor',      file: 'circuit.png', localAsset: '/examples/temperature-sensor/circuit.png' },
   'temperature-rgb-led':     { folder: 'temperature-rgb-led',     file: 'circuit.png' },
   'dc-motor-l293d':          { folder: 'dc-motor-l293d',          file: 'circuit.png' },
   'dc-motor-pwm':            { folder: 'dc-motor-pwm',            file: 'circuit.png' },
