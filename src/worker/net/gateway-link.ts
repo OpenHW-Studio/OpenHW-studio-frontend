@@ -46,10 +46,14 @@ export const GATEWAY_DEFAULT_URL =
 
 export const GATEWAY_PRIVATE_URL = 'ws://127.0.0.1:5030/api/network-gateway';
 
+function isLoopbackGatewayUrl(url: string): boolean {
+    return /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(url);
+}
+
 export function resolveGatewayUrl(attrUrl?: string, isPrivate?: boolean, runnerUrl?: string): string {
     const cleanAttr = String(attrUrl || '').trim();
-    if (cleanAttr) return cleanAttr;
-    if (isPrivate) return GATEWAY_PRIVATE_URL;
+    if (isPrivate === true) return cleanAttr || GATEWAY_PRIVATE_URL;
+    if (cleanAttr && !(isPrivate === false && isLoopbackGatewayUrl(cleanAttr))) return cleanAttr;
     try {
         const env = (import.meta.env || {}) as unknown as Record<string, string | undefined>;
         const pub = String(env.VITE_PUBLIC_GATEWAY_URL || '').trim();

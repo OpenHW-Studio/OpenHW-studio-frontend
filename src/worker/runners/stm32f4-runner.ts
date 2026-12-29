@@ -3106,7 +3106,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
             const room = this.netSessionId || String(this.boardId || 'f4');
             const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
             const isPrivate = String(battrs?.privateGateway || '') === 'true';
-            const gwUrl = resolveGatewayUrl(battrs?.gatewayUrl, isPrivate, this.netGatewayUrl || GATEWAY_DEFAULT_URL);
+            const gwUrl = resolveGatewayUrl(battrs?.gatewayUrl || battrs?.netGatewayUrl, isPrivate, this.netGatewayUrl || GATEWAY_DEFAULT_URL);
             const link = new GatewayLink(gwUrl, room, {
                 onFrame: (frame: Uint8Array) => {
                     try {

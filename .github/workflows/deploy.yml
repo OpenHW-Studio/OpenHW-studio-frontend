@@ -5,6 +5,12 @@ on:
     branches:
       - develop
   workflow_dispatch:
+    inputs:
+      instant_deploy:
+        description: 'Instant deploy: quick 15s health check instead of 3-min stability watch'
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   test_and_build:
@@ -142,10 +148,11 @@ jobs:
           docker image prune -af
           df -h
 
-      - name: Watch Container Logs & Stability (3 min)
+      - name: Watch Container Logs & Stability (3 min / 15s instant)
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          INSTANT_DEPLOY: ${{ inputs.instant_deploy == true || contains(github.event.head_commit.message, '[instant]') }}
         run: |
           cd /opt/openhw/backend
           send_logs_telegram() {
@@ -171,26 +178,36 @@ jobs:
             exit 1
           fi
 
-          START_RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
-          echo "Watching frontend ($CID) for 3 minutes (initial restarts: $START_RESTARTS)..."
+          if [ "$INSTANT_DEPLOY" = "true" ]; then
+            CHECKS=3
+            INTERVAL=5
+            LABEL="15s (instant deploy)"
+          else
+            CHECKS=18
+            INTERVAL=10
+            LABEL="3 minutes"
+          fi
 
-          for i in $(seq 1 18); do
-            sleep 10
+          START_RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
+          echo "Watching frontend ($CID) for $LABEL (initial restarts: $START_RESTARTS)..."
+
+          for i in $(seq 1 "$CHECKS"); do
+            sleep "$INTERVAL"
             STATUS=$(docker inspect -f '{{.State.Status}}' "$CID" 2>/dev/null || echo missing)
             RESTARTS=$(docker inspect -f '{{.RestartCount}}' "$CID" 2>/dev/null || echo 0)
             OOM=$(docker inspect -f '{{.State.OOMKilled}}' "$CID" 2>/dev/null || echo false)
-            echo "[check $i/18] frontend: status=$STATUS restarts=$RESTARTS oom=$OOM"
+            echo "[check $i/$CHECKS] frontend: status=$STATUS restarts=$RESTARTS oom=$OOM"
 
             if [ "$STATUS" != "running" ] || [ "$RESTARTS" -gt "$START_RESTARTS" ] || [ "$OOM" = "true" ]; then
-              echo "::error::frontend crashed or restarted during 3-minute watch! Logs sent privately to Telegram."
+              echo "::error::frontend crashed or restarted during $LABEL watch! Logs sent privately to Telegram."
               docker inspect -f 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' "$CID" || true
-              send_logs_telegram "🚨 Frontend crashed/restarted during 3-min watch (run ${{ github.run_id }})"
+              send_logs_telegram "🚨 Frontend crashed/restarted during $LABEL watch (run ${{ github.run_id }})"
               exit 1
             fi
           done
 
-          send_logs_telegram "✅ Frontend 3-min post-deploy logs (run ${{ github.run_id }})"
-          echo "3-minute watch complete — container logs sent privately to Telegram."
+          send_logs_telegram "✅ Frontend post-deploy logs ($LABEL, run ${{ github.run_id }})"
+          echo "$LABEL watch complete — container logs sent privately to Telegram."
 
   notify_deployed:
     name: Notify Deployed
