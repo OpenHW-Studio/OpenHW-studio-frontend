@@ -995,18 +995,16 @@ function postRunnerState(stateObj: any, boardId: string) {
             try {
                 const watched = activeTelemetryWatchedParamsMap || {};
                 const ids = Object.keys(watched);
-                if (Array.isArray(resolvedComponents) && ids.length > 0) {
-                    if (Array.isArray(resolvedComponents)) {
-                        const set = new Set(ids.map(String));
-                        const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
-                        const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
-                        if (rich.length > 0) wakeup.components = rich;
-                    }
-                } catch { /* shrink stays shrink on any failure */ }
-                postMessage(wakeup);
-                emitSyncHeartbeat(resolvedBoardId, wakeup);
-                return;
-            }
+                if (Array.isArray(resolvedComponents)) {
+                    const set = new Set(ids.map(String));
+                    const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
+                    if (rich.length > 0) wakeup.components = rich;
+                }
+            } catch { /* shrink stays shrink on any failure */ }
+            postMessage(wakeup);
+            emitSyncHeartbeat(resolvedBoardId, wakeup);
+            return;
+        }
         const msg = (stateObj && typeof stateObj === 'object')
                 ? { ...stateObj, boardId: resolvedBoardId, components: resolvedComponents }
                 : stateObj;
@@ -1057,14 +1055,12 @@ function postRunnerState(stateObj: any, boardId: string) {
             try {
                 const watched = activeTelemetryWatchedParamsMap || {};
                 const ids = Object.keys(watched);
-                if (Array.isArray(resolvedComponents) && ids.length > 0) {
-                    if (Array.isArray(resolvedComponents)) {
-                        const set = new Set(ids.map(String));
-                        const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
-                        const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
-                        if (rich.length > 0) msg.components = rich;
-                    }
-                } catch { /* shrink stays shrink on any failure */ }
+                if (Array.isArray(resolvedComponents)) {
+                    const set = new Set(ids.map(String));
+                    const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
+                    if (rich.length > 0) msg.components = rich;
+                }
+            } catch { /* shrink stays shrink on any failure */ }
             } else if (stateObj.components) {
                 msg.components = resolvedComponents;
             }
