@@ -109,11 +109,15 @@ export function getCloudBaseUrl(): string {
 export function normalizeServerUrl(raw: string | null | undefined): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 512) return null;
+  if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
 
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (parsed.username || parsed.password) {
       return null;
     }
     const path = parsed.pathname.replace(/\/+$/, '');

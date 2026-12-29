@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext.jsx'
+import AuthNavBar from '../../components/auth/AuthNavBar.jsx'
 // import { googleLogin } from '../../services/authService.js'
 
 export default function AdminLoginPage() {
@@ -28,6 +29,7 @@ export default function AdminLoginPage() {
     return (
         <div className="auth-page">
             <div className="auth-card">
+                <AuthNavBar variant="dark" marginBottom="16px" />
                 <div className="auth-logo">
                     <img src="/logo-Photoroom.png" alt="OpenHW-Studio" className="brand-logo brand-logo--admin" />
                 </div>

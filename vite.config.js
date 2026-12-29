@@ -204,6 +204,22 @@ export default defineConfig(({ mode }) => {
       target: 'es2020',
       minify: 'esbuild',
       cssMinify: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('@babel/standalone')) return 'vendor-babel';
+            if (id.includes('monaco-editor') || id.includes('@monaco-editor')) return 'vendor-monaco';
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
+            if (id.includes('html2canvas')) return 'vendor-html2canvas';
+            if (id.includes('jszip')) return 'vendor-jszip';
+            if (id.includes('leaflet')) return 'vendor-leaflet';
+            if (id.includes('@xenova/transformers') || id.includes('onnxruntime')) return 'vendor-ml';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            return undefined;
+          },
+        },
+      },
     },
     resolve: {
       alias: [

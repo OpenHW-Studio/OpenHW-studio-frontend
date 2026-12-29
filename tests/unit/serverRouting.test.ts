@@ -35,6 +35,9 @@ describe('serverRouting', () => {
     expect(normalizeServerUrl('https://openhw-campus.local/api/')).toBe('https://openhw-campus.local/api');
     expect(normalizeServerUrl('javascript:alert(1)')).toBeNull();
     expect(normalizeServerUrl('not-a-url')).toBeNull();
+    expect(normalizeServerUrl('https://user:pass@openhw.local')).toBeNull();
+    expect(normalizeServerUrl(`https://openhw.local/${'a'.repeat(520)}`)).toBeNull();
+    expect(normalizeServerUrl('https://openhw.local\nX-Injected: 1')).toBeNull();
     expect(normalizeServerUrl('')).toBeNull();
   });
 

@@ -2596,6 +2596,11 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     buildLiveMeetingSnapshot,
     replaceFilePath,
     applyLiveMeetingSnapshot,
+    applyRemoteSimulationState,
+    broadcastSimulationControl,
+    remoteRunHandlerRef,
+    remoteStopHandlerRef,
+    liveClientIdRef,
     liveCanEdit,
     liveEditingDisabled,
     handleRequestLiveEditAccess,
@@ -2655,7 +2660,14 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     if (liveApplyingRemoteRef.current) return;
 
     const nextSnapshot = buildLiveMeetingSnapshot();
-    const serializedSnapshot = JSON.stringify(nextSnapshot);
+    const compareSnapshot = { ...nextSnapshot };
+    if (compareSnapshot.simulationState) {
+      compareSnapshot.simulationState = {
+        isRunning: Boolean(compareSnapshot.simulationState.isRunning),
+        isPaused: Boolean(compareSnapshot.simulationState.isPaused),
+      };
+    }
+    const serializedSnapshot = JSON.stringify(compareSnapshot);
     if (serializedSnapshot === lastLiveSyncPayloadRef.current) return;
     lastLiveSyncPayloadRef.current = serializedSnapshot;
 
@@ -2669,6 +2681,7 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
           liveSocketRef.current.send(
             JSON.stringify({
               type: isLiveTeacher ? "teacher:sync" : "student:sync",
+              sourceClientId: liveClientIdRef.current,
               snapshot: nextSnapshot,
             }),
           );
@@ -4124,6 +4137,8 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
     setLiveMeetingStatus,
     isLiveTeacher,
     applyLiveMeetingSnapshot,
+    applyRemoteSimulationState,
+    liveClientIdRef,
     liveMeetingMode,
     liveSocketRef,
     liveApplyingRemoteRef,
@@ -4964,7 +4979,21 @@ export function SimulatorPage({ gamificationMode = false, returnTo = null }) {
       if (!window.__openhwRunRef) window.__openhwRunRef = { current: null };
       window.__openhwRunRef.current = handleRun;
     } catch { /* ignore */ }
+    remoteRunHandlerRef.current = (opts) => handleRun(opts);
   });
+  // ── Run/Stop sync broadcast for Live Classroom Meetings ───────────────────
+  const prevLiveIsRunningRef = useRef(isRunning);
+  useEffect(() => {
+    remoteStopHandlerRef.current = () => {
+      if (isRunningRef.current) handleStop();
+    };
+  });
+  useEffect(() => {
+    if (prevLiveIsRunningRef.current === isRunning) return;
+    prevLiveIsRunningRef.current = isRunning;
+    broadcastSimulationControl(isRunning ? "start" : "stop", { isRunning });
+  }, [broadcastSimulationControl, isRunning]);
+
   const { runFnRef, dispatchTeacherKeyCapture, generateTeacherKey } =
     useTeacherKeyCapture({
       handleRun,

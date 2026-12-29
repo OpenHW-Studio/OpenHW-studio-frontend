@@ -40,6 +40,12 @@ export default function AuthSuccess() {
             return;
           }
 
+          // Strict portal isolation: institute_admin must complete OTP at /institute/login
+          if (data.user.role === 'institute_admin') {
+            navigate('/institute/login?error=' + encodeURIComponent('Please sign in at /institute/login with Email OTP.'), { replace: true });
+            return;
+          }
+
           // Always determine the correct dashboard from the actual role in DB
           const roleDashboard = 
             data.user.role === 'student' ? '/student/dashboard' :

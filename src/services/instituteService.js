@@ -3,7 +3,7 @@
  * API client for the Institute & School IT Manager (`institute_admin`) portal.
  */
 
-import { getToken } from './authService.js';
+import { getToken, getAdminToken } from './authService.js';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -15,6 +15,17 @@ const authHeaders = () => {
   const token = getToken();
   if (!token) {
     throw new Error('No session token found. Please sign in at /institute/login.');
+  }
+  return {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+};
+
+const adminAuthHeaders = () => {
+  const token = getAdminToken();
+  if (!token) {
+    throw new Error('No admin session token found. Please sign in at /admin/login.');
   }
   return {
     Authorization: `Bearer ${token}`,
@@ -215,6 +226,83 @@ export const updateInstituteSettings = async (payload) => {
   return parseResponse(response, 'Failed to save institute settings');
 };
 
+// ─── Institute Relationship Graph (institute_admin) ─────────────────────────
+
+export const getInstituteGraph = async () => {
+  const response = await fetch(`${BASE_URL}/institute/graph`, {
+    method: 'GET',
+    headers: authHeaders(),
+  });
+  return parseResponse(response, 'Failed to load institute graph');
+};
+
+// ─── Global Admin Institute Management & Graph ──────────────────────────────
+
+export const getAdminInstitutes = async () => {
+  const response = await fetch(`${BASE_URL}/admin/institutes`, {
+    method: 'GET',
+    headers: adminAuthHeaders(),
+  });
+  return parseResponse(response, 'Failed to load institutes');
+};
+
+export const createAdminInstitute = async (payload) => {
+  const response = await fetch(`${BASE_URL}/admin/institutes`, {
+    method: 'POST',
+    headers: adminAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(response, 'Failed to create institute');
+};
+
+export const createAdminInstituteManager = async (instituteId, payload) => {
+  const response = await fetch(`${BASE_URL}/admin/institutes/${instituteId}/managers`, {
+    method: 'POST',
+    headers: adminAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(response, 'Failed to add institute manager');
+};
+
+export const createAdminInstituteTeacher = async (instituteId, payload) => {
+  const response = await fetch(`${BASE_URL}/admin/institutes/${instituteId}/teachers`, {
+    method: 'POST',
+    headers: adminAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(response, 'Failed to add teacher');
+};
+
+export const createAdminInstituteStudent = async (instituteId, payload) => {
+  const response = await fetch(`${BASE_URL}/admin/institutes/${instituteId}/students`, {
+    method: 'POST',
+    headers: adminAuthHeaders(),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse(response, 'Failed to add student');
+};
+
+export const getAdminInstituteGraph = async (instituteId = '') => {
+  const qs = instituteId ? `?instituteId=${encodeURIComponent(instituteId)}` : '';
+  const response = await fetch(`${BASE_URL}/admin/institutes/graph${qs}`, {
+    method: 'GET',
+    headers: adminAuthHeaders(),
+  });
+  return parseResponse(response, 'Failed to load relationship graph');
+};
+
+export const patchAdminInstituteNode = async (nodeType, nodeId, payload) => {
+  const response = await fetch(
+    `${BASE_URL}/admin/institutes/nodes/${encodeURIComponent(nodeType)}/${encodeURIComponent(nodeId)}`,
+    {
+      method: 'PATCH',
+      headers: adminAuthHeaders(),
+      body: JSON.stringify(payload),
+    },
+  );
+  return parseResponse(response, `Failed to update ${nodeType}`);
+};
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 export const parseStudentCsv = (csvText) => {
@@ -236,9 +324,9 @@ export const parseStudentCsv = (csvText) => {
   return dataRows
     .map((cols) => ({
       name: cols[nameIdx] || '',
-      email: cols[emailIdx] || '',
+      email: (cols[emailIdx] || '').toLowerCase(),
       ...(passwordIdx >= 0 && cols[passwordIdx] ? { password: cols[passwordIdx] } : {}),
       ...(gradeIdx >= 0 && cols[gradeIdx] ? { grade: cols[gradeIdx] } : {}),
     }))
-    .filter((row) => row.email);
+    .filter((row) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email));
 };

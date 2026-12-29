@@ -157,6 +157,25 @@ describe('InstituteLoginPage', () => {
     fireEvent.click(screen.getByTestId('institute-otp-back'));
     expect(screen.getByTestId('institute-login-form')).toBeTruthy();
   });
+
+  it('reads ?otpToken and scrubs sensitive OAuth query params from the URL bar', async () => {
+    const replaceSpy = vi.spyOn(window.history, 'replaceState');
+
+    render(
+      <MemoryRouter initialEntries={['/institute/login?otpToken=tok-abc&emailMasked=a***%40school.edu']}>
+        <AuthProvider>
+          <InstituteLoginPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('institute-otp-form')).toBeTruthy();
+    });
+    expect(screen.getByTestId('institute-login-info').textContent).toContain('a***@school.edu');
+    expect(replaceSpy).toHaveBeenCalledWith({}, document.title, '/institute/login');
+    replaceSpy.mockRestore();
+  });
 });
 
 describe('InstituteDashboardPage', () => {
@@ -257,6 +276,7 @@ describe('InstituteDashboardPage', () => {
       expect(screen.getByText('Oakridge Academy')).toBeTruthy();
     });
     expect(screen.getByTestId('campus-status-badge').textContent).toContain('Online');
+    expect(screen.getByTestId('institute-mode-pill').textContent).toContain('School LAN');
 
     // Tab 2: Campus Box & LAN Server
     fireEvent.click(screen.getByTestId('institute-tab-campus'));
@@ -284,8 +304,10 @@ describe('InstituteDashboardPage', () => {
       expect(screen.getByText('Grace Hopper')).toBeTruthy();
     });
     fireEvent.change(screen.getByTestId('student-csv-input'), {
-      target: { value: 'name,email\nAlan Turing,alan@school.edu' },
+      target: { value: 'name,email\nAlan Turing,alan@school.edu\nBad Row,not-an-email' },
     });
+    expect(screen.getByTestId('student-csv-preview').textContent).toContain('1 valid row(s) ready');
+    expect(screen.getByTestId('student-csv-invalid-summary').textContent).toContain('1 invalid row(s) will be skipped');
     fireEvent.click(screen.getByTestId('student-import-btn'));
     await waitFor(() => {
       expect(screen.getByText(/Imported 1 student row/)).toBeTruthy();
@@ -306,5 +328,51 @@ describe('InstituteDashboardPage', () => {
     await waitFor(() => {
       expect(screen.getByTestId('institute-dashboard-toast').textContent).toContain('saved');
     });
+  });
+
+  it('paginates the Students table when more than 25 students are returned', async () => {
+    const manyStudents = Array.from({ length: 30 }, (_, i) => ({
+      _id: `s${i + 1}`,
+      name: `Student ${i + 1}`,
+      email: `student${i + 1}@school.edu`,
+      status: 'active',
+    }));
+
+    mockFetch.mockImplementation(async (url) => {
+      const u = String(url);
+      if (u.includes('/institute/overview')) {
+        return jsonResponse({
+          institute: { _id: 'inst-1', name: 'Big School', code: 'BIG01', campusOnline: false },
+          counts: { teachers: 2, students: 30, classrooms: 1 },
+        });
+      }
+      if (u.includes('/institute/students')) {
+        return jsonResponse({ students: manyStudents });
+      }
+      return jsonResponse({});
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/institute/dashboard']}>
+        <AuthProvider>
+          <InstituteDashboardPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('institute-mode-pill').textContent).toContain('OpenHW Cloud');
+    });
+
+    fireEvent.click(screen.getByTestId('institute-tab-students'));
+    await waitFor(() => {
+      expect(screen.getByTestId('students-pagination').textContent).toContain('Showing 1–25 of 30');
+    });
+    expect(screen.getByText('Student 1')).toBeTruthy();
+    expect(screen.queryByText('Student 26')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByTestId('students-pagination').textContent).toContain('Showing 26–30 of 30');
+    expect(screen.getByText('Student 26')).toBeTruthy();
   });
 });

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { getAdminToken, getToken } from './authService.js';
+import { resolveServerUrl } from '../config/serverRouting';
 import { BROWSER_COMPILE_CACHE_REVISION, COMPILER_MODES, getCompilerMode } from '../compile/compilePreference.js';
 import { captureError, summarizeCompileError } from './errorReport.js';
 
@@ -694,36 +695,41 @@ export async function fetchSharedSimulation(shareId) {
 }
 
 export async function createLiveSimulationSession(payload) {
-    const response = await axios.post(`${COMPILER_URL}/live-simulations`, payload, getAdminAuthConfig());
+    const response = await axios.post(`${COMPILER_URL}/live-simulations`, payload, getUserAuthConfig());
     return response.data?.session || null;
 }
 
 export async function fetchLiveSimulationSession(sessionCode) {
-    const response = await axios.get(`${COMPILER_URL}/live-simulations/${encodeURIComponent(sessionCode)}`, getAdminAuthConfig());
+    const response = await axios.get(`${COMPILER_URL}/live-simulations/${encodeURIComponent(sessionCode)}`, getUserAuthConfig());
     return response.data?.session || null;
 }
 
 export async function fetchActiveClassLiveSimulation(classId) {
-    const response = await axios.get(`${COMPILER_URL}/live-simulations/class/${encodeURIComponent(classId)}/active`, getAdminAuthConfig());
+    const response = await axios.get(`${COMPILER_URL}/live-simulations/class/${encodeURIComponent(classId)}/active`, getUserAuthConfig());
     return response.data?.session || null;
 }
 
 export async function endLiveSimulationSession(sessionCode) {
-    const response = await axios.post(`${COMPILER_URL}/live-simulations/${encodeURIComponent(sessionCode)}/end`, {}, getAdminAuthConfig());
+    const response = await axios.post(`${COMPILER_URL}/live-simulations/${encodeURIComponent(sessionCode)}/end`, {}, getUserAuthConfig());
     return response.data || null;
 }
 
-export function buildLiveSimulationWsUrl(sessionCode, role = 'student') {
+export function buildLiveSimulationWsUrl(sessionCode, role = 'student', options = {}) {
     const token = getToken();
-    // In production with a relative /api path, API_ORIGIN is empty.
-    // Fall back to window.location.origin so the WebSocket URL is always absolute.
-    const resolvedOrigin = API_ORIGIN || window.location.origin;
+    const clientId = options?.clientId ? String(options.clientId) : '';
+    // Prefer explicit Campus/Cloud resolveServerUrl().baseUrl override, then API_ORIGIN, then window.location.origin.
+    const routed = typeof resolveServerUrl === 'function' ? resolveServerUrl() : null;
+    const routedUrl = typeof routed === 'string' ? routed : routed?.baseUrl || '';
+    const resolvedOrigin = String(routedUrl || API_ORIGIN || window.location.origin).replace(/\/api\/?$/, '');
     const wsOrigin = resolvedOrigin.replace(/^http/i, 'ws');
     const url = new URL('/api/live-simulations/ws', `${wsOrigin}/`);
     url.searchParams.set('sessionCode', sessionCode);
     url.searchParams.set('role', role);
     if (token) {
         url.searchParams.set('token', token);
+    }
+    if (clientId) {
+        url.searchParams.set('clientId', clientId);
     }
     return url.toString();
 }
