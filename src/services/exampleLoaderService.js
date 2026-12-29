@@ -81,7 +81,7 @@ export const CIRCUIT_IMAGE_MAP = {
   'ldr':                     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
   'ldr-automatic-light':     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
   'gas-sensor-led':          { folder: 'gas-sensor-led',          file: 'circuit.png' },
-  'motion-sensor-alarm':     { folder: 'motion-sensor-alarm',     file: 'circuit.png' },
+  'motion-sensor-alarm':     { folder: 'motion-sensor-alarm',     file: 'circuit.png', localAsset: '/examples/motion-sensor-alarm/circuit.png' },
   'obstacle-avoiding-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
   'smart-dustbin':           { folder: 'smart-dustbin',           file: 'circuit.png' },
   'smart-home-automation':   { folder: 'smart-home-automation',   file: 'circuit.png' },
