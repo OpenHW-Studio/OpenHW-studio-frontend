@@ -47,7 +47,7 @@ const CIRCUIT_IMAGE_MAP = {
   'water-level-indicator':   { folder: 'water-level-indicator',   file: 'circuit.png' },
   'auto-fan-speed':          { folder: 'auto-fan-speed',          file: 'circuit.png' },
   'lcd-scrolling-text':      { folder: 'lcd-scrolling-text',      file: 'circuit.png' },
-  'ultrasonic-distance':     { folder: 'ultrasonic-distance',     file: 'circuit.png' },
+  'ultrasonic-distance':     { folder: 'ultrasonic-distance',     file: 'circuit.png', localAsset: '/examples/ultrasonic-distance/circuit.png' },
   'traffic-light':           { folder: 'traffic-light',           file: 'circuit.png' },
   'up-counter':              { folder: 'up-counter',              file: 'circuit.png' },
   'up-down-counter':         { folder: 'up-down-counter',         file: 'circuit.png' },
