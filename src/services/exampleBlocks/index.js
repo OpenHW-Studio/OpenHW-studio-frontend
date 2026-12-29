@@ -8,7 +8,6 @@ import buzzerBlock from './buzzer.js';
 import rgbLedBlinkBlock from './rgb-led-blink.js';
 import trafficLightBlock from './traffic-light.js';
 import buttonLedBlock from './button-led.js';
-import buttonDebounceBlock from './button-debounce.js';
 import rgbLed3ButtonsBlock from './rgb-led-3-buttons.js';
 import rgbLedSerialBlock from './rgb-led-serial.js';
 import ledPwmBlock from './led-pwm.js';
@@ -47,7 +46,6 @@ export const EXAMPLE_BLOCK_MAP = {
   ["rgb-led-blink"]: rgbLedBlinkBlock,
   ["traffic-light"]: trafficLightBlock,
   ["button-led"]: buttonLedBlock,
-  ["button-debounce"]: buttonDebounceBlock,
   ["rgb-led-3-buttons"]: rgbLed3ButtonsBlock,
   ["rgb-led-serial"]: rgbLedSerialBlock,
   ["led-pwm"]: ledPwmBlock,
@@ -98,7 +96,6 @@ export {
   rgbLedBlinkBlock,
   trafficLightBlock,
   buttonLedBlock,
-  buttonDebounceBlock,
   rgbLed3ButtonsBlock,
   rgbLedSerialBlock,
   ledPwmBlock,

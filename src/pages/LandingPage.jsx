@@ -28,7 +28,6 @@ const CIRCUIT_IMAGE_MAP = {
   'rgb-led-blink':           { folder: 'rgb-led-blink',           file: 'circuit.png' },
   'rgb-led-serial':          { folder: 'rgb-led-serial',          file: 'circuit.png' },
   'rgb-led-3-buttons':       { folder: 'rgb-led-3-buttons',       file: 'circuit.png' },
-  'button-debounce':         { folder: 'button-debounce',         file: 'circuit.png' },
   'button-led':              { folder: 'button-led',              file: 'circuit.png' },
   'potentiometer-led':       { folder: 'potentiometer-led',       file: 'circuit.png' },
   'servo-motor':             { folder: 'servo-motor',             file: 'circuit.png' },
@@ -76,7 +75,7 @@ function getCircuitImageUrl(slug, baseUrl) {
 
 const PREFERRED_SLUGS = [
   "led-blink", "rgb-led", "buzzer", "potentiometer", "ldr",
-  "button-debounce", "traffic-light", "led-pwm", "lcd-scrolling-text",
+  "traffic-light", "led-pwm", "lcd-scrolling-text",
 ];
 
 const PROJECT_ICONS = {};
