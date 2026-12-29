@@ -41,12 +41,12 @@ import {
 } from './sab/layout.ts';
 import { barrierAckIdx, barrierCollectAcks, barrierPostStep, createBarrier } from './lockstep-barrier.ts';
 import {
-  bindUartTransportRings,
-  createUartTransport,
-  uartKindFromSource,
-  uartSourceFromKind,
-  uartTransportDrain,
-  uartTransportPushRx,
+    bindUartTransportRings,
+    createUartTransport,
+    uartKindFromSource,
+    uartSourceFromKind,
+    uartTransportDrain,
+    uartTransportPushRx,
 } from './uart-transport.ts';
 import type { SabSerialRing } from './sab/layout.ts';
 import { DebugService } from './debug/service.ts';
@@ -465,7 +465,7 @@ const DISPLAY_COMPONENT_TYPES = new Set([
 
 /** Maps component type → displayType string used in the Render Worker registry. */
 const DISPLAY_TYPE_MAP: Record<string, string> = {
-    'openhw-ili9341':      'ili9341',
+    'openhw-ili9341': 'ili9341',
     'openhw-ssd1306-oled': 'ssd1306',
 };
 
@@ -825,21 +825,21 @@ function routeDisplayFrames(components: any[]): any[] {
             type: 'DISPLAY_FRAME',
             compId: String(comp.id || '').trim(),
             displayType,
-            width:  comp.state?.width  ?? (displayType === 'ili9341' ? 240 : 128),
+            width: comp.state?.width ?? (displayType === 'ili9341' ? 240 : 128),
             height: comp.state?.height ?? (displayType === 'ili9341' ? 320 : 64),
             buffer: bufferForWorker,
             state: {
-                powerOn:          comp.state?.powerOn,
-                reset:            comp.state?.reset,
+                powerOn: comp.state?.powerOn,
+                reset: comp.state?.reset,
                 // SSD1306 state fields
-                vram:             comp.state?.vram,
-                displayOn:        comp.state?.displayOn,
-                invert:           comp.state?.invert,
-                allOn:            comp.state?.allOn,
+                vram: comp.state?.vram,
+                displayOn: comp.state?.displayOn,
+                invert: comp.state?.invert,
+                allOn: comp.state?.allOn,
                 displayStartLine: comp.state?.displayStartLine,
-                segmentRemap:     comp.state?.segmentRemap,
-                comScanDir:       comp.state?.comScanDir,
-                displayOffset:    comp.state?.displayOffset,
+                segmentRemap: comp.state?.segmentRemap,
+                comScanDir: comp.state?.comScanDir,
+                displayOffset: comp.state?.displayOffset,
             },
             timestamp: Date.now(),
         };
@@ -996,562 +996,1090 @@ function postRunnerState(stateObj: any, boardId: string) {
                 const watched = activeTelemetryWatchedParamsMap || {};
                 const ids = Object.keys(watched);
                 if (Array.isArray(resolvedComponents) && ids.length > 0) {
-                    const set = new Set(ids.map(String));
-                    const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
-                    if (rich.length > 0) wakeup.components = rich;
-                }
-            } catch { /* shrink stays shrink on any failure */ }
-            postMessage(wakeup);
-            emitSyncHeartbeat(resolvedBoardId, wakeup);
+                    if (Array.isArray(resolvedComponents)) {
+                        const set = new Set(ids.map(String));
+                        const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
+                        const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
+                        if (rich.length > 0) wakeup.components = rich;
+                    }
+                } catch { /* shrink stays shrink on any failure */ }
+                postMessage(wakeup);
+                emitSyncHeartbeat(resolvedBoardId, wakeup);
+                return;
+            }
+        const msg = (stateObj && typeof stateObj === 'object')
+                ? { ...stateObj, boardId: resolvedBoardId, components: resolvedComponents }
+                : stateObj;
+
+            if (isRecordingTrace) {
+                handleRecorderState(msg, resolvedBoardId);
+            }
+
+            sabBenchBytesTotal += compBytes;
+            sabBenchFrames += 1;
+            sabBenchLastComponentsBytes = compBytes;
+            postMessage(msg);
+            emitSyncHeartbeat(resolvedBoardId, msg);
             return;
         }
-        const msg = (stateObj && typeof stateObj === 'object')
-            ? { ...stateObj, boardId: resolvedBoardId, components: resolvedComponents }
-            : stateObj;
 
-        if (isRecordingTrace) {
-            handleRecorderState(msg, resolvedBoardId);
+        if (stateObj.type !== 'state') {
+            if (isRecordingTrace) {
+                handleRecorderState(stateObj, resolvedBoardId);
+            }
+            postMessage({ ...stateObj, boardId: resolvedBoardId });
+            return;
         }
 
-        sabBenchBytesTotal += compBytes;
-        sabBenchFrames += 1;
-        sabBenchLastComponentsBytes = compBytes;
-        postMessage(msg);
-        emitSyncHeartbeat(resolvedBoardId, msg);
-        return;
-    }
+        const msg: any = { type: 'state', boardId: resolvedBoardId };
 
-    if (stateObj.type !== 'state') {
-        if (isRecordingTrace) {
-            handleRecorderState(stateObj, resolvedBoardId);
+        if (stateObj.pins) msg.pins = stateObj.pins;
+        if (stateObj.simTimeMs) msg.simTimeMs = stateObj.simTimeMs;
+        if ((stateObj as any).dirtySlots) msg.dirtySlots = (stateObj as any).dirtySlots;
+        if ((stateObj as any)._emitSeq !== undefined) msg._emitSeq = (stateObj as any)._emitSeq;
+        if ((stateObj as any)._emitTime !== undefined) msg._emitTime = (stateObj as any)._emitTime;
+        // Small channels pass through untouched (pins drive transition counts +
+        // plotter; analog/perf/neopixels are tiny). Only the components
+        // array shrinks — see below.
+        if ((stateObj as any).analog !== undefined) msg.analog = (stateObj as any).analog;
+        if ((stateObj as any).perf !== undefined) msg.perf = (stateObj as any).perf;
+        if ((stateObj as any).neopixels !== undefined) msg.neopixels = (stateObj as any).neopixels;
+
+        // Dirty-notify + SAB-mirror (same shape as the single-board fast path):
+        // when the runner publishes slots into the shared SAB, the UI rAF
+        // reader already mirrors them into liveOop — so the components array
+        // shrinks to rich-selected detail only, and unselected traffic stays on
+        // SAB with zero postMessage bytes. Trace recording keeps full payloads.
+        const canShrinkMulti = !!(stateObj as any)?.sabFastPath && !isRecordingTrace;
+        if (canShrinkMulti) {
+            msg.sabWakeup = true;
+            msg.seq = (stateObj as any)._emitSeq ?? 0;
+            try {
+                const watched = activeTelemetryWatchedParamsMap || {};
+                const ids = Object.keys(watched);
+                if (Array.isArray(resolvedComponents) && ids.length > 0) {
+                    if (Array.isArray(resolvedComponents)) {
+                        const set = new Set(ids.map(String));
+                        const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
+                        const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines)));
+                        if (rich.length > 0) msg.components = rich;
+                    }
+                } catch { /* shrink stays shrink on any failure */ }
+            } else if (stateObj.components) {
+                msg.components = resolvedComponents;
+            }
+
+            if (isRecordingTrace) {
+                handleRecorderState(msg, resolvedBoardId);
+            }
+
+            sabBenchBytesTotal += compBytes;
+            sabBenchFrames += 1;
+            sabBenchLastComponentsBytes = compBytes;
+            postMessage(msg);
+            emitSyncHeartbeat(resolvedBoardId, msg);
         }
-        postMessage({ ...stateObj, boardId: resolvedBoardId });
-        return;
-    }
 
-    const msg: any = { type: 'state', boardId: resolvedBoardId };
+        function handleRecorderState(stateObj: any, boardId: string) {
+            if (!isRecordingTrace) return;
+            const activeRunner = mode === 'single' ? runner : boardRunners.get(boardId);
+            if (!activeRunner) return;
 
-    if (stateObj.pins) msg.pins = stateObj.pins;
-    if (stateObj.simTimeMs) msg.simTimeMs = stateObj.simTimeMs;
-    if ((stateObj as any).dirtySlots) msg.dirtySlots = (stateObj as any).dirtySlots;
-    if ((stateObj as any)._emitSeq !== undefined) msg._emitSeq = (stateObj as any)._emitSeq;
-    if ((stateObj as any)._emitTime !== undefined) msg._emitTime = (stateObj as any)._emitTime;
-    // Small channels pass through untouched (pins drive transition counts +
-    // plotter; analog/perf/neopixels are tiny). Only the components
-    // array shrinks — see below.
-    if ((stateObj as any).analog !== undefined) msg.analog = (stateObj as any).analog;
-    if ((stateObj as any).perf !== undefined) msg.perf = (stateObj as any).perf;
-    if ((stateObj as any).neopixels !== undefined) msg.neopixels = (stateObj as any).neopixels;
+            const nowMs = activeRunner.getSimulatedTimeMs?.() ?? 0;
 
-    // Dirty-notify + SAB-mirror (same shape as the single-board fast path):
-    // when the runner publishes slots into the shared SAB, the UI rAF
-    // reader already mirrors them into liveOop — so the components array
-    // shrinks to rich-selected detail only, and unselected traffic stays on
-    // SAB with zero postMessage bytes. Trace recording keeps full payloads.
-    const canShrinkMulti = !!(stateObj as any)?.sabFastPath && !isRecordingTrace;
-    if (canShrinkMulti) {
-        msg.sabWakeup = true;
-        msg.seq = (stateObj as any)._emitSeq ?? 0;
-        try {
-            const watched = activeTelemetryWatchedParamsMap || {};
-            const ids = Object.keys(watched);
-            if (Array.isArray(resolvedComponents) && ids.length > 0) {
-                const set = new Set(ids.map(String));
-                const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
-                if (rich.length > 0) msg.components = rich;
+            // Stop recording if we hit the cutoff
+            if (nowMs - traceCaptureStartMs > traceCutoffMs) {
+                isRecordingTrace = false;
+                finalizeRecorderTrace();
+                return;
             }
-        } catch { /* shrink stays shrink on any failure */ }
-    } else if (stateObj.components) {
-        msg.components = resolvedComponents;
-    }
 
-    if (isRecordingTrace) {
-        handleRecorderState(msg, resolvedBoardId);
-    }
-
-    sabBenchBytesTotal += compBytes;
-    sabBenchFrames += 1;
-    sabBenchLastComponentsBytes = compBytes;
-    postMessage(msg);
-    emitSyncHeartbeat(resolvedBoardId, msg);
-}
-
-function handleRecorderState(stateObj: any, boardId: string) {
-    if (!isRecordingTrace) return;
-    const activeRunner = mode === 'single' ? runner : boardRunners.get(boardId);
-    if (!activeRunner) return;
-    
-    const nowMs = activeRunner.getSimulatedTimeMs?.() ?? 0;
-    
-    // Stop recording if we hit the cutoff
-    if (nowMs - traceCaptureStartMs > traceCutoffMs) {
-        isRecordingTrace = false;
-        finalizeRecorderTrace();
-        return;
-    }
-
-    // 1. Process Pin Changes
-    if (stateObj.type === 'state' && stateObj.pins) {
-        for (const pinId in stateObj.pins) {
-            const newState = !!stateObj.pins[pinId];
-            const prevState = traceLastPinStates[pinId];
-            if (prevState === undefined) {
-                traceLastPinStates[pinId] = newState;
-                continue; // baseline
+            // 1. Process Pin Changes
+            if (stateObj.type === 'state' && stateObj.pins) {
+                for (const pinId in stateObj.pins) {
+                    const newState = !!stateObj.pins[pinId];
+                    const prevState = traceLastPinStates[pinId];
+                    if (prevState === undefined) {
+                        traceLastPinStates[pinId] = newState;
+                        continue; // baseline
+                    }
+                    if (newState !== prevState) {
+                        traceBuffer.push({ PinChange: { pin: pinId, state: newState, time_ms: Math.floor(nowMs) } });
+                        traceLastPinStates[pinId] = newState;
+                    }
+                }
             }
-            if (newState !== prevState) {
-                traceBuffer.push({ PinChange: { pin: pinId, state: newState, time_ms: Math.floor(nowMs) } });
-                traceLastPinStates[pinId] = newState;
+
+            // 2. Process Serial (+ agent trace tap — watch-scoped, zero-cost unwatched).
+            if (stateObj.type === 'serial') {
+                traceBuffer.push({ SerialOutput: { data: stateObj.data, time_ms: Math.floor(nowMs) } });
+                try {
+                    agentRecorder.pushSerial(
+                        String((stateObj as any)?.boardId || boardId || 'default'),
+                        String((stateObj as any)?.data ?? ''),
+                        String((stateObj as any)?.source || 'uart'),
+                        Number((stateObj as any)?.cycles) || 0,
+                        Number((stateObj as any)?.simTimeMs) || 0,
+                    );
+                } catch { /* trace tap never breaks ingest */ }
             }
-        }
-    }
-    
-    // 2. Process Serial (+ agent trace tap — watch-scoped, zero-cost unwatched).
-    if (stateObj.type === 'serial') {
-        traceBuffer.push({ SerialOutput: { data: stateObj.data, time_ms: Math.floor(nowMs) } });
-        try {
-            agentRecorder.pushSerial(
-                String((stateObj as any)?.boardId || boardId || 'default'),
-                String((stateObj as any)?.data ?? ''),
-                String((stateObj as any)?.source || 'uart'),
-                Number((stateObj as any)?.cycles) || 0,
-                Number((stateObj as any)?.simTimeMs) || 0,
-            );
-        } catch { /* trace tap never breaks ingest */ }
-    }
-    
-    // 3. Process Component State (deltas + agent trace tap).
-    if (stateObj.components && Array.isArray(stateObj.components)) {
-        for (const comp of stateObj.components) {
-            const cid = comp.id;
-            const metrics = comp.metrics || {};
-            const custom = metrics.custom || comp.customTelemetry || comp._metrics?.customTelemetry || {};
-            const stateLike = comp.state && typeof comp.state === 'object' ? comp.state : {};
-            const emitSource = Object.keys(custom).length > 0 ? custom : stateLike;
 
-            for (const key in emitSource) {
-                const val = emitSource[key];
-                const stateKey = `${cid}:${key}`;
-                const serialized = typeof val === 'object' && val !== null ? JSON.stringify(val) : val;
-                const lastSerialized = traceLastComponentStates[stateKey];
+            // 3. Process Component State (deltas + agent trace tap).
+            if (stateObj.components && Array.isArray(stateObj.components)) {
+                for (const comp of stateObj.components) {
+                    const cid = comp.id;
+                    const metrics = comp.metrics || {};
+                    const custom = metrics.custom || comp.customTelemetry || comp._metrics?.customTelemetry || {};
+                    const stateLike = comp.state && typeof comp.state === 'object' ? comp.state : {};
+                    const emitSource = Object.keys(custom).length > 0 ? custom : stateLike;
 
-                if (lastSerialized === undefined || lastSerialized !== serialized) {
-                    traceBuffer.push({ ComponentState: { id: cid, key: key, value: val, time_ms: Math.floor(nowMs) } });
-                    traceLastComponentStates[stateKey] = serialized;
-                    try {
-                        agentRecorder.pushComponentState(
-                            String(cid), String(key), val,
+                    for (const key in emitSource) {
+                        const val = emitSource[key];
+                        const stateKey = `${cid}:${key}`;
+                        const serialized = typeof val === 'object' && val !== null ? JSON.stringify(val) : val;
+                        const lastSerialized = traceLastComponentStates[stateKey];
+
+                        if (lastSerialized === undefined || lastSerialized !== serialized) {
+                            traceBuffer.push({ ComponentState: { id: cid, key: key, value: val, time_ms: Math.floor(nowMs) } });
+                            traceLastComponentStates[stateKey] = serialized;
+                            try {
+                                agentRecorder.pushComponentState(
+                                    String(cid), String(key), val,
+                                    Number((stateObj as any)?.cycles) || 0,
+                                    Number((stateObj as any)?.simTimeMs) || 0,
+                                );
+                            } catch { /* tap never breaks ingest */ }
+                        }
+                    }
+                }
+            }
+            // 4. Pin changes → agent trace (watch-scoped).
+            try {
+                const pins = (stateObj as any)?.pins;
+                if (pins && typeof pins === 'object') {
+                    for (const pin of Object.keys(pins)) {
+                        agentRecorder.pushPinChange(
+                            String((stateObj as any)?.boardId || boardId || 'default'),
+                            String(pin), !!pins[pin],
                             Number((stateObj as any)?.cycles) || 0,
                             Number((stateObj as any)?.simTimeMs) || 0,
                         );
-                    } catch { /* tap never breaks ingest */ }
+                    }
                 }
-            }
+            } catch { /* tap never breaks ingest */ }
         }
-    }
-    // 4. Pin changes → agent trace (watch-scoped).
-    try {
-        const pins = (stateObj as any)?.pins;
-        if (pins && typeof pins === 'object') {
-            for (const pin of Object.keys(pins)) {
-                agentRecorder.pushPinChange(
-                    String((stateObj as any)?.boardId || boardId || 'default'),
-                    String(pin), !!pins[pin],
-                    Number((stateObj as any)?.cycles) || 0,
-                    Number((stateObj as any)?.simTimeMs) || 0,
-                );
-            }
-        }
-    } catch { /* tap never breaks ingest */ }
-}
 
-async function finalizeRecorderTrace() {
-    if (captureFlushInterval) {
-        clearInterval(captureFlushInterval);
-        captureFlushInterval = null;
-    }
-    console.log(`[SimWorker:Recorder] Trace capture complete. Generating binary key via grading engine...`);
-    const telemetryPayload = {
-        events: traceBuffer,
-        serial: "",
-        duration_ms: traceCutoffMs,
-        error: null,
-        crashed: false,
-        rich_metrics: null, // we skip deep snapshot for this proxy mode
-        coverage_issues: [],
-        ignored_events: []
-    };
-    
-    try {
-        // Delegate to grading worker natively inside the worker
-        const gradingWorkerMod = await import('./grading-engine.worker.ts');
-        // Actually, we can just send it back to the main thread and let GradingPage package it!
-        // Wait, the main thread F1MenuOverlay doesn't have the GradingWorker initialized.
-        // We can just post a special message back to the UI, and the UI will spawn the GradingWorker to bundle it.
-        postMessage({ 
-            type: 'TEACHER_KEY_CAPTURE_COMPLETE', 
-            telemetry: telemetryPayload,
-            projectJson: traceActiveProjectJson,
-            board: traceBoardId,
-            component: traceComponentId
-        });
-    } catch (e) {
-        console.error("Failed to finalize trace:", e);
-    }
-}
-
-function isSoftSerialLabel(label: string): boolean {
-    const key = String(label || '').trim().toLowerCase();
-    return key === 'softserial' || key === 'soft-serial' || key === 'soft_uart' || key === 'soft-uart' || key === 'softuart';
-}
-
-// UART ingest shared by the uart-tx postMessage path and the SAB-ring
-// tick-drain: monitor (line-buffered coherence) + recorder tap + routing.
-// Identical downstream calls either way — transport only.
-function ingestWorkerUartByte(targetBoardId: string, kind: number, value: number): void {
-    const source = uartSourceFromKind(kind);
-    const char = String.fromCharCode(value & 0xff);
-    pushSerialLineByte(targetBoardId, char, source, value & 0xff);
-    try {
-        agentRecorder.pushSerial(targetBoardId, char, source);
-    } catch { /* tap never breaks serial */ }
-    routeUartByte(targetBoardId, value & 0xff, source);
-}
-
-function routeUartByte(sourceBoardId: string, value: number, sourceLabel = 'uart0') {
-    const sourceRunner = boardRunners.get(sourceBoardId) ?? null;
-    const sourceType = boardTypes.get(sourceBoardId) || boardWorkerTypes.get(sourceBoardId) || '';
-    const sourceBaud = sourceRunner?.getSerialBaudRate?.() ?? 9600;
-    const fromSoftSerial = isSoftSerialLabel(sourceLabel);
-
-    for (const [targetBoardId, targetRunner] of boardRunners.entries()) {
-        if (targetBoardId === sourceBoardId) continue;
-
-        const targetType = boardTypes.get(targetBoardId) || '';
-        const uartRoute = fromSoftSerial
-            ? { connected: false, targetSource: null }
-            : resolveUartRoute(sourceBoardId, sourceType, targetBoardId, targetType, areConnected, sourceLabel);
-        const softLinked = areBoardsSoftSerialConnected(sourceBoardId, sourceType, targetBoardId, targetType, areConnected);
-
-        if (uartRoute.connected || softLinked) {
-            targetRunner.setSerialBaudRate(sourceBaud);
-            if (uartRoute.connected && typeof (targetRunner as any).serialRxByteFromSource === 'function') {
-                (targetRunner as any).serialRxByteFromSource(value, uartRoute.targetSource || 'uart0');
-            } else if (softLinked && typeof (targetRunner as any).softSerialRxByte === 'function') {
-                (targetRunner as any).softSerialRxByte(value);
-            } else {
-                targetRunner.serialRxByte(value);
-            }
-        }
-    }
-
-    // Board-worker targets: same routing decision; delivery via the SAB
-    // transport RX ring when the target is ring-capable, else the legacy
-    // SERIAL_RX post (their RX ring is the same shared SAB either way —
-    // the ring is just the batched wakeup-free path).
-    for (const [targetBoardId, targetWorker] of boardWorkers.entries()) {
-        if (targetBoardId === sourceBoardId) continue;
-        const targetType = boardWorkerTypes.get(targetBoardId) || '';
-        const uartRoute = fromSoftSerial
-            ? { connected: false, targetSource: null as string | null }
-            : resolveUartRoute(sourceBoardId, sourceType, targetBoardId, targetType, areConnected, sourceLabel);
-        const softLinked = areBoardsSoftSerialConnected(sourceBoardId, sourceType, targetBoardId, targetType, areConnected);
-        if (uartRoute.connected || softLinked) {
-            const kind = uartRoute.connected
-                ? uartKindFromSource(uartRoute.targetSource || 'uart0')
-                : uartKindFromSource('softserial');
-            const rings = uartTransportRings.get(targetBoardId);
-            if (boardWorkerUart.get(targetBoardId) === true && rings) {
-                try { uartTransportPushRx(rings.rx, kind, value & 0xff); } catch { /* ring push never breaks routing */ }
-                continue;
-            }
-            try {
-                targetWorker.postMessage({
-                    type: 'SERIAL_RX',
-                    bytes: [value & 0xff],
-                    source: uartRoute.connected ? (uartRoute.targetSource || 'uart0') : 'softserial',
-                });
-            } catch { /* ignore */ }
-        }
-    }
-}
-
-let activeTelemetryEnabled = false;
-let activeTelemetryMode = 'detail';
-let activeTelemetryWatchedParamsMap: Record<string, string[]> = {};
-let activeDeepSiliconEnabled = false;
-
-// ── Teacher Key Recorder State ──────────────────────────────────────────────
-let isRecordingTrace = false;
-let traceCutoffMs = 0;
-let traceBuffer: any[] = [];
-let traceComponentMetrics: Record<string, any> = {};
-let traceLastComponentStates: Record<string, string> = {};
-let traceLastPinStates: Record<string, boolean> = {};
-let traceDeepSnapshotCache: any = null;
-let traceActiveProjectJson: string | null = null;
-let traceBoardId: string | null = null;
-let traceComponentId: string | null = null;
-let traceCaptureStartMs = 0;
-let captureFlushInterval: any = null;
-
-// ── Early Hardware Message Queue ─────────────────────────────────────────────
-let isInitializingRunners = false;
-let earlyHardwareMessages: any[] = [];
-
-function emitComponentStateEventsToTrace(snapshot: any, timeMs: number) {
-    if (snapshot && Array.isArray(snapshot.components)) {
-        for (const comp of snapshot.components) {
-            const cid = comp.id;
-            const stateLike = comp.state && typeof comp.state === 'object' ? comp.state : {};
-            const metrics = comp.metrics || {};
-            const custom = metrics.custom || comp.customTelemetry || comp._metrics?.customTelemetry || {};
-            const emitSource = Object.keys(custom).length > 0 ? custom : stateLike;
-            
-            for (const key in emitSource) {
-                const val = emitSource[key];
-                const stateKey = `${cid}:${key}`;
-                const serialized = typeof val === 'object' && val !== null ? JSON.stringify(val) : val;
-                
-                traceBuffer.push({ ComponentState: { id: cid, key: key, value: val, time_ms: timeMs } });
-                traceLastComponentStates[stateKey] = serialized;
-            }
-        }
-    }
-}
-
-
-
-const coreMessageHandler = async (e: MessageEvent) => {
-    const data = e.data;
-
-    // ── Render Worker port handshake ──────────────────────────────────────────
-    if (data.type === 'SET_RENDER_PORT') {
-        const port: MessagePort = data.port;
-        console.log('[SimWorker] SET_RENDER_PORT message received, port:', !!port);
-        if (port && typeof port.postMessage === 'function') {
-            renderWorkerPort = port;
-            renderWorkerPort.start();
-            console.log('[SimWorker] renderWorkerPort successfully registered and started');
-        }
-        return;
-    }
-
-    if (data.type === 'START_KEY_CAPTURE') {
-        console.log('[SimWorker] START_KEY_CAPTURE received. Preparing telemetry buffer...');
-        isRecordingTrace = true;
-        traceBuffer = [];
-        traceBoardId = data.board;
-        traceComponentId = data.component;
-        traceActiveProjectJson = data.projectJson;
-        const activeRunner = mode === 'single' ? runner : boardRunners.get(traceBoardId || "");
-        traceCaptureStartMs = activeRunner?.getSimulatedTimeMs?.() ?? 0;
-        traceCutoffMs = data.durationMs || 7900;
-        
-        console.log(`[SimWorker] Telemetry recording started for ${traceCutoffMs}ms`);
-
-        if (captureFlushInterval) clearInterval(captureFlushInterval);
-        captureFlushInterval = setInterval(() => {
-            const runnerToFlush = mode === 'single' ? runner : boardRunners.get(traceBoardId || "");
-            if (runnerToFlush && typeof (runnerToFlush as any).forceEmitState === 'function') {
-                (runnerToFlush as any).forceEmitState();
-            }
-        }, 16.6);
-
-        setTimeout(() => {
+        async function finalizeRecorderTrace() {
             if (captureFlushInterval) {
                 clearInterval(captureFlushInterval);
                 captureFlushInterval = null;
             }
-            console.log(`[SimWorker] Telemetry recording finished. Collected ${traceBuffer.length} frames.`);
-            isRecordingTrace = false;
-            postMessage({
-                type: 'TEACHER_KEY_CAPTURE_COMPLETE',
-                telemetry: traceBuffer,
-                board: traceBoardId,
-                component: traceComponentId,
-                projectJson: traceActiveProjectJson
-            });
-            traceBuffer = [];
-        }, traceCutoffMs);
-        return;
-    }
+            console.log(`[SimWorker:Recorder] Trace capture complete. Generating binary key via grading engine...`);
+            const telemetryPayload = {
+                events: traceBuffer,
+                serial: "",
+                duration_ms: traceCutoffMs,
+                error: null,
+                crashed: false,
+                rich_metrics: null, // we skip deep snapshot for this proxy mode
+                coverage_issues: [],
+                ignored_events: []
+            };
 
-    // ── Smart Prefetching ─────────────────────────────────────────────────────
-    if (data.type === 'PRELOAD_RUNNERS') {
-        // Board-specific runners (pico-emu, esp32-emu, stm32f4-emu,
-        // stm32f1-emu) prefetch from scratch here. AVR is the only bundled
-        // runner; prefetch it unconditionally.
-        import('./runners/avr-runner.ts').catch(() => {});
-        return;
-    }
-
-    // ── Network Worker removed pending WiFi/IP engine reimplementation
-    // (SET_NET_PORT handshake + PCAP download deleted with it).
-
-    if (data.type === 'START') {
-        const {
-            hex,
-            components,
-            wires,
-            customLogics,
-            boardHexMap,
-            boardElfMap,
-            boardBleMap,
-            baudRate,
-            boardBaudMap,
-            debugSyncHeartbeat,
-            speed,
-            telemetryEnabled,
-            telemetryMode,
-        } = data;
-        const initialSpeed = Number(speed ?? 1.0);
-        activeTelemetryEnabled = !!telemetryEnabled;
-        activeTelemetryMode = telemetryMode || 'detail';
-        activeTelemetryWatchedParamsMap = data.watchedParamsMap || {};
-        activeDeepSiliconEnabled = !!data.deepSilicon;
-
-        stopAllRunners();
-        syncValidationEnabled = !!debugSyncHeartbeat;
-        resetSyncValidationState();
-        attachCommandRings(data);
-
-        // --- INJECT TEMPORARY SANDBOX LOGIC ---
-        if (customLogics && Array.isArray(customLogics)) {
-            customLogics.forEach((cl: any) => {
-                try {
-                    assertSafeDynamicModule(cl.code, `${cl.type || 'custom'} logic`);
-                    const exportsObj: any = {};
-                    const requireFn = (mod: string) => {
-                        if (mod.includes('BaseComponent')) return { BaseComponent };
-                        return {};
-                    };
-                    // codeql[js/code-injection] - Intentional dynamic evaluation for custom simulation logic.
-                    // Globals are shadowed to provide a hardened sandbox environment.
-                    const evalFn = new Function(
-                        'exports', 'require', 'self', 'globalThis', 'window', 'document', 'location', 'console',
-                        `"use strict";\n${cl.code}`
-                    );
-                    evalFn(exportsObj, requireFn, undefined, undefined, undefined, undefined, undefined, console);
-
-                    const LogicClass = exportsObj[Object.keys(exportsObj)[0]] || exportsObj.default;
-                    if (LogicClass) {
-                        // Tag dynamically-injected classes so runners can give
-                        // them generic pin re-propagation (no hardcoded branch
-                        // exists for arbitrary custom types).
-                        (LogicClass as any).__openhwCustomInjected = true;
-                        LOGIC_REGISTRY[cl.type] = LogicClass;
-                        COMPONENT_PINS[cl.type] = cl.pins;
-                        console.log(`[Worker] Sandbox injected component logic for: ${cl.type}`);
-                    }
-                } catch (e) {
-                    console.error(`[Worker] Failed to inject sandbox logic for ${cl.type}:`, e);
-                }
-            });
+            try {
+                // Delegate to grading worker natively inside the worker
+                const gradingWorkerMod = await import('./grading-engine.worker.ts');
+                // Actually, we can just send it back to the main thread and let GradingPage package it!
+                // Wait, the main thread F1MenuOverlay doesn't have the GradingWorker initialized.
+                // We can just post a special message back to the UI, and the UI will spawn the GradingWorker to bundle it.
+                postMessage({
+                    type: 'TEACHER_KEY_CAPTURE_COMPLETE',
+                    telemetry: telemetryPayload,
+                    projectJson: traceActiveProjectJson,
+                    board: traceBoardId,
+                    component: traceComponentId
+                });
+            } catch (e) {
+                console.error("Failed to finalize trace:", e);
+            }
         }
 
-        const programmableBoards = (components || []).filter((c: any) => isProgrammableBoardType(c.type));
-        const sharedPeripheralComponents = (components || []).filter((c: any) => !isProgrammableBoardType(c.type));
+        function isSoftSerialLabel(label: string): boolean {
+            const key = String(label || '').trim().toLowerCase();
+            return key === 'softserial' || key === 'soft-serial' || key === 'soft_uart' || key === 'soft-uart' || key === 'softuart';
+        }
 
-        if (programmableBoards.length <= 1) {
-            mode = 'single';
-            const singleBoardComp = programmableBoards[0] || null;
-            const singleBoardType = String(singleBoardComp?.type || 'openhw-arduino-uno');
-            const singleBoardId = singleBoardComp?.id;
-            console.log(`[Worker] Creating runner for board: ${singleBoardType}, boardId: ${singleBoardId}`);
+        // UART ingest shared by the uart-tx postMessage path and the SAB-ring
+        // tick-drain: monitor (line-buffered coherence) + recorder tap + routing.
+        // Identical downstream calls either way — transport only.
+        function ingestWorkerUartByte(targetBoardId: string, kind: number, value: number): void {
+            const source = uartSourceFromKind(kind);
+            const char = String.fromCharCode(value & 0xff);
+            pushSerialLineByte(targetBoardId, char, source, value & 0xff);
             try {
-                // Single-board firmware: boardHexMap wins (UF2/bin/hex/ELF or
-                // PYSCRIPT: sentinel), else the legacy top-level hex blob.
-                const singleRaw = (singleBoardId && (boardHexMap as any)?.[singleBoardId])
-                    || (singleBoardComp as any)?.attrs?.firmwareHex
-                    || (singleBoardComp as any)?.attrs?.hex
-                    || hex;
-                let singleHex = singleRaw;
-                let singlePyScript = '';
-                if (typeof singleRaw === 'string' && singleRaw.startsWith('PYSCRIPT:')) {
-                    singlePyScript = singleRaw.slice('PYSCRIPT:'.length);
-                    singleHex = '';
+                agentRecorder.pushSerial(targetBoardId, char, source);
+            } catch { /* tap never breaks serial */ }
+            routeUartByte(targetBoardId, value & 0xff, source);
+        }
+
+        function routeUartByte(sourceBoardId: string, value: number, sourceLabel = 'uart0') {
+            const sourceRunner = boardRunners.get(sourceBoardId) ?? null;
+            const sourceType = boardTypes.get(sourceBoardId) || boardWorkerTypes.get(sourceBoardId) || '';
+            const sourceBaud = sourceRunner?.getSerialBaudRate?.() ?? 9600;
+            const fromSoftSerial = isSoftSerialLabel(sourceLabel);
+
+            for (const [targetBoardId, targetRunner] of boardRunners.entries()) {
+                if (targetBoardId === sourceBoardId) continue;
+
+                const targetType = boardTypes.get(targetBoardId) || '';
+                const uartRoute = fromSoftSerial
+                    ? { connected: false, targetSource: null }
+                    : resolveUartRoute(sourceBoardId, sourceType, targetBoardId, targetType, areConnected, sourceLabel);
+                const softLinked = areBoardsSoftSerialConnected(sourceBoardId, sourceType, targetBoardId, targetType, areConnected);
+
+                if (uartRoute.connected || softLinked) {
+                    targetRunner.setSerialBaudRate(sourceBaud);
+                    if (uartRoute.connected && typeof (targetRunner as any).serialRxByteFromSource === 'function') {
+                        (targetRunner as any).serialRxByteFromSource(value, uartRoute.targetSource || 'uart0');
+                    } else if (softLinked && typeof (targetRunner as any).softSerialRxByte === 'function') {
+                        (targetRunner as any).softSerialRxByte(value);
+                    } else {
+                        targetRunner.serialRxByte(value);
+                    }
                 }
-                runner = await createRunnerForBoard(
-                    singleBoardType,
-                    typeof singleHex === 'string' ? singleHex : hex,
+            }
+
+            // Board-worker targets: same routing decision; delivery via the SAB
+            // transport RX ring when the target is ring-capable, else the legacy
+            // SERIAL_RX post (their RX ring is the same shared SAB either way —
+            // the ring is just the batched wakeup-free path).
+            for (const [targetBoardId, targetWorker] of boardWorkers.entries()) {
+                if (targetBoardId === sourceBoardId) continue;
+                const targetType = boardWorkerTypes.get(targetBoardId) || '';
+                const uartRoute = fromSoftSerial
+                    ? { connected: false, targetSource: null as string | null }
+                    : resolveUartRoute(sourceBoardId, sourceType, targetBoardId, targetType, areConnected, sourceLabel);
+                const softLinked = areBoardsSoftSerialConnected(sourceBoardId, sourceType, targetBoardId, targetType, areConnected);
+                if (uartRoute.connected || softLinked) {
+                    const kind = uartRoute.connected
+                        ? uartKindFromSource(uartRoute.targetSource || 'uart0')
+                        : uartKindFromSource('softserial');
+                    const rings = uartTransportRings.get(targetBoardId);
+                    if (boardWorkerUart.get(targetBoardId) === true && rings) {
+                        try { uartTransportPushRx(rings.rx, kind, value & 0xff); } catch { /* ring push never breaks routing */ }
+                        continue;
+                    }
+                    try {
+                        targetWorker.postMessage({
+                            type: 'SERIAL_RX',
+                            bytes: [value & 0xff],
+                            source: uartRoute.connected ? (uartRoute.targetSource || 'uart0') : 'softserial',
+                        });
+                    } catch { /* ignore */ }
+                }
+            }
+        }
+
+        let activeTelemetryEnabled = false;
+        let activeTelemetryMode = 'detail';
+        let activeTelemetryWatchedParamsMap: Record<string, string[]> = {};
+        let activeDeepSiliconEnabled = false;
+
+        // ── Teacher Key Recorder State ──────────────────────────────────────────────
+        let isRecordingTrace = false;
+        let traceCutoffMs = 0;
+        let traceBuffer: any[] = [];
+        let traceComponentMetrics: Record<string, any> = {};
+        let traceLastComponentStates: Record<string, string> = {};
+        let traceLastPinStates: Record<string, boolean> = {};
+        let traceDeepSnapshotCache: any = null;
+        let traceActiveProjectJson: string | null = null;
+        let traceBoardId: string | null = null;
+        let traceComponentId: string | null = null;
+        let traceCaptureStartMs = 0;
+        let captureFlushInterval: any = null;
+
+        // ── Early Hardware Message Queue ─────────────────────────────────────────────
+        let isInitializingRunners = false;
+        let earlyHardwareMessages: any[] = [];
+
+        function emitComponentStateEventsToTrace(snapshot: any, timeMs: number) {
+            if (snapshot && Array.isArray(snapshot.components)) {
+                for (const comp of snapshot.components) {
+                    const cid = comp.id;
+                    const stateLike = comp.state && typeof comp.state === 'object' ? comp.state : {};
+                    const metrics = comp.metrics || {};
+                    const custom = metrics.custom || comp.customTelemetry || comp._metrics?.customTelemetry || {};
+                    const emitSource = Object.keys(custom).length > 0 ? custom : stateLike;
+
+                    for (const key in emitSource) {
+                        const val = emitSource[key];
+                        const stateKey = `${cid}:${key}`;
+                        const serialized = typeof val === 'object' && val !== null ? JSON.stringify(val) : val;
+
+                        traceBuffer.push({ ComponentState: { id: cid, key: key, value: val, time_ms: timeMs } });
+                        traceLastComponentStates[stateKey] = serialized;
+                    }
+                }
+            }
+        }
+
+
+
+        const coreMessageHandler = async (e: MessageEvent) => {
+            const data = e.data;
+
+            // ── Render Worker port handshake ──────────────────────────────────────────
+            if (data.type === 'SET_RENDER_PORT') {
+                const port: MessagePort = data.port;
+                console.log('[SimWorker] SET_RENDER_PORT message received, port:', !!port);
+                if (port && typeof port.postMessage === 'function') {
+                    renderWorkerPort = port;
+                    renderWorkerPort.start();
+                    console.log('[SimWorker] renderWorkerPort successfully registered and started');
+                }
+                return;
+            }
+
+            if (data.type === 'START_KEY_CAPTURE') {
+                console.log('[SimWorker] START_KEY_CAPTURE received. Preparing telemetry buffer...');
+                isRecordingTrace = true;
+                traceBuffer = [];
+                traceBoardId = data.board;
+                traceComponentId = data.component;
+                traceActiveProjectJson = data.projectJson;
+                const activeRunner = mode === 'single' ? runner : boardRunners.get(traceBoardId || "");
+                traceCaptureStartMs = activeRunner?.getSimulatedTimeMs?.() ?? 0;
+                traceCutoffMs = data.durationMs || 7900;
+
+                console.log(`[SimWorker] Telemetry recording started for ${traceCutoffMs}ms`);
+
+                if (captureFlushInterval) clearInterval(captureFlushInterval);
+                captureFlushInterval = setInterval(() => {
+                    const runnerToFlush = mode === 'single' ? runner : boardRunners.get(traceBoardId || "");
+                    if (runnerToFlush && typeof (runnerToFlush as any).forceEmitState === 'function') {
+                        (runnerToFlush as any).forceEmitState();
+                    }
+                }, 16.6);
+
+                setTimeout(() => {
+                    if (captureFlushInterval) {
+                        clearInterval(captureFlushInterval);
+                        captureFlushInterval = null;
+                    }
+                    console.log(`[SimWorker] Telemetry recording finished. Collected ${traceBuffer.length} frames.`);
+                    isRecordingTrace = false;
+                    postMessage({
+                        type: 'TEACHER_KEY_CAPTURE_COMPLETE',
+                        telemetry: traceBuffer,
+                        board: traceBoardId,
+                        component: traceComponentId,
+                        projectJson: traceActiveProjectJson
+                    });
+                    traceBuffer = [];
+                }, traceCutoffMs);
+                return;
+            }
+
+            // ── Smart Prefetching ─────────────────────────────────────────────────────
+            if (data.type === 'PRELOAD_RUNNERS') {
+                // Board-specific runners (pico-emu, esp32-emu, stm32f4-emu,
+                // stm32f1-emu) prefetch from scratch here. AVR is the only bundled
+                // runner; prefetch it unconditionally.
+                import('./runners/avr-runner.ts').catch(() => { });
+                return;
+            }
+
+            // ── Network Worker removed pending WiFi/IP engine reimplementation
+            // (SET_NET_PORT handshake + PCAP download deleted with it).
+
+            if (data.type === 'START') {
+                const {
+                    hex,
                     components,
                     wires,
-                    (stateObj) => postRunnerState(stateObj, singleBoardId || 'default'),
-                    {
-                        boardId: singleBoardId,
-                        firmwareElf: (singleBoardId && (boardElfMap as any)?.[singleBoardId]) || undefined,
-                        bleVirtual: !!(singleBoardId && (boardBleMap as any)?.[singleBoardId]),
-                        pyScript: singlePyScript,
-                        // H4 tap: only the esp32sc runner calls it, and only
-                        // when BLE forwarding is opt-in. Other boards never
-                        // pay an extra message or ABI call.
-                        onBleHciTx: (buf: ArrayBuffer) => {
-                            relayBleH4Tx(singleBoardId || 'default', buf);
-                        },
-                        serialBaudRate: Number(boardBaudMap?.[singleBoardId] ?? baudRate ?? 9600),
+                    customLogics,
+                    boardHexMap,
+                    boardElfMap,
+                    boardBleMap,
+                    baudRate,
+                    boardBaudMap,
+                    debugSyncHeartbeat,
+                    speed,
+                    telemetryEnabled,
+                    telemetryMode,
+                } = data;
+                const initialSpeed = Number(speed ?? 1.0);
+                activeTelemetryEnabled = !!telemetryEnabled;
+                activeTelemetryMode = telemetryMode || 'detail';
+                activeTelemetryWatchedParamsMap = data.watchedParamsMap || {};
+                activeDeepSiliconEnabled = !!data.deepSilicon;
+
+                stopAllRunners();
+                syncValidationEnabled = !!debugSyncHeartbeat;
+                resetSyncValidationState();
+                attachCommandRings(data);
+
+                // --- INJECT TEMPORARY SANDBOX LOGIC ---
+                if (customLogics && Array.isArray(customLogics)) {
+                    customLogics.forEach((cl: any) => {
+                        try {
+                            assertSafeDynamicModule(cl.code, `${cl.type || 'custom'} logic`);
+                            const exportsObj: any = {};
+                            const requireFn = (mod: string) => {
+                                if (mod.includes('BaseComponent')) return { BaseComponent };
+                                return {};
+                            };
+                            // codeql[js/code-injection] - Intentional dynamic evaluation for custom simulation logic.
+                            // Globals are shadowed to provide a hardened sandbox environment.
+                            const evalFn = new Function(
+                                'exports', 'require', 'self', 'globalThis', 'window', 'document', 'location', 'console',
+                                `"use strict";\n${cl.code}`
+                            );
+                            evalFn(exportsObj, requireFn, undefined, undefined, undefined, undefined, undefined, console);
+
+                            const LogicClass = exportsObj[Object.keys(exportsObj)[0]] || exportsObj.default;
+                            if (LogicClass) {
+                                // Tag dynamically-injected classes so runners can give
+                                // them generic pin re-propagation (no hardcoded branch
+                                // exists for arbitrary custom types).
+                                (LogicClass as any).__openhwCustomInjected = true;
+                                LOGIC_REGISTRY[cl.type] = LogicClass;
+                                COMPONENT_PINS[cl.type] = cl.pins;
+                                console.log(`[Worker] Sandbox injected component logic for: ${cl.type}`);
+                            }
+                        } catch (e) {
+                            console.error(`[Worker] Failed to inject sandbox logic for ${cl.type}:`, e);
+                        }
+                    });
+                }
+
+                const programmableBoards = (components || []).filter((c: any) => isProgrammableBoardType(c.type));
+                const sharedPeripheralComponents = (components || []).filter((c: any) => !isProgrammableBoardType(c.type));
+
+                if (programmableBoards.length <= 1) {
+                    mode = 'single';
+                    const singleBoardComp = programmableBoards[0] || null;
+                    const singleBoardType = String(singleBoardComp?.type || 'openhw-arduino-uno');
+                    const singleBoardId = singleBoardComp?.id;
+                    console.log(`[Worker] Creating runner for board: ${singleBoardType}, boardId: ${singleBoardId}`);
+                    try {
+                        // Single-board firmware: boardHexMap wins (UF2/bin/hex/ELF or
+                        // PYSCRIPT: sentinel), else the legacy top-level hex blob.
+                        const singleRaw = (singleBoardId && (boardHexMap as any)?.[singleBoardId])
+                            || (singleBoardComp as any)?.attrs?.firmwareHex
+                            || (singleBoardComp as any)?.attrs?.hex
+                            || hex;
+                        let singleHex = singleRaw;
+                        let singlePyScript = '';
+                        if (typeof singleRaw === 'string' && singleRaw.startsWith('PYSCRIPT:')) {
+                            singlePyScript = singleRaw.slice('PYSCRIPT:'.length);
+                            singleHex = '';
+                        }
+                        runner = await createRunnerForBoard(
+                            singleBoardType,
+                            typeof singleHex === 'string' ? singleHex : hex,
+                            components,
+                            wires,
+                            (stateObj) => postRunnerState(stateObj, singleBoardId || 'default'),
+                            {
+                                boardId: singleBoardId,
+                                firmwareElf: (singleBoardId && (boardElfMap as any)?.[singleBoardId]) || undefined,
+                                bleVirtual: !!(singleBoardId && (boardBleMap as any)?.[singleBoardId]),
+                                pyScript: singlePyScript,
+                                // H4 tap: only the esp32sc runner calls it, and only
+                                // when BLE forwarding is opt-in. Other boards never
+                                // pay an extra message or ABI call.
+                                onBleHciTx: (buf: ArrayBuffer) => {
+                                    relayBleH4Tx(singleBoardId || 'default', buf);
+                                },
+                                serialBaudRate: Number(boardBaudMap?.[singleBoardId] ?? baudRate ?? 9600),
+                                debugEnabled: false,
+                                debugIntervalMs: 0,
+                                speed: initialSpeed,
+                                sessionId: data.networkRoomCode || '',
+                                onByteTransmit: ({ boardId, value, char, source }) => {
+                                    appendBoardSerialOutput(String(boardId || ''), String(char || ''));
+                                    postMessage({ type: 'serial', data: char, boardId, value, source });
+                                    try {
+                                        agentRecorder.pushSerial(
+                                            String(boardId || ''), String(char || ''),
+                                            String(source || 'uart'));
+                                    } catch { /* tap never breaks serial */ }
+                                },
+                                telemetryEnabled: activeTelemetryEnabled,
+                                telemetryMode: activeTelemetryMode,
+                                telemetryWatchedParams: activeTelemetryWatchedParamsMap,
+                                deepSiliconEnabled: activeDeepSiliconEnabled,
+                                sab: data.sab,
+                                sabOffsets: data.sabOffsets,
+                                cmdBuffer: (data as any).cmdBuffer,
+                                evtBuffer: (data as any).evtBuffer,
+                                // Full-map geometry (§10.4): postamble-computed, so
+                                // runners bind pin/debug writers without re-deriving.
+                                sabGeometry: (data as any).sabGeometry,
+                                sabDebugOffset: (data as any).sabDebugOffset,
+                                sabSerialRxOffset: (data as any).sabSerialRxOffset,
+                                sabSerialTxOffset: (data as any).sabSerialTxOffset,
+                                // Single coherent serial channel (Phase B): the UI
+                                // drains postMessage serial AND the SAB TX ring into
+                                // the same history — a bound ring duplicates every
+                                // byte (and tears lines when the channels race).
+                                // Worker-hosted runners emit via postMessage; the
+                                // ring stays unbound (same as board.worker).
+                                sabSerialTxDisabled: true,
+                                sabDisplayDescOffset: (data as any).sabDisplayDescOffset,
+                                boardPinMaps: (data as any).boardPinMaps,
+                            }
+                        );
+                        console.log(`[Worker] Runner created OK. running=${(runner as any)?.running}`);
+                        if (singleBoardComp) void ensureBleHubForBoard(singleBoardComp, runner, components);
+
+                        // If this is teacher key capture, initialize capture state and baseline snapshot before starting execution
+                        if (data.isTeacherKeyCapture) {
+                            console.log('[SimWorker] Single board isTeacherKeyCapture. Initializing capture state and baseline at T=0.');
+                            isRecordingTrace = true;
+                            traceBuffer = [];
+                            traceBoardId = data.teacherKeyBoardId || null;
+                            traceComponentId = data.teacherKeyComponentId || null;
+                            traceActiveProjectJson = data.teacherKeyProjectJson || null;
+                            traceCaptureStartMs = runner.getSimulatedTimeMs?.() ?? 0;
+                            traceCutoffMs = data.teacherKeyDurationMs || 7900;
+
+                            traceLastComponentStates = {};
+                            traceLastPinStates = {};
+
+                            const baselineSnapshot = runner.getRichTelemetrySnapshot({ mode: 'deep' });
+                            emitComponentStateEventsToTrace(baselineSnapshot, 0);
+
+                            if (captureFlushInterval) clearInterval(captureFlushInterval);
+                            captureFlushInterval = setInterval(() => {
+                                if (runner && typeof (runner as any).forceEmitState === 'function') {
+                                    (runner as any).forceEmitState();
+                                }
+                            }, 16.6);
+
+                            setTimeout(() => {
+                                if (captureFlushInterval) {
+                                    clearInterval(captureFlushInterval);
+                                    captureFlushInterval = null;
+                                }
+                                console.log(`[SimWorker] Telemetry recording finished. Collected ${traceBuffer.length} frames.`);
+                                isRecordingTrace = false;
+                                postMessage({
+                                    type: 'TEACHER_KEY_CAPTURE_COMPLETE',
+                                    telemetry: traceBuffer,
+                                    board: traceBoardId,
+                                    component: traceComponentId,
+                                    projectJson: traceActiveProjectJson
+                                });
+                                traceBuffer = [];
+                            }, traceCutoffMs);
+                        }
+
+                        // Start execution
+                        if (runner && typeof (runner as any).execute === 'function') {
+                            (runner as any).execute();
+                        }
+                    } catch (runnerErr: any) {
+                        console.error('[Worker] FATAL: createRunnerForBoard threw:', runnerErr);
+                        postMessage({ type: 'error', message: `Runner init failed: ${runnerErr?.message || runnerErr}` });
+                        return;
+                    }
+
+                    if (typeof (runner as any).setTelemetryEnabled === 'function') {
+                        (runner as any).setTelemetryEnabled(activeTelemetryEnabled, activeTelemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
+                    }
+
+                    if (singleBoardId) {
+                        boardTypes.set(singleBoardId, singleBoardType);
+                        boardSerialOutput.set(singleBoardId, '');
+                    }
+                    // NOTE: single-board START already initializes teacher-key capture
+                    // inline above (isTeacherKeyCapture branch); no extra helper needed.
+                    // (A stale call to an undefined startTeacherKeyCaptureIfRequested
+                    //  used to live here and threw a ReferenceError on every run.)
+                    return;
+                }
+
+                mode = 'multi';
+                buildNetIndex(wires || []);
+
+                // v2 boardIdx: board workers bind their OWN serial/debug regions by
+                // index into sabBoardSerialBase/sabBoardDebugBase. Order follows the
+                // START boardPinMaps so main-thread readers agree.
+                const boardIdToIdx = new Map<string, number>();
+                try {
+                    const ids = (data as any).sabBoardIds;
+                    if (Array.isArray(ids)) ids.forEach((id: any, i: number) => boardIdToIdx.set(String(id), i));
+                } catch { /* fall back to loop order */ }
+                let multiIdx = 0;
+                // Phase B barrier alloc: one step cell + one ack cell per board,
+                // shared with every board worker spawned below (SAB-Atomics STEP
+                // transport; postMessage BOARD_STEP remains the fallback).
+                let barrierSpawnIdx = 0;
+                try {
+                    const b = createBarrier(Math.max(1, programmableBoards.length));
+                    lockstepBarrier = b ? { sab: b.sab, cells: b.cells, order: new Map() } : null;
+                } catch { lockstepBarrier = null; }
+                // UART SAB-ring transport alloc: per-board TX/RX rings, shared with
+                // every board worker spawned below (per-byte uart-tx / SERIAL_RX
+                // posts remain the fallback for unbound boards).
+                let uartSpawnIdx = 0;
+                try {
+                    const t = createUartTransport(Math.max(1, programmableBoards.length));
+                    if (t) {
+                        uartTransport = { sab: t.sab, order: new Map() };
+                        uartTransportOffsets = t.offsets;
+                    } else {
+                        uartTransport = null;
+                        uartTransportOffsets = [];
+                    }
+                } catch { uartTransport = null; uartTransportOffsets = []; }
+                for (const boardComp of programmableBoards) {
+                    const rawFw = boardHexMap?.[boardComp.id] || boardComp?.attrs?.firmwareHex || boardComp?.attrs?.hex;
+                    // MicroPython sentinel: boardHexMap carries `PYSCRIPT:<code>`.
+                    // Split into pyScript (runner injects over REPL) + empty firmware
+                    // (runner boots the bundled MP image).
+                    let fwHex = rawFw;
+                    let pyScript = '';
+                    if (typeof rawFw === 'string' && rawFw.startsWith('PYSCRIPT:')) {
+                        pyScript = rawFw.slice('PYSCRIPT:'.length);
+                        fwHex = '';
+                    }
+                    if (!boardComp.attrs) {
+                        boardComp.attrs = {};
+                    }
+                    boardComp.attrs.sessionId = data.networkRoomCode || '';
+
+                    if (typeof fwHex !== 'string' || !fwHex.trim()) {
+                        // Empty + no micropython script → nothing to boot. With a
+                        // script, the runner boots the bundled MP image instead.
+                        if (!pyScript.trim()) {
+                            console.warn(`[Worker] Skipping board ${boardComp.id}: no board-specific firmware available.`);
+                            continue;
+                        }
+                    }
+                    // Multi-board peripheral partition: each runner owns its board
+                    // plus the peripherals ELECTRICALLY REACHABLE from it. Sharing
+                    // every component with every runner lets same-address devices
+                    // (two SSD1306 at 0x3C on different boards) steal each other's
+                    // traffic — the first ACK wins and the other screen stays blank.
+                    // Real hardware has the same rule: a part talks to the board it
+                    // is wired to. Floating components (no wires at all) stay shared
+                    // — they interact via UI/INTERACT only and cannot collide.
+                    const boardNets = new Set<number>();
+                    try {
+                        for (const [node, netId] of pinToNet) {
+                            if (String(node).startsWith(`${boardComp.id}:`)) boardNets.add(netId);
+                        }
+                    } catch { /* partitioning never breaks the run */ }
+                    const ownedPeripherals = (sharedPeripheralComponents || []).filter((c: any) => {
+                        try {
+                            const cid = String(c?.id || '');
+                            let wired = false;
+                            for (const [node, netId] of pinToNet) {
+                                if (!String(node).startsWith(`${cid}:`)) continue;
+                                wired = true;
+                                if (boardNets.has(netId)) return true;
+                            }
+                            return !wired;
+                        } catch { return true; }
+                    });
+                    const runnerComponents = [boardComp, ...ownedPeripherals];
+                    const boardType = String(boardComp.type || '');
+                    const boardIdx = boardIdToIdx.has(boardComp.id) ? boardIdToIdx.get(boardComp.id)! : multiIdx;
+                    const runnerOptions = {
+                        boardId: boardComp.id,
+                        firmwareElf: (boardElfMap as any)?.[boardComp.id] || undefined,
+                        bleVirtual: !!(boardBleMap as any)?.[boardComp.id],
+                        pyScript,
+                        boardIdx,
+                        serialBaudRate: Number(boardBaudMap?.[boardComp.id] ?? baudRate ?? 9600),
                         debugEnabled: false,
                         debugIntervalMs: 0,
                         speed: initialSpeed,
                         sessionId: data.networkRoomCode || '',
-                        onByteTransmit: ({ boardId, value, char, source }) => {
-                            appendBoardSerialOutput(String(boardId || ''), String(char || ''));
-                            postMessage({ type: 'serial', data: char, boardId, value, source });
+                        onBleHciTx: (buf: ArrayBuffer) => {
+                            relayBleH4Tx(boardComp.id, buf);
+                        },
+                        onByteTransmit: ({ boardId, value, char, source }: any) => {
+                            // Monitor channel is line-buffered (serial coherence);
+                            // routing + recorder stay per-byte immediate.
+                            pushSerialLineByte(String(boardId || ''), String(char || ''), source || 'uart0', value);
                             try {
                                 agentRecorder.pushSerial(
                                     String(boardId || ''), String(char || ''),
-                                    String(source || 'uart'));
+                                    String(source || 'uart0'));
                             } catch { /* tap never breaks serial */ }
+                            routeUartByte(boardId, value, source || 'uart0');
                         },
-                        telemetryEnabled: activeTelemetryEnabled,
-                        telemetryMode: activeTelemetryMode,
-                        telemetryWatchedParams: activeTelemetryWatchedParamsMap,
-                        deepSiliconEnabled: activeDeepSiliconEnabled,
                         sab: data.sab,
                         sabOffsets: data.sabOffsets,
                         cmdBuffer: (data as any).cmdBuffer,
                         evtBuffer: (data as any).evtBuffer,
-                        // Full-map geometry (§10.4): postamble-computed, so
-                        // runners bind pin/debug writers without re-deriving.
+                        // Full-map geometry (§10.4): same as single-board path.
                         sabGeometry: (data as any).sabGeometry,
                         sabDebugOffset: (data as any).sabDebugOffset,
                         sabSerialRxOffset: (data as any).sabSerialRxOffset,
                         sabSerialTxOffset: (data as any).sabSerialTxOffset,
-                        // Single coherent serial channel (Phase B): the UI
-                        // drains postMessage serial AND the SAB TX ring into
-                        // the same history — a bound ring duplicates every
-                        // byte (and tears lines when the channels race).
-                        // Worker-hosted runners emit via postMessage; the
-                        // ring stays unbound (same as board.worker).
+                        // Single coherent serial channel (Phase B, multi-board):
+                        // unbind the SAB TX ring so postMessage serial is the only
+                        // delivery into the shared history (see single-board site).
                         sabSerialTxDisabled: true,
                         sabDisplayDescOffset: (data as any).sabDisplayDescOffset,
+                        // v2 per-board regions: this runner binds only its own.
+                        sabBoardSerialBase: (data as any).sabBoardSerialBase,
+                        sabBoardDebugBase: (data as any).sabBoardDebugBase,
+                        sabNumBoards: (data as any).sabNumBoards,
                         boardPinMaps: (data as any).boardPinMaps,
+                        // START telemetry intent, same as the single-board path:
+                        // runners apply it at construction (no post-START race).
+                        telemetryEnabled: activeTelemetryEnabled,
+                        telemetryMode: activeTelemetryMode,
+                        telemetryWatchedParams: activeTelemetryWatchedParamsMap,
+                        deepSiliconEnabled: activeDeepSiliconEnabled,
+                    };
+
+                    // Phase B: every multi-board runner ticks on a dedicated compute
+                    // Worker — AVR included. AVR stays in-process only in single
+                    // mode (cheap, synchronous). One board per thread; the lockstep
+                    // scheduler drives shared sim-time over the SAB-Atomics barrier
+                    // (BOARD_STEP posts stay as the fallback), and SAB carries pins,
+                    // serial fast-paths, components and telemetry.
+                    const useBoardWorker = typeof Worker !== 'undefined';
+                    if (useBoardWorker) {
+                        const bw = new Worker(new URL('./board.worker.ts', import.meta.url), { type: 'module' });
+                        const targetId = boardComp.id;
+                        const targetType = boardType;
+                        // Surface nested-worker failures (module load / wasm) to the
+                        // monitor — otherwise a dead board worker is silent (no
+                        // 'ready', no uart-tx, verdict just times out).
+                        bw.onerror = (evt: any) => {
+                            const msg = String((evt as any)?.message || (evt as any)?.type || 'board worker error');
+                            console.error(`[Worker] board worker ${targetId} error:`, msg, (evt as any)?.filename || '', (evt as any)?.lineno || 0, (evt as any)?.error || '');
+                            boardWorkerReady.set(targetId, true);
+                            postMessage({ type: 'error', message: `Board ${targetId}: ${msg}` });
+                        };
+                        bw.onmessage = (evt: MessageEvent) => {
+                            const msg = (evt as any)?.data || {};
+                            if (msg.type === 'ready') {
+                                boardWorkerReady.set(targetId, true);
+                                if ((msg as any)?.barrier) boardWorkerBarrier.set(targetId, true);
+                                // UART ring transport: bind the preallocated slot so
+                                // the tick-drain (not uart-tx posts) carries TX bytes.
+                                if ((msg as any)?.uart && uartTransport) {
+                                    try {
+                                        const bi = uartTransport.order.get(targetId);
+                                        if (bi !== undefined && uartTransportOffsets[bi]) {
+                                            uartTransportRings.set(targetId, bindUartTransportRings(uartTransport.sab, uartTransportOffsets[bi]));
+                                            boardWorkerUart.set(targetId, true);
+                                        }
+                                    } catch { /* fallback posts stay live */ }
+                                }
+                            } else if (msg.type === 'step-done') {
+                                // Phase C skew accounting: last ACKed quantum per board.
+                                boardStepAck.set(targetId, Math.max(0, Number(msg.seq) || 0));
+                            } else if (msg.type === 'state') {
+                                postRunnerState(msg.state, targetId);
+                            } else if (msg.type === 'ble-hci-tx') {
+                                // H4 packet from a board-worker esp32sc runner; relay
+                                // verbatim to the UI, mirroring the in-process tap.
+                                try {
+                                    const bytes = msg.data instanceof ArrayBuffer ? new Uint8Array(msg.data) : new Uint8Array(msg.data || []);
+                                    if (bleWorkerInstance && bleWorkerTargets.has(targetId)) {
+                                        const copy = bytes.slice();
+                                        bleWorkerInstance.postMessage({ type: 'H4_TX', boardId: targetId, data: copy.buffer }, [copy.buffer]);
+                                    } else {
+                                        bleHubInstance?.ingestH4Tx(targetId, bytes);
+                                    }
+                                } catch { /* ignore */ }
+                                postMessage({ type: 'BLE_HCI_TX', boardId: targetId, data: msg.data });
+                            } else if (msg.type === 'uart-tx') {
+                                // Legacy per-byte post (fallback for boards without
+                                // ring transport). Ring-capable boards never post
+                                // this — their bytes drain from the TX ring below.
+                                ingestWorkerUartByte(targetId, uartKindFromSource(msg.source), msg.value & 0xff);
+                            } else if (msg.type === 'interact-miss') {
+                                console.warn(`[Worker] INTERACT target not found in board worker ${targetId}: ${msg.compId}`);
+                            } else if (msg.type === 'debug-snapshot') {
+                                pendingBoardSnapshots.set(`${targetId}`, msg.snapshot ?? null);
+                                maybeFlushBoardSnapshotBatch();
+                            } else if (msg.type === 'debug-mem') {
+                                pendingBoardMem.set(`${targetId}`, Array.isArray(msg.mem) ? msg.mem : []);
+                                maybeFlushBoardMemBatch();
+                            } else if (msg.type === 'error') {
+                                postMessage({ type: 'error', message: `Board ${targetId}: ${msg.message}` });
+                            }
+                        };
+                        bw.postMessage({
+                            type: 'BOARD_START',
+                            boardIdx,
+                            boardId: targetId,
+                            boardType: targetType,
+                            firmware: typeof fwHex === 'string' ? fwHex : '',
+                            pyScript,
+                            components: runnerComponents,
+                            wires,
+                            // NOTE: cmd/evt buffers stay with the parent (MPSC ring);
+                            // board workers get control via postMessage fan-out.
+                            // Phase A lockstep: board workers hand their loops over
+                            // at boot. Phase B transport: the SAB-Atomics barrier
+                            // (lockstepBarrier cells) drives quanta; BOARD_STEP posts
+                            // remain for workers without barrier support.
+                            options: {
+                                ...runnerOptions,
+                                lockstep: true,
+                                onByteTransmit: undefined,
+                                // Functions cannot cross postMessage; board workers
+                                // publish H4 directly, the parent relays it to the UI.
+                                onBleHciTx: undefined,
+                                cmdBuffer: undefined,
+                                evtBuffer: undefined,
+                                lockstepBarrier: lockstepBarrier
+                                    ? { sab: lockstepBarrier.sab, ackIdx: barrierAckIdx(barrierSpawnIdx), quantumMs: LOCKSTEP_QUANTUM_MS }
+                                    : undefined,
+                                // UART ring slot for this board (TX: worker→parent
+                                // drain; RX: parent→worker routed delivery).
+                                uartTransport: uartTransport && uartTransportOffsets[uartSpawnIdx]
+                                    ? { sab: uartTransport.sab, txOff: uartTransportOffsets[uartSpawnIdx].txOff, rxOff: uartTransportOffsets[uartSpawnIdx].rxOff }
+                                    : undefined,
+                            },
+                        });
+                        if (lockstepBarrier) {
+                            lockstepBarrier.order.set(boardComp.id, barrierSpawnIdx);
+                            barrierSpawnIdx++;
+                        }
+                        if (uartTransport) {
+                            uartTransport.order.set(boardComp.id, uartSpawnIdx);
+                            uartSpawnIdx++;
+                        }
+                        boardWorkers.set(boardComp.id, bw);
+                        const rawBoardBle = String((boardComp as any)?.attrs?.ble || '').trim().toLowerCase();
+                        const bleNetComp = Array.isArray(components)
+                            ? components.find((c: any) => String(c?.type || '').toLowerCase() === 'openhw-ble-network')
+                            : null;
+                        const netAirMode = String(bleNetComp?.attrs?.bleAirMode || '').trim().toLowerCase();
+                        if (rawBoardBle && rawBoardBle !== 'off') {
+                            const workerProxy = {
+                                bleHciRx: (pkt: Uint8Array) => {
+                                    try {
+                                        const copy = pkt.slice();
+                                        bw.postMessage({ type: 'ble-hci-rx', data: copy.buffer }, [copy.buffer]);
+                                    } catch { /* ignore */ }
+                                },
+                            };
+                            void ensureBleHubForBoard(boardComp, workerProxy, components);
+                            if (rawBoardBle === 'virtual-worker' || (rawBoardBle === 'virtual' && netAirMode === 'virtual-worker')) {
+                                try {
+                                    const ch = new MessageChannel();
+                                    const bleW = ensureBleWorker();
+                                    bleW.postMessage({ type: 'ATTACH_PORT', boardId: boardComp.id, port: ch.port1 }, [ch.port1]);
+                                    bw.postMessage({ type: 'ATTACH_BLE_PORT', boardId: boardComp.id, port: ch.port2 }, [ch.port2]);
+                                } catch { /* coordinator fallback remains active */ }
+                            }
+                        }
+                        boardWorkerTypes.set(boardComp.id, boardType);
+                        boardWorkerReady.set(boardComp.id, false);
+                        boardSerialOutput.set(boardComp.id, '');
+                        // Stagger worker module + WASM initialization so 3+ boards don't
+                        // overload Chromium's nested module worker loader concurrently.
+                        {
+                            const bootDeadline = Date.now() + 10000;
+                            while (!boardWorkerReady.get(boardComp.id) && Date.now() < bootDeadline) {
+                                await new Promise((r) => setTimeout(r, 50));
+                            }
+                        }
+                        multiIdx++;
+                        continue;
                     }
-                );
-                console.log(`[Worker] Runner created OK. running=${(runner as any)?.running}`);
-                if (singleBoardComp) void ensureBleHubForBoard(singleBoardComp, runner, components);
-                
+
+                    const boardRunner = await createRunnerForBoard(
+                        boardType,
+                        typeof fwHex === 'string' ? fwHex : '',
+                        runnerComponents,
+                        wires,
+                        (stateObj) => postRunnerState(stateObj, boardComp.id),
+                        runnerOptions,
+                    );
+
+                    boardRunners.set(boardComp.id, boardRunner);
+                    void ensureBleHubForBoard(boardComp, boardRunner, components);
+                    boardTypes.set(boardComp.id, String(boardComp.type || ''));
+                    boardSerialOutput.set(boardComp.id, '');
+                    multiIdx++;
+                }
+
+                boardRunners.forEach((br) => {
+                    if (typeof (br as any).setTelemetryEnabled === 'function') {
+                        (br as any).setTelemetryEnabled(activeTelemetryEnabled, activeTelemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
+                    }
+                });
+
+                // Deterministic boot gate: wait until every board worker signals
+                // ready (first spawn pays the module-transform cost) or timeout.
+                // Without this, fixed verdict sleeps race worker boot and multi
+                // runs flake on cold starts. In-process runners need no gate.
+                if (boardWorkers.size > 0) {
+                    try {
+                        const deadline = Date.now() + 25000;
+                        for (; ;) {
+                            let allReady = true;
+                            for (const [id] of boardWorkers) {
+                                if (!boardWorkerReady.get(id)) { allReady = false; break; }
+                            }
+                            if (allReady) break;
+                            if (Date.now() >= deadline) break;
+                            await new Promise((r) => setTimeout(r, 100));
+                        }
+                    } catch { /* timeout still proceeds; verdict decides */ }
+                }
+
+                // Hand each board loop to the lockstep scheduler: pause own timers
+                // (a drained tick may still fire once and no-ops via the guard),
+                // then step all boards together on one wall timer. Cross-board
+                // events (UART routeUartByte, INTERACT fan-out) stay immediate —
+                // causal order holds when the sender steps first each tick, with at
+                // most one quantum of bounded skew otherwise. Deterministic shared
+                // sim-time is what fixes multi-board drift; single-board runs never
+                // reach this branch.
+                try {
+                    if (lockstepTimer) { clearTimeout(lockstepTimer); lockstepTimer = null; }
+                    for (const [, br] of boardRunners) {
+                        // NOTE: do NOT call pause() here — AVRRunner.pause() engages
+                        // the debug-service HALT, which would freeze the CPU under
+                        // the scheduler (observed: both boards stuck after handoff).
+                        // The externalStepping guard below already neutralizes a
+                        // drained wall tick, so nothing needs pausing.
+                        try {
+                            (br as any).externalStepping = true;
+                            if (!(br as any).running) (br as any).running = true;
+                        } catch { /* ignore */ }
+                    }
+                    const stepAllBoards = () => {
+                        lockstepTimer = null;
+                        if (mode !== 'multi') return;
+                        // Bounded skew: never burst to catch up. One tick schedules
+                        // exactly one future tick; under tab jank wall-time stretches
+                        // but sim-time per board stays within SKEW_BOUND quanta.
+                        try {
+                            lockstepSeq++;
+                            for (const [, br] of boardRunners) {
+                                try { (br as any).stepQuantum?.(LOCKSTEP_QUANTUM_MS); } catch { /* one bad board never stalls the rest */ }
+                            }
+                            // Phase B transport: barrier-capable workers step via
+                            // SAB-Atomics cells (bounded collect below); the rest
+                            // step via BOARD_STEP posts + step-done ACKs.
+                            const useBarrier = !!lockstepBarrier;
+                            if (useBarrier && lockstepBarrier) {
+                                barrierPostStep(lockstepBarrier.cells, lockstepSeq);
+                            }
+                            const fallbackIds: string[] = [];
+                            for (const [id, bw] of boardWorkers) {
+                                const onBarrier = useBarrier && boardWorkerBarrier.get(id) === true;
+                                if (onBarrier) continue;
+                                fallbackIds.push(id);
+                                try { bw.postMessage({ type: 'BOARD_STEP', quantumMs: LOCKSTEP_QUANTUM_MS, seq: lockstepSeq }); } catch { /* ignore */ }
+                            }
+                            if (useBarrier && lockstepBarrier) {
+                                // Bounded barrier collect: every barrier board
+                                // completes this quantum before the next is posted
+                                // (zero skew by construction); stragglers past the
+                                // timeout are flagged, never waited on forever.
+                                const ackIdxs: string[] = [];
+                                const cells: number[] = [];
+                                for (const [id] of boardWorkers) {
+                                    if (boardWorkerBarrier.get(id) !== true) continue;
+                                    const bi = lockstepBarrier.order.get(id);
+                                    if (bi === undefined) continue;
+                                    ackIdxs.push(id);
+                                    cells.push(barrierAckIdx(bi));
+                                }
+                                if (cells.length > 0) {
+                                    // Non-blocking collect (timeout 0 = observe only):
+                                    // the tick never stretches waiting for stragglers
+                                    // — fire-and-forget pacing, same as the proven
+                                    // postMessage era (millis held exactly there).
+                                    // ACKs land within a quantum via notify; the skew
+                                    // check below is the backstop if one ever lags.
+                                    const acks = barrierCollectAcks(lockstepBarrier.cells, cells, lockstepSeq, 0);
+                                    for (let i = 0; i < ackIdxs.length; i++) {
+                                        boardStepAck.set(ackIdxs[i], acks[i]);
+                                    }
+                                }
+                                void fallbackIds;
+                            }
+                            // UART ring tick-drain: TX bytes riding the transport
+                            // rings (batched per tick, not per byte) flow through
+                            // the same ingest as uart-tx posts — monitor +
+                            // recorder + routing identical, wakeup-free.
+                            if (uartTransportRings.size > 0) {
+                                for (const [id, rings] of uartTransportRings) {
+                                    if (boardWorkerUart.get(id) !== true) continue;
+                                    try {
+                                        uartTransportDrain(rings.tx, (kind, value) => {
+                                            ingestWorkerUartByte(id, kind, value & 0xff);
+                                        });
+                                    } catch { /* one bad board never stalls the rest */ }
+                                }
+                            }
+                            // Skew check: min ACK across workers vs current seq. Skip
+                            // until every worker has ACKed at least once (boot /
+                            // in-flight first quanta are not skew).
+                            if (boardWorkers.size > 0) {
+                                let minAck = lockstepSeq;
+                                let allAcked = true;
+                                for (const [id] of boardWorkers) {
+                                    const ack = boardStepAck.get(id);
+                                    if (ack === undefined) { allAcked = false; break; }
+                                    if (ack < minAck) minAck = ack;
+                                }
+                                if (allAcked) {
+                                    const skew = lockstepSeq - minAck;
+                                    if (skew > SKEW_BOUND_QUANTA && !lockstepSkewWarned) {
+                                        lockstepSkewWarned = true;
+                                        console.warn(`[Worker] lockstep skew ${skew} quanta exceeds bound ${SKEW_BOUND_QUANTA} (seq ${lockstepSeq}, minAck ${minAck}) — wall-time stretches, sim-time stays coherent`);
+                                    }
+                                }
+                            }
+                        } finally {
+                            if (mode === 'multi' && (boardRunners.size > 0 || boardWorkers.size > 0)) {
+                                // No catch-up burst: always schedule exactly one
+                                // quantum out, even if this tick ran long. Wall-time
+                                // stretches under load; sim-time skew stays bounded.
+                                lockstepTimer = setTimeout(stepAllBoards, LOCKSTEP_QUANTUM_MS);
+                            }
+                        }
+                    };
+                    lockstepTimer = setTimeout(stepAllBoards, LOCKSTEP_QUANTUM_MS);
+                } catch { /* lockstep is best-effort; own loops already paused */ }
+
                 // If this is teacher key capture, initialize capture state and baseline snapshot before starting execution
                 if (data.isTeacherKeyCapture) {
-                    console.log('[SimWorker] Single board isTeacherKeyCapture. Initializing capture state and baseline at T=0.');
+                    console.log('[SimWorker] Multi-board isTeacherKeyCapture. Initializing capture state and baseline at T=0.');
                     isRecordingTrace = true;
                     traceBuffer = [];
                     traceBoardId = data.teacherKeyBoardId || null;
                     traceComponentId = data.teacherKeyComponentId || null;
                     traceActiveProjectJson = data.teacherKeyProjectJson || null;
-                    traceCaptureStartMs = runner.getSimulatedTimeMs?.() ?? 0;
-                    traceCutoffMs = data.teacherKeyDurationMs || 7900;
-                    
+
                     traceLastComponentStates = {};
                     traceLastPinStates = {};
-                    
-                    const baselineSnapshot = runner.getRichTelemetrySnapshot({ mode: 'deep' });
-                    emitComponentStateEventsToTrace(baselineSnapshot, 0);
+
+                    const activeRunner = boardRunners.get(traceBoardId || "");
+                    if (activeRunner) {
+                        traceCaptureStartMs = activeRunner.getSimulatedTimeMs?.() ?? 0;
+                        traceCutoffMs = data.teacherKeyDurationMs || 7900;
+
+                        const baselineSnapshot = activeRunner.getRichTelemetrySnapshot({ mode: 'deep' });
+                        emitComponentStateEventsToTrace(baselineSnapshot, 0);
+                    }
 
                     if (captureFlushInterval) clearInterval(captureFlushInterval);
                     captureFlushInterval = setInterval(() => {
-                        if (runner && typeof (runner as any).forceEmitState === 'function') {
-                            (runner as any).forceEmitState();
+                        const runnerToFlush = boardRunners.get(traceBoardId || "");
+                        if (runnerToFlush && typeof (runnerToFlush as any).forceEmitState === 'function') {
+                            (runnerToFlush as any).forceEmitState();
                         }
                     }, 16.6);
 
@@ -1573,1306 +2101,782 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     }, traceCutoffMs);
                 }
 
-                // Start execution
-                if (runner && typeof (runner as any).execute === 'function') {
-                    (runner as any).execute();
+                // Now start execution for all runners!
+                boardRunners.forEach((br) => {
+                    if (typeof (br as any).execute === 'function') {
+                        (br as any).execute();
+                    }
+                });
+            } else if (data.type === 'DOWNLOAD_PCAP') {
+                const boardId = String(data.boardId || '').trim();
+                const targetRunner: any = (boardId ? boardRunners.get(boardId) : null) || runner;
+                Promise.resolve(targetRunner?.exportPcap?.())
+                    .then((bytes: Uint8Array | null) => {
+                        const payload = bytes && bytes.byteLength ? bytes : new Uint8Array(0);
+                        (self as any).postMessage(
+                            { type: 'PCAP_DATA', boardId, data: payload },
+                            payload.byteLength ? [payload.buffer] : [],
+                        );
+                    })
+                    .catch(() => {
+                        (self as any).postMessage({ type: 'PCAP_DATA', boardId, data: new Uint8Array(0) });
+                    });
+            } else if (data.type === 'GET_BLE_STATUS') {
+                if (bleWorkerInstance) {
+                    bleWorkerInstance.postMessage({ type: 'GET_BLE_STATUS' });
+                } else {
+                    postMessage({ type: 'BLE_HUB_STATUS', boards: bleHubInstance ? bleHubInstance.getSnapshot() : [] });
                 }
-            } catch (runnerErr: any) {
-                console.error('[Worker] FATAL: createRunnerForBoard threw:', runnerErr);
-                postMessage({ type: 'error', message: `Runner init failed: ${runnerErr?.message || runnerErr}` });
+            } else if (data.type === 'BLE_GATT_OP') {
+                if (bleWorkerInstance) {
+                    bleWorkerInstance.postMessage(data);
+                } else if (bleHubInstance) {
+                    const res = bleHubInstance.virtualPhoneGattOp(String(data.boardId || 'default'), data.op, data.args || {});
+                    postMessage({ type: 'BLE_GATT_OP_RESULT', reqId: data.reqId, boardId: data.boardId, ...res });
+                } else {
+                    postMessage({ type: 'BLE_GATT_OP_RESULT', reqId: data.reqId, boardId: data.boardId, ok: false, gattDb: [] });
+                }
+            } else if (data.type === 'DOWNLOAD_BLE_PCAP') {
+                if (bleWorkerInstance) {
+                    bleWorkerInstance.postMessage(data);
+                } else {
+                    const payload = bleHubInstance ? bleHubInstance.exportPcap() : new Uint8Array(0);
+                    postMessage({ type: 'BLE_PCAP_DATA', boardId: data.boardId, data: payload }, payload.byteLength ? [payload.buffer] : []);
+                }
+            } else if (data.type === 'STOP') {
+                stopSabCmdTimer();
+                try { bleHubInstance?.reset(); } catch { /* ignore */ }
+                bleHubInstance = null;
+                bleHubPromise = null;
+                if (bleWorkerInstance) {
+                    try { bleWorkerInstance.postMessage({ type: 'RESET' }); } catch { /* ignore */ }
+                    try { bleWorkerInstance.terminate(); } catch { /* ignore */ }
+                    bleWorkerInstance = null;
+                }
+                bleWorkerTargets.clear();
+                stopAllRunners();
+            } else if (data.type === 'UPDATE_BLE_VIRTUAL_DEVICES') {
+                const devs = Array.isArray(data.devices) ? data.devices : [];
+                try { bleHubInstance?.updateNearbyDevices(devs); } catch { /* ignore */ }
+                try { bleWorkerInstance?.postMessage({ type: 'UPDATE_NEARBY_DEVICES', devices: devs }); } catch { /* ignore */ }
+            } else if (data.type === 'DEBUG_HALT') {
+                // Debug control-plane (ring-first; postMessage fallback when no rings).
+                // HALT freezes run loops via DebugService; runners check budgets/ticks.
+                // Board workers don't drain the shared cmd ring (MPSC race), so the
+                // parent fans HALT out as an explicit DEBUG_CMD + mirrors it locally.
+                try {
+                    if (sabDebugService) {
+                        (sabDebugService as any).halt?.();
+                    }
+                } catch { /* ignore */ }
+                const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                for (const r of targets) {
+                    try { (r as any)?.pause?.(); } catch { /* ignore */ }
+                }
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'halt' }); } catch { /* ignore */ }
+                });
+                postMessage({ type: 'DEBUG_STATE', halted: true });
+                return;
+            } else if (data.type === 'DEBUG_RESUME') {
+                try {
+                    if (sabDebugService) {
+                        (sabDebugService as any).resume?.();
+                    }
+                } catch { /* ignore */ }
+                const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                for (const r of targets) {
+                    try { (r as any)?.resume?.(); } catch { /* ignore */ }
+                }
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'resume' }); } catch { /* ignore */ }
+                });
+                postMessage({ type: 'DEBUG_STATE', halted: false });
+                return;
+            } else if (data.type === 'DEBUG_STEP') {
+                const n = Math.max(1, Number(data.cycles) || Number(data.steps) || 16000);
+                const viaRing = (data as any)?.viaRing === true;
+                const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                for (const r of targets) {
+                    try {
+                        if (viaRing) {
+                            // UI already enqueued STEP into the ring; the halted
+                            // runner drains it on its next tick (drain runs before
+                            // the freeze check) and stepCycles() bursts
+                            // synchronously there. No worker action needed.
+                            continue;
+                        }
+                        // PostMessage fallback: queue budget directly on the service
+                        // (logged for replayDigest determinism), then burst inline.
+                        try {
+                            const svc = (r as any)?.debugService ?? sabDebugService;
+                            (svc as any)?.queueStep?.(n);
+                        } catch { /* ignore */ }
+                        const budget = (r as any)?.stepCycles?.(n) ?? 0;
+                        // If runner lacks ring support, run the burst inline (legacy).
+                        if (!budget && (r as any)?.running === false) {
+                            (r as any)?.resume?.();
+                        }
+                    } catch { /* ignore */ }
+                }
+                // Board workers never drain the shared ring, so STEP always fans out
+                // explicitly (their own DebugService logs it for determinism).
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'step', cycles: n, snapshot: true }); } catch { /* ignore */ }
+                });
+                // Snapshot refresh so the panel shows the advanced pc/cycles.
+                // Board-worker snapshots arrive async and merge via
+                // maybeFlushBoardSnapshotBatch; count them first.
+                pendingBoardSnapshotWant = boardWorkers.size;
+                pendingBoardSnapshots.clear();
+                try {
+                    if (mode === 'single' && runner) {
+                        pendingBoardSnapshots.set('single', (runner as any)?.getDebugSnapshot?.() ?? null);
+                    } else {
+                        for (const [id, br] of boardRunners) {
+                            try { pendingBoardSnapshots.set(id, (br as any)?.getDebugSnapshot?.() ?? null); } catch { pendingBoardSnapshots.set(id, null); }
+                        }
+                    }
+                } catch { /* ignore */ }
+                if (pendingBoardSnapshotWant === 0) {
+                    try {
+                        const out: Record<string, any> = {};
+                        for (const [id, snap] of pendingBoardSnapshots) out[id] = snap;
+                        postMessage({ type: 'DEBUG_SNAPSHOT', snapshot: out });
+                    } catch { /* ignore */ }
+                    pendingBoardSnapshots.clear();
+                    return;
+                }
+                // In-process part posts immediately; board parts merge in.
+                // To keep one message shape, hold until the batch completes.
+                return;
+            } else if (data.type === 'DEBUG_WATCH') {
+                // Pin watchpoint add. Authoritative path is the command ring
+                // (WATCH_ADD record, cycle-stamped, drained per-tick even while
+                // halted). The worker owns the ring READER; the UI owns the WRITER,
+                // so the UI already enqueued the record — here we only cover the
+                // postMessage fallback (ring absent/full: viaRing === false).
+                const pin = String((data as any)?.pin || '').trim();
+                const expectHigh = (data as any)?.expectHigh !== false;
+                const viaRing = (data as any)?.viaRing === true;
+                if (pin && !viaRing) {
+                    try {
+                        const svc = sabDebugService as any;
+                        if (svc && typeof svc.addPinWatch === 'function') {
+                            svc.addPinWatch(pin, expectHigh);
+                        }
+                    } catch { /* ignore */ }
+                    const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                    for (const r of targets) {
+                        try { (r as any)?.addPinWatch?.(pin, expectHigh); } catch { /* ignore */ }
+                    }
+                    boardWorkers.forEach((bw) => {
+                        try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'watch', pin, expectHigh }); } catch { /* ignore */ }
+                    });
+                }
+                // Echo current watch list so the panel stays in sync.
+                try {
+                    const watches = ((sabDebugService as any)?.getWatches?.() ?? null) as any;
+                    postMessage({ type: 'DEBUG_STATE', halted: !!(sabDebugService as any)?.isHalted?.(), watches });
+                } catch {
+                    postMessage({ type: 'DEBUG_STATE', halted: false });
+                }
+                return;
+            } else if (data.type === 'DEBUG_UNWATCH') {
+                const pin = String((data as any)?.pin || '').trim();
+                try {
+                    const svc = sabDebugService as any;
+                    if (svc && typeof svc.removePinWatch === 'function') {
+                        svc.removePinWatch(pin);
+                    }
+                } catch { /* ignore */ }
+                const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                for (const r of targets) {
+                    try { (r as any)?.removePinWatch?.(pin); } catch { /* ignore */ }
+                }
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'unwatch', pin }); } catch { /* ignore */ }
+                });
+                return;
+            } else if (data.type === 'DEBUG_PC_BREAK') {
+                // PC breakpoint add (§10.7): chunk-boundary checked in run loops,
+                // never per-instruction. Ring path (if a PC_BREAK op lands later)
+                // stays authoritative; this covers the postMessage fallback now.
+                const pc = Number((data as any)?.pc) >>> 0;
+                if (Number.isFinite(pc)) {
+                    try {
+                        const svc = sabDebugService as any;
+                        if (svc && typeof svc.addPcBreakpoint === 'function') {
+                            svc.addPcBreakpoint(pc);
+                        }
+                    } catch { /* ignore */ }
+                    const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                    for (const r of targets) {
+                        try {
+                            const svc = (r as any)?.debugService;
+                            if (svc && typeof svc.addPcBreakpoint === 'function') {
+                                svc.addPcBreakpoint(pc);
+                            }
+                        } catch { /* ignore */ }
+                    }
+                    boardWorkers.forEach((bw) => {
+                        try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'pcbreak', pc }); } catch { /* ignore */ }
+                    });
+                }
+                return;
+            } else if (data.type === 'DEBUG_PC_BREAK_CLEAR') {
+                // Clear PC breakpoints ONLY — pin watches are preserved
+                // (clearBreakpoints() drops both, so it is not used here).
+                try {
+                    const svc = sabDebugService as any;
+                    if (svc && typeof svc.clearPcBreakpoints === 'function') {
+                        svc.clearPcBreakpoints();
+                    }
+                } catch { /* ignore */ }
+                const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                for (const r of targets) {
+                    try {
+                        const svc = (r as any)?.debugService;
+                        if (svc && typeof svc.clearPcBreakpoints === 'function') {
+                            svc.clearPcBreakpoints();
+                        }
+                    } catch { /* ignore */ }
+                }
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'pcbreak-clear' }); } catch { /* ignore */ }
+                });
+                return;
+            } else if (data.type === 'DEBUG_READ_MEM') {
+                const addr = Number((data as any)?.addr || 0) >>> 0;
+                const len = Math.max(1, Math.min(256, Number((data as any)?.len || 16)));
+                let mem: Array<number> | null = null;
+                try {
+                    const svc = sabDebugService as any;
+                    if (svc && typeof svc.readMem === 'function') {
+                        const view = svc.readMem(addr, len) as Uint8Array;
+                        mem = Array.from(view);
+                    }
+                } catch { mem = null; }
+                if (!mem) {
+                    const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
+                    for (const r of targets) {
+                        try {
+                            const view = (r as any)?.readMem?.(addr, len);
+                            if (view) { mem = Array.from(view as Uint8Array); break; }
+                        } catch { /* ignore */ }
+                    }
+                }
+                if (mem) {
+                    postMessage({ type: 'DEBUG_MEM', addr, len, mem });
+                    return;
+                }
+                // Board workers own their memories: fan out, merge first non-empty.
+                pendingBoardMem.clear();
+                pendingBoardMemWant = boardWorkers.size;
+                pendingBoardMemAddr = addr;
+                pendingBoardMemLen = len;
+                if (pendingBoardMemWant === 0) {
+                    postMessage({ type: 'DEBUG_MEM', addr, len, mem: [] });
+                    return;
+                }
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'readmem', addr, len }); } catch { /* ignore */ }
+                });
+                return;
+            } else if (data.type === 'DEBUG_SNAPSHOT') {
+                // Board-worker snapshots arrive async; merge with in-process ones.
+                pendingBoardSnapshotWant = boardWorkers.size;
+                pendingBoardSnapshots.clear();
+                if (pendingBoardSnapshotWant === 0) {
+                    const snap = (mode === 'single' && runner)
+                        ? ((runner as any)?.getDebugSnapshot?.() ?? null)
+                        : (() => {
+                            const out: Record<string, any> = {};
+                            for (const [id, br] of boardRunners) {
+                                try { out[id] = (br as any)?.getDebugSnapshot?.() ?? null; } catch { out[id] = null; }
+                            }
+                            return out;
+                        })();
+                    let digest: string | null = null;
+                    try {
+                        const svc = sabDebugService as any;
+                        if (svc && typeof svc.replayDigest === 'function') {
+                            digest = svc.replayDigest();
+                        }
+                    } catch { digest = null; }
+                    postMessage({ type: 'DEBUG_SNAPSHOT', snapshot: snap, digest });
+                    return;
+                }
+                boardWorkers.forEach((bw) => {
+                    try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'snapshot' }); } catch { /* ignore */ }
+                });
+                // In-process snapshots merge when the batch flushes.
+                try {
+                    if (mode === 'single' && runner) {
+                        pendingBoardSnapshots.set('single', (runner as any)?.getDebugSnapshot?.() ?? null);
+                    } else {
+                        for (const [id, br] of boardRunners) {
+                            try { pendingBoardSnapshots.set(id, (br as any)?.getDebugSnapshot?.() ?? null); } catch { pendingBoardSnapshots.set(id, null); }
+                        }
+                    }
+                } catch { /* ignore */ }
+                maybeFlushBoardSnapshotBatch();
+                return;
+            } else if (data.type === 'INTERACT') {
+                console.log(`[Worker] Received INTERACT for ${data.compId}: ${data.event}`);
+
+                // DHT-type components manage their own bus state via _setAvrPinDirect.
+                // Calling repropagateAllVoltages immediately after onEvent triggers a
+                // netlist traversal that fires onPinStateChange on the DHT mid-transmission,
+                // corrupting the 40-bit packet. Skip repropagation for these components.
+                const isDhtTarget = /dht/i.test(String(data.compId || ''));
+
+                const runQuickBurst = (r: BoardRunner) => {
+                    if (r.running && r.cpu) {
+                        if (!isDhtTarget && typeof (r as any).repropagateAllVoltages === 'function') {
+                            (r as any).repropagateAllVoltages();
+                        }
+                        if (typeof (r as any).pollADCChannels === 'function') {
+                            (r as any).pollADCChannels();
+                        }
+                        if (typeof (r as any).updateGPIOInputsFromCircuit === 'function') {
+                            (r as any).updateGPIOInputsFromCircuit();
+                        }
+
+                        if (r.cpu.pc !== undefined) {
+                            const quickCycles = 16000;
+                            const targetObj = r.cpu.cycles + quickCycles;
+                            while (r.cpu.cycles < targetObj && r.running) {
+                                avrInstruction(r.cpu);
+                                r.cpu.tick();
+                            }
+                            const instArray = Array.from(r.instances.values());
+                            instArray.forEach(c => c.update(r.cpu.cycles, (r as any).currentWires, instArray));
+                            if (typeof r.forceEmitState === 'function') {
+                                r.forceEmitState();
+                            }
+                        } else if (r.cpu.core && typeof r.cpu.core.executeInstruction === 'function') {
+                            let cyclesDone = 0;
+                            while (cyclesDone < 16000 && r.running) {
+                                const before = r.cpu.core.cycles >>> 0;
+                                r.cpu.core.executeInstruction();
+                                const after = r.cpu.core.cycles >>> 0;
+                                const delta = (after - before) >>> 0;
+                                cyclesDone += delta > 0 ? delta : 1;
+                            }
+                            const instArray = Array.from(r.instances.values());
+                            instArray.forEach(c => c.update(r.cpu.core.cycles, (r as any).currentWires, instArray));
+                            if (typeof r.forceEmitState === 'function') {
+                                r.forceEmitState();
+                            }
+                        }
+                    }
+                };
+
+                if (mode === 'single' && runner) {
+                    const inst = runner.instances.get(data.compId);
+                    if (inst) {
+                        inst.onEvent(data.event);
+                        runQuickBurst(runner);
+                    } else {
+                        console.warn(`[Worker] INTERACT target not found in single runner: ${data.compId}`);
+                    }
+                } else {
+                    let delivered = false;
+                    for (const boardRunner of boardRunners.values()) {
+                        const inst = boardRunner.instances.get(data.compId);
+                        if (inst) {
+                            inst.onEvent(data.event);
+                            delivered = true;
+                            runQuickBurst(boardRunner);
+                        }
+                    }
+                    // Board workers own their instances; delegate so ARM boards get
+                    // the event + a fresh emit (their tick keeps running).
+                    if (boardWorkers.size > 0) {
+                        for (const bw of boardWorkers.values()) {
+                            try { bw.postMessage({ type: 'INTERACT_EVT', compId: data.compId, event: data.event }); } catch { /* ignore */ }
+                        }
+                        delivered = true;
+                    }
+                    if (!delivered) {
+                        console.warn(`[Worker] INTERACT target not found in any runner: ${data.compId}`);
+                    }
+                }
+            } else if (data.type === 'RENDER_REPORT') {
+                if (!syncValidationEnabled) {
+                    return;
+                }
+
+                const boardId = String(data.boardId || '').trim() || 'default';
+                const renderedHash = String(data.hash || '').trim();
+                const reportedFrameId = Number(data.frameId);
+                if (!renderedHash) {
+                    return;
+                }
+
+                const heartbeat = syncHeartbeatByBoard.get(boardId);
+                if (!heartbeat) {
+                    return;
+                }
+
+                if (Number.isFinite(reportedFrameId) && reportedFrameId > 0 && reportedFrameId < heartbeat.frameId) {
+                    return;
+                }
+
+                if (renderedHash === heartbeat.hash) {
+                    syncMismatchCountByBoard.set(boardId, 0);
+                    syncFaultLatchedByBoard.set(boardId, false);
+                    return;
+                }
+
+                const mismatchCount = Number(syncMismatchCountByBoard.get(boardId) || 0) + 1;
+                syncMismatchCountByBoard.set(boardId, mismatchCount);
+
+                if (mismatchCount > 3 && !syncFaultLatchedByBoard.get(boardId)) {
+                    syncFaultLatchedByBoard.set(boardId, true);
+                    postMessage({
+                        type: 'sync_fault',
+                        boardId,
+                        frameId: heartbeat.frameId,
+                        mismatches: mismatchCount,
+                        expectedHash: heartbeat.hash,
+                        renderedHash,
+                        emittedAt: Date.now(),
+                    });
+                }
+            } else if (data.type === 'SET_SPEED') {
+                const nextSpeed = Number(data.speed);
+                if (Number.isFinite(nextSpeed) && nextSpeed > 0) {
+                    if (mode === 'single' && runner) {
+                        runner.setSpeed(nextSpeed);
+                    } else {
+                        boardRunners.forEach((br) => br.setSpeed(nextSpeed));
+                        boardWorkers.forEach((bw) => {
+                            try { bw.postMessage({ type: 'SET_SPEED', speed: nextSpeed }); } catch { /* ignore */ }
+                        });
+                    }
+                }
+            } else if (data.type === 'SET_COMPONENT_TELEMETRY') {
+                const enabled = !!data.enabled;
+                const telemetryMode = data.mode || 'detail';
+                activeTelemetryEnabled = enabled;
+                activeTelemetryMode = telemetryMode;
+                if (data.watchedParamsMap) {
+                    activeTelemetryWatchedParamsMap = data.watchedParamsMap;
+                }
+                if (data.deepSilicon !== undefined) {
+                    activeDeepSiliconEnabled = !!data.deepSilicon;
+                }
+                if (mode === 'single' && runner) {
+                    if (typeof (runner as any).setTelemetryEnabled === 'function') {
+                        (runner as any).setTelemetryEnabled(enabled, telemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
+                    }
+                } else {
+                    boardRunners.forEach((br) => {
+                        if (typeof (br as any).setTelemetryEnabled === 'function') {
+                            (br as any).setTelemetryEnabled(enabled, telemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
+                        }
+                    });
+                    for (const [, bw] of boardWorkers) {
+                        try { bw.postMessage({ type: 'SET_TELEMETRY', enabled, mode: telemetryMode }); } catch { /* ignore */ }
+                    }
+                }
+            } else if (data.type === 'FLUSH_VISUALS') {
+                if (mode === 'single' && runner) {
+                    if (typeof (runner as any).forceEmitState === 'function') {
+                        (runner as any).forceEmitState();
+                    }
+                } else {
+                    boardRunners.forEach((br) => {
+                        if (typeof (br as any).forceEmitState === 'function') {
+                            (br as any).forceEmitState();
+                        }
+                    });
+                    for (const [, bw] of boardWorkers) {
+                        try { bw.postMessage({ type: 'FLUSH' }); } catch { /* ignore */ }
+                    }
+                    // Board workers emit on their own cadence via SAB + state
+                    // wakeups; nothing to flush over the wire.
+                }
+            } else if (data.type === 'GET_SAB_STATS') {
+                // T5 bench gate readout for Playwright: steady-frame components bytes,
+                // wakeup count, and running averages. Never blocks the tick loop.
+                postMessage({
+                    type: 'SAB_STATS',
+                    frames: sabBenchFrames,
+                    bytesTotal: sabBenchBytesTotal,
+                    lastComponentsBytes: sabBenchLastComponentsBytes,
+                    wakeups: sabBenchWakeups,
+                    avgComponentsBytes: sabBenchFrames > 0 ? Math.round(sabBenchBytesTotal / sabBenchFrames) : 0,
+                });
+                return;
+            } else if (data.type === 'REAL_METRICS') {
+                setRealMetrics(data.canvasFps, data.uiMainThreadBlockedTimeMs);
+            } else if (data.type === 'SERIAL_SET_BAUD') {
+                const parsedBaud = Number(data.baudRate);
+                if (!Number.isFinite(parsedBaud)) {
+                    return;
+                }
+
+                if (mode === 'single' && runner) {
+                    runner.setSerialBaudRate(parsedBaud);
+                } else if (data.targetBoardId) {
+                    const target = boardRunners.get(data.targetBoardId);
+                    if (target) {
+                        target.setSerialBaudRate(parsedBaud);
+                    } else {
+                        // Board-worker target: no baud setter on the wire; the next
+                        // routeUartByte syncs it. Track locally and no-op.
+                    }
+                } else {
+                    boardRunners.forEach((boardRunner) => {
+                        boardRunner.setSerialBaudRate(parsedBaud);
+                    });
+                }
+            } else if (data.type === 'GDB_INPUT') {
+                if (mode === 'single' && runner) {
+                    runner.gdbRx(data.data);
+                } else if (data.targetBoardId) {
+                    boardRunners.get(data.targetBoardId)?.gdbRx(data.data);
+                }
+            } else if (data.type === 'SERIAL_INPUT') {
+                if (mode === 'single' && runner) {
+                    if (data.baudRate) runner.setSerialBaudRate(Number(data.baudRate));
+                    runner.serialRx(data.data);
+                } else {
+                    if (data.targetBoardId) {
+                        const target = boardRunners.get(data.targetBoardId);
+                        if (target) {
+                            if (data.baudRate) target.setSerialBaudRate(Number(data.baudRate));
+                            target.serialRx(data.data);
+                        } else {
+                            // Board-worker target: single SERIAL_STR string (the
+                            // runner drains it into its UART; no per-byte fan-out).
+                            const bw = boardWorkers.get(data.targetBoardId);
+                            if (bw) {
+                                try { bw.postMessage({ type: 'SERIAL_STR', data: String(data.data ?? '') }); } catch { /* ignore */ }
+                            }
+                        }
+                    } else {
+                        boardRunners.forEach((boardRunner) => {
+                            if (data.baudRate) boardRunner.setSerialBaudRate(Number(data.baudRate));
+                            boardRunner.serialRx(data.data);
+                        });
+                        boardWorkers.forEach((bw) => {
+                            try { bw.postMessage({ type: 'SERIAL_STR', data: String(data.data ?? '') }); } catch { /* ignore */ }
+                        });
+                    }
+                }
+            } else if (data.type === 'ble-forward' || data.type === 'BLE_FORWARD') {
+                // H4 forwarding router. The engine ABI is opt-in and pre-boot; a board
+                // that is not esp32sc simply ignores these messages. Same op names and
+                // payload fields as the clone's `wasm/worker-ble.js`, with an optional
+                // targetBoardId for multi-board runs.
+                const raw = data.mode ?? data.enabled;
+                const modeArg = raw === false ? 0 : raw === true ? 1 : Math.max(0, Math.min(2, Number(raw ?? 1) || 0));
+                const send = (r: any) => {
+                    if (typeof r?.bleForward !== 'function') return 1;
+                    try { return Number(r.bleForward(modeArg)) || 0; } catch { return 1; }
+                };
+                if (mode === 'single' && runner) {
+                    postMessage({ type: 'BLE_FORWARD', boardId: data.targetBoardId || 'default', rc: send(runner) });
+                } else {
+                    const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
+                    for (const id of targets) {
+                        const local = boardRunners.get(id);
+                        if (local) postMessage({ type: 'BLE_FORWARD', boardId: id, rc: send(local) });
+                        else {
+                            const bw = boardWorkers.get(id);
+                            try { bw?.postMessage({ type: 'ble-forward', mode: modeArg }); } catch { /* ignore */ }
+                        }
+                    }
+                }
+            } else if (data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX') {
+                const src = data.data ?? data.hci;
+                const bytes = src instanceof Uint8Array ? src
+                    : src instanceof ArrayBuffer ? new Uint8Array(src)
+                        : Array.isArray(src) ? Uint8Array.from(src) : null;
+                if (!bytes) { postMessage({ type: 'BLE_HCI_RX', rc: 1, reason: 'no H4 bytes' }); return; }
+                const send = (r: any) => {
+                    if (typeof r?.bleHciRx !== 'function') return 1;
+                    try { return Number(r.bleHciRx(bytes.slice())) || 0; } catch { return 1; }
+                };
+                if (mode === 'single' && runner) {
+                    postMessage({ type: 'BLE_HCI_RX', boardId: data.targetBoardId || 'default', rc: send(runner) });
+                } else {
+                    const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
+                    for (const id of targets) {
+                        const local = boardRunners.get(id);
+                        if (local) postMessage({ type: 'BLE_HCI_RX', boardId: id, rc: send(local) });
+                        else {
+                            const bw = boardWorkers.get(id);
+                            try { bw?.postMessage({ type: 'ble-hci-rx', data: bytes.slice().buffer }); } catch { /* ignore */ }
+                        }
+                    }
+                }
+            } else if (data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY') {
+                const url = String(data.url || '').trim();
+                const send = (r: any) => {
+                    if (typeof r?.bleHciRelay !== 'function') return;
+                    try { r.bleHciRelay(url); } catch { /* ignore */ }
+                };
+                if (mode === 'single' && runner) {
+                    send(runner);
+                    postMessage({ type: 'BLE_HCI_RELAY', boardId: data.targetBoardId || 'default', url, state: url ? 'connecting' : 'closed' });
+                } else {
+                    const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
+                    for (const id of targets) {
+                        const local = boardRunners.get(id);
+                        if (local) send(local);
+                        else {
+                            const bw = boardWorkers.get(id);
+                            try { bw?.postMessage({ type: 'ble-hci-relay', url }); } catch { /* ignore */ }
+                        }
+                    }
+                    postMessage({ type: 'BLE_HCI_RELAY', url, state: url ? 'connecting' : 'closed' });
+                }
+            } else if (data.type === 'RESET') {
+                if (mode === 'single' && runner) {
+                    if (typeof runner.reset === 'function') runner.reset();
+                    else if (runner.cpu) runner.cpu.reset();
+                } else {
+                    boardRunners.forEach((boardRunner) => {
+                        if (typeof boardRunner.reset === 'function') boardRunner.reset();
+                        else if (boardRunner.cpu) boardRunner.cpu.reset();
+                    });
+                    // Board workers: engines reset in place (no re-BOOT, no
+                    // firmware reload). Their runners keep ticking afterwards.
+                    boardWorkers.forEach((bw) => {
+                        try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'reset' }); } catch { /* ignore */ }
+                    });
+                }
+                if (syncValidationEnabled) {
+                    resetSyncValidationState();
+                }
+
+                // Clear injection sessions on board reset
+                if (mode === 'single') {
+                    clearInjectSession('default');
+                } else {
+                    boardRunners.forEach((_, boardId) => clearInjectSession(boardId));
+                }
+            } else if (data.type === 'GPIO_SYNC') {
+                const pin = String(data.pin);
+                const value = Boolean(data.value);
+
+                if (mode === 'single' && runner) {
+                    if (typeof (runner as any).syncGpio === 'function') {
+                        (runner as any).syncGpio(pin, value);
+                    }
+                } else {
+                    const targetBoardId = data.boardId;
+                    if (targetBoardId) {
+                        const target = boardRunners.get(targetBoardId);
+                        if (target && typeof (target as any).syncGpio === 'function') {
+                            (target as any).syncGpio(pin, value);
+                        }
+                    } else {
+                        boardRunners.forEach(br => {
+                            if (typeof (br as any).syncGpio === 'function') {
+                                (br as any).syncGpio(pin, value);
+                            }
+                        });
+                    }
+                }
+            } else if (data.type === 'TONE') {
+                const pin = String(data.pin);
+                const frequency = Number(data.frequency);
+                const duration = Number(data.duration);
+
+                if (mode === 'single' && runner) {
+                    if (typeof (runner as any).syncTone === 'function') {
+                        (runner as any).syncTone(pin, frequency, duration);
+                    }
+                } else {
+                    const targetBoardId = data.boardId;
+                    if (targetBoardId) {
+                        const target = boardRunners.get(targetBoardId);
+                        if (target && typeof (target as any).syncTone === 'function') {
+                            (target as any).syncTone(pin, frequency, duration);
+                        }
+                    } else {
+                        boardRunners.forEach(br => {
+                            if (typeof (br as any).syncTone === 'function') {
+                                (br as any).syncTone(pin, frequency, duration);
+                            }
+                        });
+                    }
+                }
+            } else if (String(data.type || '').startsWith('AGENT_')) {
+                // Agent trace plane (§11 R2): watch-scoped recorder control.
+                // Pre-v2 transport (postMessage); v2 re-points at the SAB ring.
+                try {
+                    if (data.type === 'AGENT_START_CAPTURE') {
+                        agentRecorder.startCapture((data as any)?.watch || {});
+                        agentRecorder.pushRunEvent('STARTED', 'agent capture armed');
+                        postMessage({ type: 'AGENT_CAPTURE_STATE', active: true });
+                    } else if (data.type === 'AGENT_STOP_CAPTURE') {
+                        agentRecorder.pushRunEvent('STOPPED', 'agent capture closed');
+                        agentRecorder.stopCapture();
+                        postMessage({ type: 'AGENT_CAPTURE_STATE', active: false });
+                    } else if (data.type === 'AGENT_GET_TRACE') {
+                        const t = agentRecorder.getTrace(
+                            Number((data as any)?.sinceSeq) || 0,
+                            Number((data as any)?.limit) || 500,
+                        );
+                        postMessage({ type: 'AGENT_TRACE', ...t, reqId: (data as any)?.reqId ?? null });
+                    }
+                } catch { /* agent plane never breaks sim */ }
+                return;
+            }
+        };
+
+        self.onmessage = async (e) => {
+            const data = e.data;
+
+            if (data.type === 'START') {
+                isInitializingRunners = true;
+                try {
+                    await coreMessageHandler(e);
+                } finally {
+                    isInitializingRunners = false;
+                    if (earlyHardwareMessages.length > 0) {
+                        console.log(`[SimWorker] Replaying ${earlyHardwareMessages.length} early hardware messages queued during initialization.`);
+                        const queue = [...earlyHardwareMessages];
+                        earlyHardwareMessages = [];
+                        for (const msg of queue) {
+                            await coreMessageHandler({ data: msg } as MessageEvent);
+                        }
+                    }
+                }
                 return;
             }
 
-            if (typeof (runner as any).setTelemetryEnabled === 'function') {
-                (runner as any).setTelemetryEnabled(activeTelemetryEnabled, activeTelemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
+            if (isInitializingRunners && (
+
+                data.type === 'GPIO_SYNC' ||
+                data.type === 'SERIAL_INPUT' ||
+                data.type === 'GDB_INPUT' ||
+                data.type === 'TONE' ||
+                data.type === 'DAC_SYNC' ||
+                data.type === 'SERIAL_SET_BAUD' ||
+                data.type === 'RESET' ||
+                data.type === 'GPIO_ROUTING' ||
+                data.type === 'GPIO_ROUTING_CLEAR' ||
+                data.type === 'LEDC_SYNC' ||
+                data.type === 'LEDC_ATTACH' ||
+                data.type === 'PCNT_INIT' ||
+                data.type === 'TWAI_TX' ||
+                data.type === 'RMT_PULSE' ||
+                data.type === 'SLEEP_START' ||
+                data.type === 'ble-forward' || data.type === 'BLE_FORWARD' ||
+                data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX' ||
+                data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY'
+            )) {
+                earlyHardwareMessages.push(data);
+                return;
             }
 
-            if (singleBoardId) {
-                boardTypes.set(singleBoardId, singleBoardType);
-                boardSerialOutput.set(singleBoardId, '');
-            }
-            // NOTE: single-board START already initializes teacher-key capture
-            // inline above (isTeacherKeyCapture branch); no extra helper needed.
-            // (A stale call to an undefined startTeacherKeyCaptureIfRequested
-            //  used to live here and threw a ReferenceError on every run.)
-            return;
-        }
-
-        mode = 'multi';
-        buildNetIndex(wires || []);
-
-        // v2 boardIdx: board workers bind their OWN serial/debug regions by
-        // index into sabBoardSerialBase/sabBoardDebugBase. Order follows the
-        // START boardPinMaps so main-thread readers agree.
-        const boardIdToIdx = new Map<string, number>();
-        try {
-            const ids = (data as any).sabBoardIds;
-            if (Array.isArray(ids)) ids.forEach((id: any, i: number) => boardIdToIdx.set(String(id), i));
-        } catch { /* fall back to loop order */ }
-        let multiIdx = 0;
-        // Phase B barrier alloc: one step cell + one ack cell per board,
-        // shared with every board worker spawned below (SAB-Atomics STEP
-        // transport; postMessage BOARD_STEP remains the fallback).
-        let barrierSpawnIdx = 0;
-        try {
-            const b = createBarrier(Math.max(1, programmableBoards.length));
-            lockstepBarrier = b ? { sab: b.sab, cells: b.cells, order: new Map() } : null;
-        } catch { lockstepBarrier = null; }
-        // UART SAB-ring transport alloc: per-board TX/RX rings, shared with
-        // every board worker spawned below (per-byte uart-tx / SERIAL_RX
-        // posts remain the fallback for unbound boards).
-        let uartSpawnIdx = 0;
-        try {
-            const t = createUartTransport(Math.max(1, programmableBoards.length));
-            if (t) {
-                uartTransport = { sab: t.sab, order: new Map() };
-                uartTransportOffsets = t.offsets;
-            } else {
-                uartTransport = null;
-                uartTransportOffsets = [];
-            }
-        } catch { uartTransport = null; uartTransportOffsets = []; }
-        for (const boardComp of programmableBoards) {
-            const rawFw = boardHexMap?.[boardComp.id] || boardComp?.attrs?.firmwareHex || boardComp?.attrs?.hex;
-            // MicroPython sentinel: boardHexMap carries `PYSCRIPT:<code>`.
-            // Split into pyScript (runner injects over REPL) + empty firmware
-            // (runner boots the bundled MP image).
-            let fwHex = rawFw;
-            let pyScript = '';
-            if (typeof rawFw === 'string' && rawFw.startsWith('PYSCRIPT:')) {
-                pyScript = rawFw.slice('PYSCRIPT:'.length);
-                fwHex = '';
-            }
-            if (!boardComp.attrs) {
-                boardComp.attrs = {};
-            }
-            boardComp.attrs.sessionId = data.networkRoomCode || '';
-
-            if (typeof fwHex !== 'string' || !fwHex.trim()) {
-                // Empty + no micropython script → nothing to boot. With a
-                // script, the runner boots the bundled MP image instead.
-                if (!pyScript.trim()) {
-                    console.warn(`[Worker] Skipping board ${boardComp.id}: no board-specific firmware available.`);
-                    continue;
-                }
-            }
-            // Multi-board peripheral partition: each runner owns its board
-            // plus the peripherals ELECTRICALLY REACHABLE from it. Sharing
-            // every component with every runner lets same-address devices
-            // (two SSD1306 at 0x3C on different boards) steal each other's
-            // traffic — the first ACK wins and the other screen stays blank.
-            // Real hardware has the same rule: a part talks to the board it
-            // is wired to. Floating components (no wires at all) stay shared
-            // — they interact via UI/INTERACT only and cannot collide.
-            const boardNets = new Set<number>();
-            try {
-                for (const [node, netId] of pinToNet) {
-                    if (String(node).startsWith(`${boardComp.id}:`)) boardNets.add(netId);
-                }
-            } catch { /* partitioning never breaks the run */ }
-            const ownedPeripherals = (sharedPeripheralComponents || []).filter((c: any) => {
-                try {
-                    const cid = String(c?.id || '');
-                    let wired = false;
-                    for (const [node, netId] of pinToNet) {
-                        if (!String(node).startsWith(`${cid}:`)) continue;
-                        wired = true;
-                        if (boardNets.has(netId)) return true;
-                    }
-                    return !wired;
-                } catch { return true; }
-            });
-            const runnerComponents = [boardComp, ...ownedPeripherals];
-            const boardType = String(boardComp.type || '');
-            const boardIdx = boardIdToIdx.has(boardComp.id) ? boardIdToIdx.get(boardComp.id)! : multiIdx;
-            const runnerOptions = {
-                boardId: boardComp.id,
-                firmwareElf: (boardElfMap as any)?.[boardComp.id] || undefined,
-                bleVirtual: !!(boardBleMap as any)?.[boardComp.id],
-                pyScript,
-                boardIdx,
-                serialBaudRate: Number(boardBaudMap?.[boardComp.id] ?? baudRate ?? 9600),
-                debugEnabled: false,
-                debugIntervalMs: 0,
-                speed: initialSpeed,
-                sessionId: data.networkRoomCode || '',
-                onBleHciTx: (buf: ArrayBuffer) => {
-                    relayBleH4Tx(boardComp.id, buf);
-                },
-                onByteTransmit: ({ boardId, value, char, source }: any) => {
-                    // Monitor channel is line-buffered (serial coherence);
-                    // routing + recorder stay per-byte immediate.
-                    pushSerialLineByte(String(boardId || ''), String(char || ''), source || 'uart0', value);
-                    try {
-                        agentRecorder.pushSerial(
-                            String(boardId || ''), String(char || ''),
-                            String(source || 'uart0'));
-                    } catch { /* tap never breaks serial */ }
-                    routeUartByte(boardId, value, source || 'uart0');
-                },
-                sab: data.sab,
-                sabOffsets: data.sabOffsets,
-                cmdBuffer: (data as any).cmdBuffer,
-                evtBuffer: (data as any).evtBuffer,
-                // Full-map geometry (§10.4): same as single-board path.
-                sabGeometry: (data as any).sabGeometry,
-                sabDebugOffset: (data as any).sabDebugOffset,
-                sabSerialRxOffset: (data as any).sabSerialRxOffset,
-                sabSerialTxOffset: (data as any).sabSerialTxOffset,
-                // Single coherent serial channel (Phase B, multi-board):
-                // unbind the SAB TX ring so postMessage serial is the only
-                // delivery into the shared history (see single-board site).
-                sabSerialTxDisabled: true,
-                sabDisplayDescOffset: (data as any).sabDisplayDescOffset,
-                // v2 per-board regions: this runner binds only its own.
-                sabBoardSerialBase: (data as any).sabBoardSerialBase,
-                sabBoardDebugBase: (data as any).sabBoardDebugBase,
-                sabNumBoards: (data as any).sabNumBoards,
-                boardPinMaps: (data as any).boardPinMaps,
-                // START telemetry intent, same as the single-board path:
-                // runners apply it at construction (no post-START race).
-                telemetryEnabled: activeTelemetryEnabled,
-                telemetryMode: activeTelemetryMode,
-                telemetryWatchedParams: activeTelemetryWatchedParamsMap,
-                deepSiliconEnabled: activeDeepSiliconEnabled,
-            };
-
-            // Phase B: every multi-board runner ticks on a dedicated compute
-            // Worker — AVR included. AVR stays in-process only in single
-            // mode (cheap, synchronous). One board per thread; the lockstep
-            // scheduler drives shared sim-time over the SAB-Atomics barrier
-            // (BOARD_STEP posts stay as the fallback), and SAB carries pins,
-            // serial fast-paths, components and telemetry.
-            const useBoardWorker = typeof Worker !== 'undefined';
-            if (useBoardWorker) {
-                const bw = new Worker(new URL('./board.worker.ts', import.meta.url), { type: 'module' });
-                const targetId = boardComp.id;
-                const targetType = boardType;
-                // Surface nested-worker failures (module load / wasm) to the
-                // monitor — otherwise a dead board worker is silent (no
-                // 'ready', no uart-tx, verdict just times out).
-                bw.onerror = (evt: any) => {
-                    const msg = String((evt as any)?.message || (evt as any)?.type || 'board worker error');
-                    console.error(`[Worker] board worker ${targetId} error:`, msg, (evt as any)?.filename || '', (evt as any)?.lineno || 0, (evt as any)?.error || '');
-                    boardWorkerReady.set(targetId, true);
-                    postMessage({ type: 'error', message: `Board ${targetId}: ${msg}` });
-                };
-                bw.onmessage = (evt: MessageEvent) => {
-                    const msg = (evt as any)?.data || {};
-                    if (msg.type === 'ready') {
-                        boardWorkerReady.set(targetId, true);
-                        if ((msg as any)?.barrier) boardWorkerBarrier.set(targetId, true);
-                        // UART ring transport: bind the preallocated slot so
-                        // the tick-drain (not uart-tx posts) carries TX bytes.
-                        if ((msg as any)?.uart && uartTransport) {
-                            try {
-                                const bi = uartTransport.order.get(targetId);
-                                if (bi !== undefined && uartTransportOffsets[bi]) {
-                                    uartTransportRings.set(targetId, bindUartTransportRings(uartTransport.sab, uartTransportOffsets[bi]));
-                                    boardWorkerUart.set(targetId, true);
-                                }
-                            } catch { /* fallback posts stay live */ }
-                        }
-                    } else if (msg.type === 'step-done') {
-                        // Phase C skew accounting: last ACKed quantum per board.
-                        boardStepAck.set(targetId, Math.max(0, Number(msg.seq) || 0));
-                    } else if (msg.type === 'state') {
-                        postRunnerState(msg.state, targetId);
-                    } else if (msg.type === 'ble-hci-tx') {
-                        // H4 packet from a board-worker esp32sc runner; relay
-                        // verbatim to the UI, mirroring the in-process tap.
-                        try {
-                            const bytes = msg.data instanceof ArrayBuffer ? new Uint8Array(msg.data) : new Uint8Array(msg.data || []);
-                            if (bleWorkerInstance && bleWorkerTargets.has(targetId)) {
-                                const copy = bytes.slice();
-                                bleWorkerInstance.postMessage({ type: 'H4_TX', boardId: targetId, data: copy.buffer }, [copy.buffer]);
-                            } else {
-                                bleHubInstance?.ingestH4Tx(targetId, bytes);
-                            }
-                        } catch { /* ignore */ }
-                        postMessage({ type: 'BLE_HCI_TX', boardId: targetId, data: msg.data });
-                    } else if (msg.type === 'uart-tx') {
-                        // Legacy per-byte post (fallback for boards without
-                        // ring transport). Ring-capable boards never post
-                        // this — their bytes drain from the TX ring below.
-                        ingestWorkerUartByte(targetId, uartKindFromSource(msg.source), msg.value & 0xff);
-                    } else if (msg.type === 'interact-miss') {
-                        console.warn(`[Worker] INTERACT target not found in board worker ${targetId}: ${msg.compId}`);
-                    } else if (msg.type === 'debug-snapshot') {
-                        pendingBoardSnapshots.set(`${targetId}`, msg.snapshot ?? null);
-                        maybeFlushBoardSnapshotBatch();
-                    } else if (msg.type === 'debug-mem') {
-                        pendingBoardMem.set(`${targetId}`, Array.isArray(msg.mem) ? msg.mem : []);
-                        maybeFlushBoardMemBatch();
-                    } else if (msg.type === 'error') {
-                        postMessage({ type: 'error', message: `Board ${targetId}: ${msg.message}` });
-                    }
-                };
-                bw.postMessage({
-                    type: 'BOARD_START',
-                    boardIdx,
-                    boardId: targetId,
-                    boardType: targetType,
-                    firmware: typeof fwHex === 'string' ? fwHex : '',
-                    pyScript,
-                    components: runnerComponents,
-                    wires,
-                    // NOTE: cmd/evt buffers stay with the parent (MPSC ring);
-                    // board workers get control via postMessage fan-out.
-                    // Phase A lockstep: board workers hand their loops over
-                    // at boot. Phase B transport: the SAB-Atomics barrier
-                    // (lockstepBarrier cells) drives quanta; BOARD_STEP posts
-                    // remain for workers without barrier support.
-                    options: {
-                        ...runnerOptions,
-                        lockstep: true,
-                        onByteTransmit: undefined,
-                        // Functions cannot cross postMessage; board workers
-                        // publish H4 directly, the parent relays it to the UI.
-                        onBleHciTx: undefined,
-                        cmdBuffer: undefined,
-                        evtBuffer: undefined,
-                        lockstepBarrier: lockstepBarrier
-                            ? { sab: lockstepBarrier.sab, ackIdx: barrierAckIdx(barrierSpawnIdx), quantumMs: LOCKSTEP_QUANTUM_MS }
-                            : undefined,
-                        // UART ring slot for this board (TX: worker→parent
-                        // drain; RX: parent→worker routed delivery).
-                        uartTransport: uartTransport && uartTransportOffsets[uartSpawnIdx]
-                            ? { sab: uartTransport.sab, txOff: uartTransportOffsets[uartSpawnIdx].txOff, rxOff: uartTransportOffsets[uartSpawnIdx].rxOff }
-                            : undefined,
-                    },
-                });
-                if (lockstepBarrier) {
-                    lockstepBarrier.order.set(boardComp.id, barrierSpawnIdx);
-                    barrierSpawnIdx++;
-                }
-                if (uartTransport) {
-                    uartTransport.order.set(boardComp.id, uartSpawnIdx);
-                    uartSpawnIdx++;
-                }
-                boardWorkers.set(boardComp.id, bw);
-                const rawBoardBle = String((boardComp as any)?.attrs?.ble || '').trim().toLowerCase();
-                const bleNetComp = Array.isArray(components)
-                    ? components.find((c: any) => String(c?.type || '').toLowerCase() === 'openhw-ble-network')
-                    : null;
-                const netAirMode = String(bleNetComp?.attrs?.bleAirMode || '').trim().toLowerCase();
-                if (rawBoardBle && rawBoardBle !== 'off') {
-                    const workerProxy = {
-                        bleHciRx: (pkt: Uint8Array) => {
-                            try {
-                                const copy = pkt.slice();
-                                bw.postMessage({ type: 'ble-hci-rx', data: copy.buffer }, [copy.buffer]);
-                            } catch { /* ignore */ }
-                        },
-                    };
-                    void ensureBleHubForBoard(boardComp, workerProxy, components);
-                    if (rawBoardBle === 'virtual-worker' || (rawBoardBle === 'virtual' && netAirMode === 'virtual-worker')) {
-                        try {
-                            const ch = new MessageChannel();
-                            const bleW = ensureBleWorker();
-                            bleW.postMessage({ type: 'ATTACH_PORT', boardId: boardComp.id, port: ch.port1 }, [ch.port1]);
-                            bw.postMessage({ type: 'ATTACH_BLE_PORT', boardId: boardComp.id, port: ch.port2 }, [ch.port2]);
-                        } catch { /* coordinator fallback remains active */ }
-                    }
-                }
-                boardWorkerTypes.set(boardComp.id, boardType);
-                boardWorkerReady.set(boardComp.id, false);
-                boardSerialOutput.set(boardComp.id, '');
-                // Stagger worker module + WASM initialization so 3+ boards don't
-                // overload Chromium's nested module worker loader concurrently.
-                {
-                    const bootDeadline = Date.now() + 10000;
-                    while (!boardWorkerReady.get(boardComp.id) && Date.now() < bootDeadline) {
-                        await new Promise((r) => setTimeout(r, 50));
-                    }
-                }
-                multiIdx++;
-                continue;
-            }
-
-            const boardRunner = await createRunnerForBoard(
-                boardType,
-                typeof fwHex === 'string' ? fwHex : '',
-                runnerComponents,
-                wires,
-                (stateObj) => postRunnerState(stateObj, boardComp.id),
-                runnerOptions,
-            );
-
-            boardRunners.set(boardComp.id, boardRunner);
-            void ensureBleHubForBoard(boardComp, boardRunner, components);
-            boardTypes.set(boardComp.id, String(boardComp.type || ''));
-            boardSerialOutput.set(boardComp.id, '');
-            multiIdx++;
-        }
-
-        boardRunners.forEach((br) => {
-            if (typeof (br as any).setTelemetryEnabled === 'function') {
-                (br as any).setTelemetryEnabled(activeTelemetryEnabled, activeTelemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
-            }
-        });
-
-        // Deterministic boot gate: wait until every board worker signals
-        // ready (first spawn pays the module-transform cost) or timeout.
-        // Without this, fixed verdict sleeps race worker boot and multi
-        // runs flake on cold starts. In-process runners need no gate.
-        if (boardWorkers.size > 0) {
-            try {
-                const deadline = Date.now() + 25000;
-                for (;;) {
-                    let allReady = true;
-                    for (const [id] of boardWorkers) {
-                        if (!boardWorkerReady.get(id)) { allReady = false; break; }
-                    }
-                    if (allReady) break;
-                    if (Date.now() >= deadline) break;
-                    await new Promise((r) => setTimeout(r, 100));
-                }
-            } catch { /* timeout still proceeds; verdict decides */ }
-        }
-
-        // Hand each board loop to the lockstep scheduler: pause own timers
-        // (a drained tick may still fire once and no-ops via the guard),
-        // then step all boards together on one wall timer. Cross-board
-        // events (UART routeUartByte, INTERACT fan-out) stay immediate —
-        // causal order holds when the sender steps first each tick, with at
-        // most one quantum of bounded skew otherwise. Deterministic shared
-        // sim-time is what fixes multi-board drift; single-board runs never
-        // reach this branch.
-        try {
-            if (lockstepTimer) { clearTimeout(lockstepTimer); lockstepTimer = null; }
-            for (const [, br] of boardRunners) {
-                // NOTE: do NOT call pause() here — AVRRunner.pause() engages
-                // the debug-service HALT, which would freeze the CPU under
-                // the scheduler (observed: both boards stuck after handoff).
-                // The externalStepping guard below already neutralizes a
-                // drained wall tick, so nothing needs pausing.
-                try {
-                    (br as any).externalStepping = true;
-                    if (!(br as any).running) (br as any).running = true;
-                } catch { /* ignore */ }
-            }
-            const stepAllBoards = () => {
-                lockstepTimer = null;
-                if (mode !== 'multi') return;
-                // Bounded skew: never burst to catch up. One tick schedules
-                // exactly one future tick; under tab jank wall-time stretches
-                // but sim-time per board stays within SKEW_BOUND quanta.
-                try {
-                    lockstepSeq++;
-                    for (const [, br] of boardRunners) {
-                        try { (br as any).stepQuantum?.(LOCKSTEP_QUANTUM_MS); } catch { /* one bad board never stalls the rest */ }
-                    }
-                    // Phase B transport: barrier-capable workers step via
-                    // SAB-Atomics cells (bounded collect below); the rest
-                    // step via BOARD_STEP posts + step-done ACKs.
-                    const useBarrier = !!lockstepBarrier;
-                    if (useBarrier && lockstepBarrier) {
-                        barrierPostStep(lockstepBarrier.cells, lockstepSeq);
-                    }
-                    const fallbackIds: string[] = [];
-                    for (const [id, bw] of boardWorkers) {
-                        const onBarrier = useBarrier && boardWorkerBarrier.get(id) === true;
-                        if (onBarrier) continue;
-                        fallbackIds.push(id);
-                        try { bw.postMessage({ type: 'BOARD_STEP', quantumMs: LOCKSTEP_QUANTUM_MS, seq: lockstepSeq }); } catch { /* ignore */ }
-                    }
-                    if (useBarrier && lockstepBarrier) {
-                        // Bounded barrier collect: every barrier board
-                        // completes this quantum before the next is posted
-                        // (zero skew by construction); stragglers past the
-                        // timeout are flagged, never waited on forever.
-                        const ackIdxs: string[] = [];
-                        const cells: number[] = [];
-                        for (const [id] of boardWorkers) {
-                            if (boardWorkerBarrier.get(id) !== true) continue;
-                            const bi = lockstepBarrier.order.get(id);
-                            if (bi === undefined) continue;
-                            ackIdxs.push(id);
-                            cells.push(barrierAckIdx(bi));
-                        }
-                        if (cells.length > 0) {
-                            // Non-blocking collect (timeout 0 = observe only):
-                            // the tick never stretches waiting for stragglers
-                            // — fire-and-forget pacing, same as the proven
-                            // postMessage era (millis held exactly there).
-                            // ACKs land within a quantum via notify; the skew
-                            // check below is the backstop if one ever lags.
-                            const acks = barrierCollectAcks(lockstepBarrier.cells, cells, lockstepSeq, 0);
-                            for (let i = 0; i < ackIdxs.length; i++) {
-                                boardStepAck.set(ackIdxs[i], acks[i]);
-                            }
-                        }
-                        void fallbackIds;
-                    }
-                    // UART ring tick-drain: TX bytes riding the transport
-                    // rings (batched per tick, not per byte) flow through
-                    // the same ingest as uart-tx posts — monitor +
-                    // recorder + routing identical, wakeup-free.
-                    if (uartTransportRings.size > 0) {
-                        for (const [id, rings] of uartTransportRings) {
-                            if (boardWorkerUart.get(id) !== true) continue;
-                            try {
-                                uartTransportDrain(rings.tx, (kind, value) => {
-                                    ingestWorkerUartByte(id, kind, value & 0xff);
-                                });
-                            } catch { /* one bad board never stalls the rest */ }
-                        }
-                    }
-                    // Skew check: min ACK across workers vs current seq. Skip
-                    // until every worker has ACKed at least once (boot /
-                    // in-flight first quanta are not skew).
-                    if (boardWorkers.size > 0) {
-                        let minAck = lockstepSeq;
-                        let allAcked = true;
-                        for (const [id] of boardWorkers) {
-                            const ack = boardStepAck.get(id);
-                            if (ack === undefined) { allAcked = false; break; }
-                            if (ack < minAck) minAck = ack;
-                        }
-                        if (allAcked) {
-                            const skew = lockstepSeq - minAck;
-                            if (skew > SKEW_BOUND_QUANTA && !lockstepSkewWarned) {
-                                lockstepSkewWarned = true;
-                                console.warn(`[Worker] lockstep skew ${skew} quanta exceeds bound ${SKEW_BOUND_QUANTA} (seq ${lockstepSeq}, minAck ${minAck}) — wall-time stretches, sim-time stays coherent`);
-                            }
-                        }
-                    }
-                } finally {
-                    if (mode === 'multi' && (boardRunners.size > 0 || boardWorkers.size > 0)) {
-                        // No catch-up burst: always schedule exactly one
-                        // quantum out, even if this tick ran long. Wall-time
-                        // stretches under load; sim-time skew stays bounded.
-                        lockstepTimer = setTimeout(stepAllBoards, LOCKSTEP_QUANTUM_MS);
-                    }
-                }
-            };
-            lockstepTimer = setTimeout(stepAllBoards, LOCKSTEP_QUANTUM_MS);
-        } catch { /* lockstep is best-effort; own loops already paused */ }
-
-        // If this is teacher key capture, initialize capture state and baseline snapshot before starting execution
-        if (data.isTeacherKeyCapture) {
-            console.log('[SimWorker] Multi-board isTeacherKeyCapture. Initializing capture state and baseline at T=0.');
-            isRecordingTrace = true;
-            traceBuffer = [];
-            traceBoardId = data.teacherKeyBoardId || null;
-            traceComponentId = data.teacherKeyComponentId || null;
-            traceActiveProjectJson = data.teacherKeyProjectJson || null;
-            
-            traceLastComponentStates = {};
-            traceLastPinStates = {};
-            
-            const activeRunner = boardRunners.get(traceBoardId || "");
-            if (activeRunner) {
-                traceCaptureStartMs = activeRunner.getSimulatedTimeMs?.() ?? 0;
-                traceCutoffMs = data.teacherKeyDurationMs || 7900;
-                
-                const baselineSnapshot = activeRunner.getRichTelemetrySnapshot({ mode: 'deep' });
-                emitComponentStateEventsToTrace(baselineSnapshot, 0);
-            }
-
-            if (captureFlushInterval) clearInterval(captureFlushInterval);
-            captureFlushInterval = setInterval(() => {
-                const runnerToFlush = boardRunners.get(traceBoardId || "");
-                if (runnerToFlush && typeof (runnerToFlush as any).forceEmitState === 'function') {
-                    (runnerToFlush as any).forceEmitState();
-                }
-            }, 16.6);
-
-            setTimeout(() => {
-                if (captureFlushInterval) {
-                    clearInterval(captureFlushInterval);
-                    captureFlushInterval = null;
-                }
-                console.log(`[SimWorker] Telemetry recording finished. Collected ${traceBuffer.length} frames.`);
-                isRecordingTrace = false;
-                postMessage({
-                    type: 'TEACHER_KEY_CAPTURE_COMPLETE',
-                    telemetry: traceBuffer,
-                    board: traceBoardId,
-                    component: traceComponentId,
-                    projectJson: traceActiveProjectJson
-                });
-                traceBuffer = [];
-            }, traceCutoffMs);
-        }
-
-        // Now start execution for all runners!
-        boardRunners.forEach((br) => {
-            if (typeof (br as any).execute === 'function') {
-                (br as any).execute();
-            }
-        });
-    } else if (data.type === 'DOWNLOAD_PCAP') {
-        const boardId = String(data.boardId || '').trim();
-        const targetRunner: any = (boardId ? boardRunners.get(boardId) : null) || runner;
-        Promise.resolve(targetRunner?.exportPcap?.())
-            .then((bytes: Uint8Array | null) => {
-                const payload = bytes && bytes.byteLength ? bytes : new Uint8Array(0);
-                (self as any).postMessage(
-                    { type: 'PCAP_DATA', boardId, data: payload },
-                    payload.byteLength ? [payload.buffer] : [],
-                );
-            })
-            .catch(() => {
-                (self as any).postMessage({ type: 'PCAP_DATA', boardId, data: new Uint8Array(0) });
-            });
-    } else if (data.type === 'GET_BLE_STATUS') {
-        if (bleWorkerInstance) {
-            bleWorkerInstance.postMessage({ type: 'GET_BLE_STATUS' });
-        } else {
-            postMessage({ type: 'BLE_HUB_STATUS', boards: bleHubInstance ? bleHubInstance.getSnapshot() : [] });
-        }
-    } else if (data.type === 'BLE_GATT_OP') {
-        if (bleWorkerInstance) {
-            bleWorkerInstance.postMessage(data);
-        } else if (bleHubInstance) {
-            const res = bleHubInstance.virtualPhoneGattOp(String(data.boardId || 'default'), data.op, data.args || {});
-            postMessage({ type: 'BLE_GATT_OP_RESULT', reqId: data.reqId, boardId: data.boardId, ...res });
-        } else {
-            postMessage({ type: 'BLE_GATT_OP_RESULT', reqId: data.reqId, boardId: data.boardId, ok: false, gattDb: [] });
-        }
-    } else if (data.type === 'DOWNLOAD_BLE_PCAP') {
-        if (bleWorkerInstance) {
-            bleWorkerInstance.postMessage(data);
-        } else {
-            const payload = bleHubInstance ? bleHubInstance.exportPcap() : new Uint8Array(0);
-            postMessage({ type: 'BLE_PCAP_DATA', boardId: data.boardId, data: payload }, payload.byteLength ? [payload.buffer] : []);
-        }
-    } else if (data.type === 'STOP') {
-        stopSabCmdTimer();
-        try { bleHubInstance?.reset(); } catch { /* ignore */ }
-        bleHubInstance = null;
-        bleHubPromise = null;
-        if (bleWorkerInstance) {
-            try { bleWorkerInstance.postMessage({ type: 'RESET' }); } catch { /* ignore */ }
-            try { bleWorkerInstance.terminate(); } catch { /* ignore */ }
-            bleWorkerInstance = null;
-        }
-        bleWorkerTargets.clear();
-        stopAllRunners();
-    } else if (data.type === 'UPDATE_BLE_VIRTUAL_DEVICES') {
-        const devs = Array.isArray(data.devices) ? data.devices : [];
-        try { bleHubInstance?.updateNearbyDevices(devs); } catch { /* ignore */ }
-        try { bleWorkerInstance?.postMessage({ type: 'UPDATE_NEARBY_DEVICES', devices: devs }); } catch { /* ignore */ }
-    } else if (data.type === 'DEBUG_HALT') {
-        // Debug control-plane (ring-first; postMessage fallback when no rings).
-        // HALT freezes run loops via DebugService; runners check budgets/ticks.
-        // Board workers don't drain the shared cmd ring (MPSC race), so the
-        // parent fans HALT out as an explicit DEBUG_CMD + mirrors it locally.
-        try {
-            if (sabDebugService) {
-                (sabDebugService as any).halt?.();
-            }
-        } catch { /* ignore */ }
-        const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-        for (const r of targets) {
-            try { (r as any)?.pause?.(); } catch { /* ignore */ }
-        }
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'halt' }); } catch { /* ignore */ }
-        });
-        postMessage({ type: 'DEBUG_STATE', halted: true });
-        return;
-    } else if (data.type === 'DEBUG_RESUME') {
-        try {
-            if (sabDebugService) {
-                (sabDebugService as any).resume?.();
-            }
-        } catch { /* ignore */ }
-        const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-        for (const r of targets) {
-            try { (r as any)?.resume?.(); } catch { /* ignore */ }
-        }
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'resume' }); } catch { /* ignore */ }
-        });
-        postMessage({ type: 'DEBUG_STATE', halted: false });
-        return;
-    } else if (data.type === 'DEBUG_STEP') {
-        const n = Math.max(1, Number(data.cycles) || Number(data.steps) || 16000);
-        const viaRing = (data as any)?.viaRing === true;
-        const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-        for (const r of targets) {
-            try {
-                if (viaRing) {
-                    // UI already enqueued STEP into the ring; the halted
-                    // runner drains it on its next tick (drain runs before
-                    // the freeze check) and stepCycles() bursts
-                    // synchronously there. No worker action needed.
-                    continue;
-                }
-                // PostMessage fallback: queue budget directly on the service
-                // (logged for replayDigest determinism), then burst inline.
-                try {
-                    const svc = (r as any)?.debugService ?? sabDebugService;
-                    (svc as any)?.queueStep?.(n);
-                } catch { /* ignore */ }
-                const budget = (r as any)?.stepCycles?.(n) ?? 0;
-                // If runner lacks ring support, run the burst inline (legacy).
-                if (!budget && (r as any)?.running === false) {
-                    (r as any)?.resume?.();
-                }
-            } catch { /* ignore */ }
-        }
-        // Board workers never drain the shared ring, so STEP always fans out
-        // explicitly (their own DebugService logs it for determinism).
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'step', cycles: n, snapshot: true }); } catch { /* ignore */ }
-        });
-        // Snapshot refresh so the panel shows the advanced pc/cycles.
-        // Board-worker snapshots arrive async and merge via
-        // maybeFlushBoardSnapshotBatch; count them first.
-        pendingBoardSnapshotWant = boardWorkers.size;
-        pendingBoardSnapshots.clear();
-        try {
-            if (mode === 'single' && runner) {
-                pendingBoardSnapshots.set('single', (runner as any)?.getDebugSnapshot?.() ?? null);
-            } else {
-                for (const [id, br] of boardRunners) {
-                    try { pendingBoardSnapshots.set(id, (br as any)?.getDebugSnapshot?.() ?? null); } catch { pendingBoardSnapshots.set(id, null); }
-                }
-            }
-        } catch { /* ignore */ }
-        if (pendingBoardSnapshotWant === 0) {
-            try {
-                const out: Record<string, any> = {};
-                for (const [id, snap] of pendingBoardSnapshots) out[id] = snap;
-                postMessage({ type: 'DEBUG_SNAPSHOT', snapshot: out });
-            } catch { /* ignore */ }
-            pendingBoardSnapshots.clear();
-            return;
-        }
-        // In-process part posts immediately; board parts merge in.
-        // To keep one message shape, hold until the batch completes.
-        return;
-    } else if (data.type === 'DEBUG_WATCH') {
-        // Pin watchpoint add. Authoritative path is the command ring
-        // (WATCH_ADD record, cycle-stamped, drained per-tick even while
-        // halted). The worker owns the ring READER; the UI owns the WRITER,
-        // so the UI already enqueued the record — here we only cover the
-        // postMessage fallback (ring absent/full: viaRing === false).
-        const pin = String((data as any)?.pin || '').trim();
-        const expectHigh = (data as any)?.expectHigh !== false;
-        const viaRing = (data as any)?.viaRing === true;
-        if (pin && !viaRing) {
-            try {
-                const svc = sabDebugService as any;
-                if (svc && typeof svc.addPinWatch === 'function') {
-                    svc.addPinWatch(pin, expectHigh);
-                }
-            } catch { /* ignore */ }
-            const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-            for (const r of targets) {
-                try { (r as any)?.addPinWatch?.(pin, expectHigh); } catch { /* ignore */ }
-            }
-            boardWorkers.forEach((bw) => {
-                try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'watch', pin, expectHigh }); } catch { /* ignore */ }
-            });
-        }
-        // Echo current watch list so the panel stays in sync.
-        try {
-            const watches = ((sabDebugService as any)?.getWatches?.() ?? null) as any;
-            postMessage({ type: 'DEBUG_STATE', halted: !!(sabDebugService as any)?.isHalted?.(), watches });
-        } catch {
-            postMessage({ type: 'DEBUG_STATE', halted: false });
-        }
-        return;
-    } else if (data.type === 'DEBUG_UNWATCH') {
-        const pin = String((data as any)?.pin || '').trim();
-        try {
-            const svc = sabDebugService as any;
-            if (svc && typeof svc.removePinWatch === 'function') {
-                svc.removePinWatch(pin);
-            }
-        } catch { /* ignore */ }
-        const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-        for (const r of targets) {
-            try { (r as any)?.removePinWatch?.(pin); } catch { /* ignore */ }
-        }
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'unwatch', pin }); } catch { /* ignore */ }
-        });
-        return;
-    } else if (data.type === 'DEBUG_PC_BREAK') {
-        // PC breakpoint add (§10.7): chunk-boundary checked in run loops,
-        // never per-instruction. Ring path (if a PC_BREAK op lands later)
-        // stays authoritative; this covers the postMessage fallback now.
-        const pc = Number((data as any)?.pc) >>> 0;
-        if (Number.isFinite(pc)) {
-            try {
-                const svc = sabDebugService as any;
-                if (svc && typeof svc.addPcBreakpoint === 'function') {
-                    svc.addPcBreakpoint(pc);
-                }
-            } catch { /* ignore */ }
-            const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-            for (const r of targets) {
-                try {
-                    const svc = (r as any)?.debugService;
-                    if (svc && typeof svc.addPcBreakpoint === 'function') {
-                        svc.addPcBreakpoint(pc);
-                    }
-                } catch { /* ignore */ }
-            }
-            boardWorkers.forEach((bw) => {
-                try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'pcbreak', pc }); } catch { /* ignore */ }
-            });
-        }
-        return;
-    } else if (data.type === 'DEBUG_PC_BREAK_CLEAR') {
-        // Clear PC breakpoints ONLY — pin watches are preserved
-        // (clearBreakpoints() drops both, so it is not used here).
-        try {
-            const svc = sabDebugService as any;
-            if (svc && typeof svc.clearPcBreakpoints === 'function') {
-                svc.clearPcBreakpoints();
-            }
-        } catch { /* ignore */ }
-        const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-        for (const r of targets) {
-            try {
-                const svc = (r as any)?.debugService;
-                if (svc && typeof svc.clearPcBreakpoints === 'function') {
-                    svc.clearPcBreakpoints();
-                }
-            } catch { /* ignore */ }
-        }
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'pcbreak-clear' }); } catch { /* ignore */ }
-        });
-        return;
-    } else if (data.type === 'DEBUG_READ_MEM') {
-        const addr = Number((data as any)?.addr || 0) >>> 0;
-        const len = Math.max(1, Math.min(256, Number((data as any)?.len || 16)));
-        let mem: Array<number> | null = null;
-        try {
-            const svc = sabDebugService as any;
-            if (svc && typeof svc.readMem === 'function') {
-                const view = svc.readMem(addr, len) as Uint8Array;
-                mem = Array.from(view);
-            }
-        } catch { mem = null; }
-        if (!mem) {
-            const targets = mode === 'single' && runner ? [runner] : [...boardRunners.values()];
-            for (const r of targets) {
-                try {
-                    const view = (r as any)?.readMem?.(addr, len);
-                    if (view) { mem = Array.from(view as Uint8Array); break; }
-                } catch { /* ignore */ }
-            }
-        }
-        if (mem) {
-            postMessage({ type: 'DEBUG_MEM', addr, len, mem });
-            return;
-        }
-        // Board workers own their memories: fan out, merge first non-empty.
-        pendingBoardMem.clear();
-        pendingBoardMemWant = boardWorkers.size;
-        pendingBoardMemAddr = addr;
-        pendingBoardMemLen = len;
-        if (pendingBoardMemWant === 0) {
-            postMessage({ type: 'DEBUG_MEM', addr, len, mem: [] });
-            return;
-        }
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'readmem', addr, len }); } catch { /* ignore */ }
-        });
-        return;
-    } else if (data.type === 'DEBUG_SNAPSHOT') {
-        // Board-worker snapshots arrive async; merge with in-process ones.
-        pendingBoardSnapshotWant = boardWorkers.size;
-        pendingBoardSnapshots.clear();
-        if (pendingBoardSnapshotWant === 0) {
-            const snap = (mode === 'single' && runner)
-                ? ((runner as any)?.getDebugSnapshot?.() ?? null)
-                : (() => {
-                    const out: Record<string, any> = {};
-                    for (const [id, br] of boardRunners) {
-                        try { out[id] = (br as any)?.getDebugSnapshot?.() ?? null; } catch { out[id] = null; }
-                    }
-                    return out;
-                })();
-            let digest: string | null = null;
-            try {
-                const svc = sabDebugService as any;
-                if (svc && typeof svc.replayDigest === 'function') {
-                    digest = svc.replayDigest();
-                }
-            } catch { digest = null; }
-            postMessage({ type: 'DEBUG_SNAPSHOT', snapshot: snap, digest });
-            return;
-        }
-        boardWorkers.forEach((bw) => {
-            try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'snapshot' }); } catch { /* ignore */ }
-        });
-        // In-process snapshots merge when the batch flushes.
-        try {
-            if (mode === 'single' && runner) {
-                pendingBoardSnapshots.set('single', (runner as any)?.getDebugSnapshot?.() ?? null);
-            } else {
-                for (const [id, br] of boardRunners) {
-                    try { pendingBoardSnapshots.set(id, (br as any)?.getDebugSnapshot?.() ?? null); } catch { pendingBoardSnapshots.set(id, null); }
-                }
-            }
-        } catch { /* ignore */ }
-        maybeFlushBoardSnapshotBatch();
-        return;
-    } else if (data.type === 'INTERACT') {
-        console.log(`[Worker] Received INTERACT for ${data.compId}: ${data.event}`);
-
-        // DHT-type components manage their own bus state via _setAvrPinDirect.
-        // Calling repropagateAllVoltages immediately after onEvent triggers a
-        // netlist traversal that fires onPinStateChange on the DHT mid-transmission,
-        // corrupting the 40-bit packet. Skip repropagation for these components.
-        const isDhtTarget = /dht/i.test(String(data.compId || ''));
-
-        const runQuickBurst = (r: BoardRunner) => {
-            if (r.running && r.cpu) {
-                if (!isDhtTarget && typeof (r as any).repropagateAllVoltages === 'function') {
-                    (r as any).repropagateAllVoltages();
-                }
-                if (typeof (r as any).pollADCChannels === 'function') {
-                    (r as any).pollADCChannels();
-                }
-                if (typeof (r as any).updateGPIOInputsFromCircuit === 'function') {
-                    (r as any).updateGPIOInputsFromCircuit();
-                }
-
-                if (r.cpu.pc !== undefined) {
-                    const quickCycles = 16000;
-                    const targetObj = r.cpu.cycles + quickCycles;
-                    while (r.cpu.cycles < targetObj && r.running) {
-                        avrInstruction(r.cpu);
-                        r.cpu.tick();
-                    }
-                    const instArray = Array.from(r.instances.values());
-                    instArray.forEach(c => c.update(r.cpu.cycles, (r as any).currentWires, instArray));
-                    if (typeof r.forceEmitState === 'function') {
-                        r.forceEmitState();
-                    }
-                } else if (r.cpu.core && typeof r.cpu.core.executeInstruction === 'function') {
-                    let cyclesDone = 0;
-                    while (cyclesDone < 16000 && r.running) {
-                        const before = r.cpu.core.cycles >>> 0;
-                        r.cpu.core.executeInstruction();
-                        const after = r.cpu.core.cycles >>> 0;
-                        const delta = (after - before) >>> 0;
-                        cyclesDone += delta > 0 ? delta : 1;
-                    }
-                    const instArray = Array.from(r.instances.values());
-                    instArray.forEach(c => c.update(r.cpu.core.cycles, (r as any).currentWires, instArray));
-                    if (typeof r.forceEmitState === 'function') {
-                        r.forceEmitState();
-                    }
-                }
-            }
-        };
-
-        if (mode === 'single' && runner) {
-            const inst = runner.instances.get(data.compId);
-            if (inst) {
-                inst.onEvent(data.event);
-                runQuickBurst(runner);
-            } else {
-                console.warn(`[Worker] INTERACT target not found in single runner: ${data.compId}`);
-            }
-        } else {
-            let delivered = false;
-            for (const boardRunner of boardRunners.values()) {
-                const inst = boardRunner.instances.get(data.compId);
-                if (inst) {
-                    inst.onEvent(data.event);
-                    delivered = true;
-                    runQuickBurst(boardRunner);
-                }
-            }
-            // Board workers own their instances; delegate so ARM boards get
-            // the event + a fresh emit (their tick keeps running).
-            if (boardWorkers.size > 0) {
-                for (const bw of boardWorkers.values()) {
-                    try { bw.postMessage({ type: 'INTERACT_EVT', compId: data.compId, event: data.event }); } catch { /* ignore */ }
-                }
-                delivered = true;
-            }
-            if (!delivered) {
-                console.warn(`[Worker] INTERACT target not found in any runner: ${data.compId}`);
-            }
-        }
-    } else if (data.type === 'RENDER_REPORT') {
-        if (!syncValidationEnabled) {
-            return;
-        }
-
-        const boardId = String(data.boardId || '').trim() || 'default';
-        const renderedHash = String(data.hash || '').trim();
-        const reportedFrameId = Number(data.frameId);
-        if (!renderedHash) {
-            return;
-        }
-
-        const heartbeat = syncHeartbeatByBoard.get(boardId);
-        if (!heartbeat) {
-            return;
-        }
-
-        if (Number.isFinite(reportedFrameId) && reportedFrameId > 0 && reportedFrameId < heartbeat.frameId) {
-            return;
-        }
-
-        if (renderedHash === heartbeat.hash) {
-            syncMismatchCountByBoard.set(boardId, 0);
-            syncFaultLatchedByBoard.set(boardId, false);
-            return;
-        }
-
-        const mismatchCount = Number(syncMismatchCountByBoard.get(boardId) || 0) + 1;
-        syncMismatchCountByBoard.set(boardId, mismatchCount);
-
-        if (mismatchCount > 3 && !syncFaultLatchedByBoard.get(boardId)) {
-            syncFaultLatchedByBoard.set(boardId, true);
-            postMessage({
-                type: 'sync_fault',
-                boardId,
-                frameId: heartbeat.frameId,
-                mismatches: mismatchCount,
-                expectedHash: heartbeat.hash,
-                renderedHash,
-                emittedAt: Date.now(),
-            });
-        }
-    } else if (data.type === 'SET_SPEED') {
-        const nextSpeed = Number(data.speed);
-        if (Number.isFinite(nextSpeed) && nextSpeed > 0) {
-            if (mode === 'single' && runner) {
-                runner.setSpeed(nextSpeed);
-            } else {
-                boardRunners.forEach((br) => br.setSpeed(nextSpeed));
-                boardWorkers.forEach((bw) => {
-                    try { bw.postMessage({ type: 'SET_SPEED', speed: nextSpeed }); } catch { /* ignore */ }
-                });
-            }
-        }
-    } else if (data.type === 'SET_COMPONENT_TELEMETRY') {
-        const enabled = !!data.enabled;
-        const telemetryMode = data.mode || 'detail';
-        activeTelemetryEnabled = enabled;
-        activeTelemetryMode = telemetryMode;
-        if (data.watchedParamsMap) {
-            activeTelemetryWatchedParamsMap = data.watchedParamsMap;
-        }
-        if (data.deepSilicon !== undefined) {
-            activeDeepSiliconEnabled = !!data.deepSilicon;
-        }
-        if (mode === 'single' && runner) {
-            if (typeof (runner as any).setTelemetryEnabled === 'function') {
-                (runner as any).setTelemetryEnabled(enabled, telemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
-            }
-        } else {
-            boardRunners.forEach((br) => {
-                if (typeof (br as any).setTelemetryEnabled === 'function') {
-                    (br as any).setTelemetryEnabled(enabled, telemetryMode, activeTelemetryWatchedParamsMap, activeDeepSiliconEnabled);
-                }
-            });
-            for (const [, bw] of boardWorkers) {
-                try { bw.postMessage({ type: 'SET_TELEMETRY', enabled, mode: telemetryMode }); } catch { /* ignore */ }
-            }
-        }
-    } else if (data.type === 'FLUSH_VISUALS') {
-        if (mode === 'single' && runner) {
-            if (typeof (runner as any).forceEmitState === 'function') {
-                (runner as any).forceEmitState();
-            }
-        } else {
-            boardRunners.forEach((br) => {
-                if (typeof (br as any).forceEmitState === 'function') {
-                    (br as any).forceEmitState();
-                }
-            });
-            for (const [, bw] of boardWorkers) {
-                try { bw.postMessage({ type: 'FLUSH' }); } catch { /* ignore */ }
-            }
-            // Board workers emit on their own cadence via SAB + state
-            // wakeups; nothing to flush over the wire.
-        }
-    } else if (data.type === 'GET_SAB_STATS') {
-        // T5 bench gate readout for Playwright: steady-frame components bytes,
-        // wakeup count, and running averages. Never blocks the tick loop.
-        postMessage({
-            type: 'SAB_STATS',
-            frames: sabBenchFrames,
-            bytesTotal: sabBenchBytesTotal,
-            lastComponentsBytes: sabBenchLastComponentsBytes,
-            wakeups: sabBenchWakeups,
-            avgComponentsBytes: sabBenchFrames > 0 ? Math.round(sabBenchBytesTotal / sabBenchFrames) : 0,
-        });
-        return;
-    } else if (data.type === 'REAL_METRICS') {
-        setRealMetrics(data.canvasFps, data.uiMainThreadBlockedTimeMs);
-    } else if (data.type === 'SERIAL_SET_BAUD') {
-        const parsedBaud = Number(data.baudRate);
-        if (!Number.isFinite(parsedBaud)) {
-            return;
-        }
-
-        if (mode === 'single' && runner) {
-            runner.setSerialBaudRate(parsedBaud);
-        } else if (data.targetBoardId) {
-            const target = boardRunners.get(data.targetBoardId);
-            if (target) {
-                target.setSerialBaudRate(parsedBaud);
-            } else {
-                // Board-worker target: no baud setter on the wire; the next
-                // routeUartByte syncs it. Track locally and no-op.
-            }
-        } else {
-            boardRunners.forEach((boardRunner) => {
-                boardRunner.setSerialBaudRate(parsedBaud);
-            });
-        }
-    } else if (data.type === 'GDB_INPUT') {
-        if (mode === 'single' && runner) {
-            runner.gdbRx(data.data);
-        } else if (data.targetBoardId) {
-            boardRunners.get(data.targetBoardId)?.gdbRx(data.data);
-        }
-    } else if (data.type === 'SERIAL_INPUT') {
-        if (mode === 'single' && runner) {
-            if (data.baudRate) runner.setSerialBaudRate(Number(data.baudRate));
-            runner.serialRx(data.data);
-        } else {
-            if (data.targetBoardId) {
-                const target = boardRunners.get(data.targetBoardId);
-                if (target) {
-                    if (data.baudRate) target.setSerialBaudRate(Number(data.baudRate));
-                    target.serialRx(data.data);
-                } else {
-                    // Board-worker target: single SERIAL_STR string (the
-                    // runner drains it into its UART; no per-byte fan-out).
-                    const bw = boardWorkers.get(data.targetBoardId);
-                    if (bw) {
-                        try { bw.postMessage({ type: 'SERIAL_STR', data: String(data.data ?? '') }); } catch { /* ignore */ }
-                    }
-                }
-            } else {
-                boardRunners.forEach((boardRunner) => {
-                    if (data.baudRate) boardRunner.setSerialBaudRate(Number(data.baudRate));
-                    boardRunner.serialRx(data.data);
-                });
-                boardWorkers.forEach((bw) => {
-                    try { bw.postMessage({ type: 'SERIAL_STR', data: String(data.data ?? '') }); } catch { /* ignore */ }
-                });
-            }
-        }
-    } else if (data.type === 'ble-forward' || data.type === 'BLE_FORWARD') {
-        // H4 forwarding router. The engine ABI is opt-in and pre-boot; a board
-        // that is not esp32sc simply ignores these messages. Same op names and
-        // payload fields as the clone's `wasm/worker-ble.js`, with an optional
-        // targetBoardId for multi-board runs.
-        const raw = data.mode ?? data.enabled;
-        const modeArg = raw === false ? 0 : raw === true ? 1 : Math.max(0, Math.min(2, Number(raw ?? 1) || 0));
-        const send = (r: any) => {
-            if (typeof r?.bleForward !== 'function') return 1;
-            try { return Number(r.bleForward(modeArg)) || 0; } catch { return 1; }
-        };
-        if (mode === 'single' && runner) {
-            postMessage({ type: 'BLE_FORWARD', boardId: data.targetBoardId || 'default', rc: send(runner) });
-        } else {
-            const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
-            for (const id of targets) {
-                const local = boardRunners.get(id);
-                if (local) postMessage({ type: 'BLE_FORWARD', boardId: id, rc: send(local) });
-                else {
-                    const bw = boardWorkers.get(id);
-                    try { bw?.postMessage({ type: 'ble-forward', mode: modeArg }); } catch { /* ignore */ }
-                }
-            }
-        }
-    } else if (data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX') {
-        const src = data.data ?? data.hci;
-        const bytes = src instanceof Uint8Array ? src
-            : src instanceof ArrayBuffer ? new Uint8Array(src)
-            : Array.isArray(src) ? Uint8Array.from(src) : null;
-        if (!bytes) { postMessage({ type: 'BLE_HCI_RX', rc: 1, reason: 'no H4 bytes' }); return; }
-        const send = (r: any) => {
-            if (typeof r?.bleHciRx !== 'function') return 1;
-            try { return Number(r.bleHciRx(bytes.slice())) || 0; } catch { return 1; }
-        };
-        if (mode === 'single' && runner) {
-            postMessage({ type: 'BLE_HCI_RX', boardId: data.targetBoardId || 'default', rc: send(runner) });
-        } else {
-            const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
-            for (const id of targets) {
-                const local = boardRunners.get(id);
-                if (local) postMessage({ type: 'BLE_HCI_RX', boardId: id, rc: send(local) });
-                else {
-                    const bw = boardWorkers.get(id);
-                    try { bw?.postMessage({ type: 'ble-hci-rx', data: bytes.slice().buffer }); } catch { /* ignore */ }
-                }
-            }
-        }
-    } else if (data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY') {
-        const url = String(data.url || '').trim();
-        const send = (r: any) => {
-            if (typeof r?.bleHciRelay !== 'function') return;
-            try { r.bleHciRelay(url); } catch { /* ignore */ }
-        };
-        if (mode === 'single' && runner) {
-            send(runner);
-            postMessage({ type: 'BLE_HCI_RELAY', boardId: data.targetBoardId || 'default', url, state: url ? 'connecting' : 'closed' });
-        } else {
-            const targets = data.targetBoardId ? [data.targetBoardId] : [...boardRunners.keys(), ...boardWorkers.keys()];
-            for (const id of targets) {
-                const local = boardRunners.get(id);
-                if (local) send(local);
-                else {
-                    const bw = boardWorkers.get(id);
-                    try { bw?.postMessage({ type: 'ble-hci-relay', url }); } catch { /* ignore */ }
-                }
-            }
-            postMessage({ type: 'BLE_HCI_RELAY', url, state: url ? 'connecting' : 'closed' });
-        }
-    } else if (data.type === 'RESET') {
-        if (mode === 'single' && runner) {
-            if (typeof runner.reset === 'function') runner.reset();
-            else if (runner.cpu) runner.cpu.reset();
-        } else {
-            boardRunners.forEach((boardRunner) => {
-                if (typeof boardRunner.reset === 'function') boardRunner.reset();
-                else if (boardRunner.cpu) boardRunner.cpu.reset();
-            });
-            // Board workers: engines reset in place (no re-BOOT, no
-            // firmware reload). Their runners keep ticking afterwards.
-            boardWorkers.forEach((bw) => {
-                try { bw.postMessage({ type: 'DEBUG_CMD', cmd: 'reset' }); } catch { /* ignore */ }
-            });
-        }
-        if (syncValidationEnabled) {
-            resetSyncValidationState();
-        }
-
-        // Clear injection sessions on board reset
-        if (mode === 'single') {
-            clearInjectSession('default');
-        } else {
-            boardRunners.forEach((_, boardId) => clearInjectSession(boardId));
-        }
-    } else if (data.type === 'GPIO_SYNC') {
-        const pin = String(data.pin);
-        const value = Boolean(data.value);
-        
-        if (mode === 'single' && runner) {
-            if (typeof (runner as any).syncGpio === 'function') {
-                (runner as any).syncGpio(pin, value);
-            }
-        } else {
-            const targetBoardId = data.boardId;
-            if (targetBoardId) {
-                const target = boardRunners.get(targetBoardId);
-                if (target && typeof (target as any).syncGpio === 'function') {
-                    (target as any).syncGpio(pin, value);
-                }
-            } else {
-                boardRunners.forEach(br => {
-                    if (typeof (br as any).syncGpio === 'function') {
-                        (br as any).syncGpio(pin, value);
-                    }
-                });
-            }
-        }
-    } else if (data.type === 'TONE') {
-        const pin = String(data.pin);
-        const frequency = Number(data.frequency);
-        const duration = Number(data.duration);
-        
-        if (mode === 'single' && runner) {
-            if (typeof (runner as any).syncTone === 'function') {
-                (runner as any).syncTone(pin, frequency, duration);
-            }
-        } else {
-            const targetBoardId = data.boardId;
-            if (targetBoardId) {
-                const target = boardRunners.get(targetBoardId);
-                if (target && typeof (target as any).syncTone === 'function') {
-                    (target as any).syncTone(pin, frequency, duration);
-                }
-            } else {
-                boardRunners.forEach(br => {
-                    if (typeof (br as any).syncTone === 'function') {
-                        (br as any).syncTone(pin, frequency, duration);
-                    }
-                });
-            }
-        }
-    } else if (String(data.type || '').startsWith('AGENT_')) {
-        // Agent trace plane (§11 R2): watch-scoped recorder control.
-        // Pre-v2 transport (postMessage); v2 re-points at the SAB ring.
-        try {
-            if (data.type === 'AGENT_START_CAPTURE') {
-                agentRecorder.startCapture((data as any)?.watch || {});
-                agentRecorder.pushRunEvent('STARTED', 'agent capture armed');
-                postMessage({ type: 'AGENT_CAPTURE_STATE', active: true });
-            } else if (data.type === 'AGENT_STOP_CAPTURE') {
-                agentRecorder.pushRunEvent('STOPPED', 'agent capture closed');
-                agentRecorder.stopCapture();
-                postMessage({ type: 'AGENT_CAPTURE_STATE', active: false });
-            } else if (data.type === 'AGENT_GET_TRACE') {
-                const t = agentRecorder.getTrace(
-                    Number((data as any)?.sinceSeq) || 0,
-                    Number((data as any)?.limit) || 500,
-                );
-                postMessage({ type: 'AGENT_TRACE', ...t, reqId: (data as any)?.reqId ?? null });
-            }
-        } catch { /* agent plane never breaks sim */ }
-        return;
-    }
-};
-
-self.onmessage = async (e) => {
-    const data = e.data;
-
-    if (data.type === 'START') {
-        isInitializingRunners = true;
-        try {
             await coreMessageHandler(e);
-        } finally {
-            isInitializingRunners = false;
-            if (earlyHardwareMessages.length > 0) {
-                console.log(`[SimWorker] Replaying ${earlyHardwareMessages.length} early hardware messages queued during initialization.`);
-                const queue = [...earlyHardwareMessages];
-                earlyHardwareMessages = [];
-                for (const msg of queue) {
-                    await coreMessageHandler({ data: msg } as MessageEvent);
-                }
-            }
-        }
-        return;
-    }
-
-    if (isInitializingRunners && (
-
-        data.type === 'GPIO_SYNC' ||
-        data.type === 'SERIAL_INPUT' ||
-        data.type === 'GDB_INPUT' ||
-        data.type === 'TONE' ||
-        data.type === 'DAC_SYNC' ||
-        data.type === 'SERIAL_SET_BAUD' ||
-        data.type === 'RESET' ||
-        data.type === 'GPIO_ROUTING' ||
-        data.type === 'GPIO_ROUTING_CLEAR' ||
-        data.type === 'LEDC_SYNC' ||
-        data.type === 'LEDC_ATTACH' ||
-        data.type === 'PCNT_INIT' ||
-        data.type === 'TWAI_TX' ||
-        data.type === 'RMT_PULSE' ||
-        data.type === 'SLEEP_START' ||
-        data.type === 'ble-forward' || data.type === 'BLE_FORWARD' ||
-        data.type === 'ble-hci-rx' || data.type === 'BLE_HCI_RX' ||
-        data.type === 'ble-hci-relay' || data.type === 'BLE_HCI_RELAY'
-    )) {
-        earlyHardwareMessages.push(data);
-        return;
-    }
-
-    await coreMessageHandler(e);
-};
+        };
