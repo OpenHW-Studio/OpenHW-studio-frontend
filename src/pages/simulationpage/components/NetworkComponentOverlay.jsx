@@ -100,16 +100,18 @@ const NetworkPanel = ({
 
   const handleDetectGateway = async () => {
     setDetectMsg('Scanning...');
-    const candidates = ['5099', '5030', '5031', '5032', '5033', '5034', '5035'];
+    const candidates = ['5030', '5099', '5031', '5032', '5033', '5034', '5035'];
     for (const p of candidates) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${p}/api/status`, { signal: AbortSignal.timeout(600) });
-        if (res.ok) {
-          applyPortOrUrl(p);
-          setDetectMsg(`Found :${p}`);
-          return;
-        }
-      } catch { /* try next */ }
+      for (const path of ['/api/status', '/health']) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${p}${path}`, { signal: AbortSignal.timeout(600) });
+          if (res.ok) {
+            applyPortOrUrl(p);
+            setDetectMsg(`Found :${p}`);
+            return;
+          }
+        } catch { /* try next */ }
+      }
     }
     setDetectMsg('Not found');
   };
