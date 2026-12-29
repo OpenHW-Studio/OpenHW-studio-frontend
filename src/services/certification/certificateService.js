@@ -1,3 +1,20 @@
+import { getToken } from '../authService';
+import { buildVerificationUrl } from '../../utils/certificateSvgUtils';
+
+export async function fetchMyCertificates(signal) {
+  const token = getToken();
+  const response = await fetch('/api/certificates/mine', {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal
+  });
+  if (!response.ok) throw new Error('Could not load certificates.');
+  const result = await response.json();
+  if (!result.success || !Array.isArray(result.data)) {
+    throw new Error('Invalid certificate response.');
+  }
+  return result.data;
+}
+
 /**
  * OpenHW Studio - Certification Service
  * Handles certification logic, competency verification, deterministic credential ID generation,
@@ -138,7 +155,7 @@ export function buildLinkedInCertUrl({ certName, certId, issueYear, issueMonth }
     issueYear: String(issueYear || new Date().getFullYear()),
     issueMonth: String(issueMonth || new Date().getMonth() + 1),
     certId: certId || "",
-    certUrl: window.location.origin ? `${window.location.origin}/certificate/${certId}` : `https://openhw-studio.fossee.in/certificate/${certId}`
+    certUrl: certId ? buildVerificationUrl(certId) : ""
   });
 
   return `${base}?${params.toString()}`;

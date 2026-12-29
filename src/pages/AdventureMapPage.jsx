@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import CertificateModal from '../components/certification/CertificateModal'
 import { isArduinoJourneyComplete, getArduinoCertificationProgress } from '../services/certification/certificateService'
-import { fetchAdventureMapById, claimAdventureCertificate } from '../services/adventureMapService'
+import { fetchAdventureMapById } from '../services/adventureMapService'
 import { saveLastAdventureUrl, getRoleDashboardPath, getRoleProfilePath } from '../utils/navigationUtils'
 
 // ─── Arduino journey worlds ──────────────────────────────────────────────────
@@ -182,7 +182,7 @@ function IslandNode({ project, index, isActive, isCompleted, isLocked, onClick, 
       }}
     >
       {/* Island image container */}
-      <div style={{ position: 'relative', width: 230, height: 200 }}>
+      <div className="island-node__art" style={{ position: 'relative', width: 230, height: 200 }}>
         {/* Active glow ring */}
         {isActive && (
           <div style={{
@@ -398,7 +398,7 @@ export default function AdventureMapPage() {
   const [customMapData, setCustomMapData] = useState(null)
   const [loadingCustomMap, setLoadingCustomMap] = useState(() => Boolean(targetMapSlugOrId))
   const [customMapError, setCustomMapError] = useState(null)
-  const customMapId = customMapData?.slug || customMapData?._id || targetMapSlugOrId
+  const customMapId = customMapData?._id || customMapData?.slug || targetMapSlugOrId
 
   const [activeJourney, setActiveJourney] = useState(
     journeyParam === 'esp32' || journeyParam === 'arduino' ? journeyParam : 'arduino'
@@ -410,6 +410,7 @@ export default function AdventureMapPage() {
 
   // Fetch custom adventure map if mapId or custom slug is specified in URL
   useEffect(() => {
+    setCustomMapData(null);
     if (!targetMapSlugOrId) {
       setLoadingCustomMap(false);
       return;
@@ -420,7 +421,7 @@ export default function AdventureMapPage() {
     fetchAdventureMapById(targetMapSlugOrId)
       .then(res => {
         if (!cancelled && res.map) {
-          setCustomMapData(res.map);
+          setCustomMapData({ ...res.map, completedMissions: res.completedMissions || [] });
           setActiveWorldIdx(0);
           setSelectedProject(null);
           setShowRightPanel(false);
@@ -434,7 +435,7 @@ export default function AdventureMapPage() {
         if (!cancelled) setLoadingCustomMap(false);
       });
     return () => { cancelled = true; };
-  }, [targetMapSlugOrId]);
+  }, [targetMapSlugOrId, user?._id, user?.id]);
 
   // Save active map URL to sessionStorage and localStorage so other tabs/pages know where to return
   useEffect(() => {
@@ -476,7 +477,7 @@ export default function AdventureMapPage() {
 
   useEffect(() => {
     const jp = searchParams.get('journey')
-    if (jp === 'esp32' || jp === 'arduino') {
+    if (!targetMapSlugOrId && (jp === 'esp32' || jp === 'arduino')) {
       setActiveJourney(jp)
       setCustomMapData(null)
       setActiveWorldIdx(0)
@@ -501,6 +502,7 @@ export default function AdventureMapPage() {
   const [selectedProject, setSelectedProject] = useState(null)
   const [showRightPanel, setShowRightPanel] = useState(false)
   const [showCertModal, setShowCertModal] = useState(false)
+  const certificateProgressRef = useRef(null)
   const [selectedStepKey, setSelectedStepKey] = useState(null)
   const [sidebarTab, setSidebarTab] = useState('world-map')
   // Slug to auto-open when navigating back from a project page
@@ -604,7 +606,7 @@ export default function AdventureMapPage() {
 
   // When returning from a project page, resolve the pending slug to open the island panel
   useEffect(() => {
-    if (!pendingOpenSlug || !resolvedProjects.length) return
+    if (!pendingOpenSlug || !resolvedProjects.length || (targetMapSlugOrId && !customMapData)) return
     const target = resolvedProjects.find(p => p.slug === pendingOpenSlug)
     if (!target) return
     // Determine which world index contains this project
@@ -615,16 +617,17 @@ export default function AdventureMapPage() {
     setSelectedProject(target)
     setShowRightPanel(true)
     setPendingOpenSlug(null) // clear so it doesn't re-trigger
-  }, [pendingOpenSlug, resolvedProjects, customMapData, WORLDS])
+  }, [pendingOpenSlug, resolvedProjects, customMapData, WORLDS, targetMapSlugOrId])
 
   const completedProjects = useMemo(() => {
+    if (customMapData) return customMapData.completedMissions
     const classCompleted = classProgress?.completedProjects?.map(p => p.projectSlug || p) || []
     const inferredCompleted = resolvedProjects.filter(p => {
       const progress = getLocalAdventureStepProgress(p.slug)
       return progress?.completedSteps?.includes(`${p.slug}:sim`)
     }).map(p => p.slug)
     return Array.from(new Set([...localCompletedProjects, ...classCompleted, ...inferredCompleted]))
-  }, [localCompletedProjects, classProgress, resolvedProjects])
+  }, [localCompletedProjects, classProgress, resolvedProjects, customMapData])
 
   const getStatus = useCallback((project) => {
     if (!project) return 'locked'
@@ -635,7 +638,12 @@ export default function AdventureMapPage() {
 
   const arduinoCertStats = useMemo(() => {
     if (customMapData) {
-      const allSlugs = resolvedProjects.map(p => p.slug);
+      const islands = customMapData.worlds?.length
+        ? customMapData.worlds.flatMap(world => world.islands || [])
+        : customMapData.islands || [];
+      const allSlugs = [...new Set(islands.flatMap(island =>
+        (island.missions || []).map(mission => mission.slug).filter(Boolean)
+      ))];
       const completedCount = allSlugs.filter(s => completedProjects.includes(s)).length;
       const total = allSlugs.length;
       return {
@@ -649,7 +657,22 @@ export default function AdventureMapPage() {
       };
     }
     return getArduinoCertificationProgress(completedProjects)
-  }, [completedProjects, customMapData, resolvedProjects])
+  }, [completedProjects, customMapData])
+
+  const openCertificate = () => {
+    if (arduinoCertStats.isComplete) {
+      setShowCertModal(true)
+    } else if (customMapData) {
+      certificateProgressRef.current?.showModal()
+    } else {
+      const returnUrl = location.pathname + location.search
+      navigate(`/certifications?returnTo=${encodeURIComponent(returnUrl)}`, { state: { returnTo: returnUrl } })
+    }
+  }
+
+  const certificateButtonLabel = arduinoCertStats.isComplete
+    ? 'View certificate'
+    : customMapData ? 'View certificate progress' : 'Browse certifications'
 
   const currentWorld = useMemo(() => WORLDS[activeWorldIdx] || WORLDS[0], [WORLDS, activeWorldIdx])
 
@@ -674,7 +697,7 @@ export default function AdventureMapPage() {
     const projStatus = getStatus(project)
     if (projStatus === 'locked') return 'locked'
     if (completedProjects.includes(project.slug)) return 'completed'
-    const progress = getLocalAdventureStepProgress(project.slug)
+    const progress = getLocalAdventureStepProgress(project.slug, customMapId)
     const completedSteps = progress?.completedSteps || []
     if (completedSteps.includes(`${project.slug}:${stepKey}`)) return 'completed'
     const stepOrder = { 'read': 1, 'quiz': 2, 'unlock': 3, 'guide': 4, 'sim': 5 }
@@ -682,7 +705,7 @@ export default function AdventureMapPage() {
     if (stepOrder[stepKey] === currentOrder) return 'current'
     if (stepOrder[stepKey] < currentOrder) return 'unlocked'
     return 'locked'
-  }, [completedProjects, getStatus])
+  }, [completedProjects, getStatus, customMapId])
 
   // Auto-select active step when activeProject updates
   useEffect(() => {
@@ -1460,6 +1483,17 @@ export default function AdventureMapPage() {
 
   // Dynamic responsive node layout based on current world project count
   const getNodeLayout = (count) => {
+    if (isMobile) {
+      const points = Array.from({ length: count }, (_, index) => [
+        count === 1 ? 50 : index % 2 === 0 ? 30 : 70,
+        ((index + 0.5) / count) * 100,
+      ])
+      return {
+        positions: points.map(([left, top]) => ({ left: `${left}%`, top: `${top}%` })),
+        points,
+      }
+    }
+
     if (count === 1) {
       return {
         positions: [{ top: '50%', left: '50%' }],
@@ -1521,8 +1555,8 @@ export default function AdventureMapPage() {
 
   return (
     <div style={{
-      height: '100vh',
-      width: '100vw',
+      height: '100dvh',
+      width: '100%',
       fontFamily: "'Inter', system-ui, sans-serif",
       display: 'flex',
       flexDirection: 'column',
@@ -1550,6 +1584,16 @@ export default function AdventureMapPage() {
         }
         .island-node:hover { transform: translate(-50%, -55%); transition: transform 0.2s ease; }
         .island-node { transition: transform 0.2s ease; }
+        .island-node--compact { width: min(42vw, 160px); }
+        .island-node--compact .island-node__art,
+        .island-node--compact .island-node__art img {
+          width: min(30vw, 116px) !important;
+          height: 74px !important;
+        }
+        .island-node--compact .island-node__art + div > div:first-child {
+          white-space: normal !important;
+          overflow-wrap: anywhere;
+        }
         .stat-pill:hover { transform: scale(1.04); transition: transform 0.15s; }
         .stat-pill { transition: transform 0.15s; }
         .glass-panel {
@@ -1736,6 +1780,7 @@ export default function AdventureMapPage() {
       {/* ── MAIN MAP AREA ─────────────────────────────────────────────────── */}
       {/* Perf (images): WebP bg (0.5MB) instead of 8MB PNG. <link> must not
           render inside <main> — preload lives in index.html. */}
+      <div style={isMobile ? { order: 1, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' } : { display: 'contents' }}>
       <main
         onClick={(e) => {
           if (e.target === e.currentTarget) {
@@ -1743,10 +1788,10 @@ export default function AdventureMapPage() {
           }
         }}
         style={{
-          position: 'absolute',
+          position: isMobile ? 'relative' : 'absolute',
           inset: 0,
           width: '100%',
-          height: '100%',
+          height: isMobile ? `max(100%, ${currentWorldProjects.length * 120}px)` : '100%',
           zIndex: 1,
           backgroundImage: "image-set(url('/gamification_images/adventure_map_bg.webp') type('image/webp'), url('/gamification_images/adventure_map_bg.png') type('image/png'))",
           backgroundSize: 'cover',
@@ -1800,7 +1845,7 @@ export default function AdventureMapPage() {
           return (
             <div
               key={project.slug}
-              className="island-node"
+              className={isMobile ? 'island-node island-node--compact' : 'island-node'}
               style={{
                 position: 'absolute',
                 top: pos.top,
@@ -1829,13 +1874,16 @@ export default function AdventureMapPage() {
           )
         })}
       </main>
+      </div>
 
       {/* ── TOP HEADER / FLOATING CONTROLS ───────────────────────────────────── */}
       <div style={{
-        position: 'absolute',
-        top: isMobile ? 8 : 20,
-        left: isMobile ? 8 : 20,
-        right: isMobile ? 8 : 20,
+        position: isMobile ? 'relative' : 'absolute',
+        margin: isMobile ? '8px 8px 0' : undefined,
+        flexShrink: 0,
+        top: isMobile ? 'auto' : 20,
+        left: isMobile ? 'auto' : 20,
+        right: isMobile ? 'auto' : 20,
         height: isMobile ? 'auto' : 56,
         display: 'flex',
         flexDirection: isMobile ? 'column' : 'row',
@@ -1853,7 +1901,7 @@ export default function AdventureMapPage() {
         {isMobile ? (
           <>
             {/* ROW 1: Profile + Journey Switcher + Actions */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
               {/* User Profile */}
               <div style={{
                 display: 'flex', alignItems: 'center', gap: 6,
@@ -1943,7 +1991,7 @@ export default function AdventureMapPage() {
             </div>
 
             {/* ROW 2: World Switcher + Stats Row */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, borderTop: '1px solid rgba(255,255,255,0.15)', paddingTop: 8 }}>
               {/* World Switcher */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <button
@@ -2022,29 +2070,23 @@ export default function AdventureMapPage() {
                 </div>
 
                 {/* Mobile Cert Pill */}
-                {activeJourney === 'arduino' && (
-                  <div
-                    onClick={() => {
-                      if (arduinoCertStats.isComplete) {
-                        setShowCertModal(true);
-                      } else {
-                        const returnUrl = location.pathname + location.search;
-                        navigate(`/certifications?returnTo=${encodeURIComponent(returnUrl)}`, { state: { returnTo: returnUrl } });
-                      }
-                    }}
+                {(customMapData ? customMapData.certification?.enabled : activeJourney === 'arduino') && (
+                  <button
+                    type="button"
+                    onClick={openCertificate}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 3,
                       background: arduinoCertStats.isComplete ? '#10b981' : '#ffffff',
                       color: arduinoCertStats.isComplete ? '#ffffff' : '#b45309',
-                      borderRadius: 12, padding: '4px 8px',
+                      borderRadius: 12, border: 'none', padding: '4px 8px',
                       boxShadow: '0 1px 4px rgba(0,0,0,0.05)', height: 26,
                       cursor: 'pointer'
                     }}
-                    title={arduinoCertStats.isComplete ? "View Official Certificate" : "View all certifications"}
+                    title={certificateButtonLabel}
                   >
                     <Award size={11} color={arduinoCertStats.isComplete ? '#ffffff' : '#d97706'} fill={arduinoCertStats.isComplete ? '#ffffff' : 'none'} />
-                    <span style={{ fontSize: 9, fontWeight: 800 }}>{arduinoCertStats.isComplete ? 'CERT 🏅' : `${arduinoCertStats.completedCount}/22`}</span>
-                  </div>
+                    <span style={{ fontSize: 9, fontWeight: 800 }}>{arduinoCertStats.isComplete ? 'CERT 🏅' : `${arduinoCertStats.completedCount}/${arduinoCertStats.total}`}</span>
+                  </button>
                 )}
               </div>
             </div>
@@ -2247,16 +2289,9 @@ export default function AdventureMapPage() {
               </div>
 
               {/* Arduino Certification Pill */}
-              {activeJourney === 'arduino' && (
+              {(customMapData ? customMapData.certification?.enabled : activeJourney === 'arduino') && (
                 <button
-                  onClick={() => {
-                    if (arduinoCertStats.isComplete) {
-                      setShowCertModal(true);
-                    } else {
-                      const returnUrl = location.pathname + location.search;
-                      navigate(`/certifications?returnTo=${encodeURIComponent(returnUrl)}`, { state: { returnTo: returnUrl } });
-                    }
-                  }}
+                  onClick={openCertificate}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 8,
                     background: arduinoCertStats.isComplete
@@ -2270,7 +2305,7 @@ export default function AdventureMapPage() {
                       : '0 2px 10px rgba(0,0,0,0.05)',
                     height: 38, cursor: 'pointer', transition: 'all 0.2s',
                   }}
-                  title={arduinoCertStats.isComplete ? "View Official Certificate" : "View Hardware Engineering Certifications"}
+                  title={certificateButtonLabel}
                 >
                   <Award
                     size={18}
@@ -2281,7 +2316,7 @@ export default function AdventureMapPage() {
                   <span style={{ fontSize: 12, fontWeight: 800 }}>
                     {arduinoCertStats.isComplete
                       ? 'CERTIFIED 🏅'
-                      : `CERT: ${arduinoCertStats.completedCount}/22`}
+                      : `CERT: ${arduinoCertStats.completedCount}/${arduinoCertStats.total}`}
                   </span>
                 </button>
               )}
@@ -2301,10 +2336,13 @@ export default function AdventureMapPage() {
 
       {/* ── BOTTOM NAV TAB BAR (APPLE DESIGN) ────────────────────────────────── */}
       <div className="glass-panel" style={{
-        position: 'absolute',
-        bottom: isMobile ? 12 : 20,
-        left: isMobile ? 12 : '50%',
-        right: isMobile ? 12 : 'auto',
+        position: isMobile ? 'relative' : 'absolute',
+        order: 2,
+        flexShrink: 0,
+        margin: isMobile ? '0 8px max(8px, env(safe-area-inset-bottom))' : undefined,
+        bottom: isMobile ? 'auto' : 20,
+        left: isMobile ? 'auto' : '50%',
+        right: 'auto',
         transform: isMobile ? 'none' : 'translateX(-50%)',
         width: isMobile ? 'auto' : 480,
         height: 60,
@@ -2313,7 +2351,7 @@ export default function AdventureMapPage() {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: '0 20px',
+        padding: isMobile ? '0 8px' : '0 20px',
         border: '1px solid rgba(255,255,255,0.3)',
       }}>
         <button onClick={() => navigate(getDashboardPath())} className="nav-tab-btn">
@@ -2336,7 +2374,7 @@ export default function AdventureMapPage() {
             background: 'linear-gradient(135deg, #fbbf24, #f59e0b)',
             border: 'none',
             borderRadius: 20,
-            padding: '8px 24px',
+            padding: isMobile ? '8px 10px' : '8px 24px',
             color: '#1f2937',
             cursor: 'pointer',
             display: 'flex',
@@ -2345,7 +2383,7 @@ export default function AdventureMapPage() {
             fontWeight: 800,
             fontSize: 12,
             boxShadow: '0 4px 14px rgba(245,158,11,0.4)',
-            transform: 'scale(1.15) translateY(-4px)',
+            transform: isMobile ? 'none' : 'scale(1.15) translateY(-4px)',
             transition: 'transform 0.2s',
           }}
         >
@@ -2384,15 +2422,15 @@ export default function AdventureMapPage() {
         <aside className="glass-panel" style={{
           position: 'absolute',
           top: isMobile ? 'auto' : 96,
-          bottom: isMobile ? 84 : 96,
+          bottom: isMobile ? 'calc(72px + env(safe-area-inset-bottom))' : 96,
           right: isMobile ? 12 : 24,
           left: isMobile ? 12 : 'auto',
-          height: isMobile ? 380 : 'auto',
+          height: isMobile ? 'min(380px, calc(100dvh - 96px))' : 'auto',
           width: isMobile ? 'auto' : 320,
           borderRadius: 28,
           display: 'flex',
           flexDirection: 'column',
-          zIndex: 30,
+          zIndex: 40,
           overflow: 'hidden',
           overflowY: isMobile ? 'auto' : 'hidden',
           boxShadow: '0 24px 60px rgba(15, 23, 42, 0.18)',
@@ -2586,13 +2624,29 @@ export default function AdventureMapPage() {
       )}
 
       {/* ── ARDUINO / ESP32 / CUSTOM MASTER CERTIFICATION MODAL ───────────────────────── */}
+      {customMapData && (
+        <dialog ref={certificateProgressRef} aria-labelledby="map-certificate-title" style={{
+          margin: 'auto', width: 'min(420px, calc(100% - 32px))', padding: 24,
+          border: '1px solid var(--border)', borderRadius: 16, background: 'var(--card)', color: 'var(--text)',
+        }}>
+          <h2 id="map-certificate-title" style={{ fontSize: 20, fontWeight: 800 }}>
+            {customMapData.certification?.title || customMapData.title}
+          </h2>
+          <p style={{ marginBlock: 12 }}>
+            {arduinoCertStats.completedCount} of {arduinoCertStats.total} missions completed.
+            {' '}Complete all missions in this map to unlock the certificate.
+          </p>
+          <form method="dialog">
+            <button className="teacher-button teacher-button--primary" type="submit">Back to map</button>
+          </form>
+        </dialog>
+      )}
       <CertificateModal
         isOpen={showCertModal}
         onClose={() => setShowCertModal(false)}
         user={user}
-        track={customMapData ? 'arduino' : (journeyParam === 'esp32' ? 'esp32' : 'arduino')}
-        trackTitle={customMapData?.certification?.title || (journeyParam === 'esp32' ? 'Certified IoT Systems Architect — ESP32 & FreeRTOS' : 'Certified Embedded Systems Specialist — Arduino Architecture')}
-        completedProjects={completedProjects}
+        track={activeJourney}
+        adventureMapId={customMapData ? customMapId : null}
       />
     </div>
   )

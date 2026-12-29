@@ -198,10 +198,14 @@ describe('Raspberry Pi Pico & Pico W Blockly Blocks & Code Generators', () => {
 
     // Analog read
     expect(gen.blockToCode(mockBlock('pico_analog_read', { PIN: '26' }))[0]).toBe('analogRead(26)');
-    expect(gen.blockToCode(mockBlock('pico_analog_read_voltage', { PIN: '27' }))[0]).toBe('(analogRead(27) * 3.3f / 1023.0f)');
+    expect(gen.blockToCode(mockBlock('pico_analog_read_voltage', { PIN: '27' }))[0]).toBe('(analogRead(27) * 3.3f / (float)((1 << _blk_pico_adc_bits) - 1))');
 
     // ADC resolution
-    expect(gen.blockToCode(mockBlock('pico_adc_resolution', { BITS: '12' }))).toBe('analogReadResolution(12);\n');
+    expect(gen.blockToCode(mockBlock('pico_adc_resolution', { BITS: '12' }))).toBe('analogReadResolution(12);\n_blk_pico_adc_bits = 12;\n');
+
+    // Pico W WiFi with String variable / expression
+    expect(gen.blockToCode(mockBlock('pico_wifi_connect', {}, { SSID: 'mySsid', PASS: 'myPass' }))).toBe('WiFi.begin(String(mySsid).c_str(), String(myPass).c_str());\n');
+    expect(gen.blockToCode(mockBlock('pico_wifi_soft_ap', {}, { SSID: 'apName', PASS: 'apPass' }))).toBe('WiFi.softAP(String(apName).c_str(), String(apPass).c_str());\n');
   });
 
   it('generates accurate C++ code for Pico Hardware PWM blocks', () => {

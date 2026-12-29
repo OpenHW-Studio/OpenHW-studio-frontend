@@ -102,6 +102,25 @@ const SUB_CATEGORIES = {
   ],
 }
 
+const BOARD_ONLY_CATEGORIES = new Set(['esp32', 'esp32cam', 'pico'])
+
+function isBoardCategoryVisible(catId, boardTypes, boardKind) {
+  if (!BOARD_ONLY_CATEGORIES.has(catId)) return true
+  const types = Array.isArray(boardTypes)
+    ? boardTypes.map(t => String(t || '').toLowerCase())
+    : [String(boardKind || '').toLowerCase()]
+  if (catId === 'esp32') {
+    return types.some(t => t.includes('esp32') && !t.includes('cam'))
+  }
+  if (catId === 'esp32cam') {
+    return types.some(t => t.includes('esp32-cam') || t.includes('esp32_cam') || t.includes('esp32cam'))
+  }
+  if (catId === 'pico') {
+    return types.some(t => t.includes('pico') || t.includes('rp2040') || t.includes('rp2350'))
+  }
+  return true
+}
+
 // ─── Block shape kinds ────────────────────────────────────────────────────────
 // hat = event (no prev connection), value = reporter (output), statement = default
 const HAT_TYPES = new Set([
@@ -267,7 +286,7 @@ const GET_ANALOG_PINS = () => {
 }
 const GET_PWM_PINS = () => {
   const kind = String(window.BLOCKLY_BOARD_KIND || 'arduino_uno').toLowerCase()
-  if (kind === 'rp2040') return GET_DIGITAL_PINS()
+  if (kind === 'rp2040' || kind.includes('pico')) return GET_DIGITAL_PINS()
   if (kind.includes('cam')) return GET_DIGITAL_PINS()
   if (kind.includes('esp32')) {
     return GET_DIGITAL_PINS().filter(p => !['34', '35', '36', '39'].includes(p[1]))
@@ -2540,7 +2559,7 @@ function buildGenerator(B) {
   gen.forBlock['show_leds'] = b => {
     const bits = Array.from({ length: 25 }, (_, i) => b.getFieldValue(`L${i}`) === 'TRUE' ? '1' : '0')
     const rows = Array.from({ length: 5 }, (_, r) => '{' + bits.slice(r * 5, r * 5 + 5).join(',') + '}')
-    return `showLEDs({\n  ${rows.join(',\n  ')}\n});\n`
+    return `{ const uint8_t _leds[5][5] = {${rows.join(', ')}}; showLEDs(_leds); }\n`
   }
   gen.forBlock['show_number'] = b => `showNumber(${vc(b, 'NUM', gen.ORDER_ATOMIC)});\n`
   gen.forBlock['show_string'] = b => `showString("${b.getFieldValue('TEXT')}");\n`
@@ -2779,10 +2798,22 @@ function buildGenerator(B) {
   gen.forBlock['list_get_color'] = genListGet;
   gen.forBlock['list_store_color'] = genListSet;
 
-  gen.forBlock['message_setup'] = b => '// Message setup\n'
-  gen.forBlock['send_message'] = b => `// Send message: ${vc(b, 'MESSAGE', gen.ORDER_ATOMIC)}\n`
-  gen.forBlock['get_message'] = b => ['"Received message"', gen.ORDER_ATOMIC]
-  gen.forBlock['message_received'] = b => ['true', gen.ORDER_ATOMIC]
+  gen.forBlock['message_setup'] = b => {
+    gen._useSerial = true
+    return ''
+  }
+  gen.forBlock['send_message'] = b => {
+    gen._useSerial = true
+    return `Serial.println(${vc(b, 'MESSAGE', gen.ORDER_ATOMIC)});\n`
+  }
+  gen.forBlock['get_message'] = b => {
+    gen._useSerial = true
+    return [`Serial.readStringUntil('\\n')`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['message_received'] = b => {
+    gen._useSerial = true
+    return ['(Serial.available() > 0)', gen.ORDER_RELATIONAL]
+  }
 
   gen.forBlock['setup_time'] = b => '// Setup time\n'
   gen.forBlock['set_duration'] = b => `delay(${vc(b, 'TIME', gen.ORDER_ATOMIC)} * 1000);\n`
@@ -3045,6 +3076,7 @@ function buildGenerator(B) {
     return `dacWrite(${pin}, ${val});\n`
   }
   gen.forBlock['esp32_hall_read'] = function() {
+    gen._useHall = true
     return [`hallRead()`, gen.ORDER_ATOMIC]
   }
   gen.forBlock['esp32_temp_read'] = function() {
@@ -3061,22 +3093,26 @@ function buildGenerator(B) {
 
   // ── ESP32 Hardware PWM (LEDC) ──
   gen.forBlock['esp32_ledc_setup'] = function(b) {
+    gen._useLEDC = true
     const ch = b.getFieldValue('CHANNEL') || '0'
     const freq = gen.valueToCode(b, 'FREQ', gen.ORDER_ATOMIC) || '5000'
     const res = b.getFieldValue('RES') || '8'
     return `ledcSetup(${ch}, ${freq}, ${res});\n`
   }
   gen.forBlock['esp32_ledc_attach'] = function(b) {
+    gen._useLEDC = true
     const pin = b.getFieldValue('PIN') || '2'
     const ch = b.getFieldValue('CHANNEL') || '0'
     return `ledcAttachPin(${pin}, ${ch});\n`
   }
   gen.forBlock['esp32_ledc_write'] = function(b) {
+    gen._useLEDC = true
     const ch = b.getFieldValue('CHANNEL') || '0'
     const duty = gen.valueToCode(b, 'DUTY', gen.ORDER_ATOMIC) || '128'
     return `ledcWrite(${ch}, ${duty});\n`
   }
   gen.forBlock['esp32_ledc_tone'] = function(b) {
+    gen._useLEDC = true
     const ch = b.getFieldValue('CHANNEL') || '0'
     const freq = gen.valueToCode(b, 'FREQ', gen.ORDER_ATOMIC) || '440'
     return `ledcWriteTone(${ch}, ${freq});\n`
@@ -3151,6 +3187,7 @@ function buildGenerator(B) {
     return `pinMode(4, OUTPUT);\ndigitalWrite(4, ${val});\n`
   }
   gen.forBlock['esp32cam_flash_brightness'] = function(b) {
+    gen._useLEDC = true
     const val = gen.valueToCode(b, 'VAL', gen.ORDER_ATOMIC) || '128'
     return `ledcSetup(7, 5000, 8);\nledcAttachPin(4, 7);\nledcWrite(7, ${val});\n`
   }
@@ -3235,12 +3272,14 @@ function buildGenerator(B) {
     return [`analogRead(${pin})`, gen.ORDER_ATOMIC]
   }
   gen.forBlock['pico_analog_read_voltage'] = function(b) {
+    gen._usePicoAdc = true
     const pin = b.getFieldValue('PIN') || '26'
-    return [`(analogRead(${pin}) * 3.3f / 1023.0f)`, gen.ORDER_ATOMIC]
+    return [`(analogRead(${pin}) * 3.3f / (float)((1 << _blk_pico_adc_bits) - 1))`, gen.ORDER_ATOMIC]
   }
   gen.forBlock['pico_adc_resolution'] = function(b) {
+    gen._usePicoAdc = true
     const bits = b.getFieldValue('BITS') || '10'
-    return `analogReadResolution(${bits});\n`
+    return `analogReadResolution(${bits});\n_blk_pico_adc_bits = ${bits};\n`
   }
 
   // ── Pico PWM ──
@@ -3289,17 +3328,18 @@ function buildGenerator(B) {
   }
 
   // ── Pico W WiFi ──
+  const toPicoCStr = (expr) => (expr.startsWith('"') && expr.endsWith('"')) ? expr : `String(${expr}).c_str()`
   gen.forBlock['pico_wifi_connect'] = function(b) {
     gen._useWiFi = true
     const ssid = gen.valueToCode(b, 'SSID', gen.ORDER_ATOMIC) || '"Wokwi-GUEST"'
     const pass = gen.valueToCode(b, 'PASS', gen.ORDER_ATOMIC) || '""'
-    return `WiFi.begin(${ssid}, ${pass});\n`
+    return `WiFi.begin(${toPicoCStr(ssid)}, ${toPicoCStr(pass)});\n`
   }
   gen.forBlock['pico_wifi_soft_ap'] = function(b) {
     gen._useWiFi = true
     const ssid = gen.valueToCode(b, 'SSID', gen.ORDER_ATOMIC) || '"PicoW-AP"'
     const pass = gen.valueToCode(b, 'PASS', gen.ORDER_ATOMIC) || '""'
-    return `WiFi.softAP(${ssid}, ${pass});\n`
+    return `WiFi.softAP(${toPicoCStr(ssid)}, ${toPicoCStr(pass)});\n`
   }
   gen.forBlock['pico_wifi_is_connected'] = function() {
     gen._useWiFi = true
@@ -3355,6 +3395,9 @@ function generateSketch(gen, ws) {
   gen._useWiFi = false
   gen._useCamera = false
   gen._useSD = false
+  gen._useLEDC = false
+  gen._useHall = false
+  gen._usePicoAdc = false
   gen._lcdAddr = '0x27'
   gen._lcdCols = '16'
   gen._lcdRows = '2'
@@ -3390,6 +3433,7 @@ function generateSketch(gen, ws) {
   }).join('\n') + '\n\n' : ''
   
   gen.usedPins = new Map() // Reset/initialize used pins Map for the current generation run
+  gen._useSerial = false
 
   // Block types that generate standalone function definitions (placed outside setup/loop)
   const FUNCTION_BLOCK_TYPES = new Set([
@@ -3444,7 +3488,12 @@ function generateSketch(gen, ws) {
   })
 
   // After generating blocks, compute platform setup code (e.g., pinMode) from recorded usage
+  const allCode = extras.join('\n') + setup + loop_
+  const needsSerial = gen._useSerial || /\b(clearScreen|showIcon|showLEDs|showNumber|showString|plotBarGraph|plot|plotBrightness|unplot)\s*\(/.test(allCode)
   let setupCode = ''
+  if (needsSerial) {
+    setupCode += '  Serial.begin(9600);\n'
+  }
   gen.usedPins.forEach((mode, pin) => {
     setupCode += `  pinMode(${pin}, ${mode});\n`
   })
@@ -3458,9 +3507,39 @@ function generateSketch(gen, ws) {
   const setupFunc = `void setup() {\n${setupCode}${setup}}\n\n`
   const loopFunc = loop_ ? `void loop() {\n${loop_}}\n\n` : 'void loop() {\n  // loop\n}\n\n'
 
-  // Collect helper functions needed by text blocks
-  const allCode = extras.join('\n') + setup + loop_
+  // Collect helper functions needed by text / display / pitch blocks
   let helpers = ''
+  if (/\bclearScreen\s*\(/.test(allCode)) {
+    helpers += 'static inline void clearScreen() { Serial.println("[clear]"); }\n'
+  }
+  if (/\bshowIcon\s*\(/.test(allCode)) {
+    helpers += 'static inline void showIcon(int icon) { Serial.print("Icon: "); Serial.println(icon); }\n'
+  }
+  if (/\bshowLEDs\s*\(/.test(allCode)) {
+    helpers += 'static inline void showLEDs(const uint8_t m[5][5]) { (void)m; Serial.println("[LED Matrix]"); }\n'
+  }
+  if (/\bshowNumber\s*\(/.test(allCode)) {
+    helpers += 'static inline void showNumber(double n) { Serial.println(n); }\n'
+  }
+  if (/\bshowString\s*\(/.test(allCode)) {
+    helpers += 'static inline void showString(const char* s) { Serial.println(s); }\nstatic inline void showString(const String& s) { Serial.println(s); }\n'
+  }
+  if (/\bplotBarGraph\s*\(/.test(allCode)) {
+    helpers += 'static inline void plotBarGraph(double v, double m) { Serial.print("Bar: "); Serial.print(v); Serial.print("/"); Serial.println(m); }\n'
+  }
+  if (/\bplot\s*\(/.test(allCode)) {
+    helpers += 'static inline void plot(int x, int y) { Serial.print("plot("); Serial.print(x); Serial.print(","); Serial.print(y); Serial.println(")"); }\n'
+  }
+  if (/\bplotBrightness\s*\(/.test(allCode)) {
+    helpers += 'static inline void plotBrightness(int x, int y, int b) { Serial.print("plot("); Serial.print(x); Serial.print(","); Serial.print(y); Serial.print(","); Serial.print(b); Serial.println(")"); }\n'
+  }
+  if (/\bunplot\s*\(/.test(allCode)) {
+    helpers += 'static inline void unplot(int x, int y) { Serial.print("unplot("); Serial.print(x); Serial.print(","); Serial.print(y); Serial.println(")"); }\n'
+  }
+  if (/\b(analogSetPitchPin|analogSetPitchVolume|analogPitch)\s*\(/.test(allCode)) {
+    helpers += 'static int _blk_pitch_pin = 2;\nstatic inline void analogSetPitchPin(int p) { _blk_pitch_pin = p; }\nstatic inline void analogSetPitchVolume(int v) { (void)v; }\nstatic inline void analogPitch(int f, int ms) { tone(_blk_pitch_pin, f, ms); if (ms > 0) delay(ms); }\n'
+  }
+  if (helpers) helpers += '\n'
   if (allCode.includes('getSubstringByDelim(')) {
     helpers += `String getSubstringByDelim(String data, char separator, int index) {
   int found = 0;
@@ -3521,6 +3600,43 @@ function generateSketch(gen, ws) {
   }
   ;(gen._boardIncludes || []).forEach(line => { includes += `${line}\n` })
   ;(gen._boardGlobals || []).forEach(line => { globals += `${line}\n` })
+  if (gen._useLEDC || /\bledc(Setup|AttachPin|Write|WriteTone)\s*\(/.test(allCode)) {
+    globals += `#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+static uint32_t _blk_ledc_freq[16] = {0};
+static uint8_t _blk_ledc_res[16] = {0};
+static int8_t _blk_ledc_pin[16] = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+static inline void _blk_ledc_setup(uint8_t ch, uint32_t freq, uint8_t res) {
+  if (ch < 16) {
+    _blk_ledc_freq[ch] = freq; _blk_ledc_res[ch] = res;
+    if (_blk_ledc_pin[ch] >= 0) ledcAttachChannel((uint8_t)_blk_ledc_pin[ch], freq, res, ch);
+  }
+}
+static inline void _blk_ledc_attach(uint8_t pin, uint8_t ch) {
+  if (ch < 16) {
+    _blk_ledc_pin[ch] = (int8_t)pin;
+    ledcAttachChannel(pin, _blk_ledc_freq[ch] ? _blk_ledc_freq[ch] : 5000, _blk_ledc_res[ch] ? _blk_ledc_res[ch] : 8, ch);
+  }
+}
+static inline void _blk_ledc_tone(uint8_t ch, uint32_t freq) {
+  if (ch < 16 && _blk_ledc_pin[ch] >= 0) ledcWriteTone((uint8_t)_blk_ledc_pin[ch], freq);
+}
+#define ledcSetup(ch, freq, res) _blk_ledc_setup((ch), (freq), (res))
+#define ledcAttachPin(pin, ch) _blk_ledc_attach((pin), (ch))
+#define ledcWrite(ch, duty) ledcWriteChannel((ch), (duty))
+#define ledcWriteTone(ch, freq) _blk_ledc_tone((ch), (freq))
+#endif
+`
+  }
+  if (gen._useHall || /\bhallRead\s*\(/.test(allCode)) {
+    globals += `#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+static inline int _blk_hall_read() { return 0; }
+#define hallRead() _blk_hall_read()
+#endif
+`
+  }
+  if (gen._usePicoAdc || allCode.includes('_blk_pico_adc_bits')) {
+    globals += 'static uint8_t _blk_pico_adc_bits = 10;\n'
+  }
   
   if (includes || globals) {
     globals += '\n'
@@ -3528,6 +3644,647 @@ function generateSketch(gen, ws) {
 
   const code = `// Generated by OpenHW Studio Block Editor\n\n${includes}${globals}${varDecl}${listVarDecl}${helpers}${extras.join('\n')}${extras.length ? '\n' : ''}${setupFunc}${loopFunc}`
   return typeof gen.finish === 'function' ? gen.finish(code) : code
+}
+
+// ─── MicroPython code generator ───────────────────────────────────────────────
+function pyPinArg(pin) {
+  const s = String(pin ?? '0').trim()
+  if (/^\d+$/.test(s)) return s
+  const prefixedNum = s.match(/^(?:GPIO|GP|IO|D)(\d+)$/i)
+  if (prefixedNum) return prefixedNum[1]
+  if (s.toUpperCase() === 'LED_BUILTIN') return `'LED'`
+  return JSON.stringify(s)
+}
+
+function pyIndentBlock(code, spaces = 2) {
+  const pad = ' '.repeat(spaces)
+  const lines = String(code || '').split('\n')
+  return lines
+    .map((line, idx) => (idx === lines.length - 1 && line === '' ? '' : `${pad}${line}`))
+    .join('\n')
+}
+
+function pyBodyOrPass(code) {
+  return String(code || '').trim() ? code : '  pass\n'
+}
+
+function buildPythonGenerator(B) {
+  const gen = new B.Generator('MicroPython')
+  gen.INDENT = '  '
+  gen.ORDER_ATOMIC = 0
+  gen.ORDER_ADDITION = 11
+  gen.ORDER_RELATIONAL = 9
+  gen.ORDER_EQUALITY = 8
+  gen.ORDER_LOGICAL_NOT = 6
+  gen.ORDER_LOGICAL_AND = 5
+  gen.ORDER_LOGICAL_OR = 4
+  gen.ORDER_NONE = 99
+  gen._pinModes = new Map()
+  gen._usedMachine = new Set()
+
+  gen.scrub_ = (block, code, opt) => {
+    const nxt = block.nextConnection && block.nextConnection.targetBlock()
+    return nxt && !opt ? code + gen.blockToCode(nxt) : code
+  }
+
+  const vc = (b, name, ord) => gen.valueToCode(b, name, ord) || '0'
+  const sc = (b, name) => gen.statementToCode(b, name)
+  const markPin = (pin, mode) => {
+    gen._usedMachine.add('Pin')
+    gen._pinModes.set(String(pin), mode)
+  }
+  const getSafeVarName = (b, fieldName) => {
+    const v = b.workspace.getVariableById(b.getFieldValue(fieldName))
+    return v ? v.name.replace(/[^a-zA-Z0-9_]/g, '_') : 'unknown'
+  }
+
+  // Basic
+  gen.forBlock['clear_screen'] = () => 'print("clear_screen")\n'
+  gen.forBlock['show_icon'] = b => `print("Icon:", ${JSON.stringify(b.getFieldValue('ICON'))})\n`
+  gen.forBlock['show_leds'] = b => {
+    const bits = Array.from({ length: 25 }, (_, i) => (b.getFieldValue(`L${i}`) === 'TRUE' ? 1 : 0))
+    const rows = Array.from({ length: 5 }, (_, r) => `[${bits.slice(r * 5, r * 5 + 5).join(', ')}]`)
+    return `leds = [${rows.join(', ')}]\n`
+  }
+  gen.forBlock['show_number'] = b => `print(${vc(b, 'NUM', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['show_string'] = b => `print(${JSON.stringify(b.getFieldValue('TEXT') || '')})\n`
+  gen.forBlock['plot_bar_graph'] = b => `print("Bar:", ${vc(b, 'VAL', gen.ORDER_ATOMIC)}, "/", ${vc(b, 'MAX', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['wait_secs'] = b => {
+    gen._useTime = true
+    const raw = Number(b.getFieldValue('VAL') || 0)
+    if (b.getFieldValue('UNIT') === 'SEC') return `time.sleep(${raw})\n`
+    return `time.sleep_ms(${Math.round(raw)})\n`
+  }
+  gen.forBlock['on_pin_pressed'] = b => `def on_pin_pressed_${b.getFieldValue('PIN')}():\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['create_block'] = b => {
+    const name = (b.getFieldValue('NAME') || '').replace(/[^a-zA-Z0-9_]/g, '_') || 'custom'
+    return `def custom_${name}():\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  }
+
+  // Code / Control
+  gen.forBlock['setup_runs_once'] = b => sc(b, 'DO')
+  gen.forBlock['on_start'] = b => sc(b, 'DO')
+  gen.forBlock['forever'] = b => sc(b, 'DO')
+  gen.forBlock['repeat_times'] = b => `for _i in range(int(${vc(b, 'TIMES', gen.ORDER_ATOMIC)})):\n${pyBodyOrPass(sc(b, 'DO'))}`
+  gen.forBlock['repeat_while'] = b => `while ${vc(b, 'COND', gen.ORDER_NONE)}:\n${pyBodyOrPass(sc(b, 'DO'))}`
+  gen.forBlock['if_then'] = b => `if ${vc(b, 'COND', gen.ORDER_NONE)}:\n${pyBodyOrPass(sc(b, 'DO'))}`
+  gen.forBlock['if_then_else'] = b => `if ${vc(b, 'COND', gen.ORDER_NONE)}:\n${pyBodyOrPass(sc(b, 'DO'))}else:\n${pyBodyOrPass(sc(b, 'ELSE'))}`
+  gen.forBlock['loop_with_for'] = b => {
+    const varName = getSafeVarName(b, 'VAR')
+    const fromVal = vc(b, 'FROM', gen.ORDER_ATOMIC) || '1'
+    const toVal = vc(b, 'TO', gen.ORDER_ATOMIC) || '10'
+    const byVal = b.getFieldValue('BY') || '1'
+    return `for ${varName} in range(int(${fromVal}), int(${toVal}) + 1, int(${byVal})):\n${pyBodyOrPass(sc(b, 'DO'))}`
+  }
+
+  // Output
+  gen.forBlock['plot_x_y'] = b => `print("plot", ${vc(b, 'X', gen.ORDER_ATOMIC)}, ${vc(b, 'Y', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['plot_x_y_brightness'] = b => `print("plot_brightness", ${vc(b, 'X', gen.ORDER_ATOMIC)}, ${vc(b, 'Y', gen.ORDER_ATOMIC)}, ${vc(b, 'BRIGHT', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['unplot_x_y'] = b => `print("unplot", ${vc(b, 'X', gen.ORDER_ATOMIC)}, ${vc(b, 'Y', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['digital_write_pin'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const state = b.getFieldValue('STATE') === 'HIGH' ? 1 : 0
+    markPin(pin, 'Pin.OUT')
+    return `Pin(${pyPinArg(pin)}, Pin.OUT).value(${state})\n`
+  }
+  gen.forBlock['write_analog_pin'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin')
+    gen._usedMachine.add('PWM')
+    const val = vc(b, 'VAL', gen.ORDER_ATOMIC)
+    return `PWM(Pin(${pyPinArg(pin)}), freq=1000).duty_u16(int((${val}) * 65535 / 255))\n`
+  }
+  gen.forBlock['rotate_servo'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin')
+    gen._usedMachine.add('PWM')
+    const deg = vc(b, 'DEG', gen.ORDER_ATOMIC)
+    return `PWM(Pin(${pyPinArg(pin)}), freq=50).duty_u16(int(1638 + (${deg}) * (8192 - 1638) / 180))\n`
+  }
+  gen.forBlock['write_servo_pulse'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin')
+    gen._usedMachine.add('PWM')
+    const pulse = vc(b, 'PULSE', gen.ORDER_ATOMIC)
+    return `PWM(Pin(${pyPinArg(pin)}), freq=50).duty_ns(int((${pulse}) * 1000))\n`
+  }
+  gen.forBlock['set_pull_pin'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const mode = b.getFieldValue('MODE')
+    const pull = mode === 'UP' ? 'Pin.IN, Pin.PULL_UP' : mode === 'DOWN' ? 'Pin.IN, Pin.PULL_DOWN' : 'Pin.IN'
+    markPin(pin, pull)
+    return `Pin(${pyPinArg(pin)}, ${pull})\n`
+  }
+  gen.forBlock['analog_set_pitch_pin'] = b => {
+    gen._pitchPin = b.getFieldValue('PIN') || '2'
+    return `_pitch_pin = ${pyPinArg(gen._pitchPin)}\n`
+  }
+  gen.forBlock['analog_set_pitch_vol'] = b => {
+    gen._pitchVol = vc(b, 'VOL', gen.ORDER_ATOMIC) || '128'
+    return `_pitch_vol = ${gen._pitchVol}\n`
+  }
+  gen.forBlock['analog_pitch'] = b => {
+    const pin = gen._pitchPin || '2'
+    const freq = vc(b, 'FREQ', gen.ORDER_ATOMIC) || '440'
+    const ms = vc(b, 'MS', gen.ORDER_ATOMIC) || '250'
+    gen._usedMachine.add('Pin')
+    gen._usedMachine.add('PWM')
+    gen._useTime = true
+    return `_pitch = PWM(Pin(${pyPinArg(pin)}))\n_pitch.freq(int(${freq}))\n_pitch.duty_u16(32768)\ntime.sleep_ms(int(${ms}))\n_pitch.duty_u16(0)\n`
+  }
+  gen.forBlock['radio_set_group'] = b => `_radio_group = ${b.getFieldValue('GROUP') || '0'}\nprint("radio.set_group:", _radio_group)\n`
+  gen.forBlock['radio_send_number'] = b => `print("radio.send_number:", ${vc(b, 'NUM', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['radio_send_string'] = b => `print("radio.send_string:", ${JSON.stringify(b.getFieldValue('TEXT') || '')})\n`
+  gen.forBlock['radio_send_value'] = b => `print("radio.send_value:", ${JSON.stringify(b.getFieldValue('KEY') || '')}, ${vc(b, 'VAL', gen.ORDER_ATOMIC)})\n`
+
+  // Math & Logic
+  const AFNS = { ADD: '+', SUB: '-', MUL: '*', DIV: '/', MOD: '%' }
+  const CFNS = { EQ: '==', NEQ: '!=', GT: '>', LT: '<', GTE: '>=', LTE: '<=' }
+  const MFNS = { ABS: 'abs', SQRT: 'math.sqrt', SIN: 'math.sin', COS: 'math.cos', TAN: 'math.tan', LOG: 'math.log', EXP: 'math.exp' }
+  const RFNS = { ROUND: 'round', FLOOR: 'math.floor', CEIL: 'math.ceil' }
+  gen.forBlock['math_arithmetic_openhw'] = b => [`(${vc(b, 'A', gen.ORDER_ADDITION)} ${AFNS[b.getFieldValue('OP')]} ${vc(b, 'B', gen.ORDER_ADDITION)})`, gen.ORDER_ADDITION]
+  gen.forBlock['math_compare'] = b => [`(${vc(b, 'A', gen.ORDER_RELATIONAL)} ${CFNS[b.getFieldValue('OP')]} ${vc(b, 'B', gen.ORDER_RELATIONAL)})`, gen.ORDER_EQUALITY]
+  gen.forBlock['pick_random'] = b => {
+    gen._useRandom = true
+    return [`random.randint(${b.getFieldValue('MIN')}, ${b.getFieldValue('MAX')})`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['math_abs_of'] = b => {
+    const fn = MFNS[b.getFieldValue('OP')]
+    if (fn.startsWith('math.')) gen._useMath = true
+    return [`${fn}(${vc(b, 'NUM', gen.ORDER_ATOMIC)})`, gen.ORDER_ATOMIC]
+  }
+  const roundPy = b => {
+    const fn = RFNS[b.getFieldValue('OP')]
+    if (fn.startsWith('math.')) gen._useMath = true
+    return [`${fn}(${vc(b, 'NUM', gen.ORDER_ATOMIC)})`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['math_round_openhw'] = roundPy
+  gen.forBlock['math_round'] = roundPy
+  gen.forBlock['map_value'] = b => {
+    const x = vc(b, 'VAL', gen.ORDER_ATOMIC)
+    const fl = b.getFieldValue('FL'), fh = b.getFieldValue('FH'), tl = b.getFieldValue('TL'), th = b.getFieldValue('TH')
+    return [`(((${x}) - (${fl})) * ((${th}) - (${tl})) / ((${fh}) - (${fl})) + (${tl}))`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['math_constrain_block'] = b => [`max(${vc(b, 'LO', gen.ORDER_ATOMIC)}, min(${vc(b, 'HI', gen.ORDER_ATOMIC)}, ${vc(b, 'VAL', gen.ORDER_ATOMIC)}))`, gen.ORDER_ATOMIC]
+  gen.forBlock['state_dropdown'] = b => [b.getFieldValue('STATE') === 'HIGH' ? '1' : '0', gen.ORDER_ATOMIC]
+  gen.forBlock['math_number'] = b => [String(parseFloat(b.getFieldValue('NUM'))), gen.ORDER_ATOMIC]
+  gen.forBlock['logic_boolean'] = b => [b.getFieldValue('BOOL') === 'TRUE' ? 'True' : 'False', gen.ORDER_ATOMIC]
+  gen.forBlock['logic_negate'] = b => [`(not (${vc(b, 'BOOL', gen.ORDER_LOGICAL_NOT)}))`, gen.ORDER_LOGICAL_NOT]
+  gen.forBlock['logic_operation'] = b => {
+    const op = b.getFieldValue('OP') === 'AND' ? 'and' : 'or'
+    const ord = op === 'and' ? gen.ORDER_LOGICAL_AND : gen.ORDER_LOGICAL_OR
+    return [`(${vc(b, 'A', ord)} ${op} ${vc(b, 'B', ord)})`, ord]
+  }
+
+  gen.forBlock['colour_picker'] = b => [`0x${String(b.getFieldValue('COLOUR')).replace('#', '')}`, gen.ORDER_ATOMIC]
+  gen.forBlock['colour_random'] = () => {
+    gen._useRandom = true
+    return ['random.randint(0, 0xFFFFFF)', gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['colour_rgb'] = b => {
+    const r = vc(b, 'RED', gen.ORDER_ATOMIC) || '0'
+    const g = vc(b, 'GREEN', gen.ORDER_ATOMIC) || '0'
+    const bl = vc(b, 'BLUE', gen.ORDER_ATOMIC) || '0'
+    return [`(((${r}) & 0xFF) << 16 | ((${g}) & 0xFF) << 8 | ((${bl}) & 0xFF))`, gen.ORDER_ATOMIC]
+  }
+
+  // Input
+  gen.forBlock['read_digital_pin'] = b => {
+    const pin = b.getFieldValue('PIN')
+    markPin(pin, 'Pin.IN')
+    return [`Pin(${pyPinArg(pin)}, Pin.IN).value()`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['read_analog_pin'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin')
+    gen._usedMachine.add('ADC')
+    return [`ADC(Pin(${pyPinArg(pin)})).read_u16()`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['acceleration'] = b => [`0  # accel_${b.getFieldValue('AXIS').toLowerCase()}`, gen.ORDER_ATOMIC]
+  gen.forBlock['rotation'] = b => [`0  # rotation_${b.getFieldValue('AXIS').toLowerCase()}`, gen.ORDER_ATOMIC]
+  gen.forBlock['light_level'] = () => ['0', gen.ORDER_ATOMIC]
+  gen.forBlock['temperature'] = () => ['0', gen.ORDER_ATOMIC]
+  gen.forBlock['compass_heading'] = () => ['0', gen.ORDER_ATOMIC]
+  gen.forBlock['analog_pitch_vol_read'] = () => ['0', gen.ORDER_ATOMIC]
+  gen.forBlock['on_button_pressed'] = b => `def on_button_${b.getFieldValue('BTN').replace('+', '_')}():\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['on_shake'] = b => `def on_shake():\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['on_pin_changed'] = b => `def on_pin_${b.getFieldValue('PIN')}_to_${b.getFieldValue('STATE')}():\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['on_radio_number'] = b => `def on_radio_number(value):\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['on_radio_string'] = b => `def on_radio_string(text):\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['on_radio_key_value'] = b => `def on_radio_key_value(key, value):\n${pyBodyOrPass(sc(b, 'DO'))}\n`
+  gen.forBlock['button_pressed_bool'] = () => ['False', gen.ORDER_ATOMIC]
+  gen.forBlock['digital_pin_is'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const st = b.getFieldValue('STATE') === 'HIGH' ? 1 : 0
+    markPin(pin, 'Pin.IN')
+    return [`(Pin(${pyPinArg(pin)}, Pin.IN).value() == ${st})`, gen.ORDER_EQUALITY]
+  }
+  gen.forBlock['gesture_is'] = () => ['False', gen.ORDER_ATOMIC]
+  gen.forBlock['set_accel_range'] = b => `_accel_range = ${b.getFieldValue('RANGE') || '1'}\n`
+
+  // Text
+  gen.forBlock['text'] = b => [JSON.stringify(b.getFieldValue('TEXT') || ''), gen.ORDER_ATOMIC]
+  gen.forBlock['text_join'] = b => [`(str(${vc(b, 'ADD0', gen.ORDER_ATOMIC) || '""'}) + str(${vc(b, 'ADD1', gen.ORDER_ATOMIC) || '""'}))`, gen.ORDER_ADDITION]
+  gen.forBlock['text_length'] = b => [`len(str(${vc(b, 'VALUE', gen.ORDER_ATOMIC) || '""'}))`, gen.ORDER_ATOMIC]
+  gen.forBlock['parse_string_block'] = b => {
+    const val = vc(b, 'VALUE', gen.ORDER_ATOMIC) || '""'
+    const delim = JSON.stringify(b.getFieldValue('DELIM') || ',')
+    const pos = vc(b, 'POSITION', gen.ORDER_ATOMIC) || '1'
+    return [`(str(${val}).split(${delim})[int(${pos}) - 1] if len(str(${val}).split(${delim})) >= int(${pos}) else "")`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['number_to_text'] = b => {
+    const num = vc(b, 'NUM', gen.ORDER_ATOMIC) || '0'
+    const dec = vc(b, 'DECIMALS', gen.ORDER_ATOMIC) || '2'
+    return [`f"{float(${num}):.{int(${dec})}f}"`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['text_isEmpty'] = b => [`(len(str(${vc(b, 'VALUE', gen.ORDER_ATOMIC) || '""'})) == 0)`, gen.ORDER_EQUALITY]
+  gen.forBlock['text_changeCase'] = b => {
+    const txt = vc(b, 'TEXT', gen.ORDER_ATOMIC) || '""'
+    return [b.getFieldValue('CASE') === 'UPPERCASE' ? `str(${txt}).upper()` : `str(${txt}).lower()`, gen.ORDER_ATOMIC]
+  }
+
+  // Variables & Lists
+  gen.forBlock['variables_get'] = b => [getSafeVarName(b, 'VAR'), gen.ORDER_ATOMIC]
+  gen.forBlock['variables_set'] = b => `${getSafeVarName(b, 'VAR')} = ${vc(b, 'VALUE', gen.ORDER_ATOMIC)}\n`
+  gen.forBlock['math_change'] = b => `${getSafeVarName(b, 'VAR')} += ${vc(b, 'DELTA', gen.ORDER_ADDITION)}\n`
+  gen.forBlock['variables_get_number'] = b => [getSafeVarName(b, 'VAR'), gen.ORDER_ATOMIC]
+  gen.forBlock['variables_set_number'] = b => `${getSafeVarName(b, 'VAR')} = ${vc(b, 'VALUE', gen.ORDER_ATOMIC) || '0'}\n`
+  gen.forBlock['variables_get_string'] = b => [getSafeVarName(b, 'VAR'), gen.ORDER_ATOMIC]
+  gen.forBlock['variables_set_string'] = b => `${getSafeVarName(b, 'VAR')} = ${vc(b, 'VALUE', gen.ORDER_ATOMIC) || '""'}\n`
+  gen.forBlock['variables_get_boolean'] = b => [getSafeVarName(b, 'VAR'), gen.ORDER_ATOMIC]
+  gen.forBlock['variables_set_boolean'] = b => `${getSafeVarName(b, 'VAR')} = ${vc(b, 'VALUE', gen.ORDER_ATOMIC) || 'False'}\n`
+
+  const pyListGet = (b) => {
+    const listName = getSafeVarName(b, 'VAR')
+    const pos = vc(b, 'POS', gen.ORDER_ATOMIC) || '1'
+    return [`${listName}[int(${pos}) - 1]`, gen.ORDER_ATOMIC]
+  }
+  const pyListSet = (defVal) => (b) => {
+    const listName = getSafeVarName(b, 'VAR')
+    const val = vc(b, 'VALUE', gen.ORDER_ATOMIC) || defVal
+    const pos = vc(b, 'POS', gen.ORDER_ATOMIC) || '1'
+    return `${listName}[int(${pos}) - 1] = ${val}\n`
+  }
+  gen.forBlock['list_get_number'] = pyListGet
+  gen.forBlock['list_store_number'] = pyListSet('0')
+  gen.forBlock['list_get_text'] = pyListGet
+  gen.forBlock['list_store_text'] = pyListSet('""')
+  gen.forBlock['list_get_boolean'] = pyListGet
+  gen.forBlock['list_store_boolean'] = pyListSet('False')
+  gen.forBlock['list_get_color'] = pyListGet
+  gen.forBlock['list_store_color'] = pyListSet('0')
+
+  // Message & Time
+  gen.forBlock['message_setup'] = () => '_serial_ready = True\n'
+  gen.forBlock['send_message'] = b => `print(${vc(b, 'MESSAGE', gen.ORDER_ATOMIC)})\n`
+  gen.forBlock['get_message'] = () => ['"Received message"', gen.ORDER_ATOMIC]
+  gen.forBlock['message_received'] = () => ['True', gen.ORDER_ATOMIC]
+  gen.forBlock['setup_time'] = () => { gen._useTime = true; return '_time_start = time.ticks_ms()\n' }
+  gen.forBlock['set_duration'] = b => { gen._useTime = true; return `time.sleep(${vc(b, 'TIME', gen.ORDER_ATOMIC)})\n` }
+  gen.forBlock['wait_for_time'] = b => { gen._useTime = true; return `time.sleep(${vc(b, 'TIME', gen.ORDER_ATOMIC)})\n` }
+  gen.forBlock['seconds_arduino_on'] = () => { gen._useTime = true; return ['(time.ticks_ms() / 1000.0)', gen.ORDER_ATOMIC] }
+
+  // Add-ons
+  gen.forBlock['led_turn'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const state = b.getFieldValue('STATE') === 'ON' ? 1 : 0
+    markPin(pin, 'Pin.OUT')
+    return `Pin(${pyPinArg(pin)}, Pin.OUT).value(${state})\n`
+  }
+  gen.forBlock['led_fade'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM')
+    const val = vc(b, 'BRIGHTNESS', gen.ORDER_NONE) || '0'
+    return `PWM(Pin(${pyPinArg(pin)}), freq=1000).duty_u16(int((${val}) * 65535 / 255))\n`
+  }
+  gen.forBlock['rgb_led_set'] = b => {
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM')
+    const r = b.getFieldValue('PIN_R'), g = b.getFieldValue('PIN_G'), bl = b.getFieldValue('PIN_B')
+    const rv = vc(b, 'RED', gen.ORDER_NONE) || '0', gv = vc(b, 'GREEN', gen.ORDER_NONE) || '0', bv = vc(b, 'BLUE', gen.ORDER_NONE) || '0'
+    return `PWM(Pin(${pyPinArg(r)}), freq=1000).duty_u16(int((${rv}) * 65535 / 255))\nPWM(Pin(${pyPinArg(g)}), freq=1000).duty_u16(int((${gv}) * 65535 / 255))\nPWM(Pin(${pyPinArg(bl)}), freq=1000).duty_u16(int((${bv}) * 65535 / 255))\n`
+  }
+  gen.forBlock['motor_turn'] = b => {
+    const p1 = b.getFieldValue('PIN1'), p2 = b.getFieldValue('PIN2'), dir = b.getFieldValue('DIR')
+    markPin(p1, 'Pin.OUT'); markPin(p2, 'Pin.OUT')
+    if (dir === 'CW') return `Pin(${pyPinArg(p1)}, Pin.OUT).value(1)\nPin(${pyPinArg(p2)}, Pin.OUT).value(0)\n`
+    if (dir === 'CCW') return `Pin(${pyPinArg(p1)}, Pin.OUT).value(0)\nPin(${pyPinArg(p2)}, Pin.OUT).value(1)\n`
+    return `Pin(${pyPinArg(p1)}, Pin.OUT).value(0)\nPin(${pyPinArg(p2)}, Pin.OUT).value(0)\n`
+  }
+  gen.forBlock['motor_speed'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM')
+    return `PWM(Pin(${pyPinArg(pin)}), freq=1000).duty_u16(int((${vc(b, 'SPEED', gen.ORDER_NONE) || '0'}) * 65535 / 255))\n`
+  }
+  gen.forBlock['buzzer_tone'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM'); gen._useTime = true
+    const freq = vc(b, 'FREQ', gen.ORDER_NONE) || '1000'
+    const dur = vc(b, 'DUR', gen.ORDER_NONE) || '1000'
+    return `_bz_${pin} = PWM(Pin(${pyPinArg(pin)}))\n_bz_${pin}.freq(int(${freq}))\n_bz_${pin}.duty_u16(32768)\ntime.sleep_ms(int(${dur}))\n_bz_${pin}.duty_u16(0)\n`
+  }
+  gen.forBlock['buzzer_stop'] = b => {
+    const pin = b.getFieldValue('PIN')
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM')
+    return `PWM(Pin(${pyPinArg(pin)})).duty_u16(0)\n`
+  }
+  gen.forBlock['lcd_setup'] = b => `_lcd_cols = ${b.getFieldValue('COLS') || '16'}\n_lcd_rows = ${b.getFieldValue('ROWS') || '2'}\n_lcd_addr = ${b.getFieldValue('ADDR') || '0x27'}\n`
+  gen.forBlock['lcd_print'] = b => `print("LCD[${b.getFieldValue('COL')},${b.getFieldValue('ROW')}]:", ${JSON.stringify(b.getFieldValue('TEXT') || '')})\n`
+  gen.forBlock['lcd_clear'] = () => 'print("LCD: clear")\n'
+  gen.forBlock['lcd_scroll'] = b => `print("LCD: scroll", ${JSON.stringify(b.getFieldValue('DIR') || 'LEFT')})\n`
+  gen.forBlock['lcd_blink'] = b => `print("LCD: blink", ${JSON.stringify(b.getFieldValue('STATE') || 'ON')})\n`
+  gen.forBlock['lcd_backlight'] = b => `print("LCD: backlight", ${JSON.stringify(b.getFieldValue('STATE') || 'ON')})\n`
+  gen.forBlock['pin_set_mode'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const mode = b.getFieldValue('MODE')
+    const pyMode = mode === 'OUTPUT' ? 'Pin.OUT' : mode === 'INPUT_PULLUP' ? 'Pin.IN, Pin.PULL_UP' : 'Pin.IN'
+    markPin(pin, pyMode)
+    return `Pin(${pyPinArg(pin)}, ${pyMode})\n`
+  }
+  gen.forBlock['stepper_setup'] = b => `_stepper_steps = ${b.getFieldValue('STEPS') || '2048'}\n`
+  gen.forBlock['stepper_rotate'] = b => `print("Stepper: rotate", ${vc(b, 'STEPS', gen.ORDER_NONE) || '0'}, "rpm=${b.getFieldValue('RPM') || '10'}")\n`
+
+  // Sensors
+  gen.forBlock['analog_sensor_setup'] = () => ''
+  gen.forBlock['analog_sensor_read'] = b => {
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('ADC')
+    return [`ADC(Pin(${pyPinArg(b.getFieldValue('PIN'))})).read_u16()`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['button_setup'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const pull = b.getFieldValue('PULL') === 'UP' ? 'Pin.IN, Pin.PULL_UP' : 'Pin.IN'
+    markPin(pin, pull)
+    return `Pin(${pyPinArg(pin)}, ${pull})\n`
+  }
+  gen.forBlock['button_is_pressed'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const pull = gen._pinModes.get(String(pin)) || 'Pin.IN'
+    const target = pull.includes('PULL_UP') ? 0 : 1
+    markPin(pin, pull)
+    return [`(Pin(${pyPinArg(pin)}, ${pull}).value() == ${target})`, gen.ORDER_EQUALITY]
+  }
+  gen.forBlock['on_button_sensor_press'] = b => {
+    const pin = b.getFieldValue('PIN')
+    const pull = gen._pinModes.get(String(pin)) || 'Pin.IN'
+    const target = pull.includes('PULL_UP') ? 0 : 1
+    markPin(pin, pull)
+    return `if Pin(${pyPinArg(pin)}, ${pull}).value() == ${target}:\n${pyBodyOrPass(sc(b, 'DO'))}`
+  }
+  gen.forBlock['digital_sensor_read'] = b => {
+    const pin = b.getFieldValue('PIN')
+    markPin(pin, 'Pin.IN')
+    return [`Pin(${pyPinArg(pin)}, Pin.IN).value()`, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['digital_sensor_is_on'] = b => {
+    const pin = b.getFieldValue('PIN')
+    markPin(pin, 'Pin.IN')
+    return [`(Pin(${pyPinArg(pin)}, Pin.IN).value() == ${b.getFieldValue('STATE') === 'HIGH' ? 1 : 0})`, gen.ORDER_EQUALITY]
+  }
+  gen.forBlock['ir_remote_setup'] = b => {
+    const pin = b.getFieldValue('PIN') || '2'
+    markPin(pin, 'Pin.IN')
+    return `_ir_pin = Pin(${pyPinArg(pin)}, Pin.IN)\n`
+  }
+  gen.forBlock['ir_remote_has_code'] = () => ['False', gen.ORDER_ATOMIC]
+  gen.forBlock['ir_remote_get_code'] = () => ['0', gen.ORDER_ATOMIC]
+  gen.forBlock['temp_sensor_setup'] = b => {
+    gen._useDHT = true
+    gen._usedMachine.add('Pin')
+    gen._dhtPin = b.getFieldValue('PIN')
+    return `_dht = dht.DHT11(Pin(${pyPinArg(gen._dhtPin)}))\n`
+  }
+  gen.forBlock['temp_sensor_read'] = b => {
+    gen._useDHT = true
+    return [b.getFieldValue('UNIT') === 'F' ? '(_dht.measure() or (_dht.temperature() * 1.8 + 32))' : '(_dht.measure() or _dht.temperature())', gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['thermistor_setup'] = () => ''
+  gen.forBlock['thermistor_read'] = b => {
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('ADC')
+    const pin = b.getFieldValue('PIN') || 'A0'
+    return [`(ADC(Pin(${pyPinArg(pin)})).read_u16() * 3.3 / 65535.0)`, gen.ORDER_ATOMIC]
+  }
+
+  // ESP32
+  gen.forBlock['esp32_setup'] = b => sc(b, 'DO')
+  gen.forBlock['esp32_restart'] = () => { gen._usedMachine.add('reset'); return 'reset()\n' }
+  gen.forBlock['esp32_cpu_freq'] = b => { gen._usedMachine.add('freq'); return `freq(${Number(b.getFieldValue('FREQ') || '240') * 1000000})\n` }
+  gen.forBlock['esp32_deep_sleep'] = b => { gen._usedMachine.add('deepsleep'); return `deepsleep(int((${vc(b, 'SEC', gen.ORDER_ATOMIC) || '10'}) * 1000))\n` }
+  gen.forBlock['esp32_light_sleep'] = b => { gen._usedMachine.add('lightsleep'); return `lightsleep(int((${vc(b, 'SEC', gen.ORDER_ATOMIC) || '5'}) * 1000))\n` }
+  gen.forBlock['esp32_ext0_wakeup'] = b => { gen._useEsp32 = true; gen._usedMachine.add('Pin'); return `esp32.wake_on_ext0(pin=Pin(${pyPinArg(b.getFieldValue('PIN') || '0')}, Pin.IN), level=${b.getFieldValue('LEVEL') || '0'})\n` }
+  gen.forBlock['esp32_touch_wakeup'] = () => { gen._useEsp32 = true; return 'esp32.wake_on_touch(True)\n' }
+  gen.forBlock['esp32_get_free_heap'] = () => { gen._useGc = true; return ['gc.mem_free()', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_get_chip_model'] = () => ['"ESP32"', gen.ORDER_ATOMIC]
+  gen.forBlock['esp32_wifi_connect'] = b => {
+    gen._useWiFi = true
+    const ssid = vc(b, 'SSID', gen.ORDER_ATOMIC) || '"Wokwi-GUEST"'
+    const pass = vc(b, 'PASS', gen.ORDER_ATOMIC) || '""'
+    return `_wlan = network.WLAN(network.STA_IF)\n_wlan.active(True)\n_wlan.connect(${ssid}, ${pass})\n`
+  }
+  gen.forBlock['esp32_wifi_soft_ap'] = b => {
+    gen._useWiFi = true
+    const ssid = vc(b, 'SSID', gen.ORDER_ATOMIC) || '"ESP32-AP"'
+    const pass = vc(b, 'PASS', gen.ORDER_ATOMIC) || '""'
+    return `_ap = network.WLAN(network.AP_IF)\n_ap.active(True)\n_ap.config(essid=${ssid}, password=${pass})\n`
+  }
+  gen.forBlock['esp32_wifi_is_connected'] = () => { gen._useWiFi = true; return ['_wlan.isconnected()', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_wifi_local_ip'] = () => { gen._useWiFi = true; return ['_wlan.ifconfig()[0]', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_wifi_soft_ap_ip'] = () => { gen._useWiFi = true; return ['_ap.ifconfig()[0]', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_wifi_rssi'] = () => { gen._useWiFi = true; return ['_wlan.status("rssi")', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_wifi_mac_address'] = () => { gen._useWiFi = true; return ['_wlan.config("mac").hex(":")', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_wifi_disconnect'] = () => { gen._useWiFi = true; return '_wlan.disconnect()\n' }
+  gen.forBlock['esp32_touch_read'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('TouchPad'); return [`TouchPad(Pin(${pyPinArg(b.getFieldValue('PIN') || '4')})).read()`, gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_dac_write'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('DAC'); return `DAC(Pin(${pyPinArg(b.getFieldValue('PIN') || '25')})).write(int(${vc(b, 'VAL', gen.ORDER_ATOMIC) || '0'}))\n` }
+  gen.forBlock['esp32_hall_read'] = () => { gen._useEsp32 = true; return ['esp32.hall_sensor()', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_temp_read'] = () => { gen._useEsp32 = true; return ['((esp32.raw_temperature() - 32) / 1.8)', gen.ORDER_ATOMIC] }
+  gen.forBlock['esp32_adc_resolution'] = b => `_adc_bits = ${b.getFieldValue('BITS') || '12'}\n`
+  gen.forBlock['esp32_adc_attenuation'] = b => `_adc_atten = ${JSON.stringify(b.getFieldValue('ATTEN') || 'ADC_11db')}\n`
+  gen.forBlock['esp32_ledc_setup'] = b => `_ledc_freq_${b.getFieldValue('CHANNEL') || '0'} = ${vc(b, 'FREQ', gen.ORDER_ATOMIC) || '5000'}\n`
+  gen.forBlock['esp32_ledc_attach'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM'); return `_pwm_${b.getFieldValue('CHANNEL') || '0'} = PWM(Pin(${pyPinArg(b.getFieldValue('PIN') || '2')}))\n` }
+  gen.forBlock['esp32_ledc_write'] = b => `_pwm_${b.getFieldValue('CHANNEL') || '0'}.duty_u16(int((${vc(b, 'DUTY', gen.ORDER_ATOMIC) || '128'}) * 65535 / 255))\n`
+  gen.forBlock['esp32_ledc_tone'] = b => `_pwm_${b.getFieldValue('CHANNEL') || '0'}.freq(int(${vc(b, 'FREQ', gen.ORDER_ATOMIC) || '440'}))\n`
+
+  // ESP32-CAM
+  gen.forBlock['esp32cam_init'] = () => 'import camera\ncamera.init(0, format=camera.JPEG)\n'
+  gen.forBlock['esp32cam_init_status'] = () => ['True', gen.ORDER_ATOMIC]
+  gen.forBlock['esp32cam_capture'] = () => 'fb = camera.capture()\n'
+  gen.forBlock['esp32cam_has_frame'] = () => ['(fb is not None)', gen.ORDER_EQUALITY]
+  gen.forBlock['esp32cam_return_fb'] = () => 'fb = None\n'
+  gen.forBlock['esp32cam_frame_length'] = () => ['(len(fb) if fb else 0)', gen.ORDER_ATOMIC]
+  gen.forBlock['esp32cam_frame_width'] = () => ['160', gen.ORDER_ATOMIC]
+  gen.forBlock['esp32cam_frame_height'] = () => ['120', gen.ORDER_ATOMIC]
+  gen.forBlock['esp32cam_flash_led'] = b => { markPin('4', 'Pin.OUT'); return `Pin(4, Pin.OUT).value(${b.getFieldValue('VAL') === 'HIGH' ? 1 : 0})\n` }
+  gen.forBlock['esp32cam_flash_brightness'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM'); return `PWM(Pin(4), freq=5000).duty_u16(int((${vc(b, 'VAL', gen.ORDER_ATOMIC) || '128'}) * 65535 / 255))\n` }
+  gen.forBlock['esp32cam_status_led'] = b => { markPin('33', 'Pin.OUT'); return `Pin(33, Pin.OUT).value(${b.getFieldValue('VAL') === 'HIGH' ? 1 : 0})\n` }
+  gen.forBlock['esp32cam_set_brightness'] = b => `camera.brightness(${vc(b, 'VAL', gen.ORDER_ATOMIC) || '0'})\n`
+  gen.forBlock['esp32cam_set_contrast'] = b => `camera.contrast(${vc(b, 'VAL', gen.ORDER_ATOMIC) || '0'})\n`
+  gen.forBlock['esp32cam_set_effect'] = b => `camera.speffect(${b.getFieldValue('EFFECT') || '0'})\n`
+  gen.forBlock['esp32cam_flip'] = b => `camera.flip(${b.getFieldValue('VFLIP') || '0'})\ncamera.mirror(${b.getFieldValue('HMIRROR') || '0'})\n`
+  gen.forBlock['esp32cam_sd_init'] = () => { gen._usedMachine.add('SDCard'); return 'import os\nos.mount(SDCard(slot=1), "/sdcard")\n' }
+  gen.forBlock['esp32cam_sd_card_size'] = () => ['0', gen.ORDER_ATOMIC]
+  gen.forBlock['esp32cam_sd_save_photo'] = b => `if fb:\n  with open(${vc(b, 'PATH', gen.ORDER_ATOMIC) || '"/sdcard/picture.jpg"'}, "wb") as f:\n    f.write(fb)\n`
+
+  // Raspberry Pi Pico & Pico W
+  gen.forBlock['pico_setup'] = b => sc(b, 'DO')
+  gen.forBlock['pico_cpu_freq'] = b => { gen._usedMachine.add('freq'); return `freq(${Number(b.getFieldValue('FREQ') || '133') * 1000000})\n` }
+  gen.forBlock['pico_get_temp'] = b => {
+    gen._usedMachine.add('ADC')
+    const cExpr = '(27 - (ADC(4).read_u16() * 3.3 / 65535 - 0.706) / 0.001721)'
+    return [b.getFieldValue('UNIT') === 'F' ? `(${cExpr} * 1.8 + 32.0)` : cExpr, gen.ORDER_ATOMIC]
+  }
+  gen.forBlock['pico_reboot'] = () => { gen._usedMachine.add('reset'); return 'reset()\n' }
+  gen.forBlock['pico_get_free_ram'] = () => { gen._useGc = true; return ['gc.mem_free()', gen.ORDER_ATOMIC] }
+  gen.forBlock['pico_get_chip_id'] = () => { gen._usedMachine.add('unique_id'); return ['unique_id().hex()', gen.ORDER_ATOMIC] }
+  gen.forBlock['pico_led_builtin'] = b => { markPin('LED', 'Pin.OUT'); return `Pin("LED", Pin.OUT).value(${b.getFieldValue('VAL') === 'HIGH' ? 1 : 0})\n` }
+  gen.forBlock['pico_led_toggle'] = () => { markPin('LED', 'Pin.OUT'); return `Pin("LED", Pin.OUT).toggle()\n` }
+  gen.forBlock['pico_analog_read'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('ADC'); return [`ADC(Pin(${pyPinArg(b.getFieldValue('PIN') || '26')})).read_u16()`, gen.ORDER_ATOMIC] }
+  gen.forBlock['pico_analog_read_voltage'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('ADC'); return [`(ADC(Pin(${pyPinArg(b.getFieldValue('PIN') || '26')})).read_u16() * 3.3 / 65535.0)`, gen.ORDER_ATOMIC] }
+  gen.forBlock['pico_adc_resolution'] = b => `_pico_adc_bits = ${b.getFieldValue('BITS') || '10'}\n`
+  gen.forBlock['pico_pwm_write'] = b => {
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM')
+    const freq = gen._picoPwmFreq || '1000'
+    const range = gen._picoPwmRange || '255'
+    return `PWM(Pin(${pyPinArg(b.getFieldValue('PIN') || '0')}), freq=int(${freq})).duty_u16(int((${vc(b, 'DUTY', gen.ORDER_ATOMIC) || '128'}) * 65535 / (${range})))\n`
+  }
+  gen.forBlock['pico_pwm_freq'] = b => {
+    gen._picoPwmFreq = vc(b, 'FREQ', gen.ORDER_ATOMIC) || '1000'
+    return `_pico_pwm_freq = ${gen._picoPwmFreq}\n`
+  }
+  gen.forBlock['pico_pwm_range'] = b => {
+    gen._picoPwmRange = vc(b, 'RANGE', gen.ORDER_ATOMIC) || '255'
+    return `_pico_pwm_range = ${gen._picoPwmRange}\n`
+  }
+  gen.forBlock['pico_tone'] = b => {
+    const pin = b.getFieldValue('PIN') || '0'
+    gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM'); gen._useTime = true
+    return `_tone_${pin} = PWM(Pin(${pyPinArg(pin)}))\n_tone_${pin}.freq(int(${vc(b, 'FREQ', gen.ORDER_ATOMIC) || '440'}))\n_tone_${pin}.duty_u16(32768)\ntime.sleep_ms(int(${vc(b, 'DUR', gen.ORDER_ATOMIC) || '500'}))\n_tone_${pin}.duty_u16(0)\n`
+  }
+  gen.forBlock['pico_no_tone'] = b => { gen._usedMachine.add('Pin'); gen._usedMachine.add('PWM'); return `PWM(Pin(${pyPinArg(b.getFieldValue('PIN') || '0')})).duty_u16(0)\n` }
+  gen.forBlock['pico_core1_setup'] = b => { gen._useThread = true; return `def _core1_setup():\n${pyBodyOrPass(sc(b, 'DO'))}\n` }
+  gen.forBlock['pico_core1_loop'] = b => { gen._useThread = true; return `def _core1_loop():\n  while True:\n${pyIndentBlock(pyBodyOrPass(sc(b, 'DO')), 2)}\n` }
+  gen.forBlock['pico_fifo_push'] = b => `_fifo.append(${vc(b, 'VAL', gen.ORDER_ATOMIC) || '0'})\n`
+  gen.forBlock['pico_fifo_pop'] = () => ['(_fifo.pop(0) if _fifo else 0)', gen.ORDER_ATOMIC]
+  gen.forBlock['pico_fifo_available'] = () => ['(len(_fifo) > 0)', gen.ORDER_EQUALITY]
+  gen.forBlock['pico_wifi_connect'] = gen.forBlock['esp32_wifi_connect']
+  gen.forBlock['pico_wifi_soft_ap'] = gen.forBlock['esp32_wifi_soft_ap']
+  gen.forBlock['pico_wifi_is_connected'] = gen.forBlock['esp32_wifi_is_connected']
+  gen.forBlock['pico_wifi_local_ip'] = gen.forBlock['esp32_wifi_local_ip']
+  gen.forBlock['pico_wifi_soft_ap_ip'] = gen.forBlock['esp32_wifi_soft_ap_ip']
+  gen.forBlock['pico_wifi_rssi'] = gen.forBlock['esp32_wifi_rssi']
+  gen.forBlock['pico_wifi_mac_address'] = gen.forBlock['esp32_wifi_mac_address']
+  gen.forBlock['pico_wifi_disconnect'] = gen.forBlock['esp32_wifi_disconnect']
+
+  return gen
+}
+
+function generateMicroPython(gen, ws) {
+  if (!ws || (ws.getAllBlocks && ws.getAllBlocks(false).length === 0)) {
+    return ''
+  }
+  if (typeof gen.init === 'function') {
+    gen.init(ws)
+  }
+
+  gen._pinModes = new Map()
+  gen._usedMachine = new Set()
+  gen._useTime = false
+  gen._useRandom = false
+  gen._useMath = false
+  gen._useWiFi = false
+  gen._useEsp32 = false
+  gen._useGc = false
+  gen._useDHT = false
+  gen._useThread = false
+  gen._dhtPin = '2'
+  gen._pitchPin = '2'
+  gen._pitchVol = '128'
+  gen._picoPwmFreq = '1000'
+  gen._picoPwmRange = '255'
+
+  const vars = (ws.getAllVariables() || []).filter(v => v.type === 'Number' || v.type === 'String' || v.type === 'Boolean')
+  const varDecl = vars.length ? vars.map(v => {
+    let def = '0'
+    if (v.type === 'String') def = '""'
+    else if (v.type === 'Boolean') def = 'False'
+    const safeName = v.name.replace(/[^a-zA-Z0-9_]/g, '_')
+    return `${safeName} = ${def}`
+  }).join('\n') + '\n\n' : ''
+
+  const listVars = (ws.getAllVariables() || []).filter(v => v.type.startsWith('List '))
+  const listVarDecl = listVars.length ? listVars.map(v => {
+    let def = '0'
+    if (v.type === 'List String') def = '""'
+    else if (v.type === 'List Boolean') def = 'False'
+    const safeName = v.name.replace(/[^a-zA-Z0-9_]/g, '_')
+    return `${safeName} = [${def}] * 10`
+  }).join('\n') + '\n\n' : ''
+
+  const FUNCTION_BLOCK_TYPES = new Set([
+    'on_button_pressed', 'on_shake', 'on_pin_pressed', 'on_pin_changed',
+    'on_radio_number', 'on_radio_string', 'on_radio_key_value', 'create_block',
+    'pico_core1_setup', 'pico_core1_loop',
+  ])
+  const SETUP_BLOCKS = new Set([
+    'on_start', 'setup_runs_once', 'lcd_setup', 'ir_remote_setup', 'temp_sensor_setup',
+    'stepper_setup', 'analog_sensor_setup', 'button_setup', 'thermistor_setup',
+    'esp32_wifi_connect', 'esp32_wifi_soft_ap', 'esp32_setup', 'esp32_adc_resolution',
+    'esp32_adc_attenuation', 'esp32_cpu_freq', 'esp32_ext0_wakeup', 'esp32_touch_wakeup',
+    'esp32cam_init', 'esp32cam_sd_init',
+    'pico_setup', 'pico_cpu_freq', 'pico_adc_resolution', 'pico_wifi_connect', 'pico_wifi_soft_ap',
+  ])
+
+  let setup = ''
+  let loop_ = ''
+  const extras = []
+  const allVarNames = [...vars, ...listVars].map(v => v.name.replace(/[^a-zA-Z0-9_]/g, '_'))
+  const globalDeclLine = allVarNames.length ? `  global ${allVarNames.join(', ')}\n` : ''
+
+  ws.getTopBlocks(true).forEach(b => {
+    try {
+      const code = gen.blockToCode(b)
+      if (!code || Array.isArray(code)) return
+      if (SETUP_BLOCKS.has(b.type)) setup += code
+      else if (b.type === 'forever') loop_ += code
+      else if (FUNCTION_BLOCK_TYPES.has(b.type)) {
+        if (globalDeclLine) {
+          const firstNewline = code.indexOf('\n')
+          extras.push(firstNewline >= 0
+            ? `${code.slice(0, firstNewline + 1)}${globalDeclLine}${code.slice(firstNewline + 1)}`
+            : code)
+        } else {
+          extras.push(code)
+        }
+      } else {
+        // Standalone top-level statement blocks run once at startup
+        setup += code
+      }
+    } catch (err) {
+      console.warn('MicroPython block code gen error for', b.type, ':', err)
+    }
+  })
+
+  const allBody = `${extras.join('\n')}\n${setup}\n${loop_}`
+  const imports = []
+  if (gen._usedMachine.size > 0) {
+    imports.push(`from machine import ${Array.from(gen._usedMachine).sort().join(', ')}`)
+  }
+  if (gen._useTime) imports.push('import time')
+  if (gen._useMath) imports.push('import math')
+  if (gen._useRandom) imports.push('import random')
+  if (gen._useWiFi) imports.push('import network')
+  if (gen._useEsp32) imports.push('import esp32')
+  if (gen._useGc) imports.push('import gc')
+  if (gen._useDHT) imports.push('import dht')
+  if (gen._useThread) imports.push('import _thread')
+
+  const globals = allBody.includes('_fifo') ? '_fifo = []\n\n' : ''
+  const importsBlock = imports.length ? `${imports.join('\n')}\n\n` : ''
+  const setupBlock = setup ? `${setup}\n` : ''
+  const loopBlock = loop_ ? `while True:\n${pyIndentBlock(loop_, 2)}\n` : ''
+  const core1Start = gen._useThread && (allBody.includes('def _core1_setup') || allBody.includes('def _core1_loop'))
+    ? `_thread.start_new_thread(lambda: (${allBody.includes('def _core1_setup') ? '_core1_setup(), ' : ''}${allBody.includes('def _core1_loop') ? '_core1_loop()' : 'None'}), ())\n\n`
+    : ''
+
+  const out = `# Generated by OpenHW Studio Block Editor (MicroPython)\n\n${importsBlock}${globals}${varDecl}${listVarDecl}${extras.join('\n')}${extras.length ? '\n' : ''}${setupBlock}${core1Start}${loopBlock}`
+  return typeof gen.finish === 'function' ? gen.finish(out) : out
 }
 
 function attachDefaultShadows(ws, block, type) {
@@ -4170,7 +4927,7 @@ const SIDEBAR_WIDTH_MOBILE = 260;
 const BLOCKLY_HISTORY_LIMIT = 64
 const EMPTY_WORKSPACE_XML = '<xml xmlns="https://developers.google.com/blockly/xml"></xml>'
 
-function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useBlocklyCode, onToggleUseBlocklyCode, boardKind, boardEnv, isMobile = false, isManualChangeDetected = false, readOnly = false }) {
+function BlocklyEditor({ onExportCode, onChange, onPythonChange, xml, onXmlChange, visible, useBlocklyCode, onToggleUseBlocklyCode, boardKind, boardEnv, boardTypes, isMobile = false, isManualChangeDetected = false, readOnly = false }) {
   const [showSidebar, setShowSidebar] = useState(true);
   const sidebarWidth = isMobile ? SIDEBAR_WIDTH_MOBILE : SIDEBAR_WIDTH_DESKTOP;
   const wsContainerRef = useRef(null)
@@ -4185,6 +4942,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
   // `syncGeneratedCode` always see the current board.
   const boardProfileRef = useRef(getBoardBlockProfile(boardKind, { env: boardEnv }))
   boardProfileRef.current = getBoardBlockProfile(boardKind, { env: boardEnv })
+  const pyGenRef = useRef(null)
   const blockCountRef = useRef(0)
   const historyPastRef = useRef([])
   const historyFutureRef = useRef([])
@@ -4246,14 +5004,17 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
     const B = window.Blockly
     const ws = workspaceRef.current
     const gen = genRef.current
+    const pyGen = pyGenRef.current
     if (!B || !ws || !gen) return ''
     try {
       const profile = boardProfileRef.current
       const code = profile.language === 'arduino'
         ? generateSketch(gen, ws)
         : generateBoardCode(gen, ws, profile)
+      const pyCode = pyGen ? generateMicroPython(pyGen, ws) : ''
       setGeneratedCode(code)
       if (code && notifyParent && onChange) onChange(code)
+      if (notifyParent && onPythonChange) onPythonChange(pyCode)
       if (notifyParent && emitXml && onXmlChange) {
         const dom = workspaceToBlocklyDom(B, ws)
         const nextXml = serializeBlocklyXml(B, dom)
@@ -4265,7 +5026,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
       console.warn('Failed to generate Blockly code:', err)
       return ''
     }
-  }, [onChange, onXmlChange])
+  }, [onChange, onPythonChange, onXmlChange])
   // Keep the ref in sync every render (synchronous, no effect needed).
   syncGeneratedCodeRef.current = syncGeneratedCode
 
@@ -4452,6 +5213,7 @@ function BlocklyEditor({ onExportCode, onChange, xml, onXmlChange, visible, useB
     genRef.current = profile.language === 'arduino'
       ? buildGenerator(B)
       : buildBoardGenerator(B, profile.language, profile)
+    pyGenRef.current = buildPythonGenerator(B)
 
     const ws = B.inject(wsContainerRef.current, {
       media: `https://unpkg.com/blockly@${BLOCKLY_VER}/media/`,

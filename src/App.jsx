@@ -145,56 +145,72 @@ const MaintenanceGuard = ({ children }) => {
     check();
     const interval = setInterval(check, 30000); // Check every 30s
 
+    const handleSessionExpired = (reqUrl, status, rawMessage) => {
+      if (status !== 401 || !String(reqUrl || "").includes("/api")) return;
+      const currentPath = window.location.pathname || "/";
+      const isAdm = currentPath.startsWith("/admin");
+      const isInstitute = currentPath.startsWith("/institute");
+      const isAuthPage =
+        currentPath === "/login" ||
+        currentPath === "/admin/login" ||
+        currentPath === "/institute" ||
+        currentPath === "/institute/login" ||
+        currentPath === "/signin" ||
+        currentPath === "/signup";
+      const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
+      const message = String(rawMessage || "").toLowerCase();
+
+      if (
+        !isAuthPage &&
+        hasStoredToken &&
+        (message.includes("expired") ||
+          message.includes("invalid") ||
+          message.includes("no token") ||
+          message.includes("unauthorized"))
+      ) {
+        if (isMounted) {
+          if (isAdm) adminLogout();
+          else logout();
+
+          if (!window.__sessionExpiredAlertShown) {
+            window.__sessionExpiredAlertShown = true;
+            alert("Your session has expired. Please log in again.");
+            setTimeout(() => { window.__sessionExpiredAlertShown = false; }, 3000);
+          }
+          navigate(isAdm ? "/admin/login" : isInstitute ? "/institute/login" : "/login");
+        }
+      }
+    };
+
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await originalFetch(input, init);
+      if (response.status === 401) {
+        const reqUrl = typeof input === "string" ? input : input?.url || "";
+        if (reqUrl.includes("/api")) {
+          try {
+            const cloned = response.clone();
+            const data = await cloned.json().catch(() => ({}));
+            handleSessionExpired(reqUrl, 401, data?.message || data?.error || "unauthorized");
+          } catch {
+            handleSessionExpired(reqUrl, 401, "unauthorized");
+          }
+        }
+      }
+      return response;
+    };
+
     const interceptor = axios.interceptors.response.use(
       (response) => response,
       (error) => {
         const reqUrl = error.config?.url || "";
 
         if (error.response?.status === 401 && reqUrl.includes("/api")) {
-          const currentPath = window.location.pathname || "/";
-          const isAdm = currentPath.startsWith("/admin");
-          const isInstitute = currentPath.startsWith("/institute");
-          const isAuthPage =
-            currentPath === "/login" ||
-            currentPath === "/admin/login" ||
-            currentPath === "/institute" ||
-            currentPath === "/institute/login" ||
-            currentPath === "/signin" ||
-            currentPath === "/signup";
-          const hadAuthHeader = Boolean(
-            error.config?.headers?.Authorization ||
-            error.config?.headers?.authorization
-          );
-          const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
-          const message = String(
+          handleSessionExpired(
+            reqUrl,
+            401,
             error.response.data?.message || error.response.data?.error || ""
-          ).toLowerCase();
-
-          if (
-            !isAuthPage &&
-            (hadAuthHeader || hasStoredToken) &&
-            (message.includes("expired") ||
-              message.includes("invalid") ||
-              message.includes("no token"))
-          ) {
-            if (isMounted) {
-              if (isAdm) adminLogout();
-              else logout();
-
-              if (!window.__sessionExpiredAlertShown) {
-                window.__sessionExpiredAlertShown = true;
-                setSessionExpiredNotice(true);
-                if (sessionNoticeTimerRef.current) {
-                  clearTimeout(sessionNoticeTimerRef.current);
-                }
-                sessionNoticeTimerRef.current = setTimeout(() => {
-                  setSessionExpiredNotice(false);
-                }, 5000);
-                setTimeout(() => { window.__sessionExpiredAlertShown = false; }, 3000);
-              }
-              navigate(isAdm ? "/admin/login" : isInstitute ? "/institute/login" : "/login");
-            }
-          }
+          );
         } else if (error.response?.status === 503) {
           // Only trigger maintenance mode when the backend explicitly returns
           // a maintenance payload (never on slow network / gateway 503 / offline).
@@ -215,6 +231,7 @@ const MaintenanceGuard = ({ children }) => {
       if (sessionNoticeTimerRef.current) {
         clearTimeout(sessionNoticeTimerRef.current);
       }
+      window.fetch = originalFetch;
       axios.interceptors.response.eject(interceptor);
     };
   }, []);

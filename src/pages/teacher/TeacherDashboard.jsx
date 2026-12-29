@@ -1,4 +1,12 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
+import BannerCropper from '../../components/teacher/BannerCropper'
+
+const PRESET_CLASS_BANNERS = [
+  { id: 'pcb', label: 'PCB Architecture', url: '/assets/class-banners/banner-pcb.jpg' },
+  { id: 'mcu', label: 'Microcontroller', url: '/assets/class-banners/banner-microcontroller.jpg' },
+  { id: 'scope', label: 'Logic & Waveforms', url: '/assets/class-banners/banner-oscilloscope.jpg' },
+  { id: 'iot', label: 'IoT & Wireless', url: '/assets/class-banners/banner-iot.jpg' },
+]
 import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import {
   Plus,
@@ -28,6 +36,8 @@ import {
   Bluetooth,
   Tv,
   Trash2,
+  Check,
+  Upload,
   Palette,
   Thermometer,
   ToggleLeft,
@@ -135,6 +145,8 @@ export default function TeacherDashboard() {
   const [createLoading, setCreateLoading] = useState(false)
   const [createError, setCreateError] = useState('')
   const [newClassForm, setNewClassForm] = useState({ name: '', bio: '', image: '' })
+  const [pendingCropFile, setPendingCropFile] = useState(null)
+  const [uploadingBanner, setUploadingBanner] = useState(false)
 
   /* ── Tabs ── */
   const [searchParams, setSearchParams] = useSearchParams()
@@ -293,25 +305,6 @@ export default function TeacherDashboard() {
 
   /* ── Rendered classrooms with banner style ── */
   const renderedClassrooms = useMemo(() => {
-    const mockClasses = [
-      {
-        _id: 'mock-1',
-        name: 'Intro to Embedded Systems',
-        bio: 'Fundamentals of embedded hardware and software.',
-        students: Array(30).fill(0),
-        bannerType: 'blue',
-        footerIcons: ['folder', 'terminal', 'chart'],
-      },
-      {
-        _id: 'mock-2',
-        name: 'Advanced Computer Architecture',
-        bio: 'Deep dive into processor design and memory systems.',
-        students: Array(18).fill(0),
-        bannerType: 'dark',
-        footerIcons: ['folder', 'terminal'],
-      },
-    ]
-    if (classrooms.length === 0) return mockClasses
     return classrooms.map((c, i) => ({
       ...c,
       bannerType: i % 2 === 0 ? 'blue' : 'dark',
@@ -326,16 +319,33 @@ export default function TeacherDashboard() {
     setNewClassForm((prev) => ({ ...prev, [e.target.name]: e.target.value }))
   }
 
-  const handleCreateImageUpload = async (e) => {
+  const handleCreateImageUpload = (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!['image/jpeg', 'image/png'].includes(file.type)) {
+      setCreateError('Only JPG, JPEG, and PNG images are supported')
+      return
+    }
+    setCreateError('')
+    setPendingCropFile(file)
+  }
+
+  const handleConfirmCroppedBanner = async (croppedFile) => {
+    setUploadingBanner(true)
+    setCreateError('')
     try {
-      const [image] = await uploadClassroomFiles(e.target.files, {
+      const [image] = await uploadClassroomFiles([croppedFile], {
         category: 'classes', classId: 'new', maxFiles: 1, allowedTypes: ['image'],
       })
-      if (image) { setNewClassForm((prev) => ({ ...prev, image })); setCreateError('') }
+      if (image) {
+        setNewClassForm((prev) => ({ ...prev, image }))
+        setPendingCropFile(null)
+      }
     } catch (err) {
       setCreateError(err.message || 'Failed to upload image')
     } finally {
-      e.target.value = ''
+      setUploadingBanner(false)
     }
   }
 
@@ -429,7 +439,16 @@ export default function TeacherDashboard() {
           <div className="student-db-sidebar__top">
             {/* Profile card */}
             <div className="student-db-profile-card">
-              <div className="student-db-profile-card__monogram">{initials}</div>
+              {user?.image ? (
+                <img
+                  src={user.image}
+                  alt={user?.name || 'Profile'}
+                  className="student-db-profile-card__monogram"
+                  style={{ objectFit: 'cover' }}
+                />
+              ) : (
+                <div className="student-db-profile-card__monogram">{initials}</div>
+              )}
               <div className="student-db-profile-card__info">
                 <span className="student-db-profile-card__title">{user?.name || firstName}</span>
                 <span className="student-db-profile-card__sub">TEACHER · Authenticated</span>
@@ -1005,7 +1024,7 @@ export default function TeacherDashboard() {
               {/* Dynamic Campaign Grid */}
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(285px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 285px), 1fr))',
                 gap: '24px',
                 maxWidth: '1000px',
                 margin: '0 auto',
@@ -1263,11 +1282,14 @@ export default function TeacherDashboard() {
       {/* ════════════════════ Create Class Modal ════════════════════ */}
       {isModalOpen && (
         <div className="teacher-modal" role="dialog" aria-modal="true" aria-label="Add new class">
-          <div className="teacher-modal__backdrop" onClick={() => setIsModalOpen(false)} />
-          <section className="teacher-modal__content">
+          <div className="teacher-modal__backdrop" onClick={() => { setIsModalOpen(false); setPendingCropFile(null) }} />
+          <section className="teacher-modal__content teacher-modal__content--create-class">
             <header className="teacher-modal__header">
-              <h3>Add New Class</h3>
-              <button type="button" onClick={() => setIsModalOpen(false)} aria-label="Close modal">✕</button>
+              <div>
+                <h3>Add New Class</h3>
+                <p className="teacher-modal__subtitle">Set up your classroom details and choose a cover banner.</p>
+              </div>
+              <button type="button" onClick={() => { setIsModalOpen(false); setPendingCropFile(null) }} aria-label="Close modal">✕</button>
             </header>
 
             <form className="teacher-modal__form" onSubmit={handleCreateClass}>
@@ -1278,7 +1300,7 @@ export default function TeacherDashboard() {
                   name="name"
                   value={newClassForm.name}
                   onChange={handleCreateInputChange}
-                  placeholder="Advanced Embedded Systems"
+                  placeholder="e.g. Intro to Embedded Systems"
                   required
                 />
               </label>
@@ -1289,44 +1311,82 @@ export default function TeacherDashboard() {
                   name="bio"
                   value={newClassForm.bio}
                   onChange={handleCreateInputChange}
-                  rows={3}
-                  placeholder="Short class summary"
+                  rows={2}
+                  placeholder="Short summary of what students will build in this class..."
                 />
               </label>
 
               <div className="teacher-upload-field">
                 <div className="teacher-upload-field__copy">
-                  <span>Header Image</span>
-                  <small>Upload a cover image for the class card.</small>
+                  <span>Cover Banner</span>
+                  <small>Choose a premade hardware banner or upload &amp; crop your own.</small>
                 </div>
-                <label className="teacher-upload-dropzone teacher-upload-dropzone--image">
-                  <input type="file" accept="image/*" onChange={handleCreateImageUpload} />
-                  {newClassForm.image ? (
-                    <>
-                      <img src={newClassForm.image} alt="Class cover preview" className="teacher-upload-dropzone__preview" />
-                      <span className="teacher-upload-dropzone__overlay">Upload another image</span>
-                      <button
-                        type="button"
-                        className="teacher-upload-dropzone__remove"
-                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setNewClassForm((p) => ({ ...p, image: '' })) }}
-                        aria-label="Remove image"
-                      >
-                        ✕
-                      </button>
-                    </>
-                  ) : (
-                    <span className="teacher-upload-dropzone__empty">Upload image</span>
-                  )}
-                </label>
+
+                {pendingCropFile ? (
+                  <BannerCropper
+                    file={pendingCropFile}
+                    onConfirm={handleConfirmCroppedBanner}
+                    onCancel={() => setPendingCropFile(null)}
+                    uploading={uploadingBanner}
+                  />
+                ) : (
+                  <div className="banner-picker">
+                    <div className="banner-picker__presets">
+                      {PRESET_CLASS_BANNERS.map((preset) => {
+                        const isSelected = newClassForm.image === preset.url
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`banner-picker__preset ${isSelected ? 'is-selected' : ''}`}
+                            onClick={() => setNewClassForm((p) => ({ ...p, image: isSelected ? '' : preset.url }))}
+                          >
+                            <img src={preset.url} alt={preset.label} />
+                            <span className="banner-picker__preset-label">{preset.label}</span>
+                            {isSelected && (
+                              <span className="banner-picker__check" aria-hidden="true">
+                                <Check size={13} />
+                              </span>
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    <div className="banner-picker__custom-row">
+                      <div className="banner-picker__upload-wrap">
+                        <label className="banner-picker__upload-btn">
+                          <input type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" onChange={handleCreateImageUpload} />
+                          <Upload size={15} />
+                          <span>Upload Custom Image</span>
+                        </label>
+                        <small className="banner-picker__hint">Supported formats: JPG, JPEG, PNG</small>
+                      </div>
+
+                      {newClassForm.image && !PRESET_CLASS_BANNERS.some((p) => p.url === newClassForm.image) && (
+                        <div className="banner-picker__custom-preview">
+                          <img src={newClassForm.image} alt="Custom class banner" />
+                          <button
+                            type="button"
+                            onClick={() => setNewClassForm((p) => ({ ...p, image: '' }))}
+                            aria-label="Remove custom banner"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {createError && <p className="teacher-inline-state teacher-inline-state--error">{createError}</p>}
 
               <div className="teacher-modal__actions">
-                <button type="button" className="teacher-button teacher-button--ghost" onClick={() => setIsModalOpen(false)}>
+                <button type="button" className="teacher-button teacher-button--ghost" onClick={() => { setIsModalOpen(false); setPendingCropFile(null) }}>
                   Cancel
                 </button>
-                <button type="submit" className="teacher-button teacher-button--primary" disabled={createLoading}>
+                <button type="submit" className="teacher-button teacher-button--primary" disabled={createLoading || !!pendingCropFile}>
                   {createLoading ? 'Creating...' : 'Create Class'}
                 </button>
               </div>

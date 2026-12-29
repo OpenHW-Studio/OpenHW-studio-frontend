@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { endLiveSimulationSession } from "../../../services/simulatorService";
 import { normalizeProjectFiles } from "../../../utils/projectCompilerUtils";
 import {
   normalizeImportedCircuitData,
@@ -38,6 +39,9 @@ export function useLiveMeeting({
   liveApplyingRemoteRef,
   liveSyncTimerRef,
   liveMeetingMode,
+  liveSessionCode,
+  liveMeetingEnded,
+  setLiveMeetingEnded,
   isLiveTeacher,
   liveGrantedEditorIds,
   currentLiveUserId,
@@ -277,6 +281,35 @@ export function useLiveMeeting({
     setLiveMeetingStatus("Edit access ended");
   }, [isLiveTeacher, liveCanEdit, liveSocketRef, setLiveMeetingStatus]);
 
+  const handleSendLiveChat = useCallback(
+    (text) => {
+      const trimmed = String(text || "").trim();
+      if (!liveMeetingMode || liveMeetingEnded || !trimmed) return;
+      if (!liveSocketRef.current || liveSocketRef.current.readyState !== WebSocket.OPEN)
+        return;
+      liveSocketRef.current.send(
+        JSON.stringify({ type: "session:chat", text: trimmed }),
+      );
+    },
+    [liveMeetingEnded, liveMeetingMode, liveSocketRef],
+  );
+
+  const handleEndLiveMeeting = useCallback(async () => {
+    if (!isLiveTeacher || !liveSessionCode || liveMeetingEnded) return;
+    try {
+      if (liveSocketRef.current?.readyState === WebSocket.OPEN) {
+        liveSocketRef.current.send(
+          JSON.stringify({ type: "teacher:end-meeting" }),
+        );
+      }
+      await endLiveSimulationSession(liveSessionCode);
+      setLiveMeetingEnded?.(true);
+      setLiveMeetingStatus("Meeting ended");
+    } catch (error) {
+      console.error("Failed to end live meeting", error);
+    }
+  }, [isLiveTeacher, liveMeetingEnded, liveSessionCode, liveSocketRef, setLiveMeetingEnded, setLiveMeetingStatus]);
+
   return {
     buildLiveMeetingSnapshot,
     replaceFilePath,
@@ -291,5 +324,7 @@ export function useLiveMeeting({
     handleRequestLiveEditAccess,
     handleRespondToLiveEditRequest,
     handleEndLiveEditAccess,
+    handleSendLiveChat,
+    handleEndLiveMeeting,
   };
 }

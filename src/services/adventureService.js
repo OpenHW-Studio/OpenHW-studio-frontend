@@ -12,7 +12,13 @@ import {
   normalizeAdventureContent,
 } from "./classAdventureAdapter";
 
-const getProgressStorageKey = (projectSlug) => `adventureProgress:${projectSlug}`;
+import { getUser } from './authService';
+
+export function adventureStorageKey(prefix, projectSlug, mapId) {
+  if (!mapId) return `${prefix}:${projectSlug}`;
+  const user = getUser();
+  return `${prefix}:custom:${user?._id || user?.id || user?.email || 'guest'}:${mapId}:${projectSlug}`;
+}
 
 /** Boards / infrastructure always placeable in adventure/class simulator mode. */
 const BASELINE_SIMULATOR_COMPONENT_IDS = new Set([
@@ -138,7 +144,8 @@ export const getCustomMapProjectContent = async (mapId, projectSlug) => {
         id: 1,
         front: foundMission.theory.title || 'Theory & Concepts',
         title: foundMission.theory.title || 'Theory & Concepts',
-        content: foundMission.theory.contentMarkdown || '',
+        detail: foundMission.theory.contentMarkdown || '',
+        funFact: (foundMission.theory.keyTakeaways || []).join(' • '),
         keyTakeaways: foundMission.theory.keyTakeaways || [],
         back: (foundMission.theory.keyTakeaways || []).join('\n• ')
       });
@@ -194,9 +201,7 @@ export const getCustomMapProjectContent = async (mapId, projectSlug) => {
 export const getAdventureProjectContent = async (classId, projectSlug, mapId) => {
   if (mapId) {
     const customProject = await getCustomMapProjectContent(mapId, projectSlug);
-    if (customProject) {
-      return { project: customProject, resolved: null, raw: null };
-    }
+    return { project: customProject, resolved: null, raw: null };
   }
   const { resolved, raw } = await getAdventureContent(classId);
   return {
@@ -224,9 +229,9 @@ export const getAdventureProgress = async (classId) => {
   return { progress: response?.progress || null, raw: response };
 };
 
-export const getLocalAdventureStepProgress = (projectSlug) => {
+export const getLocalAdventureStepProgress = (projectSlug, mapId) => {
   try {
-    const raw = localStorage.getItem(getProgressStorageKey(projectSlug));
+    const raw = localStorage.getItem(adventureStorageKey('adventureProgress', projectSlug, mapId));
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -234,12 +239,13 @@ export const getLocalAdventureStepProgress = (projectSlug) => {
 };
 
 export const markAdventureStepComplete = async ({
+  mapId,
   classId,
   projectSlug,
   stepKey,
   stepOrder,
 }) => {
-  if (classId) {
+  if (classId && !mapId) {
     await postClassAdventureProgressEvent(classId, {
       eventType: "STEP_COMPLETED",
       projectSlug,
@@ -247,7 +253,7 @@ export const markAdventureStepComplete = async ({
     });
   }
 
-  const progress = getLocalAdventureStepProgress(projectSlug) || {
+  const progress = getLocalAdventureStepProgress(projectSlug, mapId) || {
     currentStepOrder: 1,
     completedSteps: [],
   };
@@ -256,7 +262,7 @@ export const markAdventureStepComplete = async ({
   const nextOrder = Math.max(progress.currentStepOrder || 1, stepOrder + 1);
 
   localStorage.setItem(
-    getProgressStorageKey(projectSlug),
+    adventureStorageKey('adventureProgress', projectSlug, mapId),
     JSON.stringify({
       currentStepOrder: nextOrder,
       completedSteps: Array.from(completedSteps),

@@ -704,6 +704,16 @@ export async function fetchLiveSimulationSession(sessionCode) {
     return response.data?.session || null;
 }
 
+export async function fetchActiveClassLiveSimulation(classId) {
+    const response = await axios.get(`${COMPILER_URL}/live-simulations/class/${encodeURIComponent(classId)}/active`, getUserAuthConfig());
+    return response.data?.session || null;
+}
+
+export async function endLiveSimulationSession(sessionCode) {
+    const response = await axios.post(`${COMPILER_URL}/live-simulations/${encodeURIComponent(sessionCode)}/end`, {}, getUserAuthConfig());
+    return response.data || null;
+}
+
 export function buildLiveSimulationWsUrl(sessionCode, role = 'student', options = {}) {
     const token = getToken();
     const clientId = options?.clientId ? String(options.clientId) : '';

@@ -34,7 +34,7 @@ import {
   ARDUINO_CERTIFICATION_DOMAINS,
   getArduinoCertificationProgress,
   getEsp32CertificationProgress,
-  generateCertificateId,
+  fetchMyCertificates,
   buildLinkedInCertUrl
 } from '../services/certification/certificateService';
 import CertificateModal from '../components/certification/CertificateModal';
@@ -116,6 +116,21 @@ export default function CertificationsPage() {
     return () => observer.disconnect();
   }, []);
 
+  const [issuedCertificates, setIssuedCertificates] = useState([]);
+
+  useEffect(() => {
+    if (!user || selectedCertForModal) return;
+    const controller = new AbortController();
+    fetchMyCertificates(controller.signal)
+      .then(certificates => {
+        if (!controller.signal.aborted) setIssuedCertificates(certificates);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setIssuedCertificates([]);
+      });
+    return () => controller.abort();
+  }, [user, selectedCertForModal]);
+
   const arduinoProgress = useMemo(
     () => getArduinoCertificationProgress(completedProjects),
     [completedProjects]
@@ -125,49 +140,42 @@ export default function CertificationsPage() {
     [completedProjects]
   );
 
-  const arduinoCertId = useMemo(
-    () => generateCertificateId(user?._id || user?.id, user?.email, 'ARD'),
-    [user]
-  );
-  const esp32CertId = useMemo(
-    () => generateCertificateId(user?._id || user?.id, user?.email, 'ESP'),
-    [user]
-  );
-
   // Compute status for all tracks
   const tracksWithState = useMemo(() => {
     return CERTIFICATION_TRACKS.map(track => {
       let progress = { total: track.totalProjects, completedCount: 0, percentage: 0, isComplete: false };
-      let certId = null;
+      const certificate = user && issuedCertificates.find(record =>
+        record.trackCode === track.codePrefix &&
+        record.userId === String(user._id || user.id)
+      );
       let domains = [];
 
       if (track.trackKey === 'arduino') {
         progress = arduinoProgress;
-        certId = arduinoCertId;
         domains = ARDUINO_CERTIFICATION_DOMAINS;
       } else if (track.trackKey === 'esp32') {
         progress = esp32Progress;
-        certId = esp32CertId;
         domains = ESP32_DOMAINS;
       } else if (track.trackKey === 'pico') {
         domains = PICO_DOMAINS;
       }
 
-      const isEarned = progress.isComplete;
+      const isEarned = Boolean(certificate) || progress.isComplete;
       const isInProgress = !isEarned && progress.completedCount > 0;
       const isRoadmap = track.status === 'roadmap';
 
       return {
         ...track,
         progress,
-        certId,
+        certificate,
+        certId: certificate?.certId,
         domains,
         isEarned,
         isInProgress,
         isRoadmap
       };
     });
-  }, [arduinoProgress, esp32Progress, arduinoCertId, esp32CertId]);
+  }, [arduinoProgress, esp32Progress, issuedCertificates, user]);
 
   const earnedCount = tracksWithState.filter(t => t.isEarned).length;
   const inProgressCount = tracksWithState.filter(t => t.isInProgress).length;
@@ -855,7 +863,7 @@ export default function CertificationsPage() {
               <div className="cert-metric-label">Arduino Lab Progress</div>
               <div className="cert-metric-val">
                 <span style={{ color: 'var(--c-accent-blue)' }}>{arduinoProgress.completedCount}</span>
-                <span style={{ fontSize: 13, color: 'var(--c-text-muted)', fontWeight: 600 }}>/ 22 Islands ({arduinoProgress.percentage}%)</span>
+                <span style={{ fontSize: 13, color: 'var(--c-text-muted)', fontWeight: 600 }}>/ {arduinoProgress.total} Islands ({arduinoProgress.percentage}%)</span>
               </div>
             </div>
 
@@ -1130,26 +1138,32 @@ export default function CertificationsPage() {
                         View Official Certificate
                       </button>
 
-                      <button
-                        onClick={() => navigate(`/certificate/${track.certId}`)}
-                        className="cert-btn-secondary"
-                      >
-                        <ExternalLink size={14} />
-                        Public Ledger Entry
-                      </button>
+                      {track.certificate && (
+                        <>
+                          <button
+                            onClick={() => navigate(`/verify/${track.certId}`)}
+                            className="cert-btn-secondary"
+                          >
+                            <ExternalLink size={14} />
+                            Verify certificate
+                          </button>
 
-                      <a
-                        href={buildLinkedInCertUrl({
-                          certName: track.title,
-                          certId: track.certId
-                        })}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="cert-btn-secondary"
-                      >
-                        <Share2 size={14} />
-                        Add to LinkedIn
-                      </a>
+                          <a
+                            href={buildLinkedInCertUrl({
+                              certName: track.title,
+                              certId: track.certId,
+                              issueYear: new Date(track.certificate.issuedAt).getFullYear(),
+                              issueMonth: new Date(track.certificate.issuedAt).getMonth() + 1
+                            })}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="cert-btn-secondary"
+                          >
+                            <Share2 size={14} />
+                            Add to LinkedIn
+                          </a>
+                        </>
+                      )}
                     </>
                   ) : track.journeyUrl ? (
                     <>
@@ -1252,8 +1266,7 @@ export default function CertificationsPage() {
         onClose={() => setSelectedCertForModal(null)}
         user={user}
         track={selectedCertForModal?.trackKey || 'arduino'}
-        trackTitle={selectedCertForModal?.title || 'Certified Embedded Systems Specialist — Arduino Architecture'}
-        completedProjects={completedProjects}
+
       />
     </div>
   );

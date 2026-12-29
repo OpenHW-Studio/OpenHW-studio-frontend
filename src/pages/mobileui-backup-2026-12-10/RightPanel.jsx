@@ -44,6 +44,11 @@ function RightPanelInternal(props) {
 
   const [fileMenu, setFileMenu] = React.useState(null); // { x, y, fileId }
   const [folderMenu, setFolderMenu] = React.useState(null); // { x, y, boardId }
+
+  const boardTypes = React.useMemo(
+    () => Array.from((boardComponentMap || new Map()).values()).map((c) => String(c?.type || '').toLowerCase()),
+    [boardComponentMap]
+  );
   const [collapsedBoards, setCollapsedBoards] = React.useState({});
   const [serialSendTarget, setSerialSendTarget] = React.useState(
     serialBoardFilter && serialBoardFilter !== 'all' ? serialBoardFilter : 'all'
@@ -1151,6 +1156,7 @@ function RightPanelInternal(props) {
                     onToggleUseBlocklyCode={() => { if (!editingDisabled) setUseBlocklyCode(!useBlocklyCode); }}
                     visible={codeTab === 'block'}
                     boardKind={(serialBoardFilter && serialBoardFilter !== 'all') ? (serialBoardKinds?.[serialBoardFilter] || 'arduino_uno') : (Object.values(serialBoardKinds || {})[0] || 'arduino_uno')}
+                    boardTypes={boardTypes}
                   />
                 </React.Suspense>
               )}

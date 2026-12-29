@@ -216,7 +216,14 @@ function decodeSlotState(kind, f, i) {
   for (let k = 0; k < 8; k++) raw[`f${k}`] = f[k] || 0;
   for (let k = 0; k < 4; k++) raw[`i${k}`] = i[k] || 0;
   if (kind === KIND_LED) {
-    return { brightness: f[0] || 0, illuminated: (i[0] || 0) !== 0, ...raw };
+    return {
+      brightness: f[0] || 0,
+      illuminated: (i[0] || 0) !== 0,
+      r: f[0] || 0,
+      g: f[1] || 0,
+      b: f[2] || 0,
+      ...raw,
+    };
   }
   if (kind === KIND_SERVO) {
     return { angle: f[0] || 0, attached: (i[0] || 0) !== 0, ...raw };

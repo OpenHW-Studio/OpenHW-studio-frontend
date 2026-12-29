@@ -4,6 +4,7 @@ import { useGamification } from '../context/GamificationContext'
 import { PROJECTS } from '../services/gamification/ProjectsConfig'
 import { getProjectGuidedSteps } from '../services/classAdventureAdapter'
 import {
+  adventureStorageKey,
   getAdventureProjectContent,
   markAdventureStepComplete,
   postProjectCompleted,
@@ -460,7 +461,8 @@ export default function ProjectAssessmentPage() {
   }
 
   const assessmentConfig = useMemo(() => {
-    const defaultProject = PROJECTS.find(p => p.slug === projectName)
+    if (mapId && !classProjectContent) return null
+    const defaultProject = mapId ? null : PROJECTS.find(p => p.slug === projectName)
     const defaultEvaluation = defaultProject?.evaluation || {}
 
     if (classProjectContent) {
@@ -471,7 +473,7 @@ export default function ProjectAssessmentPage() {
         }
       }
       return {
-        passingThreshold: assessment.passingThreshold ?? 0,
+        passingThreshold: assessment.passingThreshold ?? (mapId ? 70 : 0),
         evaluationCriteria: assessment.evaluationCriteria || classProjectContent.evaluationCriteria || {},
         scoring: assessment.scoring || classProjectContent.scoring || {},
       }
@@ -481,9 +483,12 @@ export default function ProjectAssessmentPage() {
       evaluationCriteria: defaultEvaluation.evaluationCriteria || {},
       scoring: defaultEvaluation.scoring || {},
     }
-  }, [classProjectContent, projectName])
+  }, [classProjectContent, projectName, mapId])
 
-  const SUB_KEY = `openhw_assessment_submission:${projectName}`
+  const SUB_KEY = adventureStorageKey('openhw_assessment_submission', projectName, mapId)
+  const resultKey = adventureStorageKey('openhw_assessment_result', projectName, mapId)
+  const [saveError, setSaveError] = useState('')
+  const [retry, setRetry] = useState(0)
   useEffect(() => {
     let cancelled = false
     const refresh = () => {
@@ -504,8 +509,25 @@ export default function ProjectAssessmentPage() {
     setEvaluating(true)
     const result = evaluateAssessment(assessmentConfig, submission.components || [], submission.wires || [], submission.code || '')
     const payload = { projectName, submittedAt: submission.submittedAt, result }
+    if (mapId && result.passed) {
+      setSaveError('')
+      let cancelled = false
+      recordAdventureMissionComplete(mapId, projectName)
+        .then(() => {
+          if (cancelled) return
+          setEvalResult(payload)
+          sessionStorage.setItem(resultKey, JSON.stringify(payload))
+        })
+        .catch(error => {
+          if (!cancelled) setSaveError(error.message)
+        })
+        .finally(() => {
+          if (!cancelled) setEvaluating(false)
+        })
+      return () => { cancelled = true }
+    }
     setEvalResult(payload)
-    sessionStorage.setItem(`openhw_assessment_result:${projectName}`, JSON.stringify(payload))
+    sessionStorage.setItem(resultKey, JSON.stringify(payload))
     setEvaluating(false)
     if (result.passed) {
       const customXp = classProjectContent?.xpReward;
@@ -518,6 +540,7 @@ export default function ProjectAssessmentPage() {
         awardXP?.(Math.round(baseReward * 0.25), 'Re-submission bonus')
       }
       markAdventureStepComplete({
+        mapId,
         classId,
         projectSlug: projectName,
         stepKey: 'sim',
@@ -529,19 +552,12 @@ export default function ProjectAssessmentPage() {
           xpEarned: classProjectContent?.xpReward || proj?.xpReward || 0,
         }).catch(() => {})
       }
-      if (mapId) {
-        recordAdventureMissionComplete(
-          mapId,
-          projectName,
-          classProjectContent?.xpReward || 100
-        ).catch(() => {})
-      }
     }
-  }, [assessmentConfig, submission, classId, mapId, completedProjects, completeProject, awardXP, projectName, classProjectContent])
+  }, [assessmentConfig, submission, classId, mapId, completedProjects, completeProject, awardXP, projectName, classProjectContent, resultKey, retry])
 
   const clearResult = () => {
-    sessionStorage.removeItem(`openhw_assessment_result:${projectName}`)
-    sessionStorage.removeItem(`openhw_assessment_submission:${projectName}`)
+    sessionStorage.removeItem(resultKey)
+    sessionStorage.removeItem(SUB_KEY)
     setSubmission(null); setEvalResult(null)
   }
 
@@ -554,6 +570,14 @@ export default function ProjectAssessmentPage() {
     navigate(`/${projectName}/guided${suffix}`, {
       state: { projectColor, returnTo: mapPath }
     })
+  }
+
+  if (saveError) {
+    return <div role="alert">
+      <p>Couldn’t save mission progress. {saveError}</p>
+      <button onClick={() => { setSaveError(''); setRetry(value => value + 1) }}>Try again</button>
+      <button onClick={goBackToMap}>Return to map</button>
+    </div>
   }
 
   const result = evalResult?.result
