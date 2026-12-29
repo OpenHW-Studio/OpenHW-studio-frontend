@@ -76,7 +76,7 @@ export const CIRCUIT_IMAGE_MAP = {
   'temperature-rgb-led':     { folder: 'temperature-rgb-led',     file: 'circuit.png', localAsset: '/examples/temperature-rgb-led/circuit.png' },
   'dc-motor':                { folder: 'dc-motor-l293d',          file: 'circuit.png' },
   'dc-motor-l293d':          { folder: 'dc-motor-l293d',          file: 'circuit.png' },
-  'dc-motor-pwm':            { folder: 'dc-motor-pwm',            file: 'circuit.png' },
+  'dc-motor-pwm':            { folder: 'dc-motor-pwm',            file: 'circuit.png', localAsset: '/examples/dc-motor-pwm/circuit.png' },
   'led-strip':               { folder: 'led-strip',               file: 'circuit.png' },
   'ldr':                     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
   'ldr-automatic-light':     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
