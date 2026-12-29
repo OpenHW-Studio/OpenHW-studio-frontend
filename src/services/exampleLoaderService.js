@@ -100,7 +100,7 @@ export const CIRCUIT_IMAGE_MAP = {
   'ir-remote-control-system':{ folder: 'ir-remote-control-system',file: 'circuit.png' },
   'ir-remote-control':       { folder: 'ir-remote-control-system',file: 'circuit.png' },
   // Closest genuine circuit diagram from examples repo for projects without a dedicated folder:
-  'led-pwm':                 { folder: 'potentiometer-led',       file: 'circuit.png' },
+  'led-pwm':                 { folder: 'led-pwm',                 file: 'circuit.png', localAsset: '/examples/led-pwm/circuit.png' },
   'dht-lcd':                 { folder: 'temperature-rgb-led',     file: 'circuit.png' },
   'line-following-robot':    { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
   'bluetooth-hc05':          { folder: 'smart-home-automation',   file: 'circuit.png' },
