@@ -1656,11 +1656,12 @@ export class PicoRunner extends ArmRunnerBase {
             const st = this.netLink?.getStats();
             const txBytes = st?.txBytes || 0;
             const rxBytes = st?.rxBytes || 0;
-            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
+            const portForward = st?.portForward || '';
+            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${portForward}|${txBytes}|${rxBytes}`;
             if (key === this.netLastPublished) return;
             this.netLastPublished = key;
             const inst = this.instances.get(this.boardId);
-            try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+            try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, portForward, txBytes, rxBytes }); } catch { /* ignore */ }
             try {
                 (self as any).postMessage?.({
                     type: 'NET_STATUS',
@@ -1669,6 +1670,7 @@ export class PicoRunner extends ArmRunnerBase {
                         up: this.netUp,
                         ip: this.netIp,
                         room: st?.room || '',
+                        portForward,
                         txBytes,
                         rxBytes,
                         txPackets: st?.txPackets || 0,

@@ -84,6 +84,7 @@ const NetworkPanel = ({
     try { window.localStorage.setItem(`openhw-net-tab-${comp.id}`, tab); } catch { /* ignore */ }
   };
   const [detectMsg, setDetectMsg] = useState('');
+  const [detectStatus, setDetectStatus] = useState('idle'); // 'idle' | 'found' | 'missing'
 
   const currentUrl = String(comp.attrs?.gatewayUrl || comp.attrs?.netGatewayUrl || gatewayAddress || 'ws://127.0.0.1:5030/api/network-gateway');
   const portMatch = currentUrl.match(/:(\d+)/);
@@ -95,25 +96,30 @@ const NetworkPanel = ({
     const nextUrl = /^\d+$/.test(val)
       ? `ws://127.0.0.1:${val}/api/network-gateway`
       : val;
+    setDetectStatus('idle');
+    setDetectMsg('');
     updateComponentAttr?.(comp.id, 'gatewayUrl', nextUrl);
     updateComponentAttr?.(comp.id, 'netGatewayUrl', nextUrl);
   };
 
   const handleDetectGateway = async () => {
     setDetectMsg('Scanning...');
-    const candidates = ['5030', '5099', '5031', '5032', '5033', '5034', '5035'];
+    setDetectStatus('idle');
+    const candidates = Array.from(new Set([currentPort, '5030', '5099', '5031', '5032', '5033', '5034', '5035']));
     for (const p of candidates) {
       for (const path of ['/api/status', '/health']) {
         try {
           const res = await fetch(`http://127.0.0.1:${p}${path}`, { signal: AbortSignal.timeout(600) });
           if (res.ok) {
             applyPortOrUrl(p);
+            setDetectStatus('found');
             setDetectMsg(`Found :${p}`);
             return;
           }
         } catch { /* try next */ }
       }
     }
+    setDetectStatus('missing');
     setDetectMsg('Not found');
   };
 
@@ -388,9 +394,19 @@ const NetworkPanel = ({
                   handleDetectGateway();
                 }}
                 style={{
-                  background: 'var(--card, #334155)',
-                  color: 'var(--text, #f8fafc)',
-                  border: '1px solid var(--border, #475569)',
+                  background:
+                    detectStatus === 'found'
+                      ? '#16a34a'
+                      : detectStatus === 'missing'
+                        ? '#dc2626'
+                        : '#ffffff',
+                  color: detectStatus === 'idle' ? '#0f172a' : '#ffffff',
+                  border:
+                    detectStatus === 'found'
+                      ? '1px solid #15803d'
+                      : detectStatus === 'missing'
+                        ? '1px solid #b91c1c'
+                        : '1px solid #cbd5e1',
                   borderRadius: '5px',
                   padding: '5px 8px',
                   fontSize: '11px',

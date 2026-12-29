@@ -3121,11 +3121,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (s.ip) this.netIp = s.ip;
                         const txBytes = s.txBytes || 0;
                         const rxBytes = s.rxBytes || 0;
-                        const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
+                        const portForward = s.portForward || '';
+                        const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${portForward}|${txBytes}|${rxBytes}`;
                         if (key === this.netLastPublished) return;
                         this.netLastPublished = key;
                         const inst = this.instances.get(this.boardId);
-                        try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+                        try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, portForward, txBytes, rxBytes }); } catch { /* ignore */ }
                         try {
                             (self as any).postMessage?.({
                                 type: 'NET_STATUS',
@@ -3134,6 +3135,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                     up: this.netUp,
                                     ip: this.netIp,
                                     room: s.room || '',
+                                    portForward,
                                     txBytes,
                                     rxBytes,
                                     txPackets: s.txPackets || 0,

@@ -2767,9 +2767,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
             onStatus: (s) => {
                 this.netUp = !!s.up;
                 if (s.ip) this.netIp = s.ip;
-                console.log('[Esp32ScRunner] gateway status', JSON.stringify({ room: s.room, ip: s.ip, up: s.up }));
+                if (s.portForward) this.netPortForward = s.portForward;
+                console.log('[Esp32ScRunner] gateway status', JSON.stringify({ room: s.room, ip: s.ip, up: s.up, portForward: this.netPortForward }));
                 const inst = this.instances.get(this.boardId) as any;
-                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room, txBytes: s.txBytes || 0, rxBytes: s.rxBytes || 0 }); } catch { /* status never breaks the sim */ }
+                try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: s.room, portForward: this.netPortForward, txBytes: s.txBytes || 0, rxBytes: s.rxBytes || 0 }); } catch { /* status never breaks the sim */ }
                 try {
                     (self as any).postMessage?.({
                         type: 'NET_STATUS',
@@ -2778,6 +2779,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                             up: this.netUp,
                             ip: this.netIp,
                             room: s.room || '',
+                            portForward: this.netPortForward || '',
                             txBytes: s.txBytes || 0,
                             rxBytes: s.rxBytes || 0,
                             txPackets: s.txPackets || 0,
@@ -2802,17 +2804,20 @@ export class Esp32ScRunner extends ArmRunnerBase {
         }
     }
 
+    private netPortForward = '';
     private netLastPublished = '';
     private publishNetStatus(): void {
         try {
             const st = this.netLink?.getStats();
             const txBytes = st?.txBytes || 0;
             const rxBytes = st?.rxBytes || 0;
-            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
+            const portForward = st?.portForward || this.netPortForward || '';
+            if (portForward) this.netPortForward = portForward;
+            const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${portForward}|${txBytes}|${rxBytes}`;
             if (key === this.netLastPublished) return;
             this.netLastPublished = key;
             const inst = this.instances.get(this.boardId) as any;
-            try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: st?.room || this.netRoom, txBytes, rxBytes }); } catch { /* ignore */ }
+            try { inst?.setState?.({ netUp: this.netUp, netIp: this.netIp, netRoom: st?.room || this.netRoom, portForward, txBytes, rxBytes }); } catch { /* ignore */ }
             try {
                 (self as any).postMessage?.({
                     type: 'NET_STATUS',
@@ -2821,6 +2826,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                         up: this.netUp,
                         ip: this.netIp,
                         room: st?.room || this.netRoom || '',
+                        portForward,
                         txBytes,
                         rxBytes,
                         txPackets: st?.txPackets || 0,
@@ -4925,6 +4931,10 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // and its injection, past Zigbee's MAC reply windows. Cap at
                     // 32,000 cycles (200 us @160 MHz) while the relay is on.
                     if (self.threadEnabled) maxSlice = Math.min(maxSlice, 32_000);
+                    // Keep gateway-linked Wi-Fi/Eth responsive during HTTP/TCP
+                    // bursts: cap slice at 250k cycles (~1 ms @240 MHz) and pump
+                    // frames at slice boundaries instead of once per full budget.
+                    if (self.netLink) maxSlice = Math.min(maxSlice, 250_000);
                     try { if (fineWanted || self.nextScheduledTarget() !== null) maxSlice = Math.min(maxSlice0, 2_000); } catch { /* ignore */ }
                     let slice = Math.min(maxSlice, want);
                     try { self.drainDueAt(schedBase + spent); } catch { /* ignore */ }
@@ -4949,6 +4959,7 @@ export class Esp32ScRunner extends ArmRunnerBase {
                     // drain TX and inject queued RX each slice, not once per
                     // whole stepBudget (Zigbee MAC ACK wait ~1 ms).
                     if (self.threadEnabled) { try { self.pumpThread(); } catch { /* thread never breaks a tick */ } }
+                    if (self.netLink) { try { self.pumpGateway(); } catch { /* net never breaks a tick */ } }
                 }
                 try { (self as any).schedCursor = 0; } catch { /* ignore */ }
                 self.drainOut();
