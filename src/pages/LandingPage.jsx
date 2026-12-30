@@ -63,7 +63,6 @@ const CIRCUIT_IMAGE_MAP = {
   'dht-lcd': { folder: 'dht-lcd', file: 'circuit.png', localAsset: '/examples/dht-lcd/circuit.png' },
   'line-following-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
   'rf-remote-control': { folder: 'rf-remote-control', file: 'circuit.png', localAsset: '/examples/rf-remote-control/circuit.png' },
-  'wifi-led-control': { folder: 'smart-home-automation', file: 'circuit.png' },
   'communication-protocols': { folder: 'communication-protocols', file: 'circuit.png', localAsset: '/examples/communication-protocols/circuit.png' },
 };
 

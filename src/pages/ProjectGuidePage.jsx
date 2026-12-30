@@ -39,7 +39,7 @@ const SLUG_MAP = {
   "ir-remote-control": "ir-remote-control",
   "rf-remote-control": "rf-remote-control",
   "communication-protocols": "communication-protocols",
-  "wifi-led-control": "wifi-led-control",
+
   "smart-home-automation": "smart-home-automation",
   "obstacle-avoiding-robot": "obstacle-avoiding-robot",
   "line-following-robot": "line-following-robot",
