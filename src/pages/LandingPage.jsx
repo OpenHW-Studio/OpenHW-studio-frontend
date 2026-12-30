@@ -61,7 +61,7 @@ const CIRCUIT_IMAGE_MAP = {
   // no dedicated folder — use closest equivalent
   'led-pwm': { folder: 'led-pwm', file: 'circuit.png', localAsset: '/examples/led-pwm/circuit.png' },
   'dht-lcd': { folder: 'dht-lcd', file: 'circuit.png', localAsset: '/examples/dht-lcd/circuit.png' },
-  'line-following-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
+  'line-following-robot': { folder: 'line-following-robot', file: 'circuit.png', localAsset: '/examples/line-following-robot/circuit.png' },
   'rf-remote-control': { folder: 'rf-remote-control', file: 'circuit.png', localAsset: '/examples/rf-remote-control/circuit.png' },
   'communication-protocols': { folder: 'communication-protocols', file: 'circuit.png', localAsset: '/examples/communication-protocols/circuit.png' },
 };
