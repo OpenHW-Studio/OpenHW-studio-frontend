@@ -23,49 +23,49 @@ const JSON_SLUG_TO_URL = {
 // folder/file must match exactly what's served under EXAMPLES_BASE_URL
 const CIRCUIT_IMAGE_MAP = {
   // exact matches (folder name === slug)
-  'led-blink':               { folder: 'led-blink',               file: 'circuit.png' },
-  'rgb-led':                 { folder: 'rgb-led',                 file: 'circuit.png' },
-  'rgb-led-blink':           { folder: 'rgb-led-blink',           file: 'circuit.png' },
-  'rgb-led-serial':          { folder: 'rgb-led-serial',          file: 'circuit.png' },
-  'rgb-led-3-buttons':       { folder: 'rgb-led-3-buttons',       file: 'circuit.png' },
-  'button-led':              { folder: 'button-led',              file: 'circuit.png' },
-  'potentiometer-led':       { folder: 'potentiometer-led',       file: 'circuit.png' },
-  'servo-motor':             { folder: 'servo-motor',             file: 'circuit.png' },
-  'servo-potentiometer':     { folder: 'servo-potentiometer',     file: 'circuit.png' },
-  'temperature-sensor':      { folder: 'temperature-sensor',      file: 'circuit.png', localAsset: '/examples/temperature-sensor/circuit.png' },
-  'temperature-rgb-led':     { folder: 'temperature-rgb-led',     file: 'circuit.png', localAsset: '/examples/temperature-rgb-led/circuit.png' },
-  'dc-motor-l293d':          { folder: 'dc-motor-l293d',          file: 'circuit.png', localAsset: '/examples/dc-motor-l293d/circuit.png' },
-  'dc-motor-pwm':            { folder: 'dc-motor-pwm',            file: 'circuit.png', localAsset: '/examples/dc-motor-pwm/circuit.png' },
-  'led-strip':               { folder: 'led-strip',               file: 'circuit.png' },
-  'ldr-automatic-light':     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
-  'gas-sensor-led':          { folder: 'gas-sensor-led',          file: 'circuit.png', localAsset: '/examples/gas-sensor-led/circuit.png' },
-  'motion-sensor-alarm':     { folder: 'motion-sensor-alarm',     file: 'circuit.png', localAsset: '/examples/motion-sensor-alarm/circuit.png' },
+  'led-blink': { folder: 'led-blink', file: 'circuit.png' },
+  'rgb-led': { folder: 'rgb-led', file: 'circuit.png' },
+  'rgb-led-blink': { folder: 'rgb-led-blink', file: 'circuit.png' },
+  'rgb-led-serial': { folder: 'rgb-led-serial', file: 'circuit.png' },
+  'rgb-led-3-buttons': { folder: 'rgb-led-3-buttons', file: 'circuit.png' },
+  'button-led': { folder: 'button-led', file: 'circuit.png' },
+  'potentiometer-led': { folder: 'potentiometer-led', file: 'circuit.png' },
+  'servo-motor': { folder: 'servo-motor', file: 'circuit.png' },
+  'servo-potentiometer': { folder: 'servo-potentiometer', file: 'circuit.png' },
+  'temperature-sensor': { folder: 'temperature-sensor', file: 'circuit.png', localAsset: '/examples/temperature-sensor/circuit.png' },
+  'temperature-rgb-led': { folder: 'temperature-rgb-led', file: 'circuit.png', localAsset: '/examples/temperature-rgb-led/circuit.png' },
+  'dc-motor-l293d': { folder: 'dc-motor-l293d', file: 'circuit.png', localAsset: '/examples/dc-motor-l293d/circuit.png' },
+  'dc-motor-pwm': { folder: 'dc-motor-pwm', file: 'circuit.png', localAsset: '/examples/dc-motor-pwm/circuit.png' },
+  'led-strip': { folder: 'led-strip', file: 'circuit.png' },
+  'ldr-automatic-light': { folder: 'ldr-automatic-light', file: 'circuit.png' },
+  'gas-sensor-led': { folder: 'gas-sensor-led', file: 'circuit.png', localAsset: '/examples/gas-sensor-led/circuit.png' },
+  'motion-sensor-alarm': { folder: 'motion-sensor-alarm', file: 'circuit.png', localAsset: '/examples/motion-sensor-alarm/circuit.png' },
   'obstacle-avoiding-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
-  'smart-dustbin':           { folder: 'smart-dustbin',           file: 'circuit.png' },
-  'smart-home-automation':   { folder: 'smart-home-automation',   file: 'circuit.png' },
-  'smart-street-light':      { folder: 'smart-street-light',      file: 'circuit.png' },
-  'water-level-indicator':   { folder: 'water-level-indicator',   file: 'circuit.png' },
-  'auto-fan-speed':          { folder: 'auto-fan-speed',          file: 'circuit.png' },
-  'lcd-scrolling-text':      { folder: 'lcd-scrolling-text',      file: 'circuit.png' },
-  'ultrasonic-distance':     { folder: 'ultrasonic-distance',     file: 'circuit.png', localAsset: '/examples/ultrasonic-distance/circuit.png' },
-  'traffic-light':           { folder: 'traffic-light',           file: 'circuit.png' },
-  'up-counter':              { folder: 'up-counter',              file: 'circuit.png' },
-  'up-down-counter':         { folder: 'up-down-counter',         file: 'circuit.png' },
+  'smart-dustbin': { folder: 'smart-dustbin', file: 'circuit.png' },
+  'smart-home-automation': { folder: 'smart-home-automation', file: 'circuit.png' },
+  'smart-street-light': { folder: 'smart-street-light', file: 'circuit.png' },
+  'water-level-indicator': { folder: 'water-level-indicator', file: 'circuit.png', localAsset: '/examples/water-level-indicator/circuit.png' },
+  'auto-fan-speed': { folder: 'auto-fan-speed', file: 'circuit.png' },
+  'lcd-scrolling-text': { folder: 'lcd-scrolling-text', file: 'circuit.png' },
+  'ultrasonic-distance': { folder: 'ultrasonic-distance', file: 'circuit.png', localAsset: '/examples/ultrasonic-distance/circuit.png' },
+  'traffic-light': { folder: 'traffic-light', file: 'circuit.png' },
+  'up-counter': { folder: 'up-counter', file: 'circuit.png' },
+  'up-down-counter': { folder: 'up-down-counter', file: 'circuit.png' },
   // slug differs from folder name
-  'buzzer':                  { folder: 'Turn_on_Buzzer',          file: 'Turn_on_Buzzer.png' },
-  'ldr':                     { folder: 'ldr-automatic-light',     file: 'circuit.png' },
-  '7-segment-display':       { folder: '7-segment-display',       file: 'circuit.png' },
-  '7-segment-counter':       { folder: '7-segment-display',       file: 'circuit.png' },
-  'ir-remote-control-system':{ folder: 'ir-remote-control-system',file: 'circuit.png' },
-  'ir-remote-control':       { folder: 'ir-remote-control-system',file: 'circuit.png' },
+  'buzzer': { folder: 'Turn_on_Buzzer', file: 'Turn_on_Buzzer.png' },
+  'ldr': { folder: 'ldr-automatic-light', file: 'circuit.png' },
+  '7-segment-display': { folder: '7-segment-display', file: 'circuit.png' },
+  '7-segment-counter': { folder: '7-segment-display', file: 'circuit.png' },
+  'ir-remote-control-system': { folder: 'ir-remote-control-system', file: 'circuit.png' },
+  'ir-remote-control': { folder: 'ir-remote-control-system', file: 'circuit.png' },
   // no dedicated folder — use closest equivalent
-  'led-pwm':                 { folder: 'led-pwm',                 file: 'circuit.png', localAsset: '/examples/led-pwm/circuit.png' },
-  'dht-lcd':                 { folder: 'dht-lcd',                 file: 'circuit.png', localAsset: '/examples/dht-lcd/circuit.png' },
-  'line-following-robot':    { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
-  'bluetooth-hc05':          { folder: 'smart-home-automation',   file: 'circuit.png' },
-  'rf-remote-control':       { folder: 'ir-remote-control-system',file: 'circuit.png' },
-  'wifi-led-control':        { folder: 'smart-home-automation',   file: 'circuit.png' },
-  'communication-protocols': { folder: 'button-led',              file: 'circuit.png' },
+  'led-pwm': { folder: 'led-pwm', file: 'circuit.png', localAsset: '/examples/led-pwm/circuit.png' },
+  'dht-lcd': { folder: 'dht-lcd', file: 'circuit.png', localAsset: '/examples/dht-lcd/circuit.png' },
+  'line-following-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
+  'bluetooth-hc05': { folder: 'smart-home-automation', file: 'circuit.png' },
+  'rf-remote-control': { folder: 'ir-remote-control-system', file: 'circuit.png' },
+  'wifi-led-control': { folder: 'smart-home-automation', file: 'circuit.png' },
+  'communication-protocols': { folder: 'button-led', file: 'circuit.png' },
 };
 
 // Resolve circuit image URL for a given slug
@@ -175,8 +175,8 @@ export default function LandingPage() {
     <div className="landing">
       <PublicNavbar
         links={[
-          { label: "About Us",  path: "/about" },
-          { label: "Examples",  path: "/examples" },
+          { label: "About Us", path: "/about" },
+          { label: "Examples", path: "/examples" },
         ]}
         actions={
           isAuthenticated ? (
@@ -491,89 +491,88 @@ export default function LandingPage() {
               No {boardFilter === "esp32" ? "ESP32" : "Arduino"} experiments available yet.
             </div>
           ) : (
-          <div
-            className="features-grid"
-            style={{
-              gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
-              marginTop: 0,
-            }}
-          >
-            {filteredCards.map((p) => {
-              const hasImageError = !!imageErrors[p.slug];
-              const imageUrl = getCircuitImageUrl(p.slug, EXAMPLES_BASE_URL);
+            <div
+              className="features-grid"
+              style={{
+                gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))",
+                marginTop: 0,
+              }}
+            >
+              {filteredCards.map((p) => {
+                const hasImageError = !!imageErrors[p.slug];
+                const imageUrl = getCircuitImageUrl(p.slug, EXAMPLES_BASE_URL);
 
-              return (
-                <div
-                  className="feature-card"
-                  key={p.slug}
-                  onClick={() => handleNavigate(`/${p.slug}/demo?editorMode=${editorMode}`, { state: { editorMode, guidedProject: p } })}
-                  style={{ cursor: "pointer", textAlign: "center" }}
-                >
-                  <div style={{
-                    width: "100%",
-                    height: "120px",
-                    overflow: "hidden",
-                    borderRadius: "8px",
-                    marginBottom: "12px",
-                    background: "rgba(255,255,255,0.03)",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    border: "1px solid var(--border)"
-                  }}>
-                    <img
-                      src={imageUrl}
-                      alt={p.title}
-                      style={{ width: "100%", height: "100%", objectFit: "contain" }}
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                        if (e.currentTarget.nextSibling) {
-                          e.currentTarget.nextSibling.style.display = 'inline-block';
-                        }
-                      }}
-                    />
-                    <span style={{ fontSize: 40, display: 'none' }}>{PROJECT_ICONS[p.slug] || "🔌"}</span>
-                  </div>
-                  <h3 style={{ marginBottom: 4, fontSize: 15 }}>{p.title}</h3>
-                  <p style={{ margin: "0 0 10px", fontSize: 13, opacity: 0.6 }}>
-                    {p.board}
-                  </p>
-                  <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "center" }}>
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        padding: "3px 8px",
-                        borderRadius: 5,
-                        background:
-                          p.difficulty === "Beginner"
-                            ? "rgba(34,197,94,.15)"
-                            : p.difficulty === "Advanced"
-                            ? "rgba(239,68,68,.15)"
-                            : "rgba(251,191,36,.15)",
-                        color: 
-                          p.difficulty === "Beginner" 
-                            ? "#22c55e" 
-                            : p.difficulty === "Advanced" 
-                            ? "#ef4444" 
-                            : "#fbbf24",
-                        border: `1px solid ${
-                          p.difficulty === "Beginner" 
-                            ? "rgba(34,197,94,.3)" 
-                            : p.difficulty === "Advanced"
-                            ? "rgba(239,68,68,.3)"
-                            : "rgba(251,191,36,.3)"
-                        }`,
-                      }}
-                    >
-                      {p.difficulty}
-                    </span>
+                return (
+                  <div
+                    className="feature-card"
+                    key={p.slug}
+                    onClick={() => handleNavigate(`/${p.slug}/demo?editorMode=${editorMode}`, { state: { editorMode, guidedProject: p } })}
+                    style={{ cursor: "pointer", textAlign: "center" }}
+                  >
+                    <div style={{
+                      width: "100%",
+                      height: "120px",
+                      overflow: "hidden",
+                      borderRadius: "8px",
+                      marginBottom: "12px",
+                      background: "rgba(255,255,255,0.03)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      border: "1px solid var(--border)"
+                    }}>
+                      <img
+                        src={imageUrl}
+                        alt={p.title}
+                        style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                          if (e.currentTarget.nextSibling) {
+                            e.currentTarget.nextSibling.style.display = 'inline-block';
+                          }
+                        }}
+                      />
+                      <span style={{ fontSize: 40, display: 'none' }}>{PROJECT_ICONS[p.slug] || "🔌"}</span>
+                    </div>
+                    <h3 style={{ marginBottom: 4, fontSize: 15 }}>{p.title}</h3>
+                    <p style={{ margin: "0 0 10px", fontSize: 13, opacity: 0.6 }}>
+                      {p.board}
+                    </p>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "center" }}>
+                      <span
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          padding: "3px 8px",
+                          borderRadius: 5,
+                          background:
+                            p.difficulty === "Beginner"
+                              ? "rgba(34,197,94,.15)"
+                              : p.difficulty === "Advanced"
+                                ? "rgba(239,68,68,.15)"
+                                : "rgba(251,191,36,.15)",
+                          color:
+                            p.difficulty === "Beginner"
+                              ? "#22c55e"
+                              : p.difficulty === "Advanced"
+                                ? "#ef4444"
+                                : "#fbbf24",
+                          border: `1px solid ${p.difficulty === "Beginner"
+                              ? "rgba(34,197,94,.3)"
+                              : p.difficulty === "Advanced"
+                                ? "rgba(239,68,68,.3)"
+                                : "rgba(251,191,36,.3)"
+                            }`,
+                        }}
+                      >
+                        {p.difficulty}
+                      </span>
 
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </section>
