@@ -64,7 +64,7 @@ const CIRCUIT_IMAGE_MAP = {
   'line-following-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
   'rf-remote-control': { folder: 'rf-remote-control', file: 'circuit.png', localAsset: '/examples/rf-remote-control/circuit.png' },
   'wifi-led-control': { folder: 'smart-home-automation', file: 'circuit.png' },
-  'communication-protocols': { folder: 'button-led', file: 'circuit.png' },
+  'communication-protocols': { folder: 'communication-protocols', file: 'circuit.png', localAsset: '/examples/communication-protocols/circuit.png' },
 };
 
 // Resolve circuit image URL for a given slug
