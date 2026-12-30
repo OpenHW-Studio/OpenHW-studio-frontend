@@ -98,13 +98,12 @@ export const CIRCUIT_IMAGE_MAP = {
   '7-segment-display': { folder: '7-segment-display', file: 'circuit.png' },
   '7-segment-counter': { folder: '7-segment-display', file: 'circuit.png' },
   'ir-remote-control-system': { folder: 'ir-remote-control-system', file: 'circuit.png' },
-  'ir-remote-control': { folder: 'ir-remote-control-system', file: 'circuit.png' },
+  'ir-remote-control': { folder: 'ir-remote-control', file: 'circuit.png', localAsset: '/examples/ir-remote-control/circuit.png' },
   // Closest genuine circuit diagram from examples repo for projects without a dedicated folder:
   'led-pwm': { folder: 'led-pwm', file: 'circuit.png', localAsset: '/examples/led-pwm/circuit.png' },
   'dht-lcd': { folder: 'dht-lcd', file: 'circuit.png', localAsset: '/examples/dht-lcd/circuit.png' },
   'line-following-robot': { folder: 'obstacle-avoiding-robot', file: 'circuit.png' },
-  'bluetooth-hc05': { folder: 'smart-home-automation', file: 'circuit.png' },
-  'rf-remote-control': { folder: 'ir-remote-control-system', file: 'circuit.png' },
+  'rf-remote-control': { folder: 'rf-remote-control', file: 'circuit.png', localAsset: '/examples/rf-remote-control/circuit.png' },
   'communication-protocols': { folder: 'button-led', file: 'circuit.png' },
 };
 

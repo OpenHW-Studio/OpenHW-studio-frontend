@@ -36,7 +36,6 @@ const SLUG_MAP = {
   "smart-street-light": "smart-street-light",
   "water-level-indicator": "water-level-indicator",
   "smart-dustbin": "smart-dustbin",
-  "bluetooth-hc05": "bluetooth-hc05",
   "ir-remote-control": "ir-remote-control",
   "rf-remote-control": "rf-remote-control",
   "communication-protocols": "communication-protocols",
