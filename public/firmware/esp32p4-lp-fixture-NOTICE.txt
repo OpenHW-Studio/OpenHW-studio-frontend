@@ -1,0 +1,43 @@
+esp32p4-lp-fixture.bin — ESP32-P4 LP-core guest firmware (FIXEDBIN, merged flash)
+==================================================================================
+
+Purpose: browser cell for the P4 LP remainder row
+(tests/e2e/esp32sim-lp-chips.spec.js, lp-chips lane). Adapted from stock
+ESP-IDF v5.5.4 example examples/system/ulp/lp_core/lp_timer_interrupt
+(LP program is the example's own lp_timer interrupt incrementing the
+shared ulp_lp_timer_intr_count). HP main adapted only in its readback
+loop: LP5_BOOT_P4, the example banner, each new Interrupt count once,
+LP5_DONE_P4 at count 6.
+
+Build (exact recipe, 2026-12-15; engine-side lane, scratch only):
+  export IDF_PATH=$HOME/esp-idf-v5.5.4
+  export IDF_PYTHON_ENV_PATH=$HOME/.espressif/python_env/idf5.5_py3.14_env
+  export PATH=$IDF_PYTHON_ENV_PATH/bin:$HOME/.espressif/tools/riscv32-esp-elf/esp-14.2.0_20260121/riscv32-esp-elf/bin:$HOME/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin:$IDF_PATH/tools:$PATH
+  ONLY=lp-p4 sh tools/build-lp-fixtures.sh   (engine repo; guest source tools/lp-p4)
+
+Parts (offsets per build/flash_args, verified in-script: bootloader@0x2000,
+partition@0x8000, app@0x10000, --flash_size 2MB dio 80m):
+  bootloader.bin          sha256 55ac091d3e2fbb0ff19412055decd686a2ad7e51b35fc87abb5a5303f96e9ece
+  partition-table.bin     sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  lp_p4.bin (app, engine esp32p4/firmware/lp-p4.bin, 208976 B)
+                          sha256 68b4fbaa0b1935ac33ec8c421fe16fb5cf5732a2de3877f61e040065d572a3f3
+Merged image (this file; engine esp32p4/firmware/lp-p4-merged.bin, 274512 B):
+  sha256 8bc77286207538f9b4602d734573af177b9347cb3ee33d2f6340c20231912a89
+
+Native boot (engine CLI esp32sim-p4 from md 61a30737): this is an
+IDF-default rev>=3.1 image. With esp32p4_rev0_rom.elf (sha256
+948f2c7d108d04a9c3a982f9c1c498fb17f2c4a68abc51f87782592034d7ce44) the
+bootloader itself faults (Load access fault after "Multicore
+bootloader"). With esp32p4_rev300_rom.elf (sha256
+90e723f71fe4701adee7e40bfab6971d8ecf5e356f4d5a81e77743248abc3a97,
+ESP-ROM:esp32p4-eco5-20250430, chip revision v3.1) it boots clean
+(0 exceptions) and prints:
+  LP5_BOOT_P4
+  LP core loaded with firmware and running successfully
+but the LP timer interrupt never increments the shared count in the
+pinned engine: 0 "Interrupt count:" lines in 15 s and in 30 s emulated
+(HP readback loop alive, no WDT dump). Guest-path BLOCKED-engine —
+the P4 lp-chips cell must stay skipped until the engine LP-timer
+guest path increments ulp_lp_timer_intr_count (hermetic pump tests in
+esp32p4/tests/lp_core.rs pass hand-driven; the live IDF guest does
+not). Do not un-skip the P4 cell on this image alone.

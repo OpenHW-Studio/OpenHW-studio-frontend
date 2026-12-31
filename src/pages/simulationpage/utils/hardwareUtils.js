@@ -15,12 +15,20 @@ export function normalizeBoardKind(source) {
   // micro:bit v2 is a Python-script board (boards-registry family
   // microbit_v2). Match before the generic nrf52/pico fallbacks.
   if (s.includes('microbit') || s.includes('micro-bit')) return 'microbit_v2';
+  if (s.includes('uno-r4-wifi') || s.includes('unor4wifi')) return 'uno_r4_wifi';
+  if (s.includes('uno-r4') || s.includes('unor4') || s.includes('ra4m1')) return 'uno_r4_minima';
   // W5500-EVB-Pico carriers before bare pico (type contains 'pico' too).
   if (s.includes('pico-2-eth') || s.includes('pico2-eth') || s.includes('5500_evb_pico2') || s.includes('pico2eth')) return 'pico_2_eth';
+  if (s.includes('pico-2-w6300') || s.includes('pico2-w6300') || s.includes('6300_evb_pico2')) return 'pico_w6300_2';
+  if (s.includes('pico-w6300') || s.includes('6300_evb_pico') || s.includes('w6300')) return 'pico_w6300';
   if (s.includes('pico-eth') || s.includes('picoeth') || s.includes('5500_evb_pico') || s.includes('w5500')) return 'pico_eth';
+  // RP2354B (Clintech Pico class) before Pico 2 / bare pico.
+  if (s.includes('2354b') || s.includes('clintech') || s.includes('pico-2354')) return 'rp2354b';
   // Pico W before bare pico ('pico-w' contains 'pico'; 'rpipicow' too).
   if (s.includes('pico-2-w') || s.includes('pico2w') || s.includes('rpipico2w')) return 'pico_2_w';
   if (s.includes('pico-w') || s.includes('picow') || s.includes('rpipicow')) return 'pico_w';
+  // STM32WB55 / Flipper Zero before F4/F1 catch-alls.
+  if (s.includes('wb55') || s.includes('stm32wb55') || s.includes('flipper-zero') || s.includes('flipper')) return 'stm32wb55';
   // STM32F4 variants before the F4 catch-all.
   if (s.includes('429') || s.includes('f429')) return 'stm32f429';
   if (s.includes('407ve') || s.includes('407ze') || s.includes('f407ve')) return 'stm32f407ve';
@@ -41,9 +49,17 @@ export function normalizeBoardKind(source) {
   if (s.includes('stm32f1') || s.includes('bluepill') || s.includes('blue-pill') || s.includes('103') || s.includes('stm32')) return 'stm32f1';
   // esp32sim chip boards before the generic esp32/esp32-emu fallback: their
   // FQBNs and merged-bin boot args differ from the classic DevKit.
+  if (s.includes('mosaico')) return 'esp32mosaico'; // ESP-Mosaico preset board (esp32s31 chip); before generic esp32
+  if (s.includes('esp32s31')) return 'esp32s31'; // before esp32s3: 'esp32s31' contains it
   if (s.includes('esp32s3')) return 'esp32s3';
+  if (s.includes('esp32c5')) return 'esp32c5'; // before esp32c3/c6: C-family order hygiene
   if (s.includes('esp32c3')) return 'esp32c3';
+  if (s.includes('esp32c61')) return 'esp32c61'; // before esp32c6: 'esp32c61' contains it
   if (s.includes('esp32c6')) return 'esp32c6';
+  // 'esp32p4' contains none of esp32s31/esp32s3/esp32c5/esp32c3/esp32c6, so
+  // no sibling hazard exists; it must still precede the generic esp32.
+  if (s.includes('esp32p4')) return 'esp32p4';
+  if (s.includes('esp32h2')) return 'esp32h2'; // before generic esp32: 'esp32h2' contains it (no esp32c*/esp32s* token inside)
   if (s.includes('esp32')) return 'esp32';
   // Pico 2 / RP2350 before Pico 1: 'pico-2' contains 'pico'.
   if (s.includes('pico-2') || s.includes('pico2') || s.includes('rp2350') || s.includes('2350')) return 'rp2350';
@@ -85,7 +101,7 @@ export function resolveBoardFqbnForComponent(boardComp, boardKind) {
   // present) so the firmware matches the Hazard3 core the runner boots.
   try {
     const archAttr = String(boardComp?.attrs?.arch || '').toLowerCase();
-    if ((typeKey === 'rp2350' || String(boardKind || '').toLowerCase().includes('rp2350'))
+    if ((typeKey === 'rp2350' || typeKey === 'rp2354b' || String(boardKind || '').toLowerCase().includes('rp2350') || String(boardKind || '').toLowerCase().includes('rp2354b'))
       && (archAttr === 'rv32' || archAttr === 'riscv' || archAttr === 'risc-v')) {
       if (BOARD_FQBN.pico_2_rv32) return BOARD_FQBN.pico_2_rv32;
     }
@@ -102,7 +118,40 @@ export function resolveBoardFqbnForComponent(boardComp, boardKind) {
       if (typeKey === 'pico_eth') return BOARD_FQBN.pico_w6300;
     }
   } catch { /* fall through to the kind table */ }
-  return BOARD_FQBN[typeKey] || BOARD_FQBN[boardKind] || BOARD_FQBN.arduino_uno;
+  // ESP32-C61: deliberately no BOARD_FQBN entry (see simulatorConstants —
+  // boards.txt has the hidden esp32c61 board, but no esp32c61-libs tool
+  // package in any published core yet). Return an explicit unsupported
+  // sentinel (the backend rejects it 400 at request stage) instead of
+  // silently falling back to Arduino Uno firmware for the wrong silicon.
+  if (typeKey === 'esp32c61' || normalizeBoardKind(boardKind || '') === 'esp32c61') {
+    return 'unsupported:esp32c61:no-arduino-compile';
+  }
+  // ESP-Mosaico: FIXEDBIN-only like esp32s31 (no arduino-esp32 board for
+  // the S31 silicon; see simulatorConstants esp32mosaico note). Explicit
+  // unsupported sentinel instead of the Uno fallback (C61 precedent).
+  if (typeKey === 'esp32mosaico' || normalizeBoardKind(boardKind || '') === 'esp32mosaico') {
+    return 'unsupported:esp32mosaico:no-arduino-compile';
+  }
+  const baseFqbn = BOARD_FQBN[typeKey] || BOARD_FQBN[boardKind] || BOARD_FQBN.arduino_uno;
+  // Opt-in FQBN menu suffix (board attr fqbnOpts, e.g. 'PSRAM=opi' on
+  // esp32s3 or 'PSRAM=enabled' on classic esp32): appended verbatim
+  // after a charset guard; absent attr = the plain table FQBN, so
+  // default compile behavior is unchanged. The backend compiler
+  // rejects unknown options, so a bad suffix fails loudly at compile.
+  try {
+    const fqbnOpts = resolveComponentAttrString(boardComp?.attrs, 'fqbnOpts', '');
+    const clean = String(fqbnOpts || '').trim();
+    //Arduino FQBN options are ONE comma-separated segment: when the
+    // table FQBN already carries options (esp32p4 base ends
+    // ':FlashSize=2M,PartitionScheme=minimal'), a colon-appended
+    // second segment is rejected by arduino-cli ("not an FQBN") —
+    // comma-join instead. Plain 3-segment bases keep the ':' form.
+    if (clean && /^[A-Za-z0-9_.,=;-]+$/.test(clean)) {
+      const sep = String(baseFqbn).split(':').length >= 4 ? ',' : ':';
+      return `${baseFqbn}${sep}${clean}`;
+    }
+  } catch { /* fall through to the table */ }
+  return baseFqbn;
 }
 
 
@@ -172,7 +221,11 @@ export function resolveComponentAttrString(attrs, key, fallback = '') {
 
 export function isProgrammableBoardType(type) {
   const s = String(type || '').toLowerCase();
-  return /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
+  // Shield peripherals carry "arduino" in the type name but are not
+  // boards (see protocol-routing.js): keep page/worker classification
+  // identical or the START payload/board list diverges.
+  if (s.includes('sensor-shield')) return false;
+  return /(arduino|uno-r4|unor4|ra4m1|rp2040|rp2354|2354|clintech|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(s);
 }
 
 export function isBreadboardType(type) {

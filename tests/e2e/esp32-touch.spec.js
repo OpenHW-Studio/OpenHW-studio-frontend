@@ -1,9 +1,13 @@
 import { test, expect } from '@playwright/test';
 
 // ESP32 touch (model truth, no touch component model): a slide-switch
-// wiper wired to GPIO4 (T0) drives runner §E3 setTouchInput counts —
-// 3V3 (HIGH) reads touched-low (~10), GND (LOW) reads untouched (~1000,
-// engine default, worker-entry.js onTouchRead). Real Arduino touchRead.
+// wiper wired to GPIO4 (T0) drives the runner touch pump
+// (esp32sim_bridge_touch_set -> engine set_touch_input): 3V3 (HIGH) reads
+// touched-low (engine count 300, ClassicAdc::measure_touch), GND (LOW)
+// reads untouched (1000). The old <100 bound tracked the retired
+// esp32-emu JS model (~10); the esp32sim engine model is 300 vs 1000, so
+// the touched assertion is <500 (midway, still proves both ends).
+// Real Arduino touchRead.
 // Two runs prove both ends; switch telemetry is the model-truth oracle.
 const CODE = 'void setup(){Serial.begin(115200);Serial.println("TOUCH_READY");}\nvoid loop(){int v=touchRead(T0);Serial.print("TOUCH_VAL:");Serial.println(v);delay(500);}\n';
 
@@ -50,7 +54,7 @@ test.describe('ESP32 touch T0 (switch-driven counts)', () => {
     const vals = [...(verdict.serial || '').matchAll(/TOUCH_VAL:(\d+)/g)].map((m) => Number(m[1]));
     console.log('TOUCH-HIGH values:', JSON.stringify(vals.slice(0, 8)));
     expect(vals.length).toBeGreaterThan(0);
-    for (const v of vals.slice(2)) expect(v).toBeLessThan(100);
+    for (const v of vals.slice(2)) expect(v).toBeLessThan(500);
     await page.evaluate(() => window.OpenHWE2E.stop());
     await page.waitForTimeout(2000);
   });

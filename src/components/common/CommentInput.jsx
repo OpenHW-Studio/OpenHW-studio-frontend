@@ -4,7 +4,7 @@ import { createClassComment, deleteClassComment, getClassComments } from '../../
 import { useAuth } from '../../context/AuthContext.jsx'
 import { formatDateTime, getAvatarLetters } from './test.js'
 
-export default function CommentInput({ avatarText, classId, postId, postType, disabled = false }) {
+export default function CommentInput({ avatarText, avatarImage, classId, postId, postType, disabled = false }) {
   const { user } = useAuth()
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
@@ -98,7 +98,15 @@ export default function CommentInput({ avatarText, classId, postId, postType, di
               return (
               <article key={comment._id} className="teacher-stream-card__discussion-item">
                 <div className="teacher-stream-card__discussion-avatar" aria-hidden="true">
-                  {getAvatarLetters(comment.createdBy?.name, 'U')}
+                  {(comment.createdBy?.image || avatarImage) ? (
+                    <img
+                      src={comment.createdBy?.image || avatarImage}
+                      alt=""
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }}
+                    />
+                  ) : (
+                    getAvatarLetters(comment.createdBy?.name, 'U')
+                  )}
                 </div>
                 <div className="teacher-stream-card__discussion-copy">
                   <div className="teacher-stream-card__discussion-meta">
@@ -139,7 +147,15 @@ export default function CommentInput({ avatarText, classId, postId, postType, di
 
       <div className="teacher-stream-card__comment">
         <div className="teacher-stream-card__comment-avatar" aria-hidden="true">
-          {avatarText}
+          {avatarImage ? (
+            <img
+              src={avatarImage}
+              alt=""
+              style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit' }}
+            />
+          ) : (
+            avatarText
+          )}
         </div>
         <input
           type="text"

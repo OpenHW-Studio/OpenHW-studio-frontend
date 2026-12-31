@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, memo } from 'react';
 import { isComponentHidden, getComponentWarning, getComponentTooltip } from './utils/componentVisibilityConfig';
 import { PalettePreviewGuard } from './components/PalettePreviewGuard';
-import { CREATE_COMPONENT_TYPE } from './utils/componentCreatorStarter';
+import { isCreateStarterType } from './utils/componentCreatorStarter';
 
 const PalettePanel = memo(({
   isPaletteHovered,
@@ -28,6 +28,7 @@ const PalettePanel = memo(({
   buildIndexSourceFromRegistry,
   writeEditCopyPayload,
   onDeleteCreatorComponent,
+  onEditDuplicateCreatorComponent,
   forceExpand = false,
   showRpiBoards = false,
 }) => {
@@ -54,8 +55,10 @@ const PalettePanel = memo(({
   // Delete is offered ONLY for user/creator components (creator-folder
   // entries incl. pre-Apply placeholders, and other dynamically registered
   // customs) — never builtins and never the "Create Component" starter tile.
+  // Edit→Duplicate is offered for every real component EXCEPT the two
+  // starter action tiles (they are actions, not components).
   const isDeletableCreatorItem = React.useCallback((item) => {
-    if (!item?.type || item.type === CREATE_COMPONENT_TYPE) return false;
+    if (!item?.type || isCreateStarterType(item.type)) return false;
     const reg = COMPONENT_REGISTRY[item.type];
     return !!(
       item.creatorFolder ||
@@ -531,7 +534,8 @@ const PalettePanel = memo(({
       {/* Palette right-click context menu */}
       {paletteContextMenu && (() => {
         const deletable = isDeletableCreatorItem(paletteContextMenu.item);
-        const menuH = deletable ? 215 : 175;
+        const editableDuplicate = !isCreateStarterType(paletteContextMenu.item.type);
+        const menuH = 175 + (editableDuplicate ? 40 : 0) + (deletable ? 40 : 0);
         const adjustedY = paletteContextMenu.y + menuH > window.innerHeight
           ? paletteContextMenu.y - menuH
           : paletteContextMenu.y;
@@ -613,6 +617,22 @@ const PalettePanel = memo(({
                   setIsPaletteHovered(false);
                 }
               },
+              // Edit → Duplicate into Custom + open the Component Designer on
+              // the copy (original untouched). Never offered for the starter
+              // action tiles. Plain onClick (no pointerdown preventDefault):
+              // suppressing pointerdown would also suppress the mousedown
+              // the document-level dismissal listens for.
+              ...(editableDuplicate ? [{
+                icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>,
+                label: 'Edit',
+                color: 'var(--text)',
+                action: () => {
+                  const item = paletteContextMenu.item;
+                  setPaletteContextMenu(null);
+                  setIsPaletteHovered(false);
+                  onEditDuplicateCreatorComponent?.(item);
+                }
+              }] : []),
               // Creator/user components only: delete everywhere (palette
               // entry + Explorer folder + canvas instances + registration).
               // The shared handler owns the single confirm dialog.

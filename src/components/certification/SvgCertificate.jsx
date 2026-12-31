@@ -1,4 +1,4 @@
-import React, { useState, useEffect, forwardRef } from 'react';
+import React, { useState, useEffect, useId, forwardRef } from 'react';
 import { generateQrDataUrl } from './qrCodeGenerator';
 import { CERTIFICATE_LOGOS } from './logoDataUrls';
 
@@ -22,9 +22,14 @@ const SvgCertificate = forwardRef(function SvgCertificate({
   issueDate = new Date(),
   verificationUrl = '',
   totalLabs = 22,
+  isCommunity = false,
+  issuerName = 'OpenHW Community Studio',
+  thumbnail = false,
   className = '',
   style = {}
 }, ref) {
+  const idPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, '_');
+  const svgId = name => `${idPrefix}-${name}`;
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState('');
 
   const liveVerificationUrl = verificationUrl || 
@@ -39,6 +44,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
 
   // Generate crisp QR code on mount / URL change
   useEffect(() => {
+    if (thumbnail) return;
     try {
       const url = generateQrDataUrl(liveVerificationUrl, {
         width: 180,
@@ -50,7 +56,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
     } catch (err) {
       console.error('QR code generation error:', err);
     }
-  }, [liveVerificationUrl]);
+  }, [liveVerificationUrl, thumbnail]);
 
   return (
     <svg
@@ -71,25 +77,25 @@ const SvgCertificate = forwardRef(function SvgCertificate({
     >
       <defs>
         {/* Soft Parchment Background */}
-        <linearGradient id="parchmentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <linearGradient id={svgId('parchmentGrad')} x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#fffdfa" />
           <stop offset="40%" stopColor="#fdfbf5" />
           <stop offset="100%" stopColor="#faf6ec" />
         </linearGradient>
 
         {/* Mask to smoothly fade the Leaf.jpg image on the right edge */}
-        <mask id="leafFadeMask">
-          <linearGradient id="fadeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+        <mask id={svgId('leafFadeMask')}>
+          <linearGradient id={svgId('fadeGrad')} x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
             <stop offset="60%" stopColor="#ffffff" stopOpacity="1" />
             <stop offset="85%" stopColor="#ffffff" stopOpacity="0.75" />
             <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
           </linearGradient>
-          <rect x="0" y="0" width="225" height="740" fill="url(#fadeGrad)" />
+          <rect x="0" y="0" width="225" height="740" fill={`url(#${svgId('fadeGrad')})`} />
         </mask>
 
         {/* 3D Metallic Gold Ribbon Gradients */}
-        <linearGradient id="goldSashLeft" x1="0%" y1="0%" x2="100%" y2="0%">
+        <linearGradient id={svgId('goldSashLeft')} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stopColor="#854d0e" />
           <stop offset="25%" stopColor="#d97706" />
           <stop offset="55%" stopColor="#fef08a" />
@@ -97,7 +103,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           <stop offset="100%" stopColor="#713f12" />
         </linearGradient>
 
-        <linearGradient id="goldSashRight" x1="0%" y1="0%" x2="100%" y2="0%">
+        <linearGradient id={svgId('goldSashRight')} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stopColor="#713f12" />
           <stop offset="30%" stopColor="#f59e0b" />
           <stop offset="60%" stopColor="#fef3c7" />
@@ -105,7 +111,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           <stop offset="100%" stopColor="#854d0e" />
         </linearGradient>
 
-        <linearGradient id="goldStripGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+        <linearGradient id={svgId('goldStripGrad')} x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stopColor="#9a5b03" />
           <stop offset="18%" stopColor="#c2850a" />
           <stop offset="50%" stopColor="#eab308" />
@@ -114,7 +120,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
         </linearGradient>
 
         {/* Realistic Medallion Multi-stop Shading */}
-        <radialGradient id="medalRimGlow" cx="40%" cy="32%" r="68%">
+        <radialGradient id={svgId('medalRimGlow')} cx="40%" cy="32%" r="68%">
           <stop offset="0%" stopColor="#ffffff" />
           <stop offset="20%" stopColor="#fef08a" />
           <stop offset="50%" stopColor="#eab308" />
@@ -123,7 +129,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           <stop offset="100%" stopColor="#451a03" />
         </radialGradient>
 
-        <radialGradient id="medalFaceGrad" cx="45%" cy="40%" r="60%">
+        <radialGradient id={svgId('medalFaceGrad')} cx="45%" cy="40%" r="60%">
           <stop offset="0%" stopColor="#fffdf0" />
           <stop offset="45%" stopColor="#fef9c3" />
           <stop offset="80%" stopColor="#fef08a" />
@@ -132,16 +138,16 @@ const SvgCertificate = forwardRef(function SvgCertificate({
         </radialGradient>
 
         {/* Drop Shadows */}
-        <filter id="medalDropShadow" x="-30%" y="-30%" width="160%" height="160%">
+        <filter id={svgId('medalDropShadow')} x="-30%" y="-30%" width="160%" height="160%">
           <feDropShadow dx="3" dy="5" stdDeviation="4" floodColor="#000000" floodOpacity="0.30" />
         </filter>
-        <filter id="ribbonDropShadow" x="-20%" y="-5%" width="140%" height="110%">
+        <filter id={svgId('ribbonDropShadow')} x="-20%" y="-5%" width="140%" height="110%">
           <feDropShadow dx="2" dy="3.5" stdDeviation="3.5" floodColor="#000000" floodOpacity="0.22" />
         </filter>
       </defs>
 
       {/* ── BASE BACKGROUND ────────────────────────────────────────────── */}
-      <rect width="1000" height="740" fill="url(#parchmentGrad)" />
+      <rect width="1000" height="740" fill={`url(#${svgId('parchmentGrad')})`} />
 
       {/* Outer Diploma Frame Lines */}
       <rect x="12" y="12" width="976" height="716" fill="none" stroke="#d5c7a3" strokeWidth="1.5" />
@@ -155,21 +161,21 @@ const SvgCertificate = forwardRef(function SvgCertificate({
         width="220"
         height="740"
         preserveAspectRatio="xMidYMid slice"
-        mask="url(#leafFadeMask)"
+        mask={`url(#${svgId('leafFadeMask')})`}
         opacity="0.85"
       />
 
       {/* ── 3D GOLD RIBBON & FULL-HEIGHT VERTICAL COLUMN (TOUCHES BOTTOM) ── */}
-      <g filter="url(#ribbonDropShadow)">
+      <g filter={`url(#${svgId('ribbonDropShadow')})`}>
         {/* Top Ribbon - Left Sash */}
         <polygon
           points="68,0 114,0 138,145 102,136"
-          fill="url(#goldSashLeft)"
+          fill={`url(#${svgId('goldSashLeft')})`}
         />
         {/* Top Ribbon - Right Sash */}
         <polygon
           points="146,0 192,0 158,136 122,145"
-          fill="url(#goldSashRight)"
+          fill={`url(#${svgId('goldSashRight')})`}
         />
         {/* Center Ribbon V-Point Notch */}
         <polygon
@@ -184,7 +190,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           y="270"
           width="76"
           height="470"
-          fill="url(#goldStripGrad)"
+          fill={`url(#${svgId('goldStripGrad')})`}
         />
         {/* Dark edge pinstripes on ribbon for 3D depth */}
         <line x1="92" y1="270" x2="92" y2="740" stroke="#713f12" strokeWidth="1.2" opacity="0.5" />
@@ -218,7 +224,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
         />
 
         {/* Live Scannable QR Code */}
-        {qrCodeDataUrl && (
+        {!thumbnail && qrCodeDataUrl && (
           <image
             href={qrCodeDataUrl}
             x="96"
@@ -247,14 +253,14 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           fontWeight="bold"
           letterSpacing="1.2"
         >
-          {shortHash}
+          {thumbnail ? '' : shortHash}
         </text>
       </g>
 
       {/* ── 3D CIRCULAR GOLD MEDALLION (Centered at x = 130, y = 205) ──── */}
-      <g filter="url(#medalDropShadow)">
+      <g filter={`url(#${svgId('medalDropShadow')})`}>
         {/* Outer Heavy Beveled Coin Rim */}
-        <circle cx="130" cy="205" r="70" fill="url(#medalRimGlow)" />
+        <circle cx="130" cy="205" r="70" fill={`url(#${svgId('medalRimGlow')})`} />
         <circle cx="130" cy="205" r="67" fill="none" stroke="#78350f" strokeWidth="2" opacity="0.85" />
         <circle cx="130" cy="205" r="64" fill="none" stroke="#fef08a" strokeWidth="1.2" opacity="0.95" />
 
@@ -270,7 +276,7 @@ const SvgCertificate = forwardRef(function SvgCertificate({
         />
 
         {/* Inner Coin Face */}
-        <circle cx="130" cy="205" r="57.5" fill="url(#medalFaceGrad)" />
+        <circle cx="130" cy="205" r="57.5" fill={`url(#${svgId('medalFaceGrad')})`} />
         <circle cx="130" cy="205" r="57" fill="none" stroke="#ca8a04" strokeWidth="1" opacity="0.5" />
 
         {/* Medallion Typography */}
@@ -457,7 +463,9 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           fontStyle="italic"
           fontFamily="Georgia, 'Times New Roman', serif"
         >
-          Demonstrating technical mastery over all {totalLabs} circuit simulation island laboratories
+          {isCommunity
+            ? `Completed ${totalLabs} ${totalLabs === 1 ? 'simulation lab' : 'simulation labs'} in this adventure.`
+            : `Completed all ${totalLabs} simulation labs in this track.`}
         </text>
 
         <text
@@ -469,71 +477,75 @@ const SvgCertificate = forwardRef(function SvgCertificate({
           fontStyle="italic"
           fontFamily="Georgia, 'Times New Roman', serif"
         >
-          spanning circuit fundamentals, real-time actuation, communication buses, and sensor kinematics.
+          {isCommunity ? `Issued by ${issuerName || 'OpenHW Community Studio'}` : ''}
         </text>
 
         {/* Public Verification Link */}
-        <text
-          x="572"
-          y={hasSchool ? 494 : 488}
-          textAnchor="middle"
-          fill="#1f2937"
-          fontSize="13.5"
-          fontFamily="Georgia, 'Times New Roman', serif"
-        >
-          This credential is authenticated at{' '}
-          <a href={liveVerificationUrl} target="_blank" rel="noopener noreferrer">
-            <tspan fill="#0284c7" fontWeight="bold" fontStyle="italic" textDecoration="underline">
-              {liveVerificationUrl}
-            </tspan>
-          </a>
-        </text>
+        {!thumbnail && (
+          <text
+            x="572"
+            y={hasSchool ? 494 : 488}
+            textAnchor="middle"
+            fill="#1f2937"
+            fontSize="13.5"
+            fontFamily="Georgia, 'Times New Roman', serif"
+          >
+            This credential is authenticated at{' '}
+            <a href={liveVerificationUrl} target="_blank" rel="noopener noreferrer">
+              <tspan fill="#0284c7" fontWeight="bold" fontStyle="italic" textDecoration="underline">
+                {liveVerificationUrl}
+              </tspan>
+            </a>
+          </text>
+        )}
       </g>
 
       {/* ── SIGNATORY BLOCK ────────────────────────────────────────────── */}
-      <g transform="translate(210, 526)">
-        <text
-          x="0"
-          y="0"
-          fill="#000000"
-          fontSize="15.5"
-          fontWeight="bold"
-          fontStyle="italic"
-          fontFamily="Georgia, 'Times New Roman', serif"
-        >
-          Prof. Prabhu Ramchandran
-        </text>
-        <text
-          x="0"
-          y="17"
-          fill="#334155"
-          fontSize="12"
-          fontStyle="italic"
-          fontFamily="Georgia, 'Times New Roman', serif"
-        >
-          Principal Investigator - FOSSEE
-        </text>
-        <text
-          x="0"
-          y="31"
-          fill="#475569"
-          fontSize="10.5"
-          fontStyle="italic"
-          fontFamily="Georgia, 'Times New Roman', serif"
-        >
-          (Free/Libre and Open Source Software in Education)
-        </text>
-        <text
-          x="0"
-          y="46"
-          fill="#334155"
-          fontSize="12"
-          fontStyle="italic"
-          fontFamily="Georgia, 'Times New Roman', serif"
-        >
-          IIT Bombay
-        </text>
-      </g>
+      {!isCommunity && (
+        <g transform="translate(210, 526)">
+          <text
+            x="0"
+            y="0"
+            fill="#000000"
+            fontSize="15.5"
+            fontWeight="bold"
+            fontStyle="italic"
+            fontFamily="Georgia, 'Times New Roman', serif"
+          >
+            Prof. Prabhu Ramchandran
+          </text>
+          <text
+            x="0"
+            y="17"
+            fill="#334155"
+            fontSize="12"
+            fontStyle="italic"
+            fontFamily="Georgia, 'Times New Roman', serif"
+          >
+            Principal Investigator - FOSSEE
+          </text>
+          <text
+            x="0"
+            y="31"
+            fill="#475569"
+            fontSize="10.5"
+            fontStyle="italic"
+            fontFamily="Georgia, 'Times New Roman', serif"
+          >
+            (Free/Libre and Open Source Software in Education)
+          </text>
+          <text
+            x="0"
+            y="46"
+            fill="#334155"
+            fontSize="12"
+            fontStyle="italic"
+            fontFamily="Georgia, 'Times New Roman', serif"
+          >
+            IIT Bombay
+          </text>
+        </g>
+      )}
 
       {/* ── 4 OFFICIAL INSTITUTIONAL LOGOS (Enlarged prominent size) ── */}
       <g transform="translate(205, 588)">
@@ -579,33 +591,35 @@ const SvgCertificate = forwardRef(function SvgCertificate({
       </g>
 
       {/* ── FOOTER COMPUTER-GENERATED DISCLAIMER ───────────────────────── */}
-      <g transform="translate(572, 688)">
-        <text
-          x="0"
-          y="0"
-          textAnchor="middle"
-          fill="#1e3a8a"
-          fontSize="10.5"
-          fontFamily="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-        >
-          <tspan fontWeight="bold">* This is a computer generated certificate and requires no signature.</tspan>
-          <tspan fill="#334155"> To verify authenticity, scan the QR code or visit:</tspan>
-        </text>
-        <a href={liveVerificationUrl} target="_blank" rel="noopener noreferrer">
+      {!thumbnail && (
+        <g transform="translate(572, 688)">
           <text
             x="0"
-            y="18"
+            y="0"
             textAnchor="middle"
-            fill="#0284c7"
+            fill="#1e3a8a"
             fontSize="10.5"
-            fontWeight="bold"
-            textDecoration="underline"
             fontFamily="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
           >
-            {liveVerificationUrl}
+            <tspan fontWeight="bold">* This is a computer generated certificate and requires no signature.</tspan>
+            <tspan fill="#334155"> To verify authenticity, scan the QR code or visit:</tspan>
           </text>
-        </a>
-      </g>
+          <a href={liveVerificationUrl} target="_blank" rel="noopener noreferrer">
+            <text
+              x="0"
+              y="18"
+              textAnchor="middle"
+              fill="#0284c7"
+              fontSize="10.5"
+              fontWeight="bold"
+              textDecoration="underline"
+              fontFamily="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+            >
+              {liveVerificationUrl}
+            </text>
+          </a>
+        </g>
+      )}
     </svg>
   );
 });

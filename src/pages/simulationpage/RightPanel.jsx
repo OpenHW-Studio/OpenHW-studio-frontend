@@ -39,10 +39,12 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
     projectBoardFiles,
     projectComponentFiles,
     onApplyCreatorComponent,
+    onPlaceCreatorComponent,
     onExportCreatorComponent,
     onDeleteCreatorComponent,
     appendConsoleEntry,
     activeCodeFileId,
+    components,
     selected,
     setSelected,
     onOpenCodeFile,
@@ -162,6 +164,8 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                       selected={selected}
                       setSelected={setSelected}
                       onOpenCodeFile={onOpenCodeFile}
+                      onDownloadCodeFile={onDownloadCodeFile}
+                      onUploadCodeFile={onUploadCodeFile}
                       setCodeTab={setCodeTab}
                       onCreateCodeFile={onCreateCodeFile}
                       onSaveCodeFile={onSaveCodeFile}
@@ -598,7 +602,10 @@ const CodeTabPanel = React.memo(function CodeTabPanel(props) {
                         <ComponentCreatorPanel
                           projectFiles={projectFiles}
                           activeCodeFileId={activeCodeFileId}
+                          components={components}
+                          selectedId={selected}
                           onApplyComponent={onApplyCreatorComponent}
+                          onPlaceCreatorComponent={onPlaceCreatorComponent}
                           appendConsoleEntry={appendConsoleEntry}
                         />
                       </Suspense>
@@ -1217,7 +1224,7 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
     selected, setSelected,
     blocklyDisabled, setBlocklyDisabled,
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
-    onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
+    onApplyCreatorComponent, onPlaceCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode = null,
     theme,
     projectName,
@@ -2129,10 +2136,12 @@ const RightPanelInternal = React.forwardRef((props, ref) => {
                 projectBoardFiles={projectBoardFiles}
                 projectComponentFiles={projectComponentFiles}
                 onApplyCreatorComponent={onApplyCreatorComponent}
+                onPlaceCreatorComponent={onPlaceCreatorComponent}
                 onExportCreatorComponent={onExportCreatorComponent}
                 onDeleteCreatorComponent={onDeleteCreatorComponent}
                 appendConsoleEntry={appendConsoleEntry}
                 activeCodeFileId={activeCodeFileId}
+                components={components}
                 selected={selected}
                 setSelected={setSelected}
                 onOpenCodeFile={onOpenCodeFile}
@@ -2461,7 +2470,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     showConnectionsPanel, wires, updateWireColor, deleteWire,
     components = [],
     boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
-    onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
+    onApplyCreatorComponent, onPlaceCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
     demoEditorMode,
     editingDisabled,
     editingDisabledMessage,
@@ -2515,7 +2524,7 @@ const RightPanelBase = React.forwardRef((props, ref) => {
     showConnectionsPanel, wires, updateWireColor, deleteWire,
         components,
         boardComponentMap, updateComponentAttr, onToggleBoardFirmwareSource,
-        onApplyCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
+        onApplyCreatorComponent, onPlaceCreatorComponent, onExportCreatorComponent, onDeleteCreatorComponent, appendConsoleEntry,
         editingDisabled,
         editingDisabledMessage,
         boardLineEndings, setBoardLineEndings,

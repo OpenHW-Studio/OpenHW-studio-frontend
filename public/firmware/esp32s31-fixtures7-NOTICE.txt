@@ -1,0 +1,4 @@
+esp32s31-usj-fixture.bin 151c0b810c4e49a75805308c22d8fd0afb591ff7e5e67b9b28cc315b20454e75 (merged; app fa42c4f0…5eee8)
+esp32s31-usbcdc-fixture.bin a3e80a152ff4f00ec8e61b5caec8fdab7607362fa9557a30780e95870e1ffd66 (merged; app dc656961…2cbb)
+esp32s31-camcap2-fixture.bin bdf66dce95744cd84afc4aca7a413fecad51b55f6127ef9f652920643d22866b (merged; app 6ace8c16…cd4e)
+Sources: engine tools/s31-{usj,usbcdc,camcap2}; build tools/build-s31-fixtures7.sh; evidence docs/evidence/s31-fixtures7/README.md (engine repo).

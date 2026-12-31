@@ -1,0 +1,21 @@
+ESP32-C5 / ESP32-H2 Thread + Zigbee IDF guest firmware (merged flash images)
+Provenance: engine lane wt-esp32-thrdch (branch agent/c5h2-thread-zigbee),
+IDF v5.5.4 examples examples/openthread/ot_cli + examples/zigbee/
+light_sample/HA_on_off_switch built with idf.py (ninja exit=0), merged per
+each build's flasher_args.json (0xFF-filled flat image). Native-boot evidence:
+esp32sim docs/evidence/c5h2-thread-zigbee-boot/README.md (engine commit
+cac94192: C5 BOOTLOADER_OFFSET + ModemBb PHY fixes; those fixes are in FE
+pin 3a8cd6c2, repin-3). Browser cells: tests/e2e/esp32-virt-thread-boot.spec.js
+(C5 describe live; H2 skip BLOCKED-engine MODEM_BB pwdet spin, divergence 3).
+
+Offsets: C5 bootloader@0x2000, H2 bootloader@0x0; partition table@0x8000,
+app@0x10000 (all).
+
+C5 OT merged  esp32sc-c5-thread-otcli.bin   1315376 B
+  sha256 e8613a09671c28ffe08b9e38decdfa8a3001903edab1704c0660357075075493
+C5 ZB merged  esp32sc-c5-zigbee-switch.bin   725616 B
+  sha256 350a673b416ace7d42cd0e690c531f850bc6686bccc2fbe2e84161c9c05a681a
+H2 OT merged  esp32sc-h2-thread-otcli.bin   1269376 B
+  sha256 8bf429cc06f75a2ba4974344b95035da2631f5f48a23c45d83b99a1af68f65c6
+H2 ZB merged  esp32sc-h2-zigbee-switch.bin    672736 B
+  sha256 53cd18607998f74531a89950b73cba96b2082b34039e1154ba93c3bcd4938551

@@ -44,7 +44,7 @@ export default function ProjectQuizPage() {
   const goBackToMap = () => navigate(mapPath, { state: { openProject: projectName } })
   const { awardXP } = useGamification()
 
-  const baseProject = PROJECTS.find(p => p.slug === projectName)
+  const baseProject = mapId ? null : PROJECTS.find(p => p.slug === projectName)
   const [customProject, setCustomProject] = useState(null)
   const [classQuizQuestions, setClassQuizQuestions] = useState(null)
   const [loadingContent, setLoadingContent] = useState(() => !baseProject)
@@ -85,7 +85,7 @@ export default function ProjectQuizPage() {
   const [quizPick, setQuizPick] = useState(null)
   const [allDone, setAllDone] = useState(false)
   const [selectedAnswers, setSelectedAnswers] = useState(() => {
-    const baseLen = getProjectFlashcards(projectName)?.length || 5
+    const baseLen = mapId ? 0 : getProjectFlashcards(projectName).length
     return Array(baseLen).fill(null)
   })
   
@@ -128,10 +128,10 @@ export default function ProjectQuizPage() {
           correctAnswer: Number.isFinite(question.correctAnswer) ? question.correctAnswer : 0,
         },
       }))
-    : (getProjectFlashcards(projectName) || DEFAULT_FLASHCARDS)
+    : mapId ? [] : getProjectFlashcards(projectName)
   const total = flashcards ? flashcards.length : 0
-  const card = (flashcards && flashcards[idx]) || DEFAULT_FLASHCARDS[0]
-  const quiz = card?.quiz || DEFAULT_FLASHCARDS[0].quiz
+  const card = flashcards[idx] || flashcards[0]
+  const quiz = card?.quiz
 
 
   const correctCount = selectedAnswers.filter((ans, i) => {
@@ -146,8 +146,9 @@ export default function ProjectQuizPage() {
   }, [total])
 
   useEffect(() => {
-    if (allDone && correctCount >= total * 0.7) {
+    if (allDone && total > 0 && correctCount >= total * 0.7) {
       markAdventureStepComplete({
+        mapId,
         classId,
         projectSlug: projectName,
         stepKey: 'quiz',
@@ -155,13 +156,13 @@ export default function ProjectQuizPage() {
       }).catch(() => {})
       awardXP?.(50, 'Quiz Passed! 📝')
     }
-    if (allDone && classId) {
+    if (allDone && classId && !mapId) {
       postQuizSubmitted(classId, projectName, {
         score: total ? Math.round((correctCount / total) * 100) : 0,
         passed: correctCount >= total * 0.7,
       }).catch(() => {})
     }
-  }, [allDone, correctCount, total, projectName, classId, awardXP])
+  }, [allDone, correctCount, total, projectName, classId, mapId, awardXP])
 
   useEffect(() => {
     setQuizPick(selectedAnswers[idx])
@@ -205,7 +206,7 @@ export default function ProjectQuizPage() {
     )
   }
 
-  if (!project) {
+  if (!project || !total) {
     return (
       <div style={{
         height: '100vh', width: '100vw', display: 'flex', flexDirection: 'column',

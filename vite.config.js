@@ -65,9 +65,8 @@ export default defineConfig(({ mode }) => {
     : (engineFromOwner && fs.existsSync(path.join(stm32f4Folder, 'emulator.js'))
       ? stm32f4Folder
       : path.resolve(__dirname, 'src/engines/stm32f4-emu'));
-  // Engine bytes committed in THIS repo (dev + build + deploy + runtime
-  // fallback all resolve the same files) — see the alias block below.
-  const f1EngineDir = path.resolve(__dirname, 'src/engines/stm32f1-emu');
+  // Engine bytes committed in THIS repo (stm32f1-emu retired — all F1/GD32F1
+  // boards now run on the unified stm32f4-emu engine via Stm32f4Runner).
   const picoEngineDir = engineFromOwner
     ? picoFolder
     : path.resolve(__dirname, 'src/engines/pico-emu');
@@ -97,7 +96,10 @@ export default defineConfig(({ mode }) => {
       wasm(),
       compileAssetsPlugin(),
       react({
-        exclude: [/src[\\\/]worker[\\\/].*/, /openhw-studio-emulator[\\\/].*/],
+        // wt-esp32-emu: isolated emulator worktree used by the ESP32
+        // component sweep lane (same sources, different checkout path);
+        // without this the refresh preamble leaks into worker modules.
+        exclude: [/src[\\\/]worker[\\\/].*/, /openhw-studio-emulator[\\\/].*/, /wt-esp32-emu[\\\/].*/],
       }),
       {
         name: 'version-generator',
@@ -151,7 +153,6 @@ export default defineConfig(({ mode }) => {
             /^assets\/arm-runner-.*\.js$/,
             /^assets\/pico-runner-.*\.js$/,
             /^assets\/esp32-runner-.*\.js$/,
-            /^assets\/stm32f1-runner-.*\.js$/,
             /^assets\/stm32f4-runner-.*\.js$/,
             /^assets\/rp2040-runner-.*\.js$/,
             /^assets\/execute-.*\.js$/,
@@ -203,10 +204,29 @@ export default defineConfig(({ mode }) => {
       target: 'es2020',
       minify: 'esbuild',
       cssMinify: true,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('@babel/standalone')) return 'vendor-babel';
+            if (id.includes('monaco-editor') || id.includes('@monaco-editor')) return 'vendor-monaco';
+            if (id.includes('recharts') || id.includes('d3-')) return 'vendor-recharts';
+            if (id.includes('html2canvas')) return 'vendor-html2canvas';
+            if (id.includes('jszip')) return 'vendor-jszip';
+            if (id.includes('leaflet')) return 'vendor-leaflet';
+            if (id.includes('@xenova/transformers') || id.includes('onnxruntime')) return 'vendor-ml';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            return undefined;
+          },
+        },
+      },
     },
     resolve: {
       alias: [
         ...(resolvedEmulatorPath ? [{
+          find: /^@openhw\/emulator\/schema$/,
+          replacement: path.join(resolvedEmulatorPath, 'src/components/component-schema.js'),
+        }, {
           find: '@openhw/emulator',
           replacement: resolvedEmulatorPath,
         }] : []),
@@ -221,8 +241,12 @@ export default defineConfig(({ mode }) => {
         // peripheral model (bridge/peripherals/analog). The Pyodide runtime
         // itself is a CDN ESM module resolved in importEngine(); the Python
         // shims are fetched from the public vendor mirror at boot.
+        { find: /^pyodide\/bridge$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/bridge.js') },
+        { find: /^pyodide\/analog$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/analog.js') },
         { find: /^pyodide\/src\/(.*)$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src') + '/$1' },
         { find: /^pyodide$/, replacement: path.resolve(__dirname, 'src/engines/pyodide/src/runtime.js') },
+        { find: /^microbit-emu\/lsm303$/, replacement: path.resolve(__dirname, 'src/engines/microbit/lsm303.ts') },
+        { find: /^unkernel\/assets$/, replacement: path.resolve(__dirname, 'src/engines/unkernel/index.ts') },
         { find: 'pico-emu/picoemu.wasm.js', replacement: path.join(picoEngineDir, 'picoemu.wasm.js') },
         { find: /^pico-emu\/picoemu\.wasm\.wasm(\?.*)?$/, replacement: path.join(picoEngineDir, 'picoemu.wasm.wasm') + '$1' },
         // (esp32-emu SAB proxy alias removed: engine retired.)
@@ -237,21 +261,14 @@ export default defineConfig(({ mode }) => {
         //  2. the container build (Dockerfile / CI, .github/workflows/
         //     deploy.yml) checks out ONLY this repo + openhw-studio-emulator
         //     — the owner folders do not exist there, and an alias to a
-        //     missing path is a HARD BUILD FAILURE ("Could not load …").
-        // So the bytes are committed here, copied verbatim from the owner's
-        // build (see src/engines/stm32f1-emu/README.md for provenance +
-        // the refresh recipe), and dev/deploy/fallback all read them.
-        //
-        // The wasm-bindgen glue resolves its wasm relative to ITSELF
-        // (new URL('stm32_bluepill_wasm_bg.wasm', import.meta.url)), so the
-        // glue and the wasm must sit side by side — they do, in pkg/.
-        // Aliased per specifier (most specific first): an alias to a
-        // directory does NOT carry the package "exports" map, so the
-        // subpaths the runner imports must be listed explicitly.
-        { find: 'stm32f1-emu/pkg/emulator.js', replacement: path.join(f1EngineDir, 'pkg/emulator.js') },
-        { find: 'stm32f1-emu/pkg/stm32f1.js', replacement: path.join(f1EngineDir, 'pkg/stm32f1.js') },
-        { find: 'stm32f1-emu/emulator', replacement: path.join(f1EngineDir, 'pkg/emulator.js') },
-        { find: 'stm32f1-emu', replacement: path.join(f1EngineDir, 'pkg/stm32f1.js') },
+        // (stm32f1-emu aliases removed: all STM32F1/GD32F1 boards now run
+        // on the unified stm32f4-emu engine via Stm32f4Runner.)
+        // UNO R4 (@danish9661/uno-r4-emulator): committed mirror of the
+        // dual-engine package (RA4M1 + ESP32-S3 workers). The session
+        // facade spawns its own workers from the vendor mirror paths
+        // (public/vendor/board-engines/uno-r4/), so this alias only
+        // resolves the facade import itself.
+        { find: 'uno-r4-emulator', replacement: path.join(__dirname, 'src/engines/uno-r4/js/index.js') },
         // STM32F4: adopted the owner's faster build 2026-11-27. The old
         // folder-first alias was suspended while the folder was mid-rebuild;
         // it is now byte-matched to the committed mirror (facade/emulator/
@@ -262,6 +279,8 @@ export default defineConfig(({ mode }) => {
         { find: /^stm32f4-emu$/, replacement: path.join(f4EngineDir, 'stm32f4.js') },
         { find: /^stm32f4-emu\/stm32f4$/, replacement: path.join(f4EngineDir, 'stm32f4.js') },
         { find: /^stm32f4-emu\/vendor$/, replacement: path.join(f4EngineDir, 'vendor/stm32_periph_wasm.js') },
+        { find: /^stm32f4-emu\/wasm(\?.*)?$/, replacement: path.join(f4EngineDir, 'vendor/stm32_periph_wasm_bg.wasm') + '$1' },
+        { find: /^stm32f4-emu\/svd\/([^?]+)(\?.*)?$/, replacement: path.join(f4EngineDir, 'vendor/$1') + '$2' },
         // node:crypto has no browser build. The only in-repo consumer is
         // esp32-emu's partition-table MD5 (custom CSV path, never hit on
         // merged-bin boot) — stub it so the worker-entry transform loads.
@@ -284,7 +303,7 @@ export default defineConfig(({ mode }) => {
       // relative URLs. (Pico works pre-bundled today; excluding it too
       // keeps all four engines on one predictable path.)
       include: useAlias ? [] : ['@openhw/emulator'],
-      exclude: ['@openhw/emulator', 'pico-emu', 'stm32f1-emu', 'stm32f4-emu', 'esp32-emu'],
+      exclude: ['@openhw/emulator', 'pico-emu', 'stm32f4-emu', 'esp32-emu'],
       esbuildOptions: {
          plugins: [
            {

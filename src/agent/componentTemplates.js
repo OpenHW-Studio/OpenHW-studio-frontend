@@ -105,6 +105,10 @@ export class ${name}Logic extends BaseComponent {
 
     getSyncState() { return this.state; }
 
+    // SAB slot contract (builtins implement uiState; without it the live
+    // canvas/telemetry slot state stays zero for created components).
+    uiState() { return { f: {}, i: { outputHigh: this.state?.outputHigh ? 1 : 0 } }; }
+
     update(cpuCycles: number, wires: any[], allInstances: any[]) {
         const inputHigh = this.getPinVoltage('IN') >= 2.5;
         this.state = { outputHigh: inputHigh };

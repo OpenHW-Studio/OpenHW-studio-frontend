@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { loginUser } from "../../services/authService.js";
 import { Mail, Lock, Eye, EyeOff, Cpu, Users } from "lucide-react";
 import AuthLeftShowcase from "./AuthLeftShowcase.jsx";
+import AuthNavBar from "../../components/auth/AuthNavBar.jsx";
 
 export default function SigninPage() {
   const navigate = useNavigate();
@@ -123,6 +124,7 @@ export default function SigninPage() {
         {/* Right Panel: Sign-in Form */}
         <section className="auth-hardware-panel">
           <div className="hardware-panel-container">
+            <AuthNavBar variant="subtle" marginBottom="16px" showIcons={false} />
             <div className="hardware-switch-wrapper">
               <button
                 type="button"

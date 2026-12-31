@@ -1,9 +1,48 @@
 import { BaseComponent } from '@openhw/emulator';
 
+// 4x4 keypad matrix (key → [rowPin, colPin]) — mirrors the emulator
+// package model (openhw-membrane-keypad). The pair is DERIVED from
+// pressedKey everywhere below: runners apply instance attrs into state
+// after construction, which drops constructor-computed fields.
+export const KEY_MATRIX: Record<string, [string, string]> = {
+    '1': ['R1', 'C1'], '2': ['R1', 'C2'], '3': ['R1', 'C3'], 'A': ['R1', 'C4'],
+    '4': ['R2', 'C1'], '5': ['R2', 'C2'], '6': ['R2', 'C3'], 'B': ['R2', 'C4'],
+    '7': ['R3', 'C1'], '8': ['R3', 'C2'], '9': ['R3', 'C3'], 'C': ['R3', 'C4'],
+    '*': ['R4', 'C1'], '0': ['R4', 'C2'], '#': ['R4', 'C3'], 'D': ['R4', 'C4'],
+};
+
 export class KeypadLogic extends BaseComponent {
     constructor(id: string, manifest: any) {
         super(id, manifest);
         this.state = { pressedKey: null, connectedPair: null };
+        const pk = String(manifest?.attrs?.pressedKey || '');
+        if (KEY_MATRIX[pk]) this.state = { pressedKey: pk, connectedPair: KEY_MATRIX[pk] };
+    }
+
+    private derivedPair(): [string, string] | null {
+        const pkState = (this as any).state?.pressedKey;
+        if (pkState !== undefined) {
+            return KEY_MATRIX[String(pkState || '')] || null;
+        }
+        const pair = (this as any).state?.connectedPair;
+        return Array.isArray(pair) && pair.length === 2 ? pair : null;
+    }
+
+    // DC-solve stamps for runners with a netlist solve (arm-runner-base
+    // solveInputNets; esp32sc since the proto-io lane wired it in):
+    // a pressed key is a ~1k mechanical contact between row and column.
+    getMnaPins() { return ['R1', 'R2', 'R3', 'R4', 'C1', 'C2', 'C3', 'C4']; }
+    getMnaStamps() {
+        const pair = this.derivedPair();
+        if (!pair) return [];
+        return [{ pins: [pair[0], pair[1]], g: 1000 }];
+    }
+
+    update(): void {
+        const pair = this.derivedPair();
+        if (pair && (this as any).state?.connectedPair !== pair) {
+            this.setState({ connectedPair: pair });
+        }
     }
     // Electrical short: when firmware drives the pressed row LOW, pull the
     // pressed column LOW on the AVR pin so matrix scans observe it. The
@@ -16,7 +55,7 @@ export class KeypadLogic extends BaseComponent {
     // stack overflow kills the run loop. Drive only on level change.
     private refreshColumnDrive() {
         try {
-            const pair = (this as any).state?.connectedPair;
+            const pair = this.derivedPair();
             const netOf = (this as any)._boardNetOf;
             const drive = (this as any)._driveBoardPin;
             const direct = (this as any)._setAvrPinDirect;
@@ -47,7 +86,7 @@ export class KeypadLogic extends BaseComponent {
     // (same contract as DHT22). Returns the pressed column's board pin.
     private getConnectedBoardPin(): string | null {
         try {
-            const pair = (this as any).state?.connectedPair;
+            const pair = this.derivedPair();
             const netOf = (this as any)._boardNetOf;
             if (!pair || typeof netOf !== 'function') return null;
             return netOf(pair[1]);
@@ -69,7 +108,7 @@ export class KeypadLogic extends BaseComponent {
             this.refreshColumnDrive();
         } else if (event === 'release') {
             try {
-                const pair = (this as any).state?.connectedPair;
+                const pair = this.derivedPair();
                 const netOf = (this as any)._boardNetOf;
                 const drive = (this as any)._driveBoardPin;
                 const direct = (this as any)._setAvrPinDirect;

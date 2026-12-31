@@ -134,11 +134,11 @@ function isStepperMotorType(type) {
 
 function collectRawComponentSources() {
   const rawFiles = {
-    ...import.meta.glob('../../../emulator/src/components/*/ui.tsx?raw', { eager: true, import: 'default' }),
-    ...import.meta.glob('../../../emulator/src/components/*/logic.ts?raw', { eager: true, import: 'default' }),
-    ...import.meta.glob('../../../emulator/src/components/*/validation.ts?raw', { eager: true, import: 'default' }),
-    ...import.meta.glob('../../../emulator/src/components/*/index.ts?raw', { eager: true, import: 'default' }),
-    ...import.meta.glob('../../../emulator/src/components/*/doc/index.html?raw', { eager: true, import: 'default' }),
+    ...import.meta.glob('../../../../openhw-studio-emulator/src/components/*/ui.tsx?raw', { eager: true, import: 'default' }),
+    ...import.meta.glob('../../../../openhw-studio-emulator/src/components/*/logic.ts?raw', { eager: true, import: 'default' }),
+    ...import.meta.glob('../../../../openhw-studio-emulator/src/components/*/validation.ts?raw', { eager: true, import: 'default' }),
+    ...import.meta.glob('../../../../openhw-studio-emulator/src/components/*/index.ts?raw', { eager: true, import: 'default' }),
+    ...import.meta.glob('../../../../openhw-studio-emulator/src/components/*/doc/index.html?raw', { eager: true, import: 'default' }),
   };
 
   const out = {};

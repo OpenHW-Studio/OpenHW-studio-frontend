@@ -1,0 +1,13 @@
+ESP32-C61 security fixture v2 (AES stage + SPIRAM=y variant), merged flash images
+Provenance: engine repo tools/c61-sec/ (stage_aes), tools/build-c61-sec2.sh,
+IDF v5.5.4, evidence docs/evidence/c61-sec-fixture/README.md v2 section (engine repo).
+v1 binaries (esp32c61-sec-fixture.bin) unchanged; v2 adds AES stage only.
+
+esp32c61-sec2-fixture.bin       cc07c39c362fe134cacf0b6c4dd6f0032af9e78c815601b4532f0ab5fe8ba6d6 (stock; app 7d25e5ef...)
+esp32c61-sec2-psram-fixture.bin 802a7fd719c5898e148dbbc669d12e3cc2e0899e253c55ccbdc3af56f16bae35 (CONFIG_SPIRAM=y QUAD 40M; app ffecec6a...)
+
+Native AES (FIPS-197 KAT, software: SOC_AES_SUPPORTED absent on C61):
+C61_AES err=0 ct=69c4e0d86a7b0430d8cdb78070b4c55a dec_ok=1.
+PSRAM variant with 8 MiB fitted: Found 8MB PSRAM device,
+C61_PSRAM size=8388608 init=1 linked=1 pattern=1, C61_PSRAM_OK.
+FE PSRAM cell: board attr psramMb:'8' (runner esp32sc-runner.ts psramMb override).

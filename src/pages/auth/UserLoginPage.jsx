@@ -4,6 +4,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { loginUser } from "../../services/authService.js";
 import { Mail, Lock, Eye, EyeOff, ChevronLeft } from "lucide-react";
 import AuthLeftShowcase from "./AuthLeftShowcase.jsx";
+import AuthNavBar from "../../components/auth/AuthNavBar.jsx";
 
 const lastUsedLogin = localStorage.getItem("lastUsedLogin");
 
@@ -119,15 +120,7 @@ export default function UserLoginPage() {
         {/* Right Panel: User Login Form */}
         <section className="auth-hardware-panel">
           <div className="hardware-panel-container">
-            <div className="hardware-switch-wrapper">
-              <button
-                type="button"
-                onClick={() => navigate("/")}
-                className="hardware-switch-btn"
-              >
-                <span>[PORTAL_SWITCH] → RETURN TO PORTAL DIRECTORY</span>
-              </button>
-            </div>
+            <AuthNavBar variant="subtle" marginBottom="20px" showIcons={false} />
 
             <header className="hardware-panel__header">
               <h2>USER NODE LOGIN</h2>

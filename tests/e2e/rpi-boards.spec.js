@@ -158,7 +158,7 @@ test.describe('Raspberry Pi boards on Pyodide', () => {
       expect(f.rail).toBe(3.3);
       expect(f.firmware).toContain('python-script');
     }
-    expect(found.esp32.runner).toBe('runners/esp32-runner.ts');
+    expect(found.esp32.runner).toBe('runners/esp32sc-runner.ts');
     expect(found.esp32sc.runner).toBe('runners/esp32sc-runner.ts');
   });
 

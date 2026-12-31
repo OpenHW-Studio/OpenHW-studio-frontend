@@ -25,9 +25,11 @@ import {
 import {
   COMPONENTS_ROOT,
   CREATE_COMPONENT_TYPE,
+  CREATE_WASM_COMPONENT_TYPE,
   STARTER_W,
   STARTER_H,
   parseComponentFolderPath,
+  sanitizeFolderBase,
 } from './componentCreatorStarter';
 
 // Harvest one component folder out of projectFiles.
@@ -115,7 +117,11 @@ export async function registerComponentFromFiles(collected) {
   // renaming manifest.type to e.g. "openhw-led" silently replaces the
   // built-in registry entry for the session. Checked before transpile so
   // the failure is a readable message, not a downstream surprise.
-  if (BUILTIN_COMPONENT_TYPES.has(manifest.type) || manifest.type === CREATE_COMPONENT_TYPE) {
+  if (
+    BUILTIN_COMPONENT_TYPES.has(manifest.type) ||
+    manifest.type === CREATE_COMPONENT_TYPE ||
+    manifest.type === CREATE_WASM_COMPONENT_TYPE
+  ) {
     throw new Error(
       `Component type "${manifest.type}" collides with a built-in component. ` +
       `Rename the type in manifest.json (e.g. "${manifest.type}-custom") and Apply again.`,
@@ -316,6 +322,37 @@ function ensureCreatorPlaceholderEntry(manifest, folderType) {
   return true;
 }
 
+// Palette Edit→Duplicate naming: the duplicate folder (== its manifest
+// type) is `<base>-duplicate`, then `<base>-duplicate-2`, `-3`, … and its
+// label is `<Original Label> Duplicate` (numbered likewise when needed).
+// Collision guards mirror registerComponentFromFiles/syncCreatorCatalog:
+// the candidate must not clash with a builtin type, a starter tile type, a
+// registered type, a catalog type, or an existing creator folder.
+export function nextDuplicateComponentName({ projectFiles, baseType, baseLabel } = {}) {
+  const taken = new Set([CREATE_COMPONENT_TYPE, CREATE_WASM_COMPONENT_TYPE]);
+  for (const t of BUILTIN_COMPONENT_TYPES) taken.add(t);
+  for (const t of Object.keys(COMPONENT_REGISTRY)) taken.add(t);
+  for (const g of LOCAL_CATALOG) {
+    for (const i of g.items || []) if (i?.type) taken.add(i.type);
+  }
+  for (const f of projectFiles || []) {
+    const folder = parseComponentFolderPath(f?.path || f?.id);
+    if (folder) taken.add(folder);
+  }
+  const base = sanitizeFolderBase(baseType);
+  const labelBase = String(baseLabel || baseType || 'Component').trim() || 'Component';
+  for (let n = 1; ; n += 1) {
+    const folderType = n === 1 ? `${base}-duplicate` : `${base}-duplicate-${n}`;
+    if (!taken.has(folderType)) {
+      return {
+        folderType,
+        type: folderType,
+        label: n === 1 ? `${labelBase} Duplicate` : `${labelBase} Duplicate ${n}`,
+      };
+    }
+  }
+}
+
 // Reconcile Custom catalog entries with the creator folders present in
 // projectFiles. One entry per folder, named/typed from its manifest.json
 // (live: editing type/label in manifest.json updates the entry on save).
@@ -384,7 +421,12 @@ export function syncCreatorCatalogFromProjectFiles(projectFiles) {
 
   for (const [folder, manifest] of folderManifests) {
     const type = manifest.type || folder;
-    if (!type || type === CREATE_COMPONENT_TYPE || BUILTIN_COMPONENT_TYPES.has(type)) continue;
+    if (
+      !type ||
+      type === CREATE_COMPONENT_TYPE ||
+      type === CREATE_WASM_COMPONENT_TYPE ||
+      BUILTIN_COMPONENT_TYPES.has(type)
+    ) continue;
     const reg = COMPONENT_REGISTRY[type];
     const applied = !!(reg && !reg.isCreatorPlaceholder && reg.creatorFolder === folder);
     const groupName = GROUP_MAPPING[manifest.group] || manifest.group || 'Custom';

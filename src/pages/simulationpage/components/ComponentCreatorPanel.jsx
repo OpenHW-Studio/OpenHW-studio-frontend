@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as ReactJsxRuntime from 'react/jsx-runtime';
 import * as ReactJsxDevRuntime from 'react/jsx-dev-runtime';
+import { createPortal } from 'react-dom';
 import { getBabel } from '../utils/exportUtils';
 import { assertSafeDynamicModule } from '../utils/dynamicModuleGuard';
 import { useEditorStore } from '../store/useEditorStore';
@@ -14,7 +15,6 @@ import {
   clampBoundsToCanvas,
   extractSvgFromUiSource,
   svgToFluid,
-  COMPONENT_TEMPLATES,
 } from '../utils/componentCreatorStarter';
 import {
   collectComponentFolderFiles,
@@ -210,6 +210,31 @@ function DragResizeBox({ bx = 0, by = 0, bw = 100, bh = 100, scale = 1, color = 
   );
 }
 
+// A ui.tsx whose component throws at RENDER time (not eval time) must show
+// an inline preview error — never white-screen the whole simulator.
+class UiPreviewErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  componentDidCatch(error) {
+    this.props.onError?.(error);
+  }
+  render() {
+    if (this.state.error) {
+      return (
+        <div style={{ position: 'absolute', inset: 0, background: 'rgba(255,68,68,.08)', border: '1px solid rgba(255,68,68,.35)', padding: 8, fontSize: 10, color: '#ff6b6b', overflow: 'auto', fontFamily: 'monospace', borderRadius: 4, lineHeight: 1.5 }}>
+          <strong>Preview error:</strong><br />{this.state.error.message}
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 // ── Live preview of the current ui.tsx ───────────────────────────────────────
 function UiPreview({ uiSource, compW, compH, scale }) {
   const debounced = useDebouncedValue(uiSource, 300);
@@ -279,7 +304,9 @@ function UiPreview({ uiSource, compW, compH, scale }) {
   if (reactEl) {
     return (
       <div style={{ position: 'absolute', top: 0, left: 0, width: compW, height: compH, transform: `scale(${scale})`, transformOrigin: 'top left', pointerEvents: 'none' }}>
-        {reactEl}
+        <UiPreviewErrorBoundary key={debounced} onError={(e) => setErr(e.message)}>
+          {reactEl}
+        </UiPreviewErrorBoundary>
       </div>
     );
   }
@@ -294,7 +321,10 @@ function UiPreview({ uiSource, compW, compH, scale }) {
 export default function ComponentCreatorPanel({
   projectFiles,
   activeCodeFileId,
+  components,
+  selectedId,
   onApplyComponent,
+  onPlaceCreatorComponent,
   appendConsoleEntry,
 }) {
   const setFileContent = useEditorStore((s) => s.setFileContent);
@@ -312,6 +342,17 @@ export default function ComponentCreatorPanel({
   const [checking, setChecking] = useState(false);
   const [busyAction, setBusyAction] = useState(null);
   const [actionMsg, setActionMsg] = useState(null);
+  const [showApiHelp, setShowApiHelp] = useState(false);
+  // Canvas-direct editing (Edit on canvas): overlay portalled into the
+  // bound instance's comp-master node so it inherits world zoom/pan.
+  const [canvasEdit, setCanvasEdit] = useState(false);
+  const [canvasTool, setCanvasTool] = useState('bounds'); // 'bounds' | 'canvas' | 'pins'
+  const [portalTarget, setPortalTarget] = useState(null);
+  const [domScale, setDomScale] = useState(1);
+  const domScaleRef = useRef(1);
+  const overlayRootRef = useRef(null);
+  const placeRequestedRef = useRef(null);
+  const hadEditInstanceRef = useRef(false);
   const stageInnerRef = useRef(null);
   const panelRef = useRef(null);
   const [panelWidth, setPanelWidth] = useState(() => loadCreatorPanelWidth());
@@ -470,28 +511,7 @@ export default function ComponentCreatorPanel({
     });
   }, [updateManifest]);
 
-  // ── Templates (examples gallery) + live Controls (Wokwi-style sliders) ──
-  const applyTemplate = useCallback((tpl) => {
-    if (!folderType || !manifestObj) return;
-    const ok = typeof window === 'undefined' || window.confirm(
-      `Replace logic.ts, ui.tsx and the manifest pins/attrs/controls with the "${tpl.label}" template?\n\nYour current logic.ts/ui.tsx edits will be overwritten.`,
-    );
-    if (!ok) return;
-    const logicId = fileIdForLeaf('logic.ts');
-    const uiId = fileIdForLeaf('ui.tsx');
-    if (logicId) setFileContent(logicId, tpl.logicCode(folderType));
-    if (uiId) setFileContent(uiId, tpl.uiCode(folderType));
-    const tplManifest = tpl.manifest(folderType);
-    writeManifest({
-      ...manifestObj,
-      ...tplManifest,
-      type: manifestObj.type || tplManifest.type,
-      label: manifestObj.label || tplManifest.label,
-      group: manifestObj.group || tplManifest.group || 'Custom',
-    });
-    setActionMsg({ kind: 'ok', text: `Template "${tpl.label}" applied — Run Checks, then Apply / Test.` });
-  }, [folderType, manifestObj, fileIdForLeaf, setFileContent, writeManifest]);
-
+  // ── Live Controls (Wokwi-style sliders) ──
   const updateControl = useCallback((idx, patch) => {
     updateManifest((m) => {
       const nextControls = (m.controls || []).map((c, i) => (i === idx ? { ...c, ...patch } : c));
@@ -527,23 +547,15 @@ export default function ComponentCreatorPanel({
     setSelectedPinIdx(null);
     setChecks(null);
     setActionMsg(null);
+    setCanvasEdit(false);
+    setCanvasTool('bounds');
+    placeRequestedRef.current = null;
+    hadEditInstanceRef.current = false;
   }, [folderType]);
 
-  const handlePreviewClick = (e) => {
-    if (tab !== 'pins') return;
-    if (!placing && retakeIdx === null) return;
-    const rect = stageInnerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const sc = rect.width / compW || scale;
-    const x = Math.max(0, Math.min(compW, Math.round((e.clientX - rect.left) / sc)));
-    const y = Math.max(0, Math.min(compH, Math.round((e.clientY - rect.top) / sc)));
-    if (retakeIdx !== null) {
-      updatePin(retakeIdx, { x, y });
-      setSelectedPinIdx(retakeIdx);
-      setRetakeIdx(null);
-      setPlacing(false);
-      return;
-    }
+  // Shared by the panel Pins preview click-to-place and canvas Add Pin:
+  // next P<n> id (deduped), the panel's chosen new-pin type/description.
+  const addPinAtModel = ({ x, y }) => {
     let id = newPinId.trim() || `P${pins.length + 1}`;
     const existing = new Set(pins.map((p) => p.id));
     let suffix = 2;
@@ -563,6 +575,24 @@ export default function ComponentCreatorPanel({
     setPlacing(false);
   };
 
+  const handlePreviewClick = (e) => {
+    if (tab !== 'pins') return;
+    if (!placing && retakeIdx === null) return;
+    const rect = stageInnerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const sc = rect.width / compW || scale;
+    const x = Math.max(0, Math.min(compW, Math.round((e.clientX - rect.left) / sc)));
+    const y = Math.max(0, Math.min(compH, Math.round((e.clientY - rect.top) / sc)));
+    if (retakeIdx !== null) {
+      updatePin(retakeIdx, { x, y });
+      setSelectedPinIdx(retakeIdx);
+      setRetakeIdx(null);
+      setPlacing(false);
+      return;
+    }
+    addPinAtModel({ x, y });
+  };
+
   const startPinDrag = (e, idx) => {
     e.stopPropagation();
     e.preventDefault();
@@ -580,6 +610,191 @@ export default function ComponentCreatorPanel({
     };
     document.addEventListener('pointermove', move);
     document.addEventListener('pointerup', up);
+  };
+
+
+  // ── Canvas-direct editing ─────────────────────────────────────────────────
+  // The instance bound to the open folder (attrs.creatorFolder). If several
+  // are placed, the canvas-selected one wins, else the first.
+  const boundInstances = useMemo(
+    () => (components || []).filter((c) => c?.attrs?.creatorFolder === folderType),
+    [components, folderType],
+  );
+  const editComp = useMemo(() => {
+    if (!boundInstances.length) return null;
+    if (selectedId) {
+      const sel = boundInstances.find((c) => c.id === selectedId);
+      if (sel) return sel;
+    }
+    return boundInstances[0];
+  }, [boundInstances, selectedId]);
+  const editCompId = editComp?.id || null;
+  const editRotation = Number(editComp?.rotation) || 0;
+
+  // No bound instance: place one through the normal palette placement path
+  // (onPlaceCreatorComponent → addComponentAtCenter), once per folder.
+  useEffect(() => {
+    if (!canvasEdit || !folderType) return;
+    if (editCompId) { placeRequestedRef.current = null; return; }
+    if (placeRequestedRef.current === folderType) return;
+    if (typeof onPlaceCreatorComponent !== 'function') return;
+    placeRequestedRef.current = folderType;
+    Promise.resolve(onPlaceCreatorComponent(folderType)).catch(() => {});
+  }, [canvasEdit, folderType, editCompId, onPlaceCreatorComponent]);
+
+  // Instance deleted mid-edit → exit cleanly (placement-in-flight is not).
+  useEffect(() => {
+    if (editCompId) {
+      hadEditInstanceRef.current = true;
+    } else if (canvasEdit && hadEditInstanceRef.current) {
+      hadEditInstanceRef.current = false;
+      setCanvasEdit(false);
+      setPlacing(false);
+    }
+  }, [canvasEdit, editCompId]);
+
+  // ESC exits canvas edit mode.
+  useEffect(() => {
+    if (!canvasEdit) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setCanvasEdit(false);
+        setPlacing(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [canvasEdit]);
+
+  // Resolve the portal target (the instance's comp-master node) live.
+  useEffect(() => {
+    if (!canvasEdit || !editCompId) {
+      if (portalTarget) setPortalTarget(null);
+      return;
+    }
+    const el = document.getElementById(`comp-master-${editCompId}`);
+    if (el && el !== portalTarget) setPortalTarget(el);
+    else if (!el && portalTarget) setPortalTarget(null);
+  }, [canvasEdit, editCompId, components, portalTarget]);
+
+  // Effective on-screen scale of the world transform (for counter-scaling
+  // overlay chrome like handles/toolbar). Zoom changes resize the target.
+  useEffect(() => {
+    if (!canvasEdit || !portalTarget) return undefined;
+    const measure = () => {
+      const node = overlayRootRef.current || portalTarget;
+      const r = node.getBoundingClientRect();
+      const s = compW ? r.width / compW : 0;
+      if (Number.isFinite(s) && s > 0) {
+        domScaleRef.current = s;
+        setDomScale((prev) => (Math.abs(prev - s) > 0.001 ? s : prev));
+      }
+    };
+    measure();
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(portalTarget);
+      if (overlayRootRef.current) ro.observe(overlayRootRef.current);
+    }
+    window.addEventListener('resize', measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [canvasEdit, portalTarget, compW]);
+
+  const rotateDelta = useCallback((dx, dy) => {
+    if (!editRotation) return [dx, dy];
+    const th = (editRotation * Math.PI) / 180;
+    const c = Math.cos(th);
+    const s = Math.sin(th);
+    return [dx * c + dy * s, -dx * s + dy * c];
+  }, [editRotation]);
+
+  // Drag helper: NOTE no preventDefault on pointerdown — that would suppress
+  // the compatibility mousedown other handlers rely on. stopPropagation keeps
+  // the canvas pan/comp-drag from starting (overlay is a DOM sibling of the
+  // component body and a React-tree outsider to <main>, so main's React pan
+  // handler never sees these events; wheel zoom is opted out via
+  // data-no-canvas-scroll on the overlay root).
+  const startCanvasDrag = (e, onMoveDelta) => {
+    e.stopPropagation();
+    const scaleNow = domScaleRef.current || 1;
+    const ox = e.clientX;
+    const oy = e.clientY;
+    const move = (me) => {
+      let dx = (me.clientX - ox) / scaleNow;
+      let dy = (me.clientY - oy) / scaleNow;
+      [dx, dy] = rotateDelta(dx, dy);
+      onMoveDelta(dx, dy);
+    };
+    const up = () => {
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+  };
+
+  const startBoundsDrag = (e, handle) => {
+    const start = { ...bounds };
+    startCanvasDrag(e, (dx, dy) => {
+      let { x, y, w, h } = start;
+      if (handle === 'move') { x += dx; y += dy; }
+      if (handle.includes('w')) { x += dx; w = Math.max(GRID, w - dx); }
+      if (handle.includes('e')) { w = Math.max(GRID, w + dx); }
+      if (handle.includes('n')) { y += dy; h = Math.max(GRID, h - dy); }
+      if (handle.includes('s')) { h = Math.max(GRID, h + dy); }
+      const snap1 = (v) => Math.round(v / GRID) * GRID;
+      writeBounds({ x: snap1(x), y: snap1(y), w: Math.max(GRID, snap1(w)), h: Math.max(GRID, snap1(h)) });
+    });
+  };
+
+  const startCanvasSizeDrag = (e, handle) => {
+    const startW = compW;
+    const startH = compH;
+    startCanvasDrag(e, (dx, dy) => {
+      let w = startW;
+      let h = startH;
+      if (handle.includes('e')) w = Math.max(GRID, Math.round((startW + dx) / GRID) * GRID);
+      if (handle.includes('s')) h = Math.max(GRID, Math.round((startH + dy) / GRID) * GRID);
+      setCanvasSize(w, h, bounds);
+    });
+  };
+
+  const startCanvasPinDrag = (e, idx) => {
+    const startPin = pins[idx];
+    if (!startPin) return;
+    startCanvasDrag(e, (dx, dy) => {
+      updatePin(idx, {
+        x: Math.max(0, Math.min(compW, Math.round(startPin.x + dx))),
+        y: Math.max(0, Math.min(compH, Math.round(startPin.y + dy))),
+      });
+    });
+  };
+
+  const clientToLocal = (clientX, clientY) => {
+    const rect = overlayRootRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const sc = domScaleRef.current || 1;
+    let dx = (clientX - (rect.left + rect.width / 2)) / sc;
+    let dy = (clientY - (rect.top + rect.height / 2)) / sc;
+    [dx, dy] = rotateDelta(dx, dy);
+    return {
+      x: Math.max(0, Math.min(compW, Math.round(compW / 2 + dx))),
+      y: Math.max(0, Math.min(compH, Math.round(compH / 2 + dy))),
+    };
+  };
+
+  const selectCanvasTool = (tool) => {
+    setCanvasTool(tool);
+    if (tool === 'bounds') { setResizeMode('bounds'); setPlacing(false); setRetakeIdx(null); }
+    if (tool === 'canvas') { setResizeMode('canvas'); setPlacing(false); setRetakeIdx(null); }
+    if (tool === 'pins') { setPlacing(true); setTab('pins'); }
   };
 
   // ── Run Checks (mirrors old editor Step 7) ────────────────────────────────
@@ -620,6 +835,8 @@ export default function ComponentCreatorPanel({
             constructor(id, manifest) {
               this.id = id;
               this.type = manifest?.type || 'mock-component';
+              this.manifest = manifest || {};
+              this.attrs = manifest?.attrs || {};
               this.state = {};
               this.stateChanged = false;
               this.pins = {};
@@ -627,12 +844,27 @@ export default function ComponentCreatorPanel({
                 this.pins[pin.id] = { voltage: 0, mode: 'INPUT' };
               });
             }
+            init() {}
+            reset() {
+              Object.values(this.pins).forEach((p) => { p.voltage = 0; });
+              this.stateChanged = false;
+            }
+            destroy() {}
+            capabilities() {
+              return Array.isArray(this.manifest?.capabilities) ? [...this.manifest.capabilities] : [];
+            }
             setPinVoltage(pinId, voltage) {
               if (!this.pins[pinId]) this.pins[pinId] = { voltage: 0, mode: 'INPUT' };
               this.pins[pinId].voltage = Number(voltage) || 0;
             }
             getPinVoltage(pinId) {
               return Number(this.pins[pinId]?.voltage || 0);
+            }
+            setPin(pinId, volts) {
+              this.setPinVoltage(pinId, volts);
+            }
+            getPin(pinId) {
+              return this.getPinVoltage(pinId);
             }
             setState(nextState) {
               this.state = { ...(this.state || {}), ...(nextState || {}) };
@@ -813,6 +1045,189 @@ export default function ComponentCreatorPanel({
     </div>
   );
 
+  const stopOverlay = (e) => e.stopPropagation();
+  const counterScale = 1 / (domScale || 1);
+  const CANVAS_HANDLES = [
+    { id: 'nw', pos: { top: 0, left: 0, cursor: 'nw-resize' } },
+    { id: 'n', pos: { top: 0, left: '50%', cursor: 'n-resize' } },
+    { id: 'ne', pos: { top: 0, right: 0, cursor: 'ne-resize' } },
+    { id: 'e', pos: { top: '50%', right: 0, cursor: 'e-resize' } },
+    { id: 'se', pos: { bottom: 0, right: 0, cursor: 'se-resize' } },
+    { id: 's', pos: { bottom: 0, left: '50%', cursor: 's-resize' } },
+    { id: 'sw', pos: { bottom: 0, left: 0, cursor: 'sw-resize' } },
+    { id: 'w', pos: { top: '50%', left: 0, cursor: 'w-resize' } },
+  ];
+  const canvasEditOverlay =
+    canvasEdit && portalTarget && editComp
+      ? createPortal(
+          <div
+            ref={overlayRootRef}
+            data-testid="creator-canvas-edit-overlay"
+            data-no-canvas-scroll="true"
+            onPointerDown={stopOverlay}
+            onMouseDown={stopOverlay}
+            onWheel={stopOverlay}
+            style={{ position: 'absolute', left: 0, top: 0, width: compW, height: compH, zIndex: 40, pointerEvents: 'none' }}
+          >
+            <div
+              style={{
+                position: 'absolute', inset: 0, pointerEvents: 'none',
+                transform: editRotation ? `rotate(${editRotation}deg)` : undefined,
+                transformOrigin: 'center center',
+              }}
+            >
+              {placing && (
+                <div
+                  data-testid="creator-canvas-addpin-catcher"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const local = clientToLocal(e.clientX, e.clientY);
+                    if (local) addPinAtModel(local);
+                  }}
+                  style={{ position: 'absolute', inset: 0, pointerEvents: 'auto', cursor: 'crosshair' }}
+                />
+              )}
+              {canvasTool === 'bounds' && (
+                <div
+                  data-testid="creator-canvas-bounds-box"
+                  style={{
+                    position: 'absolute', left: bounds.x, top: bounds.y, width: bounds.w, height: bounds.h,
+                    border: '2px solid var(--accent)', background: 'rgba(0,212,255,0.06)', pointerEvents: 'none', boxSizing: 'border-box',
+                  }}
+                >
+                  <div
+                    onPointerDown={(e) => startBoundsDrag(e, 'move')}
+                    onMouseDown={stopOverlay}
+                    style={{ position: 'absolute', inset: 8, cursor: 'move', pointerEvents: 'auto' }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute', top: 2, left: 2,
+                      transform: `scale(${counterScale})`, transformOrigin: 'top left',
+                      fontSize: 9, fontWeight: 700, color: 'var(--accent)', background: 'var(--bg)', padding: '1px 4px', borderRadius: 3, whiteSpace: 'nowrap',
+                    }}
+                  >
+                    BOUNDS
+                  </div>
+                  {CANVAS_HANDLES.map((h) => (
+                    <div
+                      key={h.id}
+                      data-testid={`creator-canvas-bounds-handle-${h.id}`}
+                      onPointerDown={(e) => startBoundsDrag(e, h.id)}
+                      onMouseDown={stopOverlay}
+                      style={{
+                        position: 'absolute', width: 12, height: 12, background: 'var(--accent)',
+                        border: '2px solid rgba(0,0,0,.5)', borderRadius: 2, pointerEvents: 'auto',
+                        transform: `translate(-50%, -50%) scale(${counterScale})`, ...h.pos,
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              {canvasTool === 'canvas' && (
+                <>
+                  <div
+                    data-testid="creator-canvas-size-box"
+                    style={{ position: 'absolute', inset: 0, border: '2px solid #3b82f6', background: 'rgba(59,130,246,0.05)', pointerEvents: 'none', boxSizing: 'border-box' }}
+                  />
+                  {[
+                    { id: 'e', pos: { top: '50%', right: 0, cursor: 'ew-resize' } },
+                    { id: 's', pos: { bottom: 0, left: '50%', cursor: 'ns-resize' } },
+                    { id: 'se', pos: { bottom: 0, right: 0, cursor: 'se-resize' } },
+                  ].map((h) => (
+                    <div
+                      key={h.id}
+                      data-testid={`creator-canvas-size-handle-${h.id}`}
+                      onPointerDown={(e) => startCanvasSizeDrag(e, h.id)}
+                      onMouseDown={stopOverlay}
+                      style={{
+                        position: 'absolute', width: 14, height: 14, background: '#3b82f6',
+                        border: '2px solid rgba(0,0,0,.5)', borderRadius: 2, pointerEvents: 'auto',
+                        transform: `translate(-50%, -50%) scale(${counterScale})`, ...h.pos,
+                      }}
+                    />
+                  ))}
+                </>
+              )}
+              {pins.map((pin, i) => (
+                <div
+                  key={`${pin.id}-${i}`}
+                  data-testid="creator-canvas-pin-dot"
+                  data-pin-id={pin.id}
+                  title={`${pin.id} (${pin.x}, ${pin.y})`}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setSelectedPinIdx(i);
+                    setTab('pins');
+                    if (!placing) startCanvasPinDrag(e, i);
+                  }}
+                  onMouseDown={stopOverlay}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute', left: pin.x, top: pin.y, width: 14, height: 14,
+                    transform: `translate(-50%, -50%) scale(${counterScale})`,
+                    borderRadius: '50%', background: pinDotColor(pin, selectedPinIdx === i),
+                    border: '2px solid #fff', zIndex: 25, cursor: placing ? 'crosshair' : 'move',
+                    pointerEvents: 'auto', boxShadow: '0 1px 4px rgba(0,0,0,.5)',
+                  }}
+                />
+              ))}
+            </div>
+            <div
+              data-testid="creator-canvas-edit-toolbar"
+              onPointerDown={stopOverlay}
+              onMouseDown={stopOverlay}
+              onWheel={stopOverlay}
+              style={{
+                position: 'absolute', left: 0, top: 0,
+                transform: `translateY(calc(-100% - ${8 * counterScale}px)) scale(${counterScale})`,
+                transformOrigin: 'bottom left',
+                display: 'flex', gap: 4, padding: '4px 6px', alignItems: 'center',
+                background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 999,
+                pointerEvents: 'auto', zIndex: 50, whiteSpace: 'nowrap', boxShadow: '0 4px 14px rgba(0,0,0,.35)',
+              }}
+            >
+              <button
+                type="button"
+                data-testid="creator-canvas-tool-addpin"
+                aria-pressed={placing}
+                onClick={() => { if (placing) { setPlacing(false); } else { selectCanvasTool('pins'); } }}
+                style={{ ...btnStyle(placing), padding: '3px 8px', borderRadius: 999 }}
+              >
+                Add Pin
+              </button>
+              <button
+                type="button"
+                data-testid="creator-canvas-tool-bounds"
+                aria-pressed={canvasTool === 'bounds'}
+                onClick={() => selectCanvasTool('bounds')}
+                style={{ ...btnStyle(canvasTool === 'bounds'), padding: '3px 8px', borderRadius: 999 }}
+              >
+                Bounds
+              </button>
+              <button
+                type="button"
+                data-testid="creator-canvas-tool-canvas"
+                aria-pressed={canvasTool === 'canvas'}
+                onClick={() => selectCanvasTool('canvas')}
+                style={{ ...btnStyle(canvasTool === 'canvas'), padding: '3px 8px', borderRadius: 999 }}
+              >
+                Canvas
+              </button>
+              <button
+                type="button"
+                data-testid="creator-canvas-tool-done"
+                onClick={() => { setCanvasEdit(false); setPlacing(false); }}
+                style={{ ...btnStyle(true), padding: '3px 8px', borderRadius: 999 }}
+              >
+                Done
+              </button>
+            </div>
+          </div>,
+          portalTarget,
+        )
+      : null;
+
   const zoomBar = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text3)' }}>
       <button type="button" style={btnStyle(false)} onClick={() => setZoomOverride(Math.max(0.2, scale - 0.25))}>−</button>
@@ -852,8 +1267,95 @@ export default function ComponentCreatorPanel({
             {manifestObj?.logicKind === 'wasm' ? ' · WASM logic' : ''}
           </div>
         </div>
+        <button
+          type="button"
+          data-testid="creator-edit-on-canvas"
+          aria-pressed={canvasEdit}
+          disabled={!onPlaceCreatorComponent && boundInstances.length === 0}
+          title={
+            !onPlaceCreatorComponent && boundInstances.length === 0
+              ? 'Place this component on the canvas first, then edit it there'
+              : canvasEdit
+                ? 'Exit canvas editing (or press ESC)'
+                : 'Edit bounds/pins directly on the placed canvas instance'
+          }
+          onClick={() => {
+            if (canvasEdit) { setCanvasEdit(false); setPlacing(false); }
+            else { setCanvasEdit(true); }
+          }}
+          style={{ ...btnStyle(canvasEdit), padding: '4px 8px' }}
+        >
+          Edit on canvas
+        </button>
+        <button
+          type="button"
+          data-testid="creator-api-help-btn"
+          aria-label="Component API Reference"
+          aria-expanded={showApiHelp}
+          title="Unified Component API v1 Reference"
+          onClick={() => setShowApiHelp((v) => !v)}
+          style={{ ...btnStyle(showApiHelp), padding: '4px 8px', fontWeight: 800 }}
+        >
+          ?
+        </button>
         <button type="button" onClick={() => setHiddenFolder(folderType)} style={{ ...btnStyle(false), padding: '4px 8px' }} title="Hide designer">✕</button>
       </div>
+
+      {showApiHelp && (
+        <div
+          data-testid="creator-api-help-modal"
+          role="dialog"
+          aria-label="Unified Component API v1 Reference"
+          style={{
+            position: 'absolute', inset: 12, zIndex: 40,
+            background: 'var(--bg2)', border: '1px solid var(--accent)', borderRadius: 10,
+            boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+            display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden',
+          }}
+        >
+          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: 0.6 }}>
+              Unified Component API v1 Reference
+            </div>
+            <button
+              type="button"
+              data-testid="creator-api-help-close"
+              onClick={() => setShowApiHelp(false)}
+              style={{ ...btnStyle(false), padding: '3px 8px' }}
+            >
+              Close
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 12, fontSize: 11, lineHeight: 1.5, color: 'var(--text2)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>1. IComponent (BaseComponent)</div>
+              <div><code>init(ctx)</code>, <code>update(ctx: StepContext | number)</code>, <code>reset()</code>, <code>destroy()</code>, <code>getPin(pinId)</code>, <code>setPin(pinId, volts)</code>, <code>capabilities()</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>2. ProtocolHandler</div>
+              <div><code>protocol</code>, <code>attach(comp)</code>, <code>onTransfer(req)</code>, <code>onSelect?(selected)</code></div>
+              <div>Supported protocols: <code>'can'</code>, <code>'i2c'</code>, <code>'spi'</code>, <code>'uart'</code>, <code>'1wire'</code>, <code>'pwm'</code>, <code>'i2s'</code>, <code>'neopixel'</code>, <code>'sd'</code>, <code>'gpio'</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>3. StimulusTarget &amp; stimuli[]</div>
+              <div><code>onEnvironmentChanged(env: Record&lt;string, number | boolean | string&gt;)</code></div>
+              <div><code>manifest.stimuli[]</code> (<code>StimulusDescriptor</code>): <code>{'{ id, key, kind: "number"|"boolean"|"enum"|"string", min?, max?, default?, options? }'}</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>4. Extensions</div>
+              <div>• <strong>AnalogDevice</strong>: <code>stamp(solver)</code>, <code>onParamsChanged(params)</code> (nodes: <code>{'${id}:${pin}'}</code>, battery: <code>{'${id}:__src'}</code>)</div>
+              <div>• <strong>PhysicsDevice</strong>: <code>step(dtUs, electrical)</code>, <code>torqueInfo()</code></div>
+              <div>• <strong>HostProvider</strong>: <code>ctx.hosts</code> (<code>camera</code>, <code>network</code>, <code>location</code>, <code>audio</code>, <code>usb</code>, <code>files</code>)</div>
+              <div>• <strong>AudioSink</strong>: <code>push(samples: Int16Array, rateHz)</code>, <code>setGain(v)</code></div>
+              <div>• <strong>FaultModel</strong>: <code>injectFault(fault)</code>, <code>clearFault()</code></div>
+            </div>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 2 }}>5. ManifestV1 Schema</div>
+              <div><code>type</code>, <code>apiVersion: 1</code>, <code>capabilities[]</code>, <code>handlers</code>, <code>domain</code>, <code>pins[]</code>, <code>stimuli[]</code>, <code>libraries[]</code>, <code>ui</code>, <code>wasm</code>, <code>telemetry</code></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'flex', gap: 4, padding: '8px 12px 0' }} role="tablist" aria-label="Component designer tabs">
         {[['visual', 'Visual'], ['bounds', 'Bounds'], ['pins', 'Pins'], ['controls', 'Controls'], ['docs', 'Docs']].map(([id, label]) => (
@@ -892,27 +1394,6 @@ export default function ComponentCreatorPanel({
 
         {tab === 'visual' && (
           <>
-            <div>
-              <div style={labelStyle}>Start from template</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {COMPONENT_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    data-testid={`creator-template-${tpl.id}`}
-                    title={tpl.blurb}
-                    onClick={() => applyTemplate(tpl)}
-                    style={btnStyle(false)}
-                  >
-                    {tpl.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
-                Rewrites logic.ts, ui.tsx and manifest pins/attrs/controls. The WASM template
-                runs its gate logic in a WebAssembly module (JS fallback included).
-              </div>
-            </div>
             {previewStage(null)}
             {zoomBar}
             <div style={{ fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 }}>
@@ -1109,7 +1590,7 @@ export default function ComponentCreatorPanel({
             </div>
             {controls.length === 0 ? (
               <div style={{ padding: 12, textAlign: 'center', color: 'var(--text3)', fontSize: 12 }}>
-                No controls yet — Add Control, or apply the Potentiometer template.
+                No controls yet — click Add Control to create one.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1228,6 +1709,7 @@ export default function ComponentCreatorPanel({
           </div>
         )}
       </div>
+      {canvasEditOverlay}
     </div>
   );
 }

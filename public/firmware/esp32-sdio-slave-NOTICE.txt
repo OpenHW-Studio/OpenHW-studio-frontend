@@ -1,0 +1,164 @@
+esp32-sdio-slave-flash.bin — classic ESP32 SDIO-slave echo firmware (FIXEDBIN, 4 MiB)
+=====================================================================================
+
+Purpose: minimal ESP-IDF sdio_slave packet-mode firmware for the classic
+ESP32 (openhw-esp32 / esp32sc runner). It initializes the SDIO/SLC slave
+driver, prints SDIO_SLAVE_READY, then echoes each host packet back verbatim
+(printing SDIO_SLAVE_RX len=<n> on receipt and SDIO_SLAVE_ECHO_SENT len=<n>
+after queueing the send). tests/e2e/esp32-sdio-slave.spec.js proves the cell
+end to end: the browser SDIO host component (openhw-sdio-host) negotiates
+CMD5/CMD52 in its host model and pushes one CMD53-style FIFO packet through
+esp32sim_bridge_slc_host_push; the guest SLC DMA receives it; the echo
+returns through esp32sim_bridge_slc_take and is asserted as received bytes
+on the host component.
+
+Build (exact commands used, 2026-12-14; build scratch only under the FE
+worktree .tmp-vitest, removed after the build; the IDF checkout and toolchain
+were reused read-only from the pre-existing local install because the disk
+had ~13-16 GiB free, below the fetch budget — no fetch was performed):
+  project = copy of IDF examples/peripherals/sdio/slave skeleton
+            (CMakeLists.txt + main/{CMakeLists.txt,Kconfig.projbuild}),
+            main/app_main.c replaced by the source below,
+            sdkconfig.defaults: CONFIG_APP_PROJECT_VER="sdio-slave-1",
+            CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+  IDF: /home/danish1075/esp-idf-v5.5.4 @ 735507283d5b2f9fb363a1901172dbd9e847945d
+       ("v5.5.4", git describe v5.5.4), reused read-only
+  toolchain: xtensa-esp-elf esp-14.2.0_20260121 (tools.json "recommended" for
+       v5.5.4), pre-existing under ~/.espressif/tools/xtensa-esp-elf/, put on
+       PATH manually (that IDF install had only registered riscv targets)
+  export IDF_PATH=/home/danish1075/esp-idf-v5.5.4; . $IDF_PATH/export.sh
+  export PATH=$HOME/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin:$PATH
+  idf.py set-target esp32
+  idf.py build -- -j2
+
+Outputs (offsets from build/flash_args: 0x1000 / 0x8000 / 0x10000):
+  bootloader/bootloader.bin          26160 B @0x1000  sha256 4420792606d2dbd0ac3190164b53811ae4c6815996f9bfe13d6719e6bcda2d5a
+  partition_table/partition-table.bin 3072 B @0x8000  sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  sdio_slave.bin                     151072 B @0x10000 sha256 3c9a7779647bf5328f4d7e9d7e2f5900e92b7c17ba9085e33fcda05a52db708c
+Assembly: 4 MiB of 0xFF with the parts above (mirrors the S31 assembled-image
+recipe; the runner pads/truncates FIXEDBIN to the 4 MB classic flash anyway).
+Assembled sha256:
+  561ced05f4d38d01b2ac69d7c0eb2dd5ebc7c6b499d53926f8c0b3a592ae4799  esp32-sdio-slave-flash.bin
+
+Node probe on the pinned bridge (public/wasm/esp32sim-bridge.wasm sha256
+a4f5f315963a365025d69712f7a74a63ec119b3b428884274991d118ca931a23,
+esp32sim_new_bridge('esp32',4,0), mask ROM esp32sc_rev300_rom.elf kind 0,
+this image kind 5, 1M-cycle slices):
+  serial: "SDIO_SLAVE_READY", "SDIO_SLAVE_RX len=16",
+          "SDIO_SLAVE_ECHO_SENT len=16", hexdump of OPENHW-SDIO-PING
+  esp32sim_bridge_slc_host_push(payload) rc=0 after READY
+  esp32sim_bridge_slc_take frames: [00] (1 B, driver init artefact), then
+          "OPENHW-SDIO-PING" (16 B) verbatim — 4f 50 45 4e 48 57 2d 53 44 49
+          4f 2d 50 49 4e 47.
+
+Licence: application source is adapted from ESP-IDF's sdio_slave example
+(public domain / CC0, see source header) built against ESP-IDF (Apache-2.0).
+This is a firmware image, not engine code; no engine source is copied into
+this tree.
+
+--- main/app_main.c (adapted from IDF examples/peripherals/sdio/slave, CC0) ---
+/* Classic ESP32 SDIO-slave echo firmware (ESP-IDF v5.5.4 sdio_slave driver).
+ *
+ * Based on the IDF example examples/peripherals/sdio/slave (public domain),
+ * reduced to the packet-echo cell the browser SDIO host proves:
+ * initialize the SLC slave in packet mode, print SDIO_SLAVE_READY, then for
+ * each host packet: print SDIO_SLAVE_RX len=<n>, send the packet back
+ * verbatim, print SDIO_SLAVE_ECHO_SENT len=<n>.
+ */
+#include <stdio.h>
+#include "driver/sdio_slave.h"
+#include "esp_log.h"
+#include "freertos/task.h"
+#include "sdkconfig.h"
+
+#define SDIO_SLAVE_QUEUE_SIZE 11
+#define BUFFER_SIZE 128
+#define BUFFER_NUM 16
+
+static const char TAG[] = "sdio_slave_echo";
+
+DMA_ATTR uint8_t buffer[BUFFER_NUM][BUFFER_SIZE] = {};
+
+static void event_cb(uint8_t pos)
+{
+    ESP_EARLY_LOGD(TAG, "event: %d", pos);
+    if (pos == 0) {
+        sdio_slave_write_reg(0, 0);
+    }
+}
+
+void app_main(void)
+{
+    esp_err_t ret;
+    sdio_slave_config_t config = {
+        .sending_mode = SDIO_SLAVE_SEND_PACKET,
+        .send_queue_size = SDIO_SLAVE_QUEUE_SIZE,
+        .recv_buffer_size = BUFFER_SIZE,
+        .event_cb = event_cb,
+    };
+#ifdef CONFIG_SDIO_DAT2_DISABLED
+    config.flags |= SDIO_SLAVE_FLAG_DAT2_DISABLED;
+#endif
+    ret = sdio_slave_initialize(&config);
+    ESP_ERROR_CHECK(ret);
+    sdio_slave_write_reg(0, 0);
+    for (int i = 0; i < BUFFER_NUM; i++) {
+        sdio_slave_buf_handle_t handle = sdio_slave_recv_register_buf(buffer[i]);
+        assert(handle != NULL);
+        ret = sdio_slave_recv_load_buf(handle);
+        ESP_ERROR_CHECK(ret);
+    }
+    sdio_slave_set_host_intena(SDIO_SLAVE_HOSTINT_SEND_NEW_PACKET);
+    sdio_slave_start();
+    printf("SDIO_SLAVE_READY\n");
+    fflush(stdout);
+    ESP_LOGI(TAG, "slave ready");
+    for (;;) {
+        const TickType_t non_blocking = 0, blocking = portMAX_DELAY;
+        sdio_slave_buf_handle_t recv_queue[BUFFER_NUM];
+        int packet_size = 0;
+        sdio_slave_buf_handle_t handle;
+        ret = sdio_slave_recv_packet(&handle, non_blocking);
+        if (ret != ESP_ERR_TIMEOUT) {
+            recv_queue[packet_size++] = handle;
+            while (ret == ESP_ERR_NOT_FINISHED) {
+                ret = sdio_slave_recv_packet(&handle, blocking);
+                recv_queue[packet_size++] = handle;
+            }
+            ESP_ERROR_CHECK(ret);
+            int packet_len = 0;
+            for (int i = 0; i < packet_size; i++) {
+                size_t buf_len;
+                sdio_slave_recv_get_buf(recv_queue[i], &buf_len);
+                packet_len += (int)buf_len;
+            }
+            printf("SDIO_SLAVE_RX len=%d\n", packet_len);
+            fflush(stdout);
+            for (int i = 0; i < packet_size; i++) {
+                handle = recv_queue[i];
+                size_t length;
+                uint8_t *ptr = sdio_slave_recv_get_buf(handle, &length);
+                ESP_LOG_BUFFER_HEXDUMP(TAG, ptr, length, ESP_LOG_INFO);
+                void *send_args = handle;
+                ret = sdio_slave_send_queue(ptr, length, send_args, non_blocking);
+                if (ret == ESP_ERR_TIMEOUT) {
+                    ESP_LOGE(TAG, "send_queue full, discard received.");
+                    ret = sdio_slave_recv_load_buf(handle);
+                }
+                ESP_ERROR_CHECK(ret);
+            }
+            printf("SDIO_SLAVE_ECHO_SENT len=%d\n", packet_len);
+            fflush(stdout);
+        }
+        for (;;) {
+            void *send_args = NULL;
+            ret = sdio_slave_send_get_finished(&send_args, 0);
+            sdio_slave_buf_handle_t handle = (sdio_slave_buf_handle_t)send_args;
+            if (ret == ESP_ERR_TIMEOUT) break;
+            ESP_ERROR_CHECK(ret);
+            ret = sdio_slave_recv_load_buf(handle);
+            ESP_ERROR_CHECK(ret);
+        }
+        vTaskDelay(1);
+    }
+}

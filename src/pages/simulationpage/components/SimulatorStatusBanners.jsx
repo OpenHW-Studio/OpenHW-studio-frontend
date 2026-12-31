@@ -20,6 +20,12 @@ function SimulatorStatusBannersBase({
   liveGrantedEditors,
   handleRespondToLiveEditRequest,
   livePendingEditRequests,
+  liveParticipants = [],
+  livePanelTab = null,
+  onToggleLivePanel,
+  liveUnreadChatCount = 0,
+  liveMeetingEnded = false,
+  handleEndLiveMeeting,
 }) {
   return (
     <>
@@ -43,55 +49,105 @@ function SimulatorStatusBannersBase({
       )}
 
       {liveMeetingMode && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 16px', borderBottom: '1px solid var(--border)', background: 'linear-gradient(90deg, rgba(37,99,235,0.12), rgba(14,165,233,0.08))', flexShrink: 0 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '10px 16px 10px 44px',
+            borderBottom: '1px solid var(--border)',
+            background: liveMeetingEnded
+              ? 'linear-gradient(90deg, rgba(239,68,68,0.14), rgba(248,113,113,0.08))'
+              : 'linear-gradient(90deg, rgba(37,99,235,0.12), rgba(14,165,233,0.08))',
+            flexShrink: 0,
+            flexWrap: 'wrap',
+          }}
+        >
           <div style={{ minWidth: 0 }}>
             <strong style={{ display: 'block', fontSize: 13 }}>
-              {isLiveTeacher ? 'Live simulation host' : (liveCanEdit ? 'Live simulation editor' : 'Live simulation viewer')}
+              {liveMeetingEnded
+                ? 'Live meeting ended'
+                : isLiveTeacher
+                  ? 'Live simulation host'
+                  : (liveCanEdit ? 'Live simulation editor (Screen control active)' : 'Live simulation viewer')}
             </strong>
             <span style={{ color: 'var(--text3)', fontSize: 12 }}>
               Code {liveMeetingShareCode || liveSessionCode} • {liveMeetingStatus || 'Connecting'}
-              {liveMeetingParticipantCounts.students ? ` • ${liveMeetingParticipantCounts.students} student${liveMeetingParticipantCounts.students > 1 ? 's' : ''} connected` : ''}
+              {!liveMeetingEnded && liveMeetingParticipantCounts.students
+                ? ` • ${liveMeetingParticipantCounts.students} student${liveMeetingParticipantCounts.students > 1 ? 's' : ''} connected`
+                : ''}
             </span>
           </div>
-          {isLiveTeacher && (
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Btn
-              color="var(--accent)"
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(liveMeetingShareCode || liveSessionCode);
-                } catch (error) {
-                  console.error('Failed to copy live meeting code', error);
-                }
-              }}
-              title="Copy the live meeting code"
+              color={livePanelTab === 'participants' ? 'var(--accent)' : '#334155'}
+              onClick={() => onToggleLivePanel?.('participants')}
+              title="View meeting participants and screen control permissions"
             >
-              Copy Code
+              Participants ({liveParticipants.filter((p) => p.online).length || liveMeetingParticipantCounts.total || 0})
+              {isLiveTeacher && livePendingEditRequests.length > 0 ? ` • ${livePendingEditRequests.length} req` : ''}
             </Btn>
-          )}
-          {!isLiveTeacher && !liveCanEdit && (
+
             <Btn
-              color="var(--orange)"
-              onClick={handleRequestLiveEditAccess}
-              disabled={liveEditRequestPending}
-              title="Ask the teacher for edit access"
+              color={livePanelTab === 'chat' ? 'var(--accent)' : '#334155'}
+              onClick={() => onToggleLivePanel?.('chat')}
+              title="Open live meeting chat"
             >
-              {liveEditRequestPending ? 'Request Sent' : 'Request Edit Access'}
+              Chat{livePanelTab !== 'chat' && liveUnreadChatCount > 0 ? ` (${liveUnreadChatCount})` : ''}
             </Btn>
-          )}
-          {!isLiveTeacher && liveCanEdit && (
-            <Btn
-              color="var(--red)"
-              onClick={handleEndLiveEditAccess}
-              title="End your edit permission"
-            >
-              End Edit Access
-            </Btn>
-          )}
+
+            {isLiveTeacher && !liveMeetingEnded && (
+              <>
+                <Btn
+                  color="var(--accent)"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(liveMeetingShareCode || liveSessionCode);
+                    } catch (error) {
+                      console.error('Failed to copy live meeting code', error);
+                    }
+                  }}
+                  title="Copy the live meeting code"
+                >
+                  Copy Code
+                </Btn>
+                <Btn
+                  color="var(--red)"
+                  onClick={handleEndLiveMeeting}
+                  title="Stop and end this live meeting for all students"
+                >
+                  End Meeting
+                </Btn>
+              </>
+            )}
+
+            {!isLiveTeacher && !liveMeetingEnded && !liveCanEdit && (
+              <Btn
+                color="var(--orange)"
+                onClick={handleRequestLiveEditAccess}
+                disabled={liveEditRequestPending}
+                title="Ask the teacher for edit access"
+              >
+                {liveEditRequestPending ? 'Request Sent' : 'Request Edit Access'}
+              </Btn>
+            )}
+            {!isLiveTeacher && !liveMeetingEnded && liveCanEdit && (
+              <Btn
+                color="var(--red)"
+                onClick={handleEndLiveEditAccess}
+                title="End your edit permission"
+              >
+                End Edit Access
+              </Btn>
+            )}
+          </div>
         </div>
       )}
 
-      {isLiveTeacher && liveGrantedEditors.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 16px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>
+      {isLiveTeacher && !liveMeetingEnded && liveGrantedEditors.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 16px 8px 44px', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>
           <strong style={{ fontSize: 12 }}>Editors with access:</strong>
           {liveGrantedEditors.map((editor) => (
             <div key={editor.userId} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 999, border: '1px solid var(--border)', background: 'var(--card)' }}>
@@ -104,7 +160,7 @@ function SimulatorStatusBannersBase({
         </div>
       )}
 
-      {isLiveTeacher && livePendingEditRequests.length > 0 && (
+      {isLiveTeacher && !liveMeetingEnded && livePendingEditRequests.length > 0 && (
         <div className="teacher-modal" role="dialog" aria-modal="true" aria-label="Live edit requests">
           <div className="teacher-modal__backdrop" />
           <section className="teacher-modal__content simulator-share-dialog" onClick={(event) => event.stopPropagation()}>

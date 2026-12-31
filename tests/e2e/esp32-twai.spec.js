@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
 
-// ESP32 TWAI (CAN 2.0): virtual-peer frame injected via sendTwaiFrame,
-// received with the real ESP-IDF twai driver. No transceiver needed
-// (RX direction only; TX needs an ACKing peer — documented gap).
+// ESP32 TWAI (CAN 2.0): the esp32sc runner's built-in virtual peer
+// (board attr canPeer:1 — no gateway socket) injects one standard frame
+// (0x123 DEADBEEF) per second via esp32sim_can_receive; the guest receives
+// it with the real ESP-IDF twai driver. No transceiver needed.
 test.describe('ESP32 TWAI (devkit CAN RX)', () => {
   test.setTimeout(600000);
   test.beforeEach(async ({ page }) => {
@@ -19,9 +20,10 @@ test.describe('ESP32 TWAI (devkit CAN RX)', () => {
     });
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(8000);
+    await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 60000 });
     const setup = await page.evaluate(() => window.OpenHWE2E.setupCircuit({
       components: [
-        { id: 'esp1', type: 'openhw-esp32', attrs: {}, x: 100, y: 100 },
+        { id: 'esp1', type: 'openhw-esp32', attrs: { canPeer: 1 }, x: 100, y: 100 },
       ],
       wires: [],
       code: '#include \"driver/twai.h\"\nvoid setup(){Serial.begin(115200);Serial.println("CAN_READY");twai_general_config_t g=TWAI_GENERAL_CONFIG_DEFAULT((gpio_num_t)21,(gpio_num_t)22,TWAI_MODE_NORMAL);twai_timing_config_t t=TWAI_TIMING_CONFIG_500KBITS();twai_filter_config_t f=TWAI_FILTER_CONFIG_ACCEPT_ALL();if(twai_driver_install(&g,&t,&f)==ESP_OK){Serial.println("CAN_DRV_OK");}if(twai_start()==ESP_OK){Serial.println("CAN_START_OK");}}\nvoid loop(){twai_message_t m;if(twai_receive(&m,pdMS_TO_TICKS(100))==ESP_OK){Serial.print("CAN_RX:id=");Serial.print(m.identifier);Serial.print(",dlc=");Serial.print(m.data_length_code);Serial.print(",b0=");Serial.println(m.data[0]);}delay(200);}\n',

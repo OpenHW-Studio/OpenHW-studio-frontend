@@ -1,0 +1,46 @@
+esp32c5-lp-fixture.bin — ESP32-C5 LP-core guest firmware (FIXEDBIN, merged flash)
+==================================================================================
+
+Purpose: browser cell for the C5 LP remainder row
+(tests/e2e/esp32sim-lp-chips.spec.js, lp-chips lane). Adapted from stock
+ESP-IDF v5.5.4 example examples/system/ulp/lp_core/lp_timer_interrupt
+(supported targets ESP32-C5 | ESP32-C6 | ESP32-P4 per its README; LP
+program is the example's own lp_timer interrupt incrementing the shared
+ulp_lp_timer_intr_count in RTC slow RAM). The HP main is adapted only
+in its readback loop: prints LP5_BOOT_C5, the example banner, each new
+Interrupt count once, LP5_DONE_C5 at count 6 (printing continues).
+
+Build (exact recipe, 2026-12-15; engine-side lane, scratch only under
+the worktree's .tmp-vitest, toolchain not vendored):
+  export IDF_PATH=$HOME/esp-idf-v5.5.4
+  export IDF_PYTHON_ENV_PATH=$HOME/.espressif/python_env/idf5.5_py3.14_env
+  export PATH=$IDF_PYTHON_ENV_PATH/bin:$HOME/.espressif/tools/riscv32-esp-elf/esp-14.2.0_20260121/riscv32-esp-elf/bin:$HOME/.espressif/tools/xtensa-esp-elf/esp-14.2.0_20260121/xtensa-esp-elf/bin:$IDF_PATH/tools:$PATH
+  ONLY=lp-c5 sh tools/build-lp-fixtures.sh   (engine repo; guest source tools/lp-c5)
+
+Parts (offsets per build/flash_args, verified in-script: bootloader@0x2000,
+partition@0x8000, app@0x10000, --flash_size 2MB dio 80m):
+  bootloader.bin          sha256 96369a07af581720995080763891438a45ea073e8ca270847631937aa2637e11
+  partition-table.bin     sha256 7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820
+  lp_c5.bin (app, engine esp32c5/firmware/lp-c5.bin, 201776 B)
+                          sha256 366b311b5dd4d854cf8f564e95a94cd8c455d3784bcf33a3ae0266badecb981d
+Merged image (this file; engine esp32c5/firmware/lp-c5-merged.bin,
+267312 B, esptool merge_bin output, not 2 MiB padded):
+  sha256 4cdcac2e2881ff75b92367193e2908be377d7ae906e6d011d9cc5fa4a6031e25
+
+Native boot proof (engine CLI esp32sim-c5 built from md 61a30737,
+--flash-image lp-c5-merged.bin --boot rom --rom esp32c5_rev0_rom.elf
+sha256 49693d745eb4b4e6e6c77be4f5213765d545d8c7a1d9742a8a619bf596c4e27a,
+--board none --console uart0 --exit-on LP5_DONE_C5, rc=0, 0 exceptions,
+[emu] lp-core: 1830 instructions):
+  ESP-ROM:esp32c5-eco2-20250121
+  LP5_BOOT_C5
+  LP core loaded with firmware and running successfully
+  Interrupt count: 1
+  Interrupt count: 2
+  Interrupt count: 3
+  Interrupt count: 4
+  Interrupt count: 5
+  Interrupt count: 6
+  LP5_DONE_C5
+This is the lp_timer_interrupt contract the lp-chips spec asserts
+(ROM banner + loaded line + >=3 strictly-increasing readbacks).

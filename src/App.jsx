@@ -54,6 +54,8 @@ const SimulatorPage = React.lazy(
 const AdminPage = React.lazy(() => import("./pages/admin/AdminPage.jsx"));
 const AdminLoginPage = React.lazy(() => import("./pages/admin/AdminLoginPage.jsx"));
 const AdminLandingPage = React.lazy(() => import("./pages/admin/AdminLandingPage.jsx"));
+const InstituteLoginPage = React.lazy(() => import("./pages/institute/InstituteLoginPage.jsx"));
+const InstituteDashboardPage = React.lazy(() => import("./pages/institute/InstituteDashboardPage.jsx"));
 const ProjectAssessmentPage = React.lazy(() => import("./pages/ProjectAssessmentPage.jsx"));
 const ProjectsGallery = React.lazy(() => import("./pages/ProjectsGallery.jsx"));
 const ComponentsPage = React.lazy(() => import("./pages/ComponentsPage.jsx"));
@@ -115,6 +117,8 @@ const ResponsiveSimulatorRoute = ({ desktopElement, mobileElement }) => {
 const MaintenanceGuard = ({ children }) => {
   const [maintenance, setMaintenance] = React.useState(false);
   const [checking, setChecking] = React.useState(true);
+  const [sessionExpiredNotice, setSessionExpiredNotice] = React.useState(false);
+  const sessionNoticeTimerRef = React.useRef(null);
   const location = useLocation();
   const isAdminPath = location.pathname.startsWith("/admin");
 
@@ -141,47 +145,72 @@ const MaintenanceGuard = ({ children }) => {
     check();
     const interval = setInterval(check, 30000); // Check every 30s
 
+    const handleSessionExpired = (reqUrl, status, rawMessage) => {
+      if (status !== 401 || !String(reqUrl || "").includes("/api")) return;
+      const currentPath = window.location.pathname || "/";
+      const isAdm = currentPath.startsWith("/admin");
+      const isInstitute = currentPath.startsWith("/institute");
+      const isAuthPage =
+        currentPath === "/login" ||
+        currentPath === "/admin/login" ||
+        currentPath === "/institute" ||
+        currentPath === "/institute/login" ||
+        currentPath === "/signin" ||
+        currentPath === "/signup";
+      const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
+      const message = String(rawMessage || "").toLowerCase();
+
+      if (
+        !isAuthPage &&
+        hasStoredToken &&
+        (message.includes("expired") ||
+          message.includes("invalid") ||
+          message.includes("no token") ||
+          message.includes("unauthorized"))
+      ) {
+        if (isMounted) {
+          if (isAdm) adminLogout();
+          else logout();
+
+          if (!window.__sessionExpiredAlertShown) {
+            window.__sessionExpiredAlertShown = true;
+            alert("Your session has expired. Please log in again.");
+            setTimeout(() => { window.__sessionExpiredAlertShown = false; }, 3000);
+          }
+          navigate(isAdm ? "/admin/login" : isInstitute ? "/institute/login" : "/login");
+        }
+      }
+    };
+
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await originalFetch(input, init);
+      if (response.status === 401) {
+        const reqUrl = typeof input === "string" ? input : input?.url || "";
+        if (reqUrl.includes("/api")) {
+          try {
+            const cloned = response.clone();
+            const data = await cloned.json().catch(() => ({}));
+            handleSessionExpired(reqUrl, 401, data?.message || data?.error || "unauthorized");
+          } catch {
+            handleSessionExpired(reqUrl, 401, "unauthorized");
+          }
+        }
+      }
+      return response;
+    };
+
     const interceptor = axios.interceptors.response.use(
       (response) => response,
       (error) => {
         const reqUrl = error.config?.url || "";
 
         if (error.response?.status === 401 && reqUrl.includes("/api")) {
-          const currentPath = window.location.pathname || "/";
-          const isAdm = currentPath.startsWith("/admin");
-          const isAuthPage =
-            currentPath === "/login" ||
-            currentPath === "/admin/login" ||
-            currentPath === "/signin" ||
-            currentPath === "/signup";
-          const hadAuthHeader = Boolean(
-            error.config?.headers?.Authorization ||
-            error.config?.headers?.authorization
-          );
-          const hasStoredToken = Boolean(isAdm ? getAdminToken() : getToken());
-          const message = String(
+          handleSessionExpired(
+            reqUrl,
+            401,
             error.response.data?.message || error.response.data?.error || ""
-          ).toLowerCase();
-
-          if (
-            !isAuthPage &&
-            (hadAuthHeader || hasStoredToken) &&
-            (message.includes("expired") ||
-              message.includes("invalid") ||
-              message.includes("no token"))
-          ) {
-            if (isMounted) {
-              if (isAdm) adminLogout();
-              else logout();
-
-              if (!window.__sessionExpiredAlertShown) {
-                window.__sessionExpiredAlertShown = true;
-                alert("Your session has expired. Please log in again.");
-                setTimeout(() => { window.__sessionExpiredAlertShown = false; }, 3000);
-              }
-              navigate(isAdm ? "/admin/login" : "/login");
-            }
-          }
+          );
         } else if (error.response?.status === 503) {
           // Only trigger maintenance mode when the backend explicitly returns
           // a maintenance payload (never on slow network / gateway 503 / offline).
@@ -199,6 +228,10 @@ const MaintenanceGuard = ({ children }) => {
     return () => {
       isMounted = false;
       clearInterval(interval);
+      if (sessionNoticeTimerRef.current) {
+        clearTimeout(sessionNoticeTimerRef.current);
+      }
+      window.fetch = originalFetch;
       axios.interceptors.response.eject(interceptor);
     };
   }, []);
@@ -207,7 +240,54 @@ const MaintenanceGuard = ({ children }) => {
     return <MaintenancePage />;
   }
 
-  return children;
+  return (
+    <>
+      {sessionExpiredNotice && (
+        <div
+          role="alert"
+          aria-live="assertive"
+          data-testid="session-expired-toast"
+          style={{
+            position: "fixed",
+            top: "16px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 10000,
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            padding: "10px 16px",
+            borderRadius: "10px",
+            background: "#1e293b",
+            color: "#f8fafc",
+            border: "1px solid #f59e0b",
+            boxShadow: "0 10px 25px rgba(0, 0, 0, 0.35)",
+            fontSize: "13.5px",
+            fontWeight: 500,
+          }}
+        >
+          <span>Your session has expired. Please log in again.</span>
+          <button
+            type="button"
+            aria-label="Dismiss session expired notice"
+            onClick={() => setSessionExpiredNotice(false)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#94a3b8",
+              cursor: "pointer",
+              fontSize: "16px",
+              lineHeight: 1,
+              padding: "0 2px",
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {children}
+    </>
+  );
 };
 
 function ThemeToggleButton() {
@@ -244,6 +324,8 @@ function ThemeToggleButton() {
   const isAuthPage =
     location.pathname.startsWith('/classroom/sign') ||
     location.pathname === '/login' ||
+    location.pathname === '/institute' ||
+    location.pathname === '/institute/login' ||
     location.pathname === '/signup' ||
     location.pathname === '/user/signup' ||
     location.pathname === '/forgot-password' ||
@@ -603,6 +685,18 @@ export default function App() {
                     element={
                       <ProtectedRoute allowedRole="admin">
                         <AdminPage />
+                      </ProtectedRoute>
+                    }
+                  />
+
+                  {/* Institute & School IT Manager Portal (strictly separate login) */}
+                  <Route path="/institute" element={<InstituteLoginPage />} />
+                  <Route path="/institute/login" element={<InstituteLoginPage />} />
+                  <Route
+                    path="/institute/dashboard"
+                    element={
+                      <ProtectedRoute allowedRole="institute_admin" loginRoute="/institute/login">
+                        <InstituteDashboardPage />
                       </ProtectedRoute>
                     }
                   />

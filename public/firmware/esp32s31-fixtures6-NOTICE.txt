@@ -1,0 +1,5 @@
+esp32s31-i2s-fixture.bin 4f6cc5b04cbc343d97d47c4d69a3d35c91fe62ae3349170ed9224fd87e3bbb9b (merged; app 6cdb9d4b…9ae7)
+esp32s31-twai-fixture.bin 2a61e2ade17c899802ef7c566b5fc7b46fb30273b76712c1b89cd2df10c9c14e (merged; app 7e53b9ba…7818b)
+esp32s31-parlio-fixture.bin 6e0a4167572065e41a11916621fe96a1cd564380dbeefd20dfcae205b92b3cf9 (merged; app 668626cd…9b75)
+Sources: engine tools/s31-{i2s,twai,parlio}; build tools/build-s31-fixtures6.sh; evidence docs/evidence/s31-fixtures6/README.md (engine repo).
+NOTE (fixtures6 lane, uncommitted draft for main lane): I2S + TWAI-FD native-boot PASS. PARLIO native boot reaches PARLIO_NEW:0/PARLIO_EN:0 then hangs in parlio_tx_unit_transmit (engine AHB-GDMA in-trigger for PARLIO not wired; parlio_tx_do_transaction spins on TX_READY) — do not assert PARLIO_DONE on S31 FE until that engine seam lands. TWAI FE peer dispatch (wasm can-dispatch arm for S31) also does not exist yet; native proof is internal loopback.

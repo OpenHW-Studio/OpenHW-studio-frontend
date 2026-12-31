@@ -52,6 +52,11 @@ export const useEditorStore = create((set, get) => ({
     set((state) => {
       const target = state.projectFiles.find((f) => f.id === fileId || f.path === fileId);
       if (!target) return state;
+      // Binary payloads (.uf2 firmware, stored as UF2BASE64:…) are
+      // listed/downloadable in the Explorer but never opened in the
+      // text editor (defense in depth behind the Explorer click guard).
+      const lowerName = String(target.name || '').toLowerCase();
+      if (lowerName.endsWith('.uf2') || String(target.content || '').startsWith('UF2BASE64:')) return state;
 
       const nextTabs = state.openCodeTabs.includes(target.id)
         ? state.openCodeTabs

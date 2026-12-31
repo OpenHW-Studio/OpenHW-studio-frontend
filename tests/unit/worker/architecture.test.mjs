@@ -83,15 +83,10 @@ describe('architecture boundaries (plan §5, Phase 4 seed)', () => {
     assert.ok(fs.existsSync(elecPath), 'shared signal service must exist');
   });
 
-  test('bus services are provided by both runner families and consumed service-first', () => {
-    // Plan §5.3/Phase 3: _driveBoardPin + _scheduleBoardCycles +
-    // _boardCyclesNow + _boardNetOf on AVR and ARM; components prefer them
-    // with legacy fallbacks. Retirement = services primary everywhere.
+  test('bus services are provided by both runner families via ComponentContext and consumed via ctx* helpers', () => {
     for (const rel of ['src/worker/runners/avr-runner.ts', 'src/worker/runners/arm-runner-base.ts']) {
       const src = fs.readFileSync(path.join(frontendRoot, rel), 'utf8');
-      for (const svc of ['_driveBoardPin', '_scheduleBoardCycles', '_boardCyclesNow', '_boardNetOf']) {
-        assert.ok(src.includes(svc), `${rel} must provide ${svc}`);
-      }
+      assert.ok(src.includes('contextFor(') && /\.init(?:\?\.)?\(/.test(src), `${rel} must provide ComponentContext via init(adapter.contextFor(...))`);
     }
     const consumers = [
       'components/DHT-22/logic.ts',
@@ -104,12 +99,9 @@ describe('architecture boundaries (plan §5, Phase 4 seed)', () => {
     ];
     for (const rel of consumers) {
       const src = fs.readFileSync(path.join(emulatorRoot, rel), 'utf8');
-      const usesDrive = src.includes('_driveBoardPin') || src.includes('_boardCyclesNow') || src.includes('_scheduleBoardCycles') || src.includes('_boardNetOf');
-      assert.ok(usesDrive, `${rel} must consume a bus service`);
+      const usesCtx = src.includes('ctxNetOf') || src.includes('ctxDrivePin') || src.includes('ctxNowCycles') || src.includes('ctxScheduleCycles') || src.includes('ctxCyclesPerUs');
+      assert.ok(usesCtx, `${rel} must consume ComponentContext via ctx* helpers`);
     }
-    // No runner may reach into specific component logic; no component may
-    // import a runner (both directions already tested above — this pins the
-    // service names as the only bridge).
     assert.ok(true);
   });
 });

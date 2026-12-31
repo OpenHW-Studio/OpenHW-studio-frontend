@@ -171,7 +171,8 @@ test.describe('runtime speed panel (per-board guest pace)', () => {
           // NaN, zero, the old 1%-flash, and a wildly fabricated rate) instead of
           // demanding identical samples from two different cadences.
           expect(Math.abs(shot.shown - shot.expected)).toBeLessThanOrEqual(Math.max(100, shot.expected * 0.75));
-          if (!isPy) expect(shot.title).toContain('MIPS');
+          if (!isPy && Number(shot.entry?.mips) > 0) expect(shot.title).toContain('MIPS');
+          else if (!isPy) expect(shot.title).toContain('sbc-emu');
 
           const verdict = await runP;
           expect(verdict.ok).toBe(true);

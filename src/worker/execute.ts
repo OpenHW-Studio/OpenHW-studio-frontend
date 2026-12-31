@@ -35,6 +35,17 @@ function deriveOpts(
     // (pico-emu board attach); the runner only picks the attach call.
     const ethChip = attrStr(attrs, 'ethChip', 'eth-chip', 'ethernetChip');
     if (ethChip) extra.ethChip = ethChip;
+    // Pico QSPI PSRAM + secure boot (engine `_picoemu_psram_set_size` /
+    // `_picoemu_set_secure_boot`): opt-in board attrs forwarded the same
+    // way as chip, so the runner sees them even when its boardId-gated
+    // attr lookup misses. Absent attrs forward nothing (engine defaults:
+    // no PSRAM, secure boot off).
+    const psram = attrStr(attrs, 'psram', 'psramMb');
+    if (psram) extra.psram = psram;
+    const secureBoot = attrStr(attrs, 'secureBoot', 'secure-boot');
+    if (secureBoot) extra.secureBoot = secureBoot;
+    const sbHash = attrStr(attrs, 'secureBootOtpPubkeyHash', 'otpPubkeyHash', 'otp-pubkey-hash');
+    if (sbHash) extra.secureBootOtpPubkeyHash = sbHash;
     const fixedFirmware = attrStr(attrs, 'firmware', 'fixedFirmware', 'fixed-firmware');
     if (fixedFirmware) extra.fixedFirmware = fixedFirmware;
     // Guest-clock divider (Pico tickMHz + F1/F4 clock attrs share the
@@ -73,11 +84,20 @@ export async function createRunnerForBoard(
     if (t.includes('openhw-rp4a') || t.includes('openhw-pi3') || t.includes('openhw-pi4') || t.includes('openhw-pi5')
         || t.includes('raspberry-pi-3') || t.includes('raspberry-pi-4') || t.includes('raspberry-pi-5')
         || t === 'pi3' || t === 'pi4' || t === 'pi5') {
-        // attrs.engine is a user-visible selector on these boards. Both
+        // attrs.engine is a user-visible selector on these boards. All
         // values are RUNNABLE now: pyodide is the unchanged peripheral model
-        // (default), unkernel boots a real Debian aarch64 guest in WASM.
-        // rp4b above keeps its fixed sbc-emu identity; never route here.
+        // (default), unkernel boots a real Debian aarch64 guest in WASM,
+        // and sbc-emu (rp4a only) boots the snapshot Linux guest — the
+        // merged RPi 4B identity; legacy rp4b types are caught above.
         const engine = resolveBoardEngineRequest(comp);
+        if (engine.engine === 'sbc-emu' && engine.wired) {
+            if (engine.family === 'pi3') {
+                const { Pi3SbcEmuRunner } = await import('./runners/sbcemu-pi3-runner.ts');
+                return new Pi3SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+            }
+            const { SbcEmuRunner } = await import('./runners/sbcemu-runner.ts');
+            return new SbcEmuRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
+        }
         if (engine.engine === 'unkernel' && engine.wired) {
             const { UnkernelRunner } = await import('./runners/unkernel-runner.ts');
             return new UnkernelRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
@@ -85,10 +105,12 @@ export async function createRunnerForBoard(
         const { RpiPyodideRunner } = await import('./runners/rpi-pyodide-runner.ts');
         return new RpiPyodideRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType, requestedEngine: engine.requested } as any);
     }
-    // Pico (RP2040) + Pico 2 (RP2350) over pico-emu. Matches openhw-pico,
-    // openhw-pico-2/-w/2-w/-eth/-2-eth + wokwi aliases. boardType flows into
-    // options so the runner picks arch (M0 vs M33/RV32) without extra plumbing.
-    if (t.includes('pico') || t.includes('rp2040') || t.includes('rp2350') || t.includes('2350')) {
+    // Pico (RP2040) + Pico 2 (RP2350) + RP2354B (Clintech Pico class)
+    // over pico-emu. Matches openhw-pico, openhw-pico-2/-w/2-w/-eth/-2-eth,
+    // openhw-pico-2354b/openhw-rp2354b + wokwi aliases. boardType flows into
+    // options so the runner picks arch (M0 vs M33/RV32) and chip variant
+    // (_picoemu_set_chip) without extra plumbing.
+    if (t.includes('pico') || t.includes('rp2040') || t.includes('rp2350') || t.includes('2350') || t.includes('2354') || t.includes('clintech')) {
         const { PicoRunner } = await import('./runners/pico-runner.ts');
         return new PicoRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
@@ -106,14 +128,9 @@ export async function createRunnerForBoard(
         const { Esp32ScRunner } = await import('./runners/esp32sc-runner.ts');
         return new Esp32ScRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
-    // STM32F1 Blue Pill + variants over stm32f1-emu (chip opt: c8/cb/rc,
-    // maple_mini, nucleo_f103rb, gd32_*). maple/nucleo/gd32 aliases included.
-    if (t.includes('stm32') && (t.includes('f1') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('103') || t.includes('maple') || t.includes('nucleo') || t.includes('gd32'))) {
-        const { Stm32f1Runner } = await import('./runners/stm32f1-runner.ts');
-        return new Stm32f1Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
-    }
-    // STM32F4 Discovery + variants over stm32f4-emu (chip opt: F401/F411/F407/F407VE/F429).
-    if (t.includes('stm32') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
+    // All STM32 boards (F1/GD32F1, F4, WB55 / Flipper Zero) run on the
+    // unified stm32f4-emu (stm32-periph-wasm) engine via Stm32f4Runner.
+    if (t.includes('stm32') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('maple') || t.includes('nucleo') || t.includes('gd32') || t.includes('wb55') || t.includes('flipper') || t.includes('f4') || t.includes('407') || t.includes('401') || t.includes('411') || t.includes('429') || t.includes('discovery')) {
         const { Stm32f4Runner } = await import('./runners/stm32f4-runner.ts');
         return new Stm32f4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
@@ -129,6 +146,12 @@ export async function createRunnerForBoard(
     if (t.includes('8086') || t.includes('8088') || t.includes('8085') || t.includes('8051') || t.includes('mcs-51') || t.includes('mcs51') || t.includes('6502') || t.includes('z80') || t.includes('z-80') || t.includes('rv32') || t.includes('risc') || t.includes('retro')) {
         const { RetroRunner } = await import('./runners/retro-runner.ts');
         return new RetroRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
+    }
+    // Arduino UNO R4 (RA4M1) Minima + WiFi over @danish9661/uno-r4-emulator:
+    // dual-worker session (RA4M1 + ESP32-S3 coprocessor for WiFi).
+    if (t.includes('uno-r4') || t.includes('uno_r4') || t.includes('unor4') || t.includes('ra4m1')) {
+        const { UnoR4Runner } = await import('./runners/uno-r4-runner.ts');
+        return new UnoR4Runner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);
     }
     const { AVRRunner } = await import('./runners/avr-runner.ts');
     return new AVRRunner(hexData, componentsDef, wiresDef, onStateUpdate, { ...merged, boardType } as any);

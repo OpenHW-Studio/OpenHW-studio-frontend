@@ -17,7 +17,6 @@ import {
   FileCheck2,
   Eye
 } from 'lucide-react';
-import { ARDUINO_CERTIFICATION_DOMAINS } from '../services/certification/certificateService';
 import ThemeToggleSlider from '../components/ThemeToggleSlider';
 import CertificateModal from '../components/certification/CertificateModal';
 
@@ -48,13 +47,15 @@ export default function CertificateVerifyPage() {
     return () => observer.disconnect();
   }, []);
 
-  const formattedCertId = (certId || 'OHW-ARD-2026-NODE').toUpperCase();
+  const formattedCertId = (certId || '').trim().toUpperCase();
 
   // ── Fetch Verification Data from Backend Ledger ─────────────────────────────
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
     setError(null);
+    setCertData(null);
+    setShowModal(false);
 
     fetch(`/api/certificates/verify/${encodeURIComponent(formattedCertId)}`)
       .then(async (res) => {
@@ -95,11 +96,9 @@ export default function CertificateVerifyPage() {
         day: 'numeric',
         year: 'numeric'
       }).format(new Date(certData.issuedAt))
-    : 'September 2026';
+    : 'Unavailable';
 
-  const domainsToDisplay = certData?.domains && certData.domains.length > 0
-    ? certData.domains
-    : ARDUINO_CERTIFICATION_DOMAINS;
+  const domainsToDisplay = certData?.domains || [];
 
   return (
     <div className="verify-page-wrapper">
@@ -338,7 +337,7 @@ export default function CertificateVerifyPage() {
               }}
             />
             <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--v-text-main)' }}>
-              Verifying Credential on OpenHW Ledger...
+              Checking certificate…
             </div>
             <div style={{ fontSize: '12px', color: 'var(--v-text-muted)', marginTop: '4px' }}>
               Querying cryptographic records for ID: {formattedCertId}
@@ -367,14 +366,14 @@ export default function CertificateVerifyPage() {
               </div>
               <div>
                 <div style={{ fontSize: '18px', fontWeight: 800, color: 'var(--v-text-main)' }}>
-                  Unverified Credential Record
+                  Certificate could not be verified
                 </div>
                 <div style={{ fontSize: '13px', color: 'var(--v-text-muted)', marginTop: '4px', lineHeight: 1.5 }}>
-                  The credential identifier <code style={{ color: '#ef4444', fontWeight: 700 }}>{formattedCertId}</code> could not be validated against the OpenHW Studio Academic Ledger.
+                  {error}
                 </div>
                 <div style={{ marginTop: '16px' }}>
                   <Link to="/certifications" className="verify-nav-btn">
-                    Browse Valid Certifications
+                    Browse certifications
                   </Link>
                 </div>
               </div>
@@ -408,15 +407,15 @@ export default function CertificateVerifyPage() {
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: '20px', fontWeight: '800', color: 'var(--v-text-main)' }}>
-                      Authentic Credential Verified
+                      Certificate verified
                     </span>
                     <span className="verify-status-badge">
                       <CheckCircle2 size={13} />
-                      LEDGER VALIDATED
+                      ISSUED RECORD
                     </span>
                   </div>
                   <div style={{ fontSize: '13px', color: 'var(--v-text-muted)', marginTop: '2px' }}>
-                    OpenHW Studio • FOSSEE Academic Credentialing Ledger
+                    OpenHW Studio certificate registry
                   </div>
                 </div>
               </div>
@@ -511,7 +510,7 @@ export default function CertificateVerifyPage() {
             <div className="verify-details-grid">
               <div className="verify-detail-item">
                 <div style={{ fontSize: '11px', color: 'var(--v-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: '700' }}>
-                  Conferred Specification
+                  Certificate
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: '800', color: 'var(--v-text-main)', marginTop: '4px' }}>
                   {certData.trackTitle}
@@ -523,13 +522,10 @@ export default function CertificateVerifyPage() {
 
               <div className="verify-detail-item">
                 <div style={{ fontSize: '11px', color: 'var(--v-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: '700' }}>
-                  Conferring Authority
+                  Issuer
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: '800', color: 'var(--v-text-main)', marginTop: '4px' }}>
-                  OpenHW Studio Consortium
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--v-text-muted)', marginTop: '2px' }}>
-                  FOSSEE • IIT Bombay
+                  {certData.issuerName || (certData.trackCode === 'COMM' ? 'OpenHW Community Studio' : 'OpenHW Studio • FOSSEE, IIT Bombay')}
                 </div>
               </div>
 
@@ -538,22 +534,19 @@ export default function CertificateVerifyPage() {
                   Laboratory Scope
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: '800', color: 'var(--v-text-main)', marginTop: '4px' }}>
-                  {certData.totalProjectsRequired} Simulation Labs
+                  {certData.totalProjectsRequired} {certData.totalProjectsRequired === 1 ? 'simulation lab' : 'simulation labs'}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--v-emerald)', marginTop: '2px', fontWeight: 700 }}>
-                  100% Practical Coursework
+                  {certData.projectsCompletedCount} completed
                 </div>
               </div>
 
               <div className="verify-detail-item">
                 <div style={{ fontSize: '11px', color: 'var(--v-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: '700' }}>
-                  Date of Conferral
+                  Issued on
                 </div>
                 <div style={{ fontSize: '15px', fontWeight: '800', color: 'var(--v-text-main)', marginTop: '4px' }}>
                   {formattedDate}
-                </div>
-                <div style={{ fontSize: '12px', color: 'var(--v-text-muted)', marginTop: '2px' }}>
-                  Permanently Recorded
                 </div>
               </div>
             </div>
@@ -575,52 +568,32 @@ export default function CertificateVerifyPage() {
               </div>
             )}
 
-            {/* Evaluated Engineering Domains */}
-            <div style={{ marginBottom: '28px' }}>
-              <div style={{ fontSize: '12px', fontWeight: '800', color: 'var(--v-text-muted)', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                Evaluated Engineering Domains
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                {domainsToDisplay.map((domain, idx) => (
-                  <div key={domain.domain} className="verify-domain-item">
-                    <div>
-                      <div style={{ fontSize: '13px', fontWeight: '700', color: 'var(--v-text-main)' }}>
-                        Domain 0{idx + 1}: {domain.domain}
+            {domainsToDisplay.length > 0 && (
+              <div style={{ marginBottom: '28px' }}>
+                <div style={{ fontSize: '12px', fontWeight: '800', color: 'var(--v-text-muted)', marginBottom: '12px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  {certData.trackCode === 'COMM' ? 'Completed adventure content' : 'Evaluated engineering domains'}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {domainsToDisplay.map((domain, idx) => (
+                    <div key={`${domain.domain}-${idx}`} className="verify-domain-item">
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: '700', color: 'var(--v-text-main)' }}>
+                          {domain.domain}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--v-text-muted)', marginTop: '3px' }}>
+                          {domain.skills.join(' • ')}
+                        </div>
                       </div>
-                      <div style={{ fontSize: '11px', color: 'var(--v-text-muted)', marginTop: '3px' }}>
-                        {domain.skills.join(' • ')}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--v-emerald)', fontSize: '11px', fontWeight: '800', flexShrink: 0 }}>
+                        <CheckCircle2 size={14} />
+                        <span>Verified</span>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--v-emerald)', fontSize: '11px', fontWeight: '800', flexShrink: 0 }}>
-                      <CheckCircle2 size={14} />
-                      <span>Verified</span>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Cryptographic Ledger Footer */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                borderTop: '1px solid var(--v-border)',
-                paddingTop: '20px',
-                fontSize: '11px',
-                color: 'var(--v-text-muted)',
-                flexWrap: 'wrap',
-                gap: 8
-              }}
-            >
-              <div>
-                Verification record cryptographically generated against OpenHW interactive simulation logs.
-              </div>
-              <div style={{ fontFamily: 'monospace', color: 'var(--v-text-sub)', fontWeight: 700 }}>
-                SHA-256 LEDGER INTEGRITY VALIDATED
-              </div>
-            </div>
 
           </div>
         )}
@@ -632,19 +605,7 @@ export default function CertificateVerifyPage() {
         <CertificateModal
           isOpen={showModal}
           onClose={() => setShowModal(false)}
-          user={{
-            name: certData.recipientName,
-            school: certData.recipientSchool,
-            email: certData.recipientEmailMasked
-          }}
-          track={certData.track}
-          trackTitle={certData.trackTitle}
-          issueDate={certData.issuedAt ? new Date(certData.issuedAt) : new Date()}
-          certIdOverride={certData.certId}
-          customSvg={certData.customSvg}
-          issuerName={certData.issuerName}
-          description={certData.description}
-          accentColor={certData.accentColor}
+          verifiedCertificate={certData}
         />
       )}
     </div>

@@ -36,15 +36,24 @@ function gatewayUrlFromEnv(): string {
     }
 }
 
+// Default port must match the unified gateway's listen port (5030, see
+// openhw-unified-gateway main.go + docs). The previous 5099 default dialed
+// a dead port: STM32F4 eth cells (F429/F407VE) never connected, so no TX
+// reached the gateway and DHCP stalled — while the engine rig (5030) and
+// the F407 cell (run against a 5099-era gateway) passed.
 export const GATEWAY_DEFAULT_URL =
-    gatewayUrlFromEnv() || 'ws://127.0.0.1:5099/api/network-gateway';
+    gatewayUrlFromEnv() || 'ws://127.0.0.1:5030/api/network-gateway';
 
-export const GATEWAY_PRIVATE_URL = 'ws://127.0.0.1:5099/api/network-gateway';
+export const GATEWAY_PRIVATE_URL = 'ws://127.0.0.1:5030/api/network-gateway';
+
+function isLoopbackGatewayUrl(url: string): boolean {
+    return /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(url);
+}
 
 export function resolveGatewayUrl(attrUrl?: string, isPrivate?: boolean, runnerUrl?: string): string {
     const cleanAttr = String(attrUrl || '').trim();
-    if (cleanAttr) return cleanAttr;
-    if (isPrivate) return GATEWAY_PRIVATE_URL;
+    if (isPrivate === true) return cleanAttr || GATEWAY_PRIVATE_URL;
+    if (cleanAttr && !(isPrivate === false && isLoopbackGatewayUrl(cleanAttr))) return cleanAttr;
     try {
         const env = (import.meta.env || {}) as unknown as Record<string, string | undefined>;
         const pub = String(env.VITE_PUBLIC_GATEWAY_URL || '').trim();

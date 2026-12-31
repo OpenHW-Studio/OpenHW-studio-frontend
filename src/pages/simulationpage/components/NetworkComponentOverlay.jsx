@@ -5,6 +5,12 @@ const BleTabContent = lazy(() => import('./BleConfigOverlay'));
 
 const hasWifiOrEth = (type) => {
   const t = String(type || '').toLowerCase();
+  // ESP32-P4 and ESP32-H2 silicon has no Wi-Fi radio (no SOC_WIFI caps);
+  // their registry rows carry no-wifi-silicon and the runner Wi-Fi relay
+  // stays off. Never offer a Wi-Fi gateway tab for them.
+  if (t.includes('esp32p4') || t.includes('esp32-p4') || t.includes('esp32h2') || t.includes('esp32-h2')) {
+    return false;
+  }
   return (
     t.includes('esp32') ||
     t.includes('pico-w') ||
@@ -24,6 +30,11 @@ const hasBle = (type) => {
     t.includes('esp32s3') ||
     t.includes('esp32c3') ||
     t.includes('esp32c6') ||
+    // BLE is proven in-browser on H2 (esp32sim-h2-ble.spec.js) and
+    // S31 (esp32sim-s31-ble.spec.js); P4 has no radio and C61 has no BLE
+    // cell yet.
+    t.includes('esp32h2') ||
+    t.includes('esp32s31') ||
     t.includes('pico-w') ||
     t.includes('pico-2-w') ||
     t.includes('pico2-w') ||
@@ -73,10 +84,11 @@ const NetworkPanel = ({
     try { window.localStorage.setItem(`openhw-net-tab-${comp.id}`, tab); } catch { /* ignore */ }
   };
   const [detectMsg, setDetectMsg] = useState('');
+  const [detectStatus, setDetectStatus] = useState('idle'); // 'idle' | 'found' | 'missing'
 
-  const currentUrl = String(comp.attrs?.netGatewayUrl || gatewayAddress || 'ws://127.0.0.1:5099/api/network-gateway');
+  const currentUrl = String(comp.attrs?.gatewayUrl || comp.attrs?.netGatewayUrl || gatewayAddress || 'ws://127.0.0.1:5030/api/network-gateway');
   const portMatch = currentUrl.match(/:(\d+)/);
-  const currentPort = portMatch ? portMatch[1] : '5099';
+  const currentPort = portMatch ? portMatch[1] : '5030';
 
   const applyPortOrUrl = (raw) => {
     const val = String(raw || '').trim();
@@ -84,22 +96,30 @@ const NetworkPanel = ({
     const nextUrl = /^\d+$/.test(val)
       ? `ws://127.0.0.1:${val}/api/network-gateway`
       : val;
+    setDetectStatus('idle');
+    setDetectMsg('');
+    updateComponentAttr?.(comp.id, 'gatewayUrl', nextUrl);
     updateComponentAttr?.(comp.id, 'netGatewayUrl', nextUrl);
   };
 
   const handleDetectGateway = async () => {
     setDetectMsg('Scanning...');
-    const candidates = ['5099', '5030', '5031', '5032', '5033', '5034', '5035'];
+    setDetectStatus('idle');
+    const candidates = Array.from(new Set([currentPort, '5030', '5099', '5031', '5032', '5033', '5034', '5035']));
     for (const p of candidates) {
-      try {
-        const res = await fetch(`http://127.0.0.1:${p}/api/status`, { signal: AbortSignal.timeout(600) });
-        if (res.ok) {
-          applyPortOrUrl(p);
-          setDetectMsg(`Found :${p}`);
-          return;
-        }
-      } catch { /* try next */ }
+      for (const path of ['/api/status', '/health']) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${p}${path}`, { signal: AbortSignal.timeout(600) });
+          if (res.ok) {
+            applyPortOrUrl(p);
+            setDetectStatus('found');
+            setDetectMsg(`Found :${p}`);
+            return;
+          }
+        } catch { /* try next */ }
+      }
     }
+    setDetectStatus('missing');
     setDetectMsg('Not found');
   };
 
@@ -351,7 +371,7 @@ const NetworkPanel = ({
                 type="text"
                 data-testid={`network-private-port-${comp.id}`}
                 value={currentPort}
-                placeholder="5099"
+                placeholder="5030"
                 onChange={(e) => applyPortOrUrl(e.target.value)}
                 onClick={(e) => e.stopPropagation()}
                 style={{
@@ -374,9 +394,19 @@ const NetworkPanel = ({
                   handleDetectGateway();
                 }}
                 style={{
-                  background: 'var(--card, #334155)',
-                  color: 'var(--text, #f8fafc)',
-                  border: '1px solid var(--border, #475569)',
+                  background:
+                    detectStatus === 'found'
+                      ? '#16a34a'
+                      : detectStatus === 'missing'
+                        ? '#dc2626'
+                        : '#ffffff',
+                  color: detectStatus === 'idle' ? '#0f172a' : '#ffffff',
+                  border:
+                    detectStatus === 'found'
+                      ? '1px solid #15803d'
+                      : detectStatus === 'missing'
+                        ? '1px solid #b91c1c'
+                        : '1px solid #cbd5e1',
                   borderRadius: '5px',
                   padding: '5px 8px',
                   fontSize: '11px',
@@ -426,6 +456,60 @@ const NetworkPanel = ({
       </div>
     </div>
   );
+};
+
+// --- Overlay anchor layering -------------------------------------------------
+// Scene components stack by base z (image 0, breadboard 2, others 5; selected
+// 10) with DOM order breaking ties. These overlay buttons render in a top
+// layer (zIndex 15) so they stay clickable, but an anchor corner covered by
+// a component stacked above the board would draw the button on top of that
+// other component (e.g. a board's gear printed on an overlapping display).
+// Pick the first corner (TR, TL, BR, BL) whose button rect is not covered by
+// anything stacked above this component; null means every corner is covered.
+const overlayBaseZ = (c) => {
+  const t = String(c?.type || '');
+  if (t === 'openhw-image') return 0;
+  if (t.startsWith('wokwi-breadboard') || t.startsWith('openhw-breadboard')) return 2;
+  return 5;
+};
+const overlayRect = (c) => {
+  const x = Number(c?.x) || 0;
+  const y = Number(c?.y) || 0;
+  const w = Number(c?.w) || 60;
+  const h = Number(c?.h) || 60;
+  const rot = Number(c?.rotation) || 0;
+  if (rot === 90 || rot === 270) {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    return { x: cx - h / 2, y: cy - w / 2, w: h, h: w };
+  }
+  return { x, y, w, h };
+};
+const rectsOverlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const findVisibleAnchor = (comp, allComps, rightInset, occupied = []) => {
+  const r = overlayRect(comp);
+  const idx = (allComps || []).findIndex((c) => c.id === comp.id);
+  const baseZ = overlayBaseZ(comp);
+  const coverers = (allComps || [])
+    .filter((c, i) => {
+      if (c.id === comp.id || c.isGhost) return false;
+      const z = overlayBaseZ(c);
+      return z > baseZ || (z === baseZ && i > idx);
+    })
+    .map(overlayRect);
+  const corners = [
+    { left: r.x + r.w - rightInset, top: r.y - 10 },
+    { left: r.x - 14, top: r.y - 10 },
+    { left: r.x + r.w - rightInset, top: r.y + r.h - 10 },
+    { left: r.x - 14, top: r.y + r.h - 10 },
+  ];
+  for (const corner of corners) {
+    const btn = { x: corner.left, y: corner.top, w: 24, h: 24 };
+    if (occupied.some((o) => rectsOverlap(btn, o))) continue;
+    if (coverers.some((cr) => rectsOverlap(btn, cr))) continue;
+    return corner;
+  }
+  return null;
 };
 
 export const NetworkComponentOverlay = React.memo(({
@@ -521,9 +605,21 @@ export const NetworkComponentOverlay = React.memo(({
 
   if (networkCapableComps.length === 0 && programmableComps.length === 0) return null;
 
+  const isLoopbackUrl = (u) => /^wss?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(String(u || '').trim());
+
   const handleToggleGateway = (compId, isPrivate) => {
+    const comp = (components || []).find((c) => c.id === compId);
+    const existingUrl = String(comp?.attrs?.gatewayUrl || comp?.attrs?.netGatewayUrl || '').trim();
     updateComponentAttr?.(compId, 'privateGateway', isPrivate ? 'true' : 'false');
-    updateComponentAttr?.(compId, 'gateway', isPrivate ? '1' : '0');
+    updateComponentAttr?.(compId, 'gateway', '1');
+    if (isPrivate) {
+      const nextUrl = existingUrl || 'ws://127.0.0.1:5030/api/network-gateway';
+      updateComponentAttr?.(compId, 'gatewayUrl', nextUrl);
+      updateComponentAttr?.(compId, 'netGatewayUrl', nextUrl);
+    } else if (isLoopbackUrl(existingUrl)) {
+      updateComponentAttr?.(compId, 'gatewayUrl', '');
+      updateComponentAttr?.(compId, 'netGatewayUrl', '');
+    }
   };
 
   const handleDownloadPcap = (compId) => {
@@ -535,7 +631,7 @@ export const NetworkComponentOverlay = React.memo(({
 
   const resolveGatewayAddress = (isPrivate) => {
     if (isPrivate) {
-      return 'ws://127.0.0.1:5099/api/network-gateway';
+      return 'ws://127.0.0.1:5030/api/network-gateway';
     }
     const envUrl = import.meta.env?.VITE_PUBLIC_GATEWAY_URL || import.meta.env?.VITE_GATEWAY_URL;
     if (envUrl) return envUrl;
@@ -543,25 +639,33 @@ export const NetworkComponentOverlay = React.memo(({
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       return `${proto}//${window.location.host}/api/network-gateway`;
     }
-    return 'ws://127.0.0.1:5099/api/network-gateway';
+    return 'ws://127.0.0.1:5030/api/network-gateway';
   };
 
   return (
     <>
       {networkCapableComps.map((comp) => {
         const isMenuOpen = activeMenuCompId === comp.id;
-        const isPrivate = comp.attrs?.privateGateway === 'true' || comp.attrs?.gateway === '1';
+        // Single source of truth matching the worker runners: `gateway: "1"` only
+        // opts the board into networking; `privateGateway: "true"` selects Private mode.
+        const isPrivate = String(comp.attrs?.privateGateway ?? '') === 'true';
         const st = boardStats[comp.id] || {};
+        const gearAnchor = isProgrammableBoardType(comp.type) ? findVisibleAnchor(comp, components, 10) : null;
+        const anchor = isMenuOpen
+          ? { left: (comp.x || 0) + (comp.w || 60) - 38, top: (comp.y || 0) - 10 }
+          : findVisibleAnchor(comp, components, 38, gearAnchor ? [{ x: gearAnchor.left, y: gearAnchor.top, w: 24, h: 24 }] : []);
+        if (!anchor) return null;
+        const compRect = overlayRect(comp);
         return (
           <div
             key={`wifi-overlay-${comp.id}`}
             data-comp-overlay={comp.id}
-            data-comp-overlay-ox={(comp.w || 60) - 38}
-            data-comp-overlay-oy={-10}
+            data-comp-overlay-ox={anchor.left - compRect.x}
+            data-comp-overlay-oy={anchor.top - compRect.y}
             style={{
               position: 'absolute',
-              left: (comp.x || 0) + (comp.w || 60) - 38,
-              top: (comp.y || 0) - 10,
+              left: anchor.left,
+              top: anchor.top,
               zIndex: isMenuOpen ? 1500 : 15,
             }}
           >
@@ -625,16 +729,20 @@ export const NetworkComponentOverlay = React.memo(({
           </div>
         );
       })}
-      {programmableComps.map((comp) => (
+      {programmableComps.map((comp) => {
+        const anchor = findVisibleAnchor(comp, components, 10);
+        if (!anchor) return null;
+        const compRect = overlayRect(comp);
+        return (
         <div
           key={`board-cfg-overlay-${comp.id}`}
           data-comp-overlay={comp.id}
-          data-comp-overlay-ox={(comp.w || 60) - 10}
-          data-comp-overlay-oy={-10}
+          data-comp-overlay-ox={anchor.left - compRect.x}
+          data-comp-overlay-oy={anchor.top - compRect.y}
           style={{
             position: 'absolute',
-            left: (comp.x || 0) + (comp.w || 60) - 10,
-            top: (comp.y || 0) - 10,
+            left: anchor.left,
+            top: anchor.top,
             zIndex: 15,
           }}
         >
@@ -668,7 +776,8 @@ export const NetworkComponentOverlay = React.memo(({
             </svg>
           </button>
         </div>
-      ))}
+        );
+      })}
     </>
   );
 });

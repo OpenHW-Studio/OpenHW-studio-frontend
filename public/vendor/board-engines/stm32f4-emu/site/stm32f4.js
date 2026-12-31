@@ -158,7 +158,11 @@ function buildFlashImage(bytes, base, flashSize = FLASH_SIZE) {
 function parseSpi(events, push, spec) {
     const st = spec._st || (spec._st = { inXfer: false, tx: [], rx: [] });
     const ch = spec.peripheral;
+    const tapIdx = spec._tapIdx || 0;
     for (const v of events) {
+        // Demux: taps share one per-peripheral queue; bits 28:24 carry
+        // the registering tap's index (legacy events are index 0).
+        if (((v >> 24) & 0x1F) !== tapIdx) continue;
         if (v & 0x80000000) {
             if (v & 0x40000000) { // CS asserted (LOW) -> start of transfer
                 st.inXfer = true;
@@ -203,16 +207,16 @@ function parseI2c(events, push, spec) {
     const periph = spec.peripheral;
     for (const v of events) {
         if (v & 0x80000000) {
-            if (v & 0x40000000) { // START
+            if (v & 0x40000000) { // START (bits 14:8 = matched 7-bit addr)
                 st.started = true;
-                if (spec.onStart) spec.onStart(spec.address, false);
+                if (spec.onStart) spec.onStart((v >> 8) & 0x7F, false);
             } else { // STOP
                 if (st.started && spec.onStop) spec.onStop(periph);
                 st.started = false;
             }
         } else if (v & 0x40000000) { // read-request marker (never a data byte)
             if (spec.onRead) {
-                const bytes = spec.onRead(spec.address);
+                const bytes = spec.onRead(v & 0x7F);
                 if (bytes && bytes.length) push(bytes);
             }
         } else {
@@ -675,7 +679,14 @@ export class STM32F4 {
         const ext_devices = { ...(opts.ext_devices || {}) };
         const spiDevs = [...(ext_devices.spiDevices || [])];
         const i2cDevs = [...(ext_devices.i2cDevices || [])];
+        const spiTapCounts = new Map();
         for (const s of (opts.spi || [])) {
+            // Registration order per peripheral must match the Rust
+            // tap_idx assignment (spi_tap() calls happen in this order).
+            const peri = s.peripheral;
+            const tapIdx = spiTapCounts.get(peri) || 0;
+            spiTapCounts.set(peri, tapIdx + 1);
+            s._tapIdx = tapIdx;
             spiDevs.push({
                 peripheral: s.peripheral,
                 cs: s.cs ?? null,

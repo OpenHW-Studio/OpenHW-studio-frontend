@@ -1,0 +1,52 @@
+name: Check/Restart Backend Runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      restart:
+        description: 'Send SIGTERM to backend Runner.Listener if systemd Restart= will bring it back'
+        type: boolean
+        default: false
+
+jobs:
+  check_runner:
+    runs-on: self-hosted
+    steps:
+      - name: Inspect runners & backend diag log
+        run: |
+          UNIT="actions.runner.OpenHW-Studio-openhw-studio-backend.backend.service"
+          echo "=== Restart policy ==="
+          systemctl show -p Restart,RestartUSec,ActiveState,SubState "$UNIT" || true
+          echo "=== Backend runner diag log (tail 40) ==="
+          LOG=$(ls -1t /home/admin/actions-runner/_diag/Runner_*.log 2>/dev/null | head -n1 || true)
+          if [ -n "$LOG" ]; then
+            echo "File: $LOG"
+            tail -n 40 "$LOG"
+          else
+            echo "No diag log found"
+          fi
+
+      - name: Restart backend runner (SIGTERM as admin)
+        if: ${{ inputs.restart == true }}
+        run: |
+          UNIT="actions.runner.OpenHW-Studio-openhw-studio-backend.backend.service"
+          POLICY=$(systemctl show -p Restart --value "$UNIT" 2>/dev/null || echo "")
+          echo "Restart policy: '$POLICY'"
+          PID=$(pgrep -f '/home/admin/actions-runner/bin/Runner\.Listener' | head -n1 || true)
+          echo "Backend Runner.Listener PID: '$PID'"
+          if [ -z "$PID" ]; then
+            echo "No backend Runner.Listener PID found."
+            exit 1
+          fi
+          case "$POLICY" in
+            always|on-failure|on-abnormal|on-abort)
+              kill -TERM "$PID"
+              sleep 8
+              ps -ef | grep -E '/home/admin/actions-runner/bin/Runner\.Listener' | grep -v grep || true
+              systemctl show -p ActiveState,SubState,MainPID "$UNIT" || true
+              ;;
+            *)
+              echo "Refusing to kill without auto-restart policy ('$POLICY')."
+              exit 1
+              ;;
+          esac

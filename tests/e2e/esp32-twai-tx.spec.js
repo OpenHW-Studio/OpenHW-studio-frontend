@@ -2,8 +2,9 @@ import { test, expect } from '@playwright/test';
 
 // ESP32 TWAI-TX (guest transmit, DevKit pins 21/22): real ESP-IDF twai
 // driver installs + starts, then twai_transmit sends one standard frame
-// (id 0x123 = 291). Runner §E1 polls the virtual peer's getTwaiTx capture
-// and surfaces new frames as HOST_TWAI_TX: — the cell asserts BOTH the
+// (id 0x123 = 291). The esp32sc runner's virtual peer (board attr
+// canPeer:1) drains esp32sim_can_take and surfaces new frames on the
+// serial tap as HOST_TWAI_TX: — the cell asserts BOTH the
 // firmware self-report (TWAI_TX_OK:291) AND the engine-observed capture
 // with matching id. If twai_transmit never succeeds (no ACK from the
 // peer) the cell fails loudly — that is the honest ACK answer, not a
@@ -26,9 +27,10 @@ test.describe('ESP32 TWAI-TX (devkit guest transmit)', () => {
     });
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(8000);
+    await page.waitForFunction(() => !!window.OpenHWE2E, null, { timeout: 60000 });
     const setup = await page.evaluate((code) => window.OpenHWE2E.setupCircuit({
       components: [
-        { id: 'esp1', type: 'openhw-esp32', attrs: {}, x: 100, y: 100 },
+        { id: 'esp1', type: 'openhw-esp32', attrs: { canPeer: 1 }, x: 100, y: 100 },
       ],
       wires: [],
       code,

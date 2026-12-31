@@ -14,6 +14,7 @@ import {
   resolveComponentAttrString,
 } from "../utils/hardwareUtils";
 import { syncWireIds } from "../utils/powerRails";
+import { boardSkipsExplorerFiles } from "../../../worker/boards-registry";
 
 /**
  * Project-import domain, extracted verbatim from SimulatorPage.jsx.
@@ -97,7 +98,7 @@ export function useProjectImport({
       setWires(normalizedConnections);
 
       const importedBoards = normalizedComponents.filter((c) =>
-        /(arduino|rp2040|pico|esp32|stm32|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type),
+        /(arduino|rp2040|pico|esp32|stm32|flipper|8086|8088|8085|8051|mcs-51|6502|z80|rv32|risc|retro|microbit|nrf52|openhw-pi3|openhw-pi4|openhw-pi5|openhw-rp4a|openhw-rp4b)/i.test(c.type),
       );
       let normalizedFiles = normalizeProjectFiles(
         Array.isArray(meta?.projectFiles) ? meta.projectFiles : [],
@@ -105,8 +106,9 @@ export function useProjectImport({
 
       // Backward compatibility: older exports stored only top-level `code`.
       if (normalizedFiles.length === 0 && typeof meta?.code === "string" && meta.code.trim()) {
-        if (importedBoards.length > 0) {
-          normalizedFiles = importedBoards.map((bc, idx) => {
+        const creatableBoards = importedBoards.filter((bc) => !boardSkipsExplorerFiles(bc.type));
+        if (creatableBoards.length > 0) {
+          normalizedFiles = creatableBoards.map((bc, idx) => {
             const boardKind = normalizeBoardKind(bc.type);
             const fileName = getDefaultMainFileName(boardKind, bc.id, {});
             const path = `project/${bc.id}/${fileName}`;

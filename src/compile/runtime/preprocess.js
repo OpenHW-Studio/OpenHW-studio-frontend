@@ -125,6 +125,18 @@ function extractInoPrototypesAndRewrite(inoTabs) {
       pending = [];
     };
 
+    // Every `continue` below must still track brace depth: a line such as
+    // `void setup(){ Serial.begin(115200);` opens a brace AND ends with
+    // `;`, so the declaration-flush branch used to skip counting and the
+    // whole function body was then misread as top-level declarations
+    // (clang: "a type specifier is required for all declarations").
+    const countBraces = (line) => {
+      for (const ch of line) {
+        if (ch === '{') braceDepth++;
+        else if (ch === '}' && braceDepth > 0) braceDepth--;
+      }
+    };
+
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
       const trimmed = line.trim();
@@ -146,6 +158,7 @@ function extractInoPrototypesAndRewrite(inoTabs) {
           ifStack.pop();
         }
         outLines.push(line);
+        countBraces(line);
         continue;
       }
 
@@ -154,6 +167,7 @@ function extractInoPrototypesAndRewrite(inoTabs) {
         if (trimmed.startsWith('#') || (!pending.length && !trimmed)) {
           flushPending();
           outLines.push(line);
+          countBraces(line);
           continue;
         }
 
@@ -163,11 +177,43 @@ function extractInoPrototypesAndRewrite(inoTabs) {
         // If statement ended with `;` (declaration, typedef, struct forward, etc.), flush
         if (/;\s*$/.test(joined)) {
           flushPending();
+          countBraces(line);
           continue;
         }
 
-        // Check if we have a complete `<ret> <name>(<params>) [const] {`
-        const m = /^([A-Za-z_][\w:<>,\s*&*]*?)\s+([A-Za-z_]\w*)\s*\(([\s\S]*)\)\s*(const)?\s*\{/.exec(joined);
+        // Check if we have a complete `<ret> <name>(<params>) [const] {`.
+        // Balanced-paren scan for the parameter list: a greedy regex spans
+        // into single-line bodies (`void f(int x) { for (;;) { ... } }`)
+        // and mangles the generated prototype (and definition) — the
+        // matching close paren is the end of the parameter list.
+        let m = null;
+        {
+          const head = /^([A-Za-z_][\w:<>,\s*&*]*?)\s+([A-Za-z_]\w*)\s*\(/.exec(joined);
+          if (head) {
+            let depth = 0;
+            let inStr = null;
+            let close = -1;
+            for (let ci = head[0].length - 1; ci < joined.length; ci++) {
+              const ch = joined[ci];
+              if (inStr) {
+                if (ch === inStr && joined[ci - 1] !== '\\') inStr = null;
+                continue;
+              }
+              if (ch === '"' || ch === "'") { inStr = ch; continue; }
+              if (ch === '(') depth++;
+              else if (ch === ')') {
+                depth--;
+                if (depth === 0) { close = ci; break; }
+              }
+            }
+            if (close > 0) {
+              const tail = /^\s*(const)?\s*\{/.exec(joined.slice(close + 1));
+              if (tail) {
+                m = [joined.slice(0, close + 1), head[1], head[2], joined.slice(head[0].length, close), tail[1]];
+              }
+            }
+          }
+        }
         if (m) {
           const [, ret, name, rawParams, isConst] = m;
           const isSkipped = /template\s*<|class\s+|struct\s+|namespace\s+/.test(joined) || CONTROL_KW.test(ret.trim());

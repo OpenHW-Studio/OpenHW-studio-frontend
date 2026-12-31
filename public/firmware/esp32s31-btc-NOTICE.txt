@@ -1,0 +1,20 @@
+ESP32-S31 Bluetooth Classic SPP-acceptor IDF guest fixture (merged flash image)
+Provenance: engine repo tools/s31-btc/, build tools/build-s31-btc.sh (IDF v6.1 pin
+fff9895c partial clone), evidence docs/evidence/s31-btc-fixture/README.md (engine repo).
+Offsets: bootloader@0x0, ptable@0x8000, app@0x10000.
+
+esp32s31-btc-fixture.bin a3d9ad5bc4fae025b9957abbda39706371b0a42157453e8d1b4589ad454bf5e6 (merged 973296 B; app 579d3c60...)
+
+Guest: BTDM_CTRL_MODE_BR_EDR_ONLY (mode 2), SPP acceptor. Native proof:
+BTC_CTRL_INIT/ENABLE err=0x0, BTC_SPP_STARTED, BTC_TXPWR err=0x0 min=-24 max=18,
+all 21 Classic HCI commands status 0 (incl. 0x0C3A/0x0C1E validate-and-ack).
+TX power values come from the closed bt-lib table (guest-side), not engine-modelled.
+Engine VHCI session is LE-origin shared mount; classic commands answered by peer.rs.
+
+Symbols: esp32s31-btc-symbols.elf 2b0534463047cb1404fac83f2433a9b045803a8649c82650af6b4f1e535f7bfb
+(672 B, 10 symbols) via engine tools/make-ble-symbols-elf.py from the same build's app ELF
+(s31-btc.elf, lane rebuild byte-identical merged bin a3d9ad5b... verified by cmp);
+addresses incl. esp_bt_controller_init 0x40011388, _enable 0x40011652,
+esp_vhci_host_* 0x400130de/0x40013108/0x40013138, _bt_controller_bss 0x2f01e138..0x2f01e164,
+xTaskCreatePinnedToCore 0x400a3362, vTaskDelay 0x400a2958. Required by the browser runner's
+startBle() bleElfUrl install (bin alone boots the guest unhooked in-browser).

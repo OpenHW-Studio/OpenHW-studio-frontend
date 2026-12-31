@@ -34,6 +34,96 @@ import {
   type I2CBridge,
   type SPIBridge,
 } from '../bus-bridge.ts';
+import type { ComponentContext, EngineAdapter, IComponent } from '@openhw/emulator';
+import f4WasmUrl from 'stm32f4-emu/wasm?url';
+import wb55SvdUrl from 'stm32f4-emu/svd/stm32wb55xx.svd?url';
+import f103SvdUrl from 'stm32f4-emu/svd/stm32f103cb.svd?url';
+import { Bq25896Logic } from '@openhw/emulator/src/components/openhw-bq25896/logic';
+import bq25896Manifest from '@openhw/emulator/src/components/openhw-bq25896/manifest.json';
+
+const FLIPPER_KEYPINS: Record<string, [string, number, boolean]> = {
+    UP: ['B', 10, true],
+    DOWN: ['C', 6, true],
+    LEFT: ['B', 11, true],
+    RIGHT: ['B', 12, true],
+    OK: ['H', 3, false],
+    BACK: ['C', 13, true],
+};
+
+function createFlipperExtDevices(bindings: any) {
+    // BQ27220 stateful fuel gauge @0x55 runs in Rust engine (stm32-periph-wasm flipper_bq27220_*).
+    // Note: flipper_bq27220_reset() is called AFTER STM32F4._create() initializes WASM.
+    let gaugePtr = 0;
+    let gaugeTxn: { bytes: number[] } | null = null;
+    const gauge = {
+        peripheral: 'I2C1',
+        address: 0x55,
+        handler(events: Iterable<number>, pushRx: (out: number[], addr: number) => void) {
+            for (const ev of events) {
+                if ((ev & 0x80000000) && (ev & 0x40000000)) { gaugeTxn = { bytes: [] }; continue; }
+                if (ev & 0x80000000) {
+                    if (gaugeTxn && gaugeTxn.bytes.length) {
+                        gaugePtr = gaugeTxn.bytes[0] & 0x7f;
+                        if (gaugeTxn.bytes.length > 1) {
+                            bindings?.flipper_bq27220_write?.(gaugePtr, new Uint8Array(gaugeTxn.bytes.slice(1)));
+                        }
+                    }
+                    gaugeTxn = null;
+                    continue;
+                }
+                if (ev & 0x40000000) {
+                    const out: Uint8Array | undefined = bindings?.flipper_bq27220_read?.(gaugePtr, 32);
+                    pushRx(out ? Array.from(out) : [], 0x55);
+                    continue;
+                }
+                if (gaugeTxn) gaugeTxn.bytes.push(ev & 0xff);
+            }
+        },
+    };
+    const chargerComp = new Bq25896Logic('flipper:bq25896', bq25896Manifest);
+    const charger = {
+        peripheral: 'I2C1',
+        address: Bq25896Logic.DEFAULT_ADDRESS,
+        handler(events: Iterable<number>, pushRx: (out: number[], addr: number) => void) {
+            chargerComp.handleI2CEvents(events, pushRx);
+        },
+    };
+    const ccInit = new Uint8Array(64);
+    ccInit[0x30] = 0x00;
+    ccInit[0x31] = 0x04;
+    ccInit[0x35] = 0x01;
+    // ST25R3916 NFC frontend on SPI1 (CS=PE4, framing=5 FRAMING_ST25R3916):
+    // bit6=read, 0xFB Space B, 0xC0..0xFF direct cmds, IC_IDENTITY (0x3F) = 0x2A.
+    const nfcInit = new Uint8Array(128);
+    nfcInit[0x03] = 0x08;
+    nfcInit[0x3f] = 0x2a;
+    const nfcRo = new Uint8Array(128);
+    nfcRo[0x3f] = 1; // IC_IDENTITY is read-only
+    let gdoDriven = false;
+    let spiPrevByte = -1;
+    const spi1Tap = {
+        peripheral: 'SPI1',
+        handler(events: Iterable<number>) {
+            for (const ev of events) {
+                if (ev & 0x80000000) continue;
+                const b = ev & 0xff;
+                if (!gdoDriven && spiPrevByte === 0x02 && b === 0x6f) {
+                    try { bindings?.gpio_set_input?.(0, 1, true); gdoDriven = true; } catch { /* ignore */ }
+                }
+                spiPrevByte = b;
+            }
+        },
+    };
+    return {
+        i2cDevices: [gauge, charger],
+        st756x: { spi: 'SPI2', cs: 'PC11', dc: 'PB1' },
+        spiRegfiles: [
+            { peripheral: 'SPI1', cs: 'PD0', size: 64, init: ccInit, status: 0x00, framing: 0 },
+            { peripheral: 'SPI1', cs: 'PE4', size: 128, init: nfcInit, status: 0x00, framing: 5, ro: nfcRo },
+        ],
+        spiDevices: [spi1Tap],
+    };
+}
 
 // F4 UART map (package docs/boards/*.md + site/test_arduino_boards.mjs):
 // Arduino `Serial` follows the core variant files per board —
@@ -59,6 +149,10 @@ function f4SerialUsart(chip: string): 1 | 2 {
 
 function f4LedFor(chip: string): { bank: string; pin: number } {
     const c = String(chip || '').toLowerCase();
+    if (c.includes('maple')) return { bank: 'B', pin: 1 };
+    if (c.includes('nucleo') && c.includes('103')) return { bank: 'A', pin: 5 };
+    if (c.includes('103')) return { bank: 'C', pin: 13 };
+    if (c.includes('wb55')) return { bank: 'B', pin: 5 };
     if (c.includes('429')) return { bank: 'G', pin: 13 };
     if (c.includes('407ve') || c.includes('407ze')) return { bank: 'A', pin: 6 };
     if (c.includes('401') || c.includes('411')) return { bank: 'C', pin: 13 };
@@ -66,9 +160,20 @@ function f4LedFor(chip: string): { bank: string; pin: number } {
 }
 
 // Board type → package chip key (explicit `chip` opt/attr always wins).
-// Matches the 4 new emulator shells + legacy openhw-stm32f4 (F407 default).
+// Matches the unified stm32-periph-wasm board records (F1 + F4 + WB55).
 function f4ChipForType(boardType: string): string {
     const t = String(boardType || '').toLowerCase();
+    if (t.includes('maple')) return 'maple_mini';
+    if (t.includes('nucleo') && t.includes('103')) return 'nucleo_f103rb';
+    if (t.includes('gd32')) {
+        if (t.includes('rb')) return 'gd32f103rb';
+        if (t.includes('cb')) return 'gd32f103cb';
+        return 'gd32f103c8';
+    }
+    if (t.includes('f103rc') || t.includes('103rc')) return 'stm32f103rc';
+    if (t.includes('f103cb') || t.includes('103cb')) return 'stm32f103cb';
+    if (t.includes('stm32f1') || t.includes('bluepill') || t.includes('blue-pill') || t.includes('103')) return 'stm32f103c8';
+    if (t.includes('wb55') || t.includes('flipper')) return 'stm32wb55';
     if (t.includes('429')) return 'stm32f429';
     if (t.includes('407ve') || t.includes('407ze') || t.includes('f407ve')) return 'stm32f407ve';
     if (t.includes('401')) return 'stm32f401';
@@ -80,6 +185,8 @@ function f4ChipForType(boardType: string): string {
 // Package SVD asset per chip (vendored under public/vendor + public root).
 function f4SvdFor(chip: string): string {
     const c = String(chip || '').toLowerCase();
+    if (c.includes('103') || c.includes('maple') || c.includes('gd32')) return 'stm32f103cb.svd';
+    if (c.includes('wb55')) return 'stm32wb55xx.svd';
     if (c.includes('401')) return 'stm32f401.svd';
     if (c.includes('411')) return 'stm32f411.svd';
     if (c.includes('429')) return 'stm32f429.svd';
@@ -122,6 +229,101 @@ function b64ToU8(b64: string): Uint8Array {
     return out;
 }
 
+// ── Phase 2 EngineAdapter (frozen v1 types, @openhw/emulator core) ──
+// Typed wrapper over the handle installation ArmRunnerBase performs in
+// instantiateComponents (arm-runner-base.ts, Phase 2 parallel work):
+// _driveBoardPin → drivePin, _boardCyclesNow → nowCycles, _boardCyclesPerUs
+// hides behind nowUs, _scheduleBoardCycles → schedule (adapter arg order
+// normalized to (delayCycles, cb) per the frozen contract). Those legacy
+// handles are @deprecated: ArmRunnerBase installs them from its own
+// adapter; this runner adapter delegates to the SAME underlying
+// ops (engine.setGpioInput hook, base sched queue, simCycleCount domain),
+// so behavior is identical either way. No component consumes ctx yet
+// (Phase 3 init(ctx)); rng/setSeed are wired here for that seam — setSeed
+// additionally pushes mulberry-derived words into the engine RNG pool when
+// the facade exposes rngSeedEntropy (inert until called; the boot-time OS
+// entropy path f4SeedRng is unchanged). stepQuantum(cycles) is exposed
+// like the base adapter's (lockstep pacing conversion) but
+// 'quantum-sync' is NOT claimed: F4 is single-core.
+interface Stm32f4AdapterHost {
+    drivePin(boardPin: string, high: boolean): void;
+    pinLevel(boardPin: string): boolean | undefined;
+    nowCycles(): number;
+    cyclesPerUs(): number;
+    schedule(delayCycles: number, cb: () => void): void;
+    stepQuantumMs?(simMs: number): void;
+    seedEngine?(nextWord: () => number, count: number): void;
+    /** Canonical seeded-PRNG state lives on the base adapter (options.seed
+     *  honored there); this adapter delegates so every ctx shares one state. */
+    drawRng(): number;
+    reseedRng(seed: number): void;
+}
+
+export class Stm32f4EngineAdapter implements EngineAdapter {
+    constructor(private readonly host: Stm32f4AdapterHost) {}
+    capabilities(): string[] {
+        // Verified code paths in this runner: gpio (engine gpio hooks +
+        // setGpioInput), uart (global TX capture + per-board RX port),
+        // i2c (I2C1 taps + regfile in buildBusSpecs), spi (SPI1 taps with
+        // per-CS specs), pwm (TIM3 buzzer tap + PWM listeners → onPWM),
+        // 1wire (DHT fine stepping: dhtFineEngaged/stepDhtFine),
+        // neopixel (neoPresent detection + 64-instr bitbang slicing in
+        // the fine-step gate), sd (engine spi_sd model attached in
+        // buildBusSpecs, seeded from sdImageBytes when present). NOT
+        // claimed: quantum-sync (single-core), persistence (no fs() seam;
+        // the SD image seed is a boot-time attach, not a backing store).
+        return ['gpio', 'uart', 'i2c', 'spi', 'pwm', '1wire', 'neopixel', 'sd'];
+    }
+    drivePin(boardPin: string, high: boolean): void {
+        try { this.host.drivePin(String(boardPin), !!high); } catch { /* drive never breaks tick */ }
+    }
+    readPin(boardPin: string): number | null {
+        // No analog read path on this facade (readAnalog returns NaN), so
+        // the digital published level is the honest sample; null = unknown pin.
+        try {
+            const lvl = this.host.pinLevel(String(boardPin));
+            if (lvl === undefined) return null;
+            return lvl ? 3.3 : 0;
+        } catch { return null; }
+    }
+    nowCycles(): number { try { return Math.floor(Number(this.host.nowCycles()) || 0); } catch { return 0; } }
+    nowUs(): number {
+        try {
+            const perUs = Number(this.host.cyclesPerUs()) || 0;
+            return perUs > 0 ? Math.floor(this.host.nowCycles() / perUs) : 0;
+        } catch { return 0; }
+    }
+    schedule(delayCycles: number, cb: () => void): void {
+        try { this.host.schedule(delayCycles, cb); } catch { /* schedule never breaks tick */ }
+    }
+    /** Advance by a cycle quantum via the inherited lockstep
+     *  stepQuantum(simMs) (ArmRunnerBase Phase-A API); ms derived in the
+     *  simCycleCount domain (cycles ÷ cyclesPerUs), the same scale nowUs
+     *  uses. Lockstep pacing only — not claimed as 'quantum-sync'. */
+    stepQuantum(cycles: number): void {
+        try {
+            const c = Math.floor(Number(cycles) || 0);
+            if (c <= 0 || typeof this.host.stepQuantumMs !== 'function') return;
+            const perUs = Number(this.host.cyclesPerUs()) || 0;
+            if (!(perUs > 0)) return;
+            this.host.stepQuantumMs(c / (perUs * 1000));
+        } catch { /* quantum never breaks stepping */ }
+    }
+    /** Seeded PRNG [0,1) (mulberry32 on the base adapter) — the ctx.rng()
+     *  source (catalog §9.7). Fixed default seed until setSeed/options.seed. */
+    rng(): number {
+        try { return this.host.drawRng(); } catch { return 0; }
+    }
+    /** Reseed the canonical (base adapter) PRNG, and pin the engine RNG
+     *  pool to the same seed via mulberry-derived words when the facade
+     *  exposes rngSeedEntropy (older bundles: adapter-only seeding). Pool
+     *  words draw from the freshly seeded sequence (deterministic). */
+    setSeed(seed: number): void {
+        try { this.host.reseedRng(Math.floor(Number(seed) || 0)); } catch { /* seed never breaks sim */ }
+        try { this.host.seedEngine?.(() => Math.floor(this.rng() * 4294967296) >>> 0, 16); } catch { /* seed never breaks boot */ }
+    }
+}
+
 export class Stm32f4Runner extends ArmRunnerBase {
     // UART pin candidates depend on the board's Serial USART: Disco F407
     // wires PA2/PA3 (USART2) as the monitor pair, all other F4 boards use
@@ -129,6 +331,40 @@ export class Stm32f4Runner extends ArmRunnerBase {
     protected uartTxPins: string[] = F4_UART_TX;
     protected uartRxPins: string[] = F4_UART_RX;
     protected engine = this.makeEngine();
+
+    /** Phase 2 EngineAdapter over the base-installed legacy handles (same
+     *  underlying ops; see Stm32f4EngineAdapter). Declared after `engine` so
+     *  host closures defer to it at call time. */
+    readonly engineAdapter = new Stm32f4EngineAdapter({
+        drivePin: (boardPin, high) => { try { this.engine.setGpioInput?.(boardPin, high); } catch { /* ignore */ } },
+        pinLevel: (boardPin) => { try { return (this.pinStates as any)?.[boardPin]; } catch { return undefined; } },
+        nowCycles: () => this.simCycleCount + this.schedCursor,
+        cyclesPerUs: () => this.cyclesPerMicrosecond(),
+        schedule: (delayCycles, cb) => {
+            // Identical target math + queue as the base _scheduleBoardCycles
+            // install (schedQueue is private to ArmRunnerBase).
+            try {
+                const d = Math.max(0, Math.floor(Number(delayCycles) || 0));
+                const q = (this as any).schedQueue;
+                if (Array.isArray(q)) q.push({ target: this.simCycleCount + this.schedCursor + d, cb });
+            } catch { /* ignore */ }
+        },
+        stepQuantumMs: (simMs) => { try { this.stepQuantum(simMs); } catch { /* ignore */ } },
+        drawRng: () => { try { return this.getEngineAdapter().rng(); } catch { return 0; } },
+        reseedRng: (seed) => { try { this.getEngineAdapter().setSeed(seed); } catch { /* ignore */ } },
+        seedEngine: (nextWord, count) => {
+            // Deterministic counterpart of f4SeedRng (boot OS entropy,
+            // unchanged): words come from the caller's seeded PRNG.
+            try {
+                const mcu = (this as any).mcu;
+                if (!mcu || typeof mcu.rngSeedEntropy !== 'function') return;
+                const n = Math.max(1, Math.min(64, Math.floor(count) || 0));
+                const words: number[] = [];
+                for (let i = 0; i < n; i++) words.push(nextWord() >>> 0);
+                mcu.rngSeedEntropy(words);
+            } catch { /* seed never breaks stepping */ }
+        },
+    });
     private mcu: any = null;
     private chip = 'stm32f407';
     // Unified-gateway Ethernet state (F407/F429): TX frames tapped at
@@ -136,6 +372,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
     // per-drain ethInject. Teardown rides close().
     private netSessionId = '';
     private netGatewayUrl = '';
+    public onBleHciTx: ((buf: ArrayBuffer) => void) | null = null;
+    public bleHciRx(bytes: Uint8Array): boolean {
+        try {
+            return Boolean((this as any).wb55Ble?.injectGatewayH4?.(bytes));
+        } catch {
+            return false;
+        }
+    }
     private netLink: GatewayLink | null = null;
     private netTx: Uint8Array[] = [];
     private netRx: Uint8Array[] = [];
@@ -214,14 +458,48 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     }
                 }
             } catch { /* never breaks boot */ }
+            // Owner guard: facade parseI2c runs EVERY spec handler on the
+            // same event stream, and all specs share ONE bridge. Without
+            // an owner check, sibling specs' onWrite re-delivers every
+            // byte to the claimed slave (N specs = N deliveries: ADXL345
+            // POWER_CTL arrived as [0x2D,0x2D,0x08]). Only the owning
+            // spec (its address matched the START) forwards writes/stop.
+            let curOwner = -1;
             withAssets.i2c = addrs.slice(0, 8).filter((a) => !rtcAddrs.has(a & 0x7f)).map((a) => ({
                 peripheral: 'I2C1',
                 address: a,
-                onStart: () => { try { br.start(a, false); } catch { /* ignore */ } },
-                onWrite: (b: number) => { try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
-                onRead: () => { try { return [br.read() & 0xff]; } catch { return [0xff]; } },
-                onStop: () => { try { br.stop(); } catch { /* ignore */ } },
+                // Claim read-mode on EVERY start: the facade fires onStart
+                // for write and repeated-start-read alike (parseI2c passes
+                // false always), and I2CProtocol only drains the pointer
+                // write + fills its read queue when claimed with read=true.
+                // Claiming false starved every bridge-served read (queue
+                // never filled -> 0xFF; F4 sweep i2c1: BMP_ID:FF, ADXL:0).
+                // On a plain write START the pending buffer is empty and
+                // the stop-commit path is unchanged.
+                // Facade now passes the matched address: only the owning
+                // spec claims (other specs' starts would clobber the
+                // bridge's active slave with the wrong model). Claim
+                // mode by pending state: a repeated START with pointer
+                // bytes buffered is a read (drain+fill); a fresh START
+                // is a write (pointer bytes must land as register-select
+                // for custom models like ADXL345 whose expectingRegister
+                // resets on read-claims). Marker re-claims read-mode.
+                onStart: (addr: number) => { if (addr && addr !== a) return; curOwner = a; try { (this as any).f4I2cBusy = true; } catch { /* ignore */ } try { br.start(a, br.pendingBytes() > 0); } catch { /* ignore */ } },
+                onWrite: (b: number) => { if (curOwner !== a) return; try { br.write(Number(b) & 0xff); } catch { /* ignore */ } },
+                // One marker per read transaction (facade push_rx FIFO):
+                // return the model's whole queued chunk, not one byte.
+                // Non-owning specs stay silent (marker addr demux).
+                onRead: (addr: number) => { if (addr && addr !== a) return []; try { br.start(a, true); } catch { /* ignore */ } try { return br.readChunk(32); } catch { return [0xff]; } },
+                onStop: () => { if (curOwner !== a) return; curOwner = -1; try { (this as any).f4I2cBusy = false; } catch { /* ignore */ } try { br.stop(); } catch { /* ignore */ } },
             }));
+            // Fine stepping while tap-served I2C devices exist: the facade
+            // drains bus events (fills) once per execute() call, so with
+            // SysTick-sized coarse slices a whole read transaction completes
+            // inside one slice and the guest consumes the PREVIOUS fill
+            // (shift-by-one-transaction: BMP ID read FF, UT read the ID
+            // bytes — facade doc prescribes small budgets around reads).
+            // stepCoarseChunked caps its slice at 4096 while this is set.
+            try { (this as any).f4I2cFine = withAssets.i2c.length > 0; } catch { /* ignore */ }
             // Virtual slaves (bus progress): the core stalls transactions
             // with no device attached, so attach the package's own devices
             // at the owned addresses — OLED pairs get oled, everything else
@@ -244,7 +522,11 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     ext.oled = { i2c: 'I2C1', addr: oled[0] };
                 }
                 if (sinks.length > 0) {
-                    ext.regfile = sinks.slice(0, 4).map((address) => ({
+                    // All tap addresses (was slice(0,4)): addresses past the
+                    // cap had no attached device and the core NACKed the
+                    // address outright (F4 sweep: BH1750/SHT31/ADS1115
+                    // endTransmission=3 at 0x23/0x44/0x48).
+                    ext.regfile = sinks.slice(0, 8).map((address) => ({
                         peripheral: 'I2C1', address, size: 256, init: [],
                     }));
                 }
@@ -253,7 +535,8 @@ export class Stm32f4Runner extends ArmRunnerBase {
         }
         let hasSpi = false;
         try {
-            for (const inst of this.instances.values()) {
+            for (const [id, inst] of this.instances) {
+                if (id === this.boardId) continue;
                 if (typeof (inst as any)?.onSPIByte === 'function'
                     || typeof (inst as any)?.onSPIByteExchange === 'function') { hasSpi = true; break; }
             }
@@ -297,7 +580,14 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 } catch { /* discovery never breaks boot */ }
                 const ext = (withAssets.ext_devices && typeof withAssets.ext_devices === 'object')
                     ? withAssets.ext_devices : {};
-                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: sdCs || 'PA4' }];
+                // cs:null (engine device always selected, as in the owner
+                // test_spi_sd_arduino harness): with cs:<pin> the engine
+                // device never answered SdFat's init sequence in-browser
+                // (SD.begin hang after FS_READY, F4 sweep) even though the
+                // same sketch passes engine-side. The JS bridge still
+                // CS-gates model telemetry; the wire-level device ignores
+                // CS edges it already tolerated in the owner harness.
+                if (!ext.spi_sd) ext.spi_sd = [{ peripheral: 'SPI1', blocks: 8192, cs: null }];
                 // FS image seed (prebuilt FAT16, HELLO.TXT): turns the
                 // block device into a mountable volume for FS-level cells.
                 try {
@@ -336,24 +626,26 @@ export class Stm32f4Runner extends ArmRunnerBase {
             let lastMs = -1e9;
             // CS discovery (generic): the engine only frames transfers
             // between CS edges (parseSpi needs the assert to enter the
-            // transfer; without cs the byte stream is dropped). Trace the
-            // SPI peripheral model's CS pin net to the board pin label.
-            let csPin: string | null = null;
+            // transfer; without cs the byte stream is dropped). Trace each
+            // SPI peripheral model's CS pin net to its board pin label.
+            // One tap spec PER DISTINCT CS pin (shared bridge below gates
+            // per-instance by its own CS level): the previous singleton
+            // spec framed only the first device's window, starving every
+            // other SPI device on the bus (F4 sweep spi1/spi2 batches:
+            // Nokia/ILI/ST7735/ePaper received ~nothing).
+            const csPins: string[] = [];
             try {
                 for (const inst of this.instances.values()) {
                     if (typeof (inst as any)?.onSPIByte !== 'function'
                         && typeof (inst as any)?.onSPIByteExchange !== 'function') continue;
                     const pins: string[] = [];
                     try {
-                        const def = (this as any).compAttrById?.get?.(String((inst as any)?.id));
-                        void def;
-                    } catch { /* ignore */ }
-                    try {
                         const p = (inst as any)?.pins;
                         if (p && typeof p === 'object') pins.push(...Object.keys(p));
                     } catch { /* ignore */ }
-                    const cands = pins.filter((p) => /^(CS|CSN|NSS|SS|STE)$/i.test(String(p || '').trim()));
-                    for (const cp of [...cands, 'CS']) {
+                    const cands = pins.filter((p) => /^(CS|CSN|NSS|SS|STE|SCE)$/i.test(String(p || '').trim()));
+                    let found: string | null = null;
+                    for (const cp of [...cands, 'CS', 'CSN', 'SCE']) {
                         try {
                             const net = (this as any).pinToNet?.get?.(`${(inst as any)?.id}:${cp}`);
                             if (net === undefined) continue;
@@ -362,18 +654,16 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 const sep = node.indexOf(':');
                                 if (sep < 0) continue;
                                 if (node.slice(0, sep) !== this.boardId) continue;
-                                csPin = node.slice(sep + 1).toUpperCase();
+                                found = node.slice(sep + 1).toUpperCase();
                                 break;
                             }
                         } catch { /* ignore */ }
-                        if (csPin) break;
+                        if (found) break;
                     }
-                    if (csPin) break;
+                    if (found && !csPins.includes(found)) csPins.push(found);
                 }
             } catch { /* discovery never breaks boot */ }
-            withAssets.spi = [{
-                peripheral: 'SPI1',
-                ...(csPin ? { cs: csPin } : {}),
+            const spiHandlers = {
                 onTransfer: (_ch: string, _tx: number[], _rx: number[]) => {
                     // Frame close only: bytes already flowed per-byte
                     // through onByte below (single feed, no doubling).
@@ -404,7 +694,41 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (!live) { try { respond(r & 0xff); } catch { /* ignore */ } }
                     } catch { /* byte never breaks the tick */ }
                 },
-            }];
+            };
+            try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
+            withAssets.spi = (csPins.length ? csPins.slice(0, 8) : [null]).map((csPin) => ({
+                peripheral: 'SPI1',
+                ...(csPin ? { cs: csPin } : {}),
+                onTransfer: spiHandlers.onTransfer,
+                onByte: spiHandlers.onByte,
+            }));
+        }
+        // Legacy composite Flipper SPI1 spec is skipped for real Flipper Zero firmware,
+        // which drives ST756x on SPI2 (CS=PC11, DC=PB1) via ext_devices.st756x.
+        if (this.chip !== 'stm32wb55') {
+            try {
+                const fzInst = this.instances.get(this.boardId) as any;
+                if (fzInst && typeof fzInst.setDisplayDC === 'function' && typeof fzInst.onSPIByte === 'function') {
+                    try { (this as any).f4SpiFine = true; } catch { /* ignore */ }
+                    const fzSpiSpec = {
+                        peripheral: 'SPI1',
+                        cs: 'PA4',
+                        onByte: (_ch: string, byte: number, respond: (b: number) => void) => {
+                            try {
+                                let isData = Boolean((this.pinStates as any)?.PB0);
+                                try {
+                                    const pb0 = (this.mcu as any)?.gpio?.pin?.('B', 0);
+                                    if (pb0 && typeof pb0.read === 'function') isData = Boolean(pb0.read());
+                                } catch { /* fallback to pinStates.PB0 */ }
+                                fzInst.setDisplayDC(isData);
+                                fzInst.onSPIByte(Number(byte) & 0xff);
+                            } catch { /* ignore */ }
+                            try { respond(0xff); } catch { /* ignore */ }
+                        },
+                    };
+                    withAssets.spi = Array.isArray(withAssets.spi) ? [...withAssets.spi, fzSpiSpec] : [fzSpiSpec];
+                }
+            } catch { /* flipper spi spec never breaks boot */ }
         }
     }
 
@@ -453,6 +777,9 @@ export class Stm32f4Runner extends ArmRunnerBase {
     protected override cyclesPerMicrosecond(): number {
         try {
             const c = String((this as any).chip || '').toLowerCase();
+            if (c.includes('gd32')) return 108;
+            if (c.includes('103') || c.includes('maple')) return 72;
+            if (c.includes('wb55')) return 64;
             if (c.includes('429')) return 180;
             if (c.includes('401')) return 84;
             if (c.includes('411')) return 100;
@@ -477,6 +804,20 @@ export class Stm32f4Runner extends ArmRunnerBase {
             }
         } catch { /* gate never breaks stepping */ }
         return false;
+    }
+
+    /** Unified fine-stepping gate: while timing-sensitive models are on
+     *  the board (I2C/SPI taps, PWMProtocol, OneWire, NeoPixel, USB host),
+     *  coarse SysTick-sized slices quantize everything the facade drains
+     *  per execute() call — I2C/SPI read fills land a transaction late
+     *  (shift-by-one reads), DC/CS samples alias, sub-ms pulses (TM1637
+     *  half-bits, HC-SR04 echo, DS18B20 slots, servo pulses) vanish.
+     *  Presence is cached per boot (f4FinePresent, computed in
+     *  loadFirmware's sink scan + tap-spec flags); the execute wrapper
+     *  then slices at 512 instr (64 for NeoPixel bitbang) via
+     *  stepDhtFine. Measured cost: ~3x wall on affected circuits only. */
+    private f4FineEngaged(): boolean {
+        try { return (this as any).f4FinePresent === true; } catch { return false; }
     }
 
     /** True while any one-wire model is on the board (even idle).
@@ -509,22 +850,62 @@ export class Stm32f4Runner extends ArmRunnerBase {
      * per slice so the scheduler domain matches firmware timing 1:1,
      * then return ~0 so the base runLoop adds only its +1 floor
      * instead of double-counting the budget. */
-    private stepDhtFine(budget: number): number {
+    private stepDhtFine(budget: number, slice?: number): number {
+        const effSlice = slice ?? 512;
         const mcu = (this as any).mcu;
         if (!mcu) return 0;
         let remaining = Math.max(1, Math.floor(budget));
-        const slice = 512;
         let guard = 0;
         const maxSlices = 4096;
         while (remaining > 0 && guard++ < maxSlices) {
-            const s = Math.min(slice, remaining);
+            let s = Math.min(effSlice, remaining);
+            try {
+                const nt = this.nextScheduledTarget();
+                if (nt !== null && nt > (this as any).simCycleCount) {
+                    const toTarget = Math.floor(nt - (this as any).simCycleCount);
+                    if (toTarget >= 32 && toTarget < s) s = toTarget;
+                }
+            } catch { /* targeting never breaks stepping */ }
             let r: any = null;
             try { r = mcu.execute(s); } catch { break; }
             // Delta discipline (see f4Delta): instCount is cumulative —
             // adding it raw per slice would inflate simCycleCount
             // quadratically and break every step-domain delay.
             const d = this.f4Delta(Number(r?.instCount), s);
-            try { (this as any).simCycleCount += d; } catch { /* ignore */ }
+            // F1 DHT22 active transaction: SysTick->VAL advances in CPU
+            // cycles (~1.5x–2.0x per instruction on Cortex-M3), while
+            // f4Delta returns retired instructions. Using instructions
+            // alone makes delayMicroseconds(55) finish in ~28us of
+            // simCycleCount — ~1.6us BEFORE DHT22's 30us ACK LOW —
+            // causing DHT::read() to treat ACK LOW/HIGH as a leading '0'
+            // bit (right-shifting 24.00/50.00 -> 12.00/25.00, cksum 0xE5->0x72).
+            let stepCycles = d;
+            if (this.isF1Chip() && typeof mcu.periphRead === 'function') {
+                try {
+                    if (this.dhtFineEngaged()) {
+                        const csr = mcu.periphRead(0xE000E010, 4) >>> 0;
+                        const load = mcu.periphRead(0xE000E014, 4) >>> 0;
+                        const val = mcu.periphRead(0xE000E018, 4) >>> 0;
+                        const prevVal = (this as any)._f1DhtSysTickVal;
+                        if ((csr & 1) && load > 0) {
+                            if (typeof prevVal === 'number' && prevVal <= load) {
+                                const tickDelta = prevVal >= val
+                                    ? (prevVal - val)
+                                    : (load + 1 + prevVal - val);
+                                if (tickDelta >= d && tickDelta <= d * 4) {
+                                    stepCycles = tickDelta;
+                                }
+                            }
+                            (this as any)._f1DhtSysTickVal = val;
+                        } else {
+                            (this as any)._f1DhtSysTickVal = undefined;
+                        }
+                    } else {
+                        (this as any)._f1DhtSysTickVal = undefined;
+                    }
+                } catch { /* fall back to instruction delta */ }
+            }
+            try { (this as any).simCycleCount += stepCycles; } catch { /* ignore */ }
             try { (this as any).drainDueCallbacks(); } catch { /* scheduler never breaks the tick */ }
             try { (this as any).pollGpioBidirectional(); } catch { /* poll never breaks the tick */ }
             remaining -= s;
@@ -560,7 +941,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
     private stepCoarseChunked(total: number): number {
         const mcu = (this as any).mcu;
         if (!mcu) return 0;
-        let slice = 200000;
+        let slice = 524288;
         try {
             const emu = (this as any).mcu;
             if (emu && typeof emu.periphRead === 'function') {
@@ -578,10 +959,16 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     // (measured: guest millis halved with tb=off).
                     const want = (load & 0xffffff) + 64;
                     const even = Math.ceil(total / 7);
-                    slice = Math.min(262144, Math.max(8192, Math.min(want, even)));
+                    slice = Math.min(524288, Math.max(8192, Math.min(want, even)));
                 }
             }
         } catch { /* default slice stands */ }
+        // I2C tap reads need small budgets (see buildBusSpecs): fills land
+        // per execute() call, so coarse slices shift every read by one
+        // transaction. 4096 keeps SysTick delivery (engine accumulates
+        // instCount across calls) at ~40% facade overhead worst-case,
+        // paid only on boots with tap-served I2C devices.
+        try { if ((this as any).f4I2cFine && !(this as any).f4I2cBusy) slice = Math.min(slice, 32768); else if ((this as any).f4I2cFine) slice = Math.min(slice, this.isF1Chip() ? 16384 : 4096); } catch { /* ignore */ }
         let done = 0;
         let remaining = Math.max(1, Math.floor(total));
         let guard = 0;
@@ -613,9 +1000,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
         try { this.dhtPollInput(); } catch { /* poll never breaks the tick */ }
     }
 
-    /** GPIO MODER bit for a board pin (RM0090 §GPIO_MODER): true when
-     * the firmware drives the pin as an output (field != 00). Null when
-     * unreadable — callers treat null as unknown. */
+    private isF1Chip(): boolean {
+        const c = String((this as any).chip || '').toLowerCase();
+        return c.includes('103') || c.includes('maple') || c.includes('gd32');
+    }
+
+    /** GPIO output-mode check supporting both F1 (CRL/CRH @0x40010800) and F4/WB55 (MODER @0x40020000). */
     private gpioPinIsOutput(pinId: string): boolean | null {
         try {
             const raw = String(pinId || '').toUpperCase();
@@ -624,6 +1014,11 @@ export class Stm32f4Runner extends ArmRunnerBase {
             const port = m[1], n = Number(m[2]);
             const emu = (this as any).mcu;
             if (!emu || typeof emu.periphRead !== 'function') return null;
+            if (this.isF1Chip()) {
+                const base = 0x40010800 + (port.charCodeAt(0) - 65) * 0x400;
+                const cr = emu.periphRead(base + (n >= 8 ? 0x04 : 0x00), 4) >>> 0;
+                return ((cr >>> ((n & 7) * 4)) & 0x3) !== 0;
+            }
             const base = 0x40020000 + (port.charCodeAt(0) - 65) * 0x400;
             const moder = emu.periphRead(base + 0x00, 4) >>> 0;
             return ((moder >>> (n * 2)) & 0x3) !== 0;
@@ -645,7 +1040,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
         if ((this as any).f4DhtPresent === false) return;
         for (const [id, inst] of (this as any).instances) {
             let bidi = false;
-            try { bidi = typeof (inst as any)?.isTransactionActive === 'function'; } catch { bidi = false; }
+            try { bidi = typeof (inst as any)?.isTransactionActive === 'function' || typeof (inst as any)?.onOneWireReset === 'function'; } catch { bidi = false; }
             if (!bidi) continue;
             let modelDriving = false;
             let modelHigh = true;
@@ -654,7 +1049,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 const lv = Number((inst as any)?._lastDrivenVoltage);
                 if (Number.isFinite(lv)) modelHigh = lv > 1.8;
             } catch { /* fall through to pull-up */ }
-            for (const cPin of ['DATA', 'SDA']) {
+            for (const cPin of ['DATA', 'SDA', 'DQ']) {
                 const net = (this as any).pinToNet.get(`${id}:${cPin}`);
                 if (net === undefined) continue;
                 for (const [node, netId] of (this as any).pinToNet) {
@@ -666,16 +1061,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     const raw = String(bPin || '').toUpperCase();
                     const mm = raw.match(/^P?([A-K])(\d{1,2})$/);
                     if (!mm) continue;
-                    // MODER == 00 (input) → firmware released the bus.
-                    let inputMode = false;
-                    try {
-                        const emu = (this as any).mcu;
-                        if (emu && typeof emu.periphRead === 'function') {
-                            const base = 0x40020000 + (mm[1].charCodeAt(0) - 65) * 0x400;
-                            const moder = emu.periphRead(base + 0x00, 4) >>> 0;
-                            inputMode = (((moder >>> (Number(mm[2]) * 2)) & 0x3) === 0);
-                        }
-                    } catch { continue; }
+                    // Input mode → firmware released the bus (supports F1 CRL/CRH & F4 MODER).
+                    const isOut = this.gpioPinIsOutput(bPin);
+                    if (isOut === null) continue;
+                    const inputMode = !isOut;
                     if (!inputMode) {
                         // OUTPUT: firmware drives the bus (e.g. the DHT
                         // WAKE LOW). The engine gpio hooks are one-shot
@@ -685,8 +1074,9 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         try {
                             const emu = (this as any).mcu;
                             if (emu && typeof emu.periphRead === 'function') {
-                                const base = 0x40020000 + (mm[1].charCodeAt(0) - 65) * 0x400;
-                                const odr = emu.periphRead(base + 0x14, 4) >>> 0;
+                                const isF1 = this.isF1Chip();
+                                const base = (isF1 ? 0x40010800 : 0x40020000) + (mm[1].charCodeAt(0) - 65) * 0x400;
+                                const odr = emu.periphRead(base + (isF1 ? 0x0c : 0x14), 4) >>> 0;
                                 const low = ((odr >>> Number(mm[2])) & 1) === 0;
                                 const key = `dht:${id}:${cPin}`;
                                 const cache = ((this as any).f4DhtDrive = (this as any).f4DhtDrive || {});
@@ -920,6 +1310,44 @@ export class Stm32f4Runner extends ArmRunnerBase {
         void this.boot('openhw-stm32f4');
     }
 
+    /** Phase 2 glue: ComponentContext over this runner's EngineAdapter.
+     *  Not handed to components yet (Phase 3 init(ctx)); legacy handles
+     *  remain base-installed meanwhile. peers() casts the live instance
+     *  map (BaseComponent becomes the IComponent reference impl in Phase 3). */
+    public componentContextFor(compId: string): ComponentContext {
+        const adapter = this.engineAdapter;
+        const id = String(compId || '');
+        try {
+            // Glue (netOf/peers/rng/setSeed) from the base adapter's factory —
+            // identical semantics to every other ARM runner — with this
+            // runner's adapter swapped in as the engine surface.
+            const baseCtx = this.getEngineAdapter().contextFor(id);
+            return {
+                engine: adapter,
+                netOf: baseCtx.netOf,
+                peers: baseCtx.peers,
+                rng: baseCtx.rng,
+                setSeed: (seed: number) => adapter.setSeed(seed),
+            };
+        } catch {
+            return {
+                engine: adapter,
+                netOf: (pinId: string): string | null => {
+                    try { return this.boardPinForComponentPin(id, String(pinId)); } catch { return null; }
+                },
+                peers: () => Array.from(this.instances.values()) as unknown as IComponent[],
+                rng: () => adapter.rng(),
+                setSeed: (seed: number) => adapter.setSeed(seed),
+            };
+        }
+    }
+
+    /** Phase 2 determinism seam: reseed this runner's adapter PRNG (and the
+     *  engine RNG pool, when exposed) — catalog §9.7. */
+    public setSeed(seed: number): void { this.engineAdapter.setSeed(seed); }
+    /** Next seeded-PRNG draw in [0,1) from this runner's adapter. */
+    public rng(): number { return this.engineAdapter.rng(); }
+
     /** True when this chip has Ethernet silicon (F407 family + F429). */
     private get f4EthCapable(): boolean {
         const c = String(this.chip || '').toLowerCase();
@@ -968,10 +1396,15 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 let svdXml: string | undefined;
                 let wasmBytes: Uint8Array | undefined;
                 const svdName = f4SvdFor(self.chip);
+                const svdUrl = svdName === 'stm32wb55xx.svd' && wb55SvdUrl
+                    ? wb55SvdUrl
+                    : (svdName === 'stm32f103cb.svd' && f103SvdUrl
+                        ? f103SvdUrl
+                        : `/vendor/board-engines/stm32f4-emu/site/vendor/${svdName}`);
                 try {
                     const [svdRes, wasmRes] = await Promise.all([
-                        fetch(`/vendor/board-engines/stm32f4-emu/site/vendor/${svdName}`).catch(() => null),
-                        fetch('/wasm/stm32_periph_wasm_bg.wasm').catch(() => null),
+                        fetch(svdUrl).catch(() => null),
+                        fetch(f4WasmUrl || '/wasm/stm32_periph_wasm_bg.wasm').catch(() => null),
                     ]);
                     let res = svdRes && svdRes.ok ? svdRes : null;
                     if (!res) {
@@ -998,23 +1431,30 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // with the right uartAddr; with it HELLO_F4A flows (matches
                 // the package's own test_arduino_boards.mjs which passes
                 // enable_irqs:true for every Arduino board row).
+                const fzInstPre = self.instances.get(self.boardId) as any;
+                const isFlipper = self.chip === 'stm32wb55' && (
+                    String(fzInstPre?.type || '').toLowerCase().includes('flipper')
+                    || typeof fzInstPre?.getDisplay === 'function'
+                );
                 const withAssets: any = {
                     chip: self.chip, bindings,
-                    uart_addr: f4SerialUsart(self.chip) === 2 ? 0x40004400 : 0x40011000,
+                    uart_addr: isFlipper ? 0x48008000 : (f4SerialUsart(self.chip) === 2 ? 0x40004400 : 0x40011000),
                     enable_irqs: true,
                 };
                 // Translated-block execution: the owner build's general
                 // speed win (loop regions run as compiled WASM instead of
                 // interpreted; page MIPS ~95 -> ~170 with the 600 gate).
-                // Default ON; board attr `tb=off` is an escape hatch for
-                // presets that need the interpreter-only path.
+                // Default ON; Flipper Zero requires tb=false per flipper.js:616
+                // (TB corrupts/stalls FreeRTOS run phase).
                 try {
                     const battrs = self.compAttrById?.get?.(self.boardId) || {};
                     const tbAttr = String((battrs as any)?.tb ?? '').toLowerCase();
-                    const tbOff = tbAttr === 'off' || tbAttr === '0' || tbAttr === 'false';
+                    const tbOff = isFlipper || tbAttr === 'off' || tbAttr === '0' || tbAttr === 'false';
                     if (!tbOff) {
                         withAssets.tb = true;
                         withAssets.tbMinRun = 600;
+                    } else if (isFlipper) {
+                        withAssets.tb = false;
                     }
                 } catch { /* tb flag never breaks boot */ }
                 // SDIO card bind (native SDIO cell): board attr sdio=true
@@ -1095,7 +1535,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     delete (self as any).f4TickDiv; delete (self as any).f4TickRaw; delete (self as any).f4TickApplied;
                     delete (self as any).f4LastAbs;
                     delete (self as any).f4Sinks; delete (self as any).f4PwmInsts; delete (self as any).f4DhtPresent;
+                    delete (self as any).f4FinePresent; delete (self as any).f4NeoPresent;
+                    delete (self as any).f4SpiFine; delete (self as any).f4I2cFine; delete (self as any).f4I2cBusy;
                     delete (self as any).f4RtcMirror; delete (self as any).f4RtcKey; delete (self as any).f4DhtDrive;
+                    delete (self as any)._f1DhtSysTickVal;
                     delete (self as any).f4SaiTick;
                     delete (self as any).f4NeedsLevel; delete (self as any).f4AdcLast; delete (self as any).f4DrainCount;
                     let cell = '';
@@ -1137,9 +1580,36 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         let ltdcSink: any = null, usbSink: any = null, rtcMirror: any = null;
                         const pwmInsts: any[] = [];
                         let dhtPresent = false;
-                        for (const inst of self.instances.values()) {
+                        // Unified fine-stepping presence (see f4FineEngaged):
+                        // any timing-sensitive model class on the board.
+                        let finePresent = false;
+                        let neoPresent = false;
+                        const boardWiredComps = new Set<string>();
+                        try {
+                            const p2n = (self as any).pinToNet as Map<string, number> | undefined;
+                            const bid = String((self as any).boardId || '');
+                            if (p2n && bid) {
+                                const boardNets = new Set<number>();
+                                for (const [node, netId] of p2n) {
+                                    const sep = node.indexOf(':');
+                                    if (sep >= 0 && node.slice(0, sep) === bid) boardNets.add(netId);
+                                }
+                                if (boardNets.size > 0) {
+                                    for (const [node, netId] of p2n) {
+                                        if (!boardNets.has(netId)) continue;
+                                        const sep = node.indexOf(':');
+                                        if (sep < 0) continue;
+                                        const owner = node.slice(0, sep);
+                                        if (owner && owner !== bid) boardWiredComps.add(owner);
+                                    }
+                                }
+                            }
+                        } catch { /* fallback: keep set empty */ }
+                        for (const [instId, inst] of self.instances.entries()) {
                             try {
                                 const t = String((inst as any)?.type || '').toLowerCase();
+                                const cid = String(instId || (inst as any)?.id || '');
+                                const compWired = cid ? boardWiredComps.has(cid) : false;
                                 if (t === 'openhw-ltdc-display' && !ltdcSink) ltdcSink = inst;
                                 else if (t === 'openhw-usb-device' && !usbSink) usbSink = inst;
                                 else if ((t === 'openhw-ds1307-rtc' || t === 'wokwi-ds1307-rtc') && !rtcMirror
@@ -1148,8 +1618,45 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                     if (typeof (inst as any)?.onPWM === 'function'
                                         && typeof (inst as any)?.getPWMPinNames !== 'function') pwmInsts.push(inst);
                                 } catch { /* ignore */ }
+                                const isNeo = typeof (inst as any)?.onNeoPixelFrame === 'function';
+                                let neoWired = false;
+                                if (isNeo) {
+                                    try {
+                                        const pinName = String((typeof (inst as any)?.getNeoPixelPinName === 'function'
+                                            ? (inst as any).getNeoPixelPinName()
+                                            : 'DIN') || 'DIN');
+                                        const p2n = (self as any).pinToNet as Map<string, number> | undefined;
+                                        if (cid && p2n) {
+                                            const net = p2n.get(`${cid}:${pinName}`);
+                                            if (net !== undefined) {
+                                                for (const [node, netId] of p2n) {
+                                                    if (netId !== net) continue;
+                                                    const sep = node.indexOf(':');
+                                                    if (sep >= 0 && node.slice(0, sep) === (self as any).boardId) {
+                                                        neoWired = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } catch { neoWired = false; }
+                                }
                                 try {
-                                    if (typeof (inst as any)?.isTransactionActive === 'function') dhtPresent = true;
+                                    if (compWired && (!isNeo || neoWired) && typeof (inst as any)?.isTransactionActive === 'function') dhtPresent = true;
+                                } catch { /* ignore */ }
+                                try {
+                                    const anyFn = (...ns: string[]) => ns.some((n) => typeof (inst as any)?.[n] === 'function');
+                                    if (compWired && anyFn('getPWMPinNames', 'onOneWireReset', 'onI2CStart', 'onSPIByte', 'onSPIByteExchange')) finePresent = true;
+                                    if (neoWired) {
+                                        finePresent = true;
+                                        neoPresent = true;
+                                    }
+                                    if (compWired && t.includes('usb-device')) finePresent = true;
+                                    // Pin-timing parts with no protocol hooks:
+                                    // HC-SR04 echo widths, TM1637 half-bits and
+                                    // the HP4067 mux SIG path all alias away
+                                    // at coarse slice granularity.
+                                    if (compWired && (t.includes('hc-sr04') || t.includes('tm1637') || t.includes('hp4067'))) finePresent = true;
                                 } catch { /* ignore */ }
                             } catch { /* ignore */ }
                         }
@@ -1158,6 +1665,21 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         try { delete (self as any).f4RtcKey; } catch { /* ignore */ }
                         (self as any).f4PwmInsts = pwmInsts;
                         (self as any).f4DhtPresent = dhtPresent;
+                        // Tap-spec presence counts too (buildBusSpecs ran
+                        // earlier in loadFirmware and set these flags).
+                        try {
+                            if ((self as any).f4I2cFine || (self as any).f4SpiFine) finePresent = true;
+                        } catch { /* ignore */ }
+                        // DHT-22 keeps its tuned coarse-handoff + fine-on-
+                        // transaction path: always-fine broke its WAKE
+                        // negotiation (measured NaN x3 on F407 with
+                        // DS18B20-triggered always-fine; passes on the
+                        // tuned path). Tap/neopixel presence still wins.
+                        try {
+                            if (dhtPresent && !neoPresent && !(self as any).f4SpiFine && !(self as any).f4I2cFine) finePresent = false;
+                        } catch { /* ignore */ }
+                        (self as any).f4FinePresent = finePresent;
+                        (self as any).f4NeoPresent = neoPresent;
                     } catch { /* ignore */ }
                     // ADC net cache: nets are static per boot — resolve once
                     // here so the 8ms drain never scans pinToNet.
@@ -1214,19 +1736,94 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     try {
                         const url = s.slice('FIXEDBIN:'.length).trim();
                         const r = await fetch(url).catch(() => null);
-                        if (r && r.ok) fw = { kind: 'bin', data: new Uint8Array(await r.arrayBuffer()) };
+                        if (r && r.ok) {
+                            const raw = new Uint8Array(await r.arrayBuffer());
+                            const isElf = raw.length > 4 && raw[0] === 0x7f && raw[1] === 0x45 && raw[2] === 0x4c && raw[3] === 0x46;
+                            fw = { kind: isElf ? 'elf' : 'bin', data: raw };
+                        }
                     } catch { /* falls through to empty boot */ }
+                }
+                let flipperSdMounted = false;
+                if (isFlipper) {
+                    const flipperExt: any = createFlipperExtDevices(bindings);
+                    try {
+                        const sdId = s.toLowerCase().includes('flipper-momentum') ? 'flipper-momentum-sd' : 'flipper-sd';
+                        const sdCache: Record<string, Uint8Array> = ((self as any).flipperSdCacheMap ||= {});
+                        let sdBytes: Uint8Array | null = sdCache[sdId] || null;
+                        if (!sdBytes) {
+                            const sdResp = await fetch(`/api/firmware/${sdId}`);
+                            if (sdResp && sdResp.ok) {
+                                const rawSd = new Uint8Array(await sdResp.arrayBuffer());
+                                if (rawSd.length >= 512) {
+                                    sdBytes = rawSd;
+                                    sdCache[sdId] = rawSd;
+                                }
+                            }
+                        }
+                        if (sdBytes) {
+                            flipperExt.spi_sd = [{
+                                peripheral: 'SPI2',
+                                blocks: sdBytes.length >>> 9,
+                                cs: 'PC12',
+                                data: sdBytes,
+                            }];
+                            flipperSdMounted = true;
+                        }
+                    } catch { /* SD image optional */ }
+                    withAssets.ext_devices = { ...(withAssets.ext_devices || {}), ...flipperExt };
                 }
                 if (!fw) {
                     self.mcu = await STM32F4._create(withAssets);
                 } else if (fw.kind === 'elf') {
-                    self.mcu = await STM32F4.fromELF(fw.data as Uint8Array, withAssets);
+                    // STM32F4.fromELF passes raw ELF bytes as `firmware` instead
+                    // of calling parseElf; create first and load via loadELF(),
+                    // expanding WB55 flash window to 1MB when needed (Flipper f7).
+                    self.mcu = await STM32F4._create(withAssets);
+                    if (self.mcu?.chip && String(self.chip).includes('wb55') && Number(self.mcu.chip.flash_size) < 0x100000) {
+                        self.mcu.chip.flash_size = 0x100000;
+                    }
+                    if (typeof self.mcu?.loadELF === 'function') {
+                        self.mcu.loadELF(fw.data as Uint8Array);
+                    } else {
+                        self.mcu = await STM32F4.fromELF(fw.data as Uint8Array, withAssets);
+                    }
                 } else if (fw.kind === 'hex') {
                     self.mcu = await STM32F4.fromHex(fw.data as string, withAssets);
                 } else {
-                    self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
+                    if (String(self.chip).includes('wb55') && (fw.data as Uint8Array).length > 0x80000) {
+                        self.mcu = await STM32F4._create(withAssets);
+                        if (self.mcu?.chip && Number(self.mcu.chip.flash_size) < 0x100000) {
+                            self.mcu.chip.flash_size = 0x100000;
+                        }
+                        if (isFlipper && fw.data instanceof Uint8Array) {
+                            try {
+                                const copy = fw.data.slice();
+                                if (bindings?.flipper_patch_crypto_verify?.(copy)) fw.data = copy;
+                            } catch { /* ignore */ }
+                        }
+                        if (typeof self.mcu?.loadBin === 'function') {
+                            self.mcu.loadBin(fw.data as Uint8Array);
+                        } else {
+                            self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
+                        }
+                    } else {
+                        self.mcu = await STM32F4.fromBin(fw.data as Uint8Array, withAssets);
+                    }
                 }
-                try { self.mcu.usart1.onData = (b: number) => { txQueue.push(b & 0xff); }; } catch { /* ignore */ }
+                if (isFlipper) {
+                    try { bindings?.flipper_bq27220_reset?.(); } catch { /* ignore */ }
+                }
+                try {
+                    self.mcu.usart1.onData = (b: number) => {
+                        const byte = b & 0xff;
+                        txQueue.push(byte);
+                        const fs = (self as any).flipperState;
+                        if (fs) {
+                            fs.uartTail = ((fs.uartTail || '') + String.fromCharCode(byte)).slice(-512);
+                            if (!fs.startupSeen && fs.uartTail.includes('Startup complete')) fs.startupSeen = true;
+                        }
+                    };
+                } catch { /* ignore */ }
                 // Ethernet link (post-create, pre-step): F407/F429 only.
                 // Harness drives the PHY link up (BMSR/PHYSTS follow, like
                 // silicon); gateway WS carries TX out / RX in. Owner parity
@@ -1245,9 +1842,366 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // enabled. Same host-machine class as ADC inject.
                 try { self.f4SeedRng(16); } catch { /* seed never breaks boot */ }
                 self.hookGpio(gpioUnsubs);
+                if (isFlipper) {
+                    try { bindings?.gpio_set_input?.(0, 1, false); } catch { /* ignore */ }
+                    // PC10 SD card detect: LOW when SD card image is mounted
+                    try { bindings?.gpio_set_input?.(2, 10, !flipperSdMounted); } catch { /* ignore */ }
+                    const keyPins: Record<string, any> = {};
+                    const rawEmu = (self.mcu as any)?._emu;
+                    for (const [btn, [port, num, idleLevel]] of Object.entries(FLIPPER_KEYPINS)) {
+                        try {
+                            const p = rawEmu?.pin?.(port, num);
+                            if (p) {
+                                p.write(idleLevel);
+                                keyPins[btn] = p;
+                            }
+                        } catch { /* ignore */ }
+                    }
+                    // Store dynamically on runner so re-runs / firmware switches never hit stale pin closures
+                    (self as any).flipperKeyPins = keyPins;
+                    const releaseAt: Record<string, number> = {};
+                    const pressedAt: Record<string, number> = {};
+                    (self as any).flipperBtnReleaseAt = releaseAt;
+                    const fzInst = self.instances.get(self.boardId) as any;
+                    if (fzInst) {
+                        if (!fzInst.__flipperOrigOnEvent) {
+                            fzInst.__flipperOrigOnEvent = typeof fzInst.onEvent === 'function' ? fzInst.onEvent.bind(fzInst) : null;
+                        }
+                        fzInst.onEvent = (event: any) => {
+                            if (fzInst.__flipperOrigOnEvent) fzInst.__flipperOrigOnEvent(event);
+                            if (event && event.type === 'button' && event.button) {
+                                const btn = String(event.button).toUpperCase();
+                                const spec = FLIPPER_KEYPINS[btn];
+                                const pinObj = (self as any).flipperKeyPins?.[btn];
+                                if (!spec || !pinObj) return;
+                                const portIdx = spec[0].charCodeAt(0) - 65;
+                                const pinNum = spec[1];
+                                const now = Date.now();
+                                const fState = (self as any).flipperState;
+                                if (fState) fState.lastBtnEventMs = now;
+                                const pressed = Boolean(event.pressed ?? true);
+                                if (pressed) {
+                                    pressedAt[btn] = now;
+                                    delete releaseAt[btn];
+                                    try { pinObj.write(!spec[2]); } catch { /* ignore */ }
+                                    try { bindings?.gpio_set_input?.(portIdx, pinNum, !spec[2]); } catch { /* ignore */ }
+                                } else {
+                                    // Ensure at least 80ms hold (clears FreeRTOS 20ms debounce, stays below 300ms InputTypeLong)
+                                    const heldMs = now - (pressedAt[btn] || 0);
+                                    if (heldMs >= 80) {
+                                        delete releaseAt[btn];
+                                        try { pinObj.write(spec[2]); } catch { /* ignore */ }
+                                        try { bindings?.gpio_set_input?.(portIdx, pinNum, spec[2]); } catch { /* ignore */ }
+                                    } else {
+                                        releaseAt[btn] = (pressedAt[btn] || now) + 80;
+                                    }
+                                }
+                            }
+                        };
+                    }
+                    const seedFlipperRng = (words: number) => {
+                        try {
+                            if (typeof bindings?.rng_seed_entropy !== 'function') return;
+                            const buf = new Uint32Array(words);
+                            let x = ((self as any).flipperRngX ?? 0x2545f491) >>> 0;
+                            for (let i = 0; i < words; i++) {
+                                x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+                                buf[i] = x;
+                            }
+                            (self as any).flipperRngX = x;
+                            bindings.rng_seed_entropy(buf);
+                        } catch { /* ignore */ }
+                    };
+                    seedFlipperRng(200000);
+                    let vramSab: SharedArrayBuffer | null = null;
+                    let sabBytes: Uint8Array | null = null;
+                    let sabCtrl: Int32Array | null = null;
+                    try {
+                        if (typeof SharedArrayBuffer !== 'undefined' && (self as any).crossOriginIsolated !== false) {
+                            vramSab = new SharedArrayBuffer(1032);
+                            sabBytes = new Uint8Array(vramSab, 0, 1024);
+                            sabCtrl = new Int32Array(vramSab, 1024, 2);
+                            Atomics.store(sabCtrl, 0, 0);
+                            Atomics.store(sabCtrl, 1, 1 | 8); // displayOn | backlight
+                            const fzInst = self.instances.get(self.boardId) as any;
+                            if (fzInst?.state) {
+                                fzInst.state = { ...fzInst.state, vramSab, displayOn: true };
+                                fzInst.stateChanged = true;
+                            }
+                        }
+                    } catch { vramSab = null; sabBytes = null; sabCtrl = null; }
+                    // Attach virtual STM32WB55 BLE/SHCI coprocessor over IPCC + SRAM2A mailbox,
+                    // bridging raw H4 HCI/ACL frames to openhw-unified-gateway (/api/ble-gateway).
+                    try { (self as any).wb55Ble?.close?.(); } catch { /* ignore */ }
+                    let wb55Ble: {
+                        connectGateway?: () => void;
+                        poll: () => void;
+                        injectGatewayH4: (bytes: Uint8Array) => boolean;
+                        close: () => void;
+                    } | null = null;
+                    try {
+                        const bAttrs = self.compAttrById?.get?.(self.boardId) || {};
+                        const bleMode = String((bAttrs as any)?.bleMode || (bAttrs as any)?.ble || 'room').trim().toLowerCase();
+                        const customGw = String((bAttrs as any)?.bleGatewayUrl || '').trim();
+                        const sessionId = String((bAttrs as any)?.bleSessionId || 'stm32wb55-ble').trim();
+                        const baseGw = customGw || String((self as any).netGatewayUrl || 'ws://127.0.0.1:5030/api/network-gateway')
+                            .replace(/\/api\/network-gateway(?:\?.*)?$/, '/api/ble-gateway');
+                        // Real / Bumble TCP (:9544) mode connects without ?sessionId=.
+                        // Virtual BLE room mode uses ?sessionId=<room>.
+                        // 'off' or pure 'virtual' (in-browser ble-air) skips gateway WS unless customGw is set.
+                        let gatewayUrl = '';
+                        if (bleMode === 'hci' || bleMode === 'bumble' || bleMode === 'real') {
+                            gatewayUrl = baseGw.split('?')[0];
+                        } else if (bleMode === 'virtual' || bleMode === 'virtual-worker' || bleMode === 'ble-air') {
+                            gatewayUrl = customGw || '';
+                        } else if (bleMode !== 'off') {
+                            gatewayUrl = baseGw.includes('?') ? baseGw : `${baseGw}?sessionId=${encodeURIComponent(sessionId)}`;
+                        }
+
+                        const pushBleStatus = (st: {
+                            alive: boolean;
+                            bleInitDone: boolean;
+                            advertising: boolean;
+                            scanning: boolean;
+                            gatewayUp: boolean;
+                            bdAddr: string;
+                            connectedPeers: number;
+                            lastPeerAddr: string;
+                        }) => {
+                            const fzInst = self.instances.get(self.boardId) as any;
+                            if (fzInst?.state) {
+                                fzInst.state = {
+                                    ...fzInst.state,
+                                    bleAlive: st.alive,
+                                    bleInitDone: st.bleInitDone,
+                                    bleAdvertising: st.advertising,
+                                    bleScanning: st.scanning,
+                                    bleGatewayUp: st.gatewayUp,
+                                    bleBdAddr: st.bdAddr,
+                                    bleConnectedPeers: st.connectedPeers,
+                                    bleLastPeerAddr: st.lastPeerAddr,
+                                };
+                                fzInst.stateChanged = true;
+                            }
+                        };
+
+                        if (
+                            bleMode !== 'off' &&
+                            typeof rawEmu?.wb55BleEnable === 'function' &&
+                            typeof rawEmu?.wb55BleStep === 'function' &&
+                            typeof rawEmu?.wb55BleTakeH4Tx === 'function' &&
+                            typeof rawEmu?.wb55BlePushH4Rx === 'function'
+                        ) {
+                            // Preferred path: native Rust Core2 BLE coprocessor inside stm32-periph-wasm.
+                            // Frontend only relays raw H4 bytes to ble-air / openhw-unified-gateway.
+                            rawEmu.wb55BleEnable(true);
+                            let ws: WebSocket | null = null;
+                            let gatewayUp = false;
+                            let closed = false;
+                            let lastKey = '';
+                            let lastPeerAddr = '';
+                            const emitStatus = (word: number) => {
+                                const alive = Boolean(word & (1 << 1));
+                                const bleInitDone = Boolean(word & (1 << 2));
+                                const advertising = Boolean(word & (1 << 3));
+                                const scanning = Boolean(word & (1 << 4));
+                                const connectedPeers = (word >>> 8) & 0xff;
+                                const key = `${alive}:${bleInitDone}:${advertising}:${scanning}:${gatewayUp}:${connectedPeers}:${lastPeerAddr}`;
+                                if (key === lastKey) return;
+                                lastKey = key;
+                                pushBleStatus({
+                                    alive,
+                                    bleInitDone,
+                                    advertising,
+                                    scanning,
+                                    gatewayUp,
+                                    bdAddr: '80:E1:42:3F:7A:21',
+                                    connectedPeers,
+                                    lastPeerAddr,
+                                });
+                            };
+                            const recordPeerFromH4 = (bytes: Uint8Array) => {
+                                // Best-effort extract peer BD_ADDR from LE Advertising Report (0x04 0x3E ... 0x02)
+                                if (bytes.length >= 13 && bytes[0] === 0x04 && bytes[1] === 0x3e && bytes[3] === 0x02) {
+                                    const a = bytes.subarray(7, 13);
+                                    lastPeerAddr = Array.from(a).reverse().map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(':');
+                                }
+                            };
+                            wb55Ble = {
+                                connectGateway: () => {
+                                    if (closed || !gatewayUrl || ws) return;
+                                    try {
+                                        const sock = new WebSocket(gatewayUrl);
+                                        sock.binaryType = 'arraybuffer';
+                                        ws = sock;
+                                        sock.onopen = () => {
+                                            gatewayUp = true;
+                                            emitStatus(rawEmu.wb55BleStatus?.() >>> 0);
+                                        };
+                                        sock.onmessage = (ev) => {
+                                            try {
+                                                if (ev.data instanceof ArrayBuffer) {
+                                                    const bytes = new Uint8Array(ev.data);
+                                                    recordPeerFromH4(bytes);
+                                                    rawEmu.wb55BlePushH4Rx(bytes);
+                                                    emitStatus(rawEmu.wb55BleStatus?.() >>> 0);
+                                                }
+                                            } catch { /* ignore */ }
+                                        };
+                                        sock.onclose = () => {
+                                            gatewayUp = false;
+                                            ws = null;
+                                            emitStatus(rawEmu.wb55BleStatus?.() >>> 0);
+                                        };
+                                        sock.onerror = () => {
+                                            gatewayUp = false;
+                                            emitStatus(rawEmu.wb55BleStatus?.() >>> 0);
+                                        };
+                                    } catch { /* ignore */ }
+                                },
+                                poll: () => {
+                                    if (closed) return;
+                                    const word = rawEmu.wb55BleStep() >>> 0;
+                                    for (let i = 0; i < 16; i++) {
+                                        const h4: Uint8Array = rawEmu.wb55BleTakeH4Tx();
+                                        if (!h4 || h4.length === 0) break;
+                                        try {
+                                            if (ws && ws.readyState === WebSocket.OPEN) {
+                                                ws.send(h4);
+                                            }
+                                        } catch { /* ignore */ }
+                                        try {
+                                            if (self.onBleHciTx) {
+                                                const copy = new Uint8Array(h4);
+                                                self.onBleHciTx(copy.buffer);
+                                            }
+                                        } catch { /* ignore */ }
+                                    }
+                                    emitStatus(word);
+                                },
+                                injectGatewayH4: (bytes: Uint8Array) => {
+                                    if (closed) return false;
+                                    recordPeerFromH4(bytes);
+                                    const ok = Boolean(rawEmu.wb55BlePushH4Rx(bytes));
+                                    emitStatus(rawEmu.wb55BleStatus?.() >>> 0);
+                                    return ok;
+                                },
+                                close: () => {
+                                    closed = true;
+                                    try { ws?.close(); } catch { /* ignore */ }
+                                    ws = null;
+                                    gatewayUp = false;
+                                    try { rawEmu.wb55BleEnable(false); } catch { /* ignore */ }
+                                },
+                            };
+                            if (gatewayUrl) wb55Ble.connectGateway?.();
+                            (self as any).wb55Ble = wb55Ble;
+                        }
+                    } catch { wb55Ble = null; }
+                    (self as any).flipperState = {
+                        phase: 'boot' as 'boot' | 'fine' | 'run',
+                        startupSeen: false,
+                        fineDone: 0,
+                        lcdFrame: -1,
+                        lastLcdSyncMs: 0,
+                        lastTelemetrySyncMs: 0,
+                        vramSab,
+                        sabBytes,
+                        sabCtrl,
+                        wb55Ble,
+                        uartTail: '',
+                        bindings,
+                        seedFlipperRng,
+                    };
+                } else {
+                    try { (self as any).wb55Ble?.close?.(); } catch { /* ignore */ }
+                    (self as any).wb55Ble = null;
+                    (self as any).flipperState = null;
+                }
             },
             stepBudget(budget: number): number {
                 if (!self.mcu) return 0;
+                const fs = (self as any).flipperState;
+                if (fs) {
+                    const total = Math.max(1, Math.floor(budget));
+                    const emu = (self.mcu as any)._emu;
+                    let done = 0;
+                    if (fs.phase === 'boot') {
+                        while (done < total && !fs.startupSeen) {
+                            const chunk = Math.min(200000, total - done);
+                            let r: any = null;
+                            try { r = self.mcu.execute(chunk); } catch { break; }
+                            done += self.f4Delta(Number(r?.instCount), chunk);
+                            try { fs.wb55Ble?.poll?.(); } catch { /* ignore */ }
+                            if (r?.stopped) break;
+                        }
+                        if (fs.startupSeen) fs.phase = 'fine';
+                        return done || 0;
+                    }
+                    if (fs.phase === 'fine') {
+                        const FINE_TOTAL = 400000;
+                        const targetFine = Math.min(total, 40000, FINE_TOTAL - fs.fineDone);
+                        for (let i = 0; i < targetFine; i++) {
+                            try {
+                                const r = emu ? emu.step(1) : self.mcu.execute(1);
+                                if (r?.stopped) break;
+                            } catch { break; }
+                            fs.fineDone++;
+                            done++;
+                        }
+                        if (fs.fineDone >= FINE_TOTAL) {
+                            fs.phase = 'run';
+                            try { (self.mcu as any)._drainUartToUsart1?.(); } catch { /* ignore */ }
+                        }
+                        return done || 0;
+                    }
+                    // Flush deferred rapid-click button releases once minimum hold time elapses
+                    const releaseAt = (self as any).flipperBtnReleaseAt;
+                    if (releaseAt) {
+                        for (const btn in releaseAt) {
+                            if (Date.now() >= releaseAt[btn]) {
+                                delete releaseAt[btn];
+                                const spec = FLIPPER_KEYPINS[btn];
+                                const pinObj = (self as any).flipperKeyPins?.[btn];
+                                if (spec && pinObj) {
+                                    const portIdx = spec[0].charCodeAt(0) - 65;
+                                    try { pinObj.write(spec[2]); } catch { /* ignore */ }
+                                    try { fs.bindings?.gpio_set_input?.(portIdx, spec[1], spec[2]); } catch { /* ignore */ }
+                                }
+                            }
+                        }
+                    }
+                    // phase === 'run': adaptive chunk & wall budget for 1x, 2x CPU throttle, and mobile.
+                    // Crisp 20K/14ms near button activity; 50K/28ms when catching up so low-end CPUs hold ~100%.
+                    const btnActive = (Date.now() - (fs.lastBtnEventMs || 0)) < 350;
+                    const chunkSize = btnActive ? 20000 : 50000;
+                    const wallCapMs = btnActive ? 14 : (total > 1_200_000 ? 28 : 18);
+                    const runCap = Math.min(total, btnActive ? 1_600_000 : 2_400_000);
+                    const wallStart = performance.now();
+                    let wb55Polled = false;
+                    while (done < runCap) {
+                        const chunk = Math.min(chunkSize, runCap - done);
+                        let r: any = null;
+                        try { r = emu ? emu.step(chunk) : self.mcu.execute(chunk); } catch { break; }
+                        done += self.f4Delta(Number(r?.instCount), chunk);
+                        if (fs.wb55Ble && ((fs.bindings?.ipcc_status?.() ?? 0) & 0x3f)) {
+                            try { fs.wb55Ble.poll(); wb55Polled = true; } catch { /* ignore */ }
+                        }
+                        if (r?.stopped) break;
+                        if (performance.now() - wallStart >= wallCapMs) break;
+                    }
+                    fs.uartTick = ((fs.uartTick || 0) + 1) & 3;
+                    if (fs.uartTick === 0) {
+                        try { (self.mcu as any)._drainUartToUsart1?.(); } catch { /* ignore */ }
+                    }
+                    if (btnActive || (fs.uartTick & 1) === 0) {
+                        try { (self.mcu as any)._pollEvents?.(); } catch { /* ignore */ }
+                    }
+                    if (!wb55Polled) {
+                        try { fs.wb55Ble?.poll?.(); } catch { /* ignore */ }
+                    }
+                    return done || 0;
+                }
                 try {
                     // Adaptive quanta for SPI MISO timing: the engine pops
                     // the MISO queue DURING the transfer but our model
@@ -1264,6 +2218,27 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     try {
                         if ((self as any).dhtFineEngaged?.()) return (self as any).stepDhtFine(total);
                     } catch { /* gate never breaks stepping */ }
+                    // I2C-busy gate: between tap START and STOP, slice at
+                    // 64 instr so facade fills land between the guest's
+                    // ADDR phase and DR reads (512 still loses that race:
+                    // BMP_ID stayed FF cold-first-byte at 512).
+                    try {
+                        if ((self as any).f4I2cBusy) return (self as any).stepDhtFine(total, 256);
+                    } catch { /* gate never breaks stepping */ }
+                    // Unified fine gate (see f4FineEngaged): NeoPixel bitbang
+                    // slices at 16, active DHT/OneWire at 128 (F1) / 512 (F4),
+                    // and idle I2C/SPI tap-only boards at 32768 (F1) / 16384 (F4)
+                    // (active I2C START..STOP is already sliced at 256 above).
+                    try {
+                        if ((self as any).f4FineEngaged?.()) {
+                            const sl = (self as any).f4NeoPresent
+                                ? 16
+                                : ((self as any).dhtFineEngaged?.()
+                                    ? (self.isF1Chip() ? 128 : 512)
+                                    : (self.isF1Chip() ? 32768 : 16384));
+                            return (self as any).stepDhtFine(total, sl);
+                        }
+                    } catch { /* gate never breaks stepping */ }
                     if (!((self as any).f4SpiHot > 0) || total <= 512) {
                         // Coarse path with mid-tick WAKE handoff when a
                         // one-wire model is on the board: a single coarse
@@ -1277,21 +2252,17 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (!hasDht) {
                             return (self as any).stepCoarseChunked(total);
                         }
-                        let coarseDone = 0;
                         let remaining = total;
                         while (remaining > 0) {
                             const c = Math.min(20000, remaining);
                             let r: any = null;
                             try { r = self.mcu.execute(c); } catch { break; }
-                            coarseDone += self.f4Delta(Number(r?.instCount), c);
+                            const d = self.f4Delta(Number(r?.instCount), c);
+                            // Advance simCycleCount BEFORE polling so WAKE LOW
+                            // and RELEASE HIGH receive distinct cycle stamps.
+                            try { (self as any).simCycleCount += d; } catch { /* ignore */ }
                             remaining -= c;
                             if (r?.stopped) break;
-                            // Mid-chunk DHT poll: the engine gpio hooks are
-                            // one-shot, so a per-tick poll aliases the 2ms
-                            // WAKE LOW away (8ms wall ≈ 50ms guest). Polling
-                            // per 20K chunk (120us guest) catches WAKE +
-                            // release inside firmware timeouts; engagement
-                            // then flips to 512-instr fine slicing below.
                             try { (self as any).pollGpioBidirectional(); } catch { /* poll never breaks stepping */ }
                             try {
                                 if (remaining > 0 && (self as any).dhtFineEngaged?.()) {
@@ -1301,7 +2272,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 }
                             } catch { /* gate never breaks stepping */ }
                         }
-                        return coarseDone || 0;
+                        return 0;
                     }
                     (self as any).f4SpiHot--;
                     let done = 0;
@@ -1361,6 +2332,65 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if ((Number(emu.rngEntropyAvail()) || 0) < 8) (self as any).f4SeedRng(8);
                     }
                 } catch { /* top-up never breaks the drain */ }
+                // Flipper Zero: RNG top-up + ST756x LCD framebuffer sync -> FlipperZeroLogic
+                const fs = (self as any).flipperState;
+                if (fs) {
+                    try {
+                        if (typeof fs.bindings?.rng_entropy_avail === 'function' && fs.bindings.rng_entropy_avail() < 2000) {
+                            fs.seedFlipperRng(50000);
+                        }
+                    } catch { /* ignore */ }
+                    try {
+                        const st756x = (self.mcu as any)?._emu?.st756x;
+                        const frame = st756x && typeof st756x.frame === 'function' ? Number(st756x.frame()) : -1;
+                        if (st756x?.fb && frame >= 0 && frame !== fs.lcdFrame) {
+                            const nowMs = Date.now();
+                            if (fs.sabBytes && fs.sabCtrl) {
+                                // Zero-copy SharedArrayBuffer fast path: no Array.from(), no postMessage per frame
+                                fs.lcdFrame = frame;
+                                fs.sabBytes.set(st756x.fb.subarray(0, 1024));
+                                Atomics.store(fs.sabCtrl, 1, 1 | 8); // displayOn | backlight
+                                Atomics.add(fs.sabCtrl, 0, 1);
+                                // Low-frequency telemetry sync (500ms) for vramFillPercent & displayOn (ZERO Array.from(vram) copy!)
+                                if ((nowMs - (fs.lastTelemetrySyncMs || 0)) >= 500) {
+                                    fs.lastTelemetrySyncMs = nowMs;
+                                    const fzInst = self.instances.get(self.boardId) as any;
+                                    if (fzInst?.state) {
+                                        let setBits = 0;
+                                        const fb = st756x.fb;
+                                        for (let i = 0; i < 1024; i++) {
+                                            let b = fb[i] & 0xff;
+                                            b = b - ((b >> 1) & 0x55);
+                                            b = (b & 0x33) + ((b >> 2) & 0x33);
+                                            setBits += ((b + (b >> 4)) & 0x0f);
+                                        }
+                                        const vramFillPercent = Math.round((setBits * 10000) / 8192) / 100;
+                                        const disp = fzInst.getDisplay?.();
+                                        if (disp) {
+                                            disp.displayOn = true;
+                                            if (disp.vram && disp.vram.length >= 1024) disp.vram.set(fb.subarray(0, 1024));
+                                            if (disp.state) disp.state.vramFillPercent = vramFillPercent;
+                                        }
+                                        fzInst.state = { ...fzInst.state, displayOn: true, vramFillPercent, vramSab: fs.vramSab };
+                                        fzInst.stateChanged = true;
+                                    }
+                                }
+                            } else if ((nowMs - (fs.lastLcdSyncMs || 0)) >= 33) {
+                                // Fallback when SharedArrayBuffer is unavailable (throttled ~30Hz)
+                                fs.lcdFrame = frame;
+                                fs.lastLcdSyncMs = nowMs;
+                                const fzInst = self.instances.get(self.boardId) as any;
+                                const disp = fzInst?.getDisplay?.();
+                                if (disp && disp.vram && disp.vram.length >= st756x.fb.length) {
+                                    disp.vram.set(st756x.fb);
+                                    disp.displayOn = true;
+                                    disp.syncDisplayState?.();
+                                    fzInst.syncCompositeState?.();
+                                }
+                            }
+                        }
+                    } catch { /* flipper lcd sync never breaks drain */ }
+                }
                 // Clock preset (virtual time compression): board attr tickMHz
                 // (e.g. 24/42/84 on a 168MHz chip) divides the guest SysTick
                 // reload so virtual milliseconds cost fewer host instructions.
@@ -1440,8 +2470,35 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 // per-type code).
                 try {
                     const buzz = (self.mcu as any)?.buzzer;
-                    const duty = Number(buzz?.duty) || 0;
-                    const freq = Number(buzz?.freq) || 0;
+                    let duty = Number(buzz?.duty) || 0;
+                    let freq = Number(buzz?.freq) || 0;
+                    // On F1/GD32F1, also scan TIM1-TIM4 registers directly
+                    // (e.g. analogWrite(PA8, 192) uses TIM1_CH1, not the TIM3 buzzer tap),
+                    // only when at least one PWM listener is attached to the board.
+                    if (!(duty > 0 && freq > 0) && self.isF1Chip() && self.f4PwmListeners().length > 0) {
+                        const emu = typeof (self.mcu as any)?.periphRead === 'function' ? (self.mcu as any) : (self.mcu as any)?._emu;
+                        if (emu && typeof emu.periphRead === 'function') {
+                            const clk = self.cyclesPerMicrosecond() * 1_000_000;
+                            const timBases = [0x40012c00, 0x40000000, 0x40000400, 0x40000800];
+                            for (const base of timBases) {
+                                const cr1 = emu.periphRead(base + 0x00, 4) >>> 0;
+                                if ((cr1 & 1) === 0) continue;
+                                const psc = (emu.periphRead(base + 0x28, 4) >>> 0) & 0xffff;
+                                const arr = (emu.periphRead(base + 0x2c, 4) >>> 0) & 0xffff;
+                                if (arr === 0) continue;
+                                for (let ch = 0; ch < 4; ch++) {
+                                    const ccr = (emu.periphRead(base + 0x34 + ch * 4, 4) >>> 0) & 0xffff;
+                                    if (ccr > 0 && ccr <= arr + 1) {
+                                        const d = Math.min(1, ccr / (arr + 1));
+                                        if (d > duty) {
+                                            duty = d;
+                                            freq = clk / ((psc + 1) * (arr + 1));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // Clock preset rescales wall-true frequencies: the timer
                     // regs still describe full-clock ticks.
                     const tdiv = Number((self as any).f4TickDiv) || 1;
@@ -1458,6 +2515,9 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                 }
                             } catch { /* one instance never breaks pwm */ }
                         }
+                        // PWMProtocol-class consumers on TIM3_CH1 (PA6) get
+                        // the same tap as settled meta (pulseUs derived).
+                        try { (self as any).f4FeedTapPwm?.(Math.max(0, Math.min(1, duty)), freqTrue); } catch { /* ignore */ }
                     }
                 } catch { /* PWM observe never breaks the drain */ }
                 // Per-tick ADC inject (facade setAdcChannel, raw 12-bit):
@@ -1641,11 +2701,20 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         const HELLO = [72, 101, 108, 108, 111, 85, 83, 66];
                         const WORLD = [87, 111, 114, 108, 100, 33, 33, 33];
                         const bump = () => { st.waits = Number(st.waits || 0) + 1; return Number(st.waits) > 3000; };
+                        // Post-enumeration latch watch: sample GINTSTS on
+                        // the next drains to catch ENUMDNE being cleared
+                        // after landing (bisecting in-app enum timeout).
+                        if (st.phase !== 'init' && st.phase !== 'waitRst' && Number(st.rdbackN || 0) < 25) {
+                            st.rdbackN = Number(st.rdbackN || 0) + 1;
+                            try { console.log(`[USBDBG] rdback#${st.rdbackN} phase=${st.phase} GINTSTS=0x${(Number(mcu.read32?.(0x50000014)) >>> 0).toString(16)}`); } catch { /* ignore */ }
+                        }
+                        const dbg = (m: string) => { try { console.log(`[USBDBG] phase=${st.phase} waits=${st.waits} ${m}`); } catch { /* ignore */ } };
                         report(uart.includes('USB enum done') ? 'enumerated' : (st.phase === 'init' || st.phase === 'waitRst' ? 'init' : 'reset'));
                         switch (st.phase) {
                             case 'init':
                                 if (uart.includes('USB init done')) {
                                     try { mcu.usbReset(); } catch { /* ignore */ }
+                                    dbg('init marker seen -> usbReset called');
                                     say('USB_HOST:reset');
                                     st.phase = 'waitRst'; st.waits = 0;
                                 } else if (bump()) fail('no init marker');
@@ -1653,6 +2722,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                             case 'waitRst':
                                 if (uart.includes('USBRST')) {
                                     try { mcu.usbEnumerated(); } catch { /* ignore */ }
+                                    try { dbg(`USBRST marker seen -> usbEnumerated called; GINTSTSNow=0x${(Number(mcu.read32?.(0x50000014)) >>> 0).toString(16)}`); } catch { dbg('USBRST marker seen -> usbEnumerated called'); }
                                     st.phase = 'setupDev'; st.waits = 0;
                                 } else if (bump()) fail('no USBRST');
                                 break;
@@ -1994,7 +3064,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
                     try {
                         const emu = (self.mcu as any)?._emu;
                         if (emu && typeof emu.periphRead === 'function' && typeof emu.periphWrite === 'function') {
-                            const idrAddr = 0x40020010 + (m[1].charCodeAt(0) - 65) * 0x400;
+                            const gpioBase = self.isF1Chip()
+                                ? 0x40010808
+                                : (self.chip.includes('wb55') ? 0x48000010 : 0x40020010);
+                            const idrAddr = gpioBase + (m[1].charCodeAt(0) - 65) * 0x400;
                             const n = Number(m[2]);
                             const cur = emu.periphRead(idrAddr, 4) >>> 0;
                             const mask = (1 << n) >>> 0;
@@ -2033,7 +3106,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
             const room = this.netSessionId || String(this.boardId || 'f4');
             const battrs: any = this.compAttrById?.get?.(this.boardId) || {};
             const isPrivate = String(battrs?.privateGateway || '') === 'true';
-            const gwUrl = resolveGatewayUrl(battrs?.gatewayUrl, isPrivate, this.netGatewayUrl || GATEWAY_DEFAULT_URL);
+            const gwUrl = resolveGatewayUrl(battrs?.gatewayUrl || battrs?.netGatewayUrl, isPrivate, this.netGatewayUrl || GATEWAY_DEFAULT_URL);
             const link = new GatewayLink(gwUrl, room, {
                 onFrame: (frame: Uint8Array) => {
                     try {
@@ -2048,11 +3121,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (s.ip) this.netIp = s.ip;
                         const txBytes = s.txBytes || 0;
                         const rxBytes = s.rxBytes || 0;
-                        const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${txBytes}|${rxBytes}`;
+                        const portForward = s.portForward || '';
+                        const key = `${this.netUp ? '1' : '0'}|${this.netIp}|${portForward}|${txBytes}|${rxBytes}`;
                         if (key === this.netLastPublished) return;
                         this.netLastPublished = key;
                         const inst = this.instances.get(this.boardId);
-                        try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, txBytes, rxBytes }); } catch { /* ignore */ }
+                        try { (inst as any)?.setState?.({ netUp: this.netUp, netIp: this.netIp, portForward, txBytes, rxBytes }); } catch { /* ignore */ }
                         try {
                             (self as any).postMessage?.({
                                 type: 'NET_STATUS',
@@ -2061,6 +3135,7 @@ export class Stm32f4Runner extends ArmRunnerBase {
                                     up: this.netUp,
                                     ip: this.netIp,
                                     room: s.room || '',
+                                    portForward,
                                     txBytes,
                                     rxBytes,
                                     txPackets: s.txPackets || 0,
@@ -2152,8 +3227,25 @@ export class Stm32f4Runner extends ArmRunnerBase {
                         if (bank === led.bank && pin === led.pin) {
                             try { (this.instances.get(this.boardId) as any)?.setState?.({ builtInLed: !!high }); } catch { /* ignore */ }
                         }
+                        if (bank === 'B' && (pin === 0 || pin === 1)) {
+                            try {
+                                const bInst = this.instances.get(this.boardId) as any;
+                                if (pin === 0 && typeof bInst?.setDisplayDC === 'function') {
+                                    bInst.setDisplayDC(!!high, Math.floor((this as any).simCycleCount || 0));
+                                } else if (pin === 1 && typeof bInst?.getDisplay === 'function') {
+                                    bInst.getDisplay()?.onPinStateChange?.('RST', !!high, Math.floor((this as any).simCycleCount || 0));
+                                }
+                            } catch { /* ignore */ }
+                        }
                     });
                     if (typeof u === 'function') unsubs.push(u);
+                    // Seed the initial level: hooks are change-only, so a
+                    // pin resting at its reset level (e.g. PB13 driven LOW
+                    // == reset LOW) never publishes — pinStates stays
+                    // empty and the DC solver treats the net as floating
+                    // (KS2E COIL2 solved to 5.0V through the coil instead
+                    // of the driven 0V, relay never energized).
+                    try { this.publishGpio(`P${bank}${pin}`, !!h.read()); } catch { /* ignore */ }
                 } catch { /* skip missing pin */ }
             }
         }
@@ -2168,6 +3260,92 @@ export class Stm32f4Runner extends ArmRunnerBase {
                 if (typeof u === 'function') unsubs.push(u);
             } catch { /* skip missing pin */ }
         }
+    }
+
+    // PWM edge measurement for PWMProtocol-class consumers (servo, buzzer,
+    // speaker, tb6612): the base dispatchOptionalProtocols funnel calls
+    // onPWM(pin, {boardPin, isHigh}) with NO freq/duty/pulseUs, which
+    // PWMProtocol can never settle on (proven live: servo/buzzer/speaker
+    // pinToggles advance while pwmFrequencyHz/pulseUs stay 0). Measure
+    // real edges here instead: hook stamps are simCycleCount-domain, and
+    // slice quantization is absorbed by averaging the last 8 periods
+    // before feeding settled meta (the protocol's own 4-sample stability
+    // window then sees <5% jitter on a steady signal). Timer-AF outputs
+    // (analogWrite) produce no GPIO change hooks at all — those pins are
+    // served by the TIM3 tap extension (f4FeedTapPwm) when they land on
+    // TIM3_CH1 (PA6), the one timer the engine tap reports.
+    private f4PwmEdges = new Map<string, { level: boolean; lastRise: number; lastFall: number; pulses: number[]; periods: number[] }>();
+
+    protected override publishGpio(pinId: string, isHigh: boolean, analogV?: number, stampOverride?: number): void {
+        try { this.f4MeasurePwmEdge(pinId, !!isHigh, Number.isFinite(stampOverride as number) ? Math.floor(stampOverride as number) : Math.floor(Number((this as any).simCycleCount) || 0)); } catch { /* measurement never breaks publishing */ }
+        super.publishGpio(pinId, isHigh, analogV, stampOverride);
+    }
+
+    private f4MeasurePwmEdge(pinId: string, isHigh: boolean, stamp: number): void {
+        if (!Number.isFinite(stamp)) return;
+        let e = this.f4PwmEdges.get(pinId);
+        if (!e) { e = { level: isHigh, lastRise: -1, lastFall: -1, pulses: [], periods: [] }; this.f4PwmEdges.set(pinId, e); return; }
+        if (e.level === isHigh) return; // same-level re-delivery (publishGpio dedups identically)
+        e.level = isHigh;
+        if (isHigh) {
+            if (e.lastRise >= 0) {
+                const period = stamp - e.lastRise;
+                if (period > 0) { e.periods.push(period); if (e.periods.length > 8) e.periods.shift(); }
+                if (e.lastFall > e.lastRise) {
+                    const pulse = e.lastFall - e.lastRise;
+                    if (pulse > 0) { e.pulses.push(pulse); if (e.pulses.length > 8) e.pulses.shift(); }
+                }
+            }
+            e.lastRise = stamp;
+        } else {
+            if (e.lastRise >= 0 && stamp > e.lastRise) {
+                e.pulses.push(stamp - e.lastRise);
+                if (e.pulses.length > 8) e.pulses.shift();
+            }
+            e.lastFall = stamp;
+        }
+        if (e.pulses.length < 2 || e.periods.length < 2) return;
+        const perUs = Math.max(1, Number(this.cyclesPerMicrosecond()) || 168);
+        const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+        const periodUs = avg(e.periods) / perUs;
+        const pulseUs = avg(e.pulses) / perUs;
+        if (!(periodUs > 1) || !(pulseUs >= 1) || pulseUs >= periodUs) return;
+        const frequencyHz = 1e6 / periodUs;
+        if (!(frequencyHz > 0) || frequencyHz > 1e6) return;
+        const dutyCycle = pulseUs / periodUs;
+        for (const ep of this.getProtocolEndpointsForPin(pinId)) {
+            try {
+                const inst: any = ep.inst as any;
+                if (typeof inst?.onPWM !== 'function' || typeof inst?.getPWMPinNames !== 'function') continue;
+                const names = (inst.getPWMPinNames() as any[]).map((n) => String(n).toUpperCase());
+                if (!names.includes(String(ep.pinId).toUpperCase())) continue;
+                inst.onPWM(ep.pinId, { frequencyHz, dutyCycle, pulseUs, periodUs, widthExact: true, cycles: stamp });
+            } catch { /* one instance never breaks pwm measurement */ }
+        }
+    }
+
+    /** TIM3-tap extension: feed PWMProtocol-class endpoints wired to a
+     *  TIM3_CH1 board pin (PA6) from the engine buzzer tap's freq/duty
+     *  (pulseUs derived duty×period — the tap reports the modeled timer
+     *  regs, so this is measured, not synthesized). */
+    private f4FeedTapPwm(duty: number, freqTrue: number): void {
+        try {
+            if (!(duty > 0) || !(freqTrue > 0)) return;
+            const periodUs = 1e6 / freqTrue;
+            const pulseUs = duty * periodUs;
+            if (!(pulseUs >= 1)) return;
+            for (const pinId of ['PA6']) {
+                for (const ep of this.getProtocolEndpointsForPin(pinId)) {
+                    try {
+                        const inst: any = ep.inst as any;
+                        if (typeof inst?.onPWM !== 'function' || typeof inst?.getPWMPinNames !== 'function') continue;
+                        const names = (inst.getPWMPinNames() as any[]).map((n) => String(n).toUpperCase());
+                        if (!names.includes(String(ep.pinId).toUpperCase())) continue;
+                        inst.onPWM(ep.pinId, { frequencyHz: freqTrue, dutyCycle: duty, pulseUs, periodUs, widthExact: true });
+                    } catch { /* ignore */ }
+                }
+            }
+        } catch { /* tap feed never breaks the drain */ }
     }
 
     // Closed-loop pace state (runner-local; the shared base governor in
@@ -2205,7 +3383,10 @@ export class Stm32f4Runner extends ArmRunnerBase {
         // headroom (1x guest time needs only ~168K/72K instr/ms; a 3x
         // request lets the engine recover from short CPU stalls), then
         // modulate with the pace error.
-        const steady = Math.max(0, deltaMs) * 500000 * speed;
+        // Scale steady headroom proportionally to the chip's clock (3× real-time
+        // headroom on F1/72 MHz as well as F4/168 MHz) so F1 never spirals into
+        // 60M-instruction mega-ticks blocking the drain/pace loop.
+        const steady = Math.max(0, deltaMs) * Math.min(500000, instrPerGuestMs * 3) * speed;
         const correction = errMs * instrPerGuestMs * 0.1;
         return Math.floor(Math.max(0, steady + correction));
     }
@@ -2227,10 +3408,12 @@ export class Stm32f4Runner extends ArmRunnerBase {
     }
 
     protected maxBudgetPerTick(): number {
-        // 8M (1.2M -> 4M -> 6M -> 8M): bounds a stalled tab while letting
-        // 10M (1.2M -> 4M -> 6M -> 8M -> 10M): bounds a stalled tab while
-        // letting each tick cover ~60 guest-ms at the rate above. The
-        // governor still holds sustained guest time to speed x wall.
+        // Flipper Zero (STM32WB55 @ 64 MHz, tb:false interpreter) stays responsive
+        // with bounded per-tick bursts; F1 (72 MHz) caps at 2M (~28ms guest)
+        // to avoid 256-slice runaway blocks; other F4/H7 TB guests use 60M.
+        const fs = (this as any).flipperState;
+        if (fs) return fs.phase === 'boot' ? 8_000_000 : 2_000_000;
+        if (this.isF1Chip()) return 2_000_000;
         return 60_000_000;
     }
 }

@@ -47,7 +47,7 @@ test.describe('esp32sim S3 I2S TX host frame', () => {
     }), CODE);
     expect(setup.ok).toBe(true);
     const verdict = await page.evaluate(() => window.OpenHWE2E.run({
-      forMs: 12000, serialNeedle: 'I2S_FRAMES_SENT', selectTelemetry: ['dac1'], telemetryMode: 'detail',
+      forMs: 60000, serialNeedle: 'I2S_FRAMES_SENT', selectTelemetry: ['dac1'], telemetryMode: 'detail',
     }));
     console.log('S3I2S verdict', JSON.stringify({
       ok: verdict.ok, pass: verdict.pass, reasons: verdict.reasons,

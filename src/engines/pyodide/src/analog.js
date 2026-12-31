@@ -301,9 +301,19 @@ export class AnalogSolver {
             G[r][r] -= e.extra.rbe;
             // Collector-emitter branch; its equation is either
             // Ic = beta*Ibe (active) or Vce = Vce(sat) + rce*Ic (saturation).
-            branch(r + 1, a, emitter, next === 'sat' ? e.extra.vceSat : 0);
-            if (next === 'sat') G[r + 1][r + 1] -= e.extra.rce;
-            else G[r + 1][r] -= e.extra.beta;
+            if (next === 'sat') {
+              branch(r + 1, a, emitter, e.extra.vceSat);
+              G[r + 1][r + 1] -= e.extra.rce;
+            } else {
+              // Active: dependent current source Ic = beta*Ibe. Stamp the
+              // KCL terms (Ic flows collector -> emitter) plus the
+              // constraint row Ic - beta*Ibe = 0 (no Vce term in the row).
+              const ia = idx(a); const ie = idx(emitter);
+              if (ia >= 0) G[ia][r + 1] += 1;
+              if (ie >= 0) G[ie][r + 1] -= 1;
+              G[r + 1][r + 1] += 1;
+              G[r + 1][r] -= e.extra.beta;
+            }
             break;
           }
           default:
@@ -351,7 +361,14 @@ export class AnalogSolver {
       switch (e.type) {
         case 'R': value = diff / e.value; break;
         case 'SW': value = diff * (e.value ? 1 / 1e-3 : 1 / 1e9); break;
-        case 'C': value = Math.max(EPS, e.value / dt) * (diff - prev(e.a, e.b)); break;
+        case 'C': {
+          // Backward-Euler branch current is G*Vnew - Iprev (must match the
+          // stamped companion model), NOT G*(Vnew - Vold): the latter is
+          // ~0 while charging and breaks charge/KCL accounting.
+          const g = Math.max(EPS, e.value / dt);
+          value = g * diff - g * prev(e.a, e.b);
+          break;
+        }
         case 'I': value = e.value; break;
         case 'V': case 'E': case 'D': value = result[extraIndex.get(key)] || 0; break;
         case 'G': value = e.extra.gain * (this.voltage(byNode.get(e.extra.c)) - this.voltage(byNode.get(e.extra.d))); break;

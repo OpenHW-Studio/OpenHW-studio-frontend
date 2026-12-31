@@ -23,6 +23,8 @@ test.describe('F4 USB (OTG_FS CDC echo, runner-hosted)', () => {
   });
 
   test('enumeration + CDC bulk echo round-trip', async ({ page }) => {
+    page.on('console', (m) => { const t = m.text(); if (t.includes('USBDBG') || t.includes('USB_HOST')) console.log('USBDBG-CONSOLE:', t.slice(0, 300)); });
+    page.on('worker', (w) => w.on('console', (m) => { const t = m.text(); if (t.includes('USBDBG') || t.includes('USB_HOST')) console.log('USBDBG-WORKER:', t.slice(0, 300)); }));
     await page.goto('/simulator', { waitUntil: 'domcontentloaded', timeout: 60000 });
     await page.waitForTimeout(8000);
     const setup = await page.evaluate((code) => window.OpenHWE2E.setupCircuit({

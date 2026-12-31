@@ -96,13 +96,15 @@ export async function deleteAdventureMap(id) {
 /**
  * Record custom mission completion for student
  */
-export async function recordAdventureMissionComplete(mapId, missionSlug, xpReward = 100) {
+export async function recordAdventureMissionComplete(mapId, missionSlug) {
   const res = await fetch(`${API_BASE}/adventure-maps/${encodeURIComponent(mapId)}/complete-mission`, {
     method: 'POST',
     headers: getAuthHeaders(),
-    body: JSON.stringify({ missionSlug, xpReward })
+    body: JSON.stringify({ missionSlug })
   });
-  return res.json();
+  const data = await res.json();
+  if (!res.ok || !data.success) throw new Error(data.error || 'Mission completion failed');
+  return data;
 }
 
 /**

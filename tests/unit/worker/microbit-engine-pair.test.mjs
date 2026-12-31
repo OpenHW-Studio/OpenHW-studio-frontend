@@ -18,11 +18,14 @@ const frontendRoot = path.resolve(here, '../../..');
 // Glue + wasm MUST stay from the same build — a mixed pair misbinds exports.
 //
 // md5 of the same bytes (the owner's numbers):
-//   glue 5ba8007f45f9d337af71b947514b3d2b
-//   wasm ec355ec4cd33c023fbb416d572092d79
+//   glue 5ba8007f45f9d337af71b947514b3d2b (unchanged — JS API stable)
+//   wasm 78fee6e7 (see OWNER_PKG_SHA256) + QSPI CINSTR short path
+// Refreshed 2026-12-12 from wt-microbit-eng test/microbit-engine
+// (pace-gate peripheral fixes, SAADC BUSY semantics, NVMC bounds,
+// GPREGRET POR, trace cap; glue unchanged).
 const OWNER_PKG_SHA256 = {
   glue: '9a50c29f713def7764d5d8a230e5b6904b488f6a2ac2244ef76fd31072275026',
-  wasm: '966294e54ec964ad9fcd15557a3f51546aa28a696be6a71e715eb93306d4f161',
+  wasm: 'ab35398cd77cffe02179add978eef44a71b198ebfbaed9a98a16f80783be0ea3',
 };
 
 const GLUE_COPIES = [

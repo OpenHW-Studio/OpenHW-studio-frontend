@@ -31,24 +31,34 @@ OPENHW_ENGINE_FROM=owner npm run dev   # aliases back to the owner's folder
 
 Never in CI — CI must build from the committed snapshot.
 
-## Provenance (measured 2026-10-20)
+## Provenance (measured 2026-12-13)
 
 Copied **verbatim** from the engine owner's checkout
-`/home/danish1075/Documents/rp2350/Pico-emu/web/` (same files, same md5; build of 2026-11-08 — adds the
-HC-SR04 IT-ordering fix (an exception taken between `it_check_skip` consuming an IT slot and the
-follower executing used to corrupt predication and drop a return value), plus effective-pad
-edge recording: the edge ring now fires on OE transitions too, so a guest pinMode(OUTPUT) on a
-pin whose pad sat LOW produces the LOW edge component models watch (e-Paper DC/CS/RST):
+`/home/danish1075/Documents/rp2350/Pico-emu/web/` (same files, same md5/sha256;
+build of 2026-12-13 — adds chip variants via `_picoemu_set_chip`
+(0=rp2040, 1=rp2350a, 2=rp2350b, 3=rp2354a, 4=rp2354b), CYW43 chip-GPIO LED
+state via `_picoemu_cyw43_gpio_out()`, SPI mirror provenance via
+`_picoemu_spimirror_set_byte_reverse(on)` (engine-side reversal at the mirror
+boundary, cleared on every firmware load), PSRAM via
+`_picoemu_psram_set_size(mb)`, secure boot via
+`_picoemu_set_secure_boot(enabled, otp_hex|null)`):
 
-| file | md5 | role |
-|---|---|---|
-| `picoemu.wasm.js` | `6db7199b024e96c67dcd67f652c0c9d7` | emscripten glue (imports the wasm) |
-| `picoemu.wasm.wasm` | `c52436a0055dcc413c616379594e0732` | engine wasm (CPU + peripherals) |
+| file | md5 | sha256 | role |
+|---|---|---|---|
+| `picoemu.wasm.js` | `57525a6c5ef498fb8bbf23ec7f334662` | `c2d3e620296c03d4657a41c6fbf9680fd46fa93c86d78ba6405a402c2330d641` | emscripten glue (imports the wasm) |
+| `picoemu.wasm.wasm` | `438d75625ab8cfef1f5f27e679cb0f1e` | `a078261af89eeb0568689c4fc10e202d2feb227acc09df012f7aec196e33238d` | engine wasm (818937 B, CPU + peripherals) |
 
-Rebuilt 2026-11-28 from ONE `./build_wasm.sh` run on the owner tree
-(`b83786f` + the RP2350 SIO GPIO map fix): RV32 `gpio_put(HIGH)` / `OE_SET`
-now land on the engine's RP2040 slots, so the Hazard3 core can drive pins.
-All three repo mirrors are byte-identical to this pair.
+Previous refresh 2026-11-28 (`b83786f` + the RP2350 SIO GPIO map fix): RV32
+`gpio_put(HIGH)` / `OE_SET` land on the engine's RP2040 slots, so the Hazard3
+core can drive pins. All repo mirrors (`src/engines/pico-emu/`,
+`public/vendor/board-engines/pico-emu/`, `public/wasm/picoemu.wasm.wasm`) are
+byte-identical to this pair (verified 2026-12-14 with `cmp` + sha256sum). Threads pair `picoemu.wasm.threads.js/.wasm` in `public/vendor/board-engines/pico-emu/` + `public/wasm/`: js md5 `2d177e65f2c72ebdc6b4434ef2a74507` sha256 `794e84d446891f7dafe0b3054559c626513808cfdd9c8760de99fc38a100e387`, wasm md5 `8bb80469e51b967ff150651e562282ce` sha256 `cb3a2fa59fd077e9d0308178def3a10a2acd6542995b243d8c5a17a07e1b8f6c`.
+The 2026-12-14 refresh adds the GDB monitor harness (vtime/run-for/
+power-cycle/flash-cut), bootrom re-entry stage, expect-bkpt/capstone
+(interpreter), and secure-element SDDs (ATECC608 personalization +
+encrypted writes, STSAFE-A120 framing/session, TPM 2.0 objects) —
+the WASM build carries the harness/secure-element code; the DWARF
+source pane and `--tui` remain native-only stubs in the browser.
 
 The same two files were already committed in this repo under
 `public/vendor/board-engines/pico-emu/picoemu.wasm.js` (glue, md5 equal) and
@@ -63,7 +73,7 @@ OOB trap) — proven 2026-10-14 by the glue×wasm pairing matrix. Never mix the
 folder glue with an npm wasm or vice versa.
 
 `picoemu.wasm.threads.js` / `picoemu.wasm.threads.wasm` (the pthreads build)
-are not imported by the runner; they stay in `public/wasm/` + `public/vendor/`.
+are not imported by the runner; they stay in `public/wasm/` + `public/vendor/` (refreshed 2026-12-14 from `build_wasm_threads.sh`, whose source list now mirrors `build_wasm.sh`).
 
 ## Engine-byte integrity (READ ONLY check)
 
@@ -97,8 +107,9 @@ MIRROR="public/vendor/board-engines/pico-emu"
 cp "$OWNER/picoemu.wasm.js"   "$DEST/picoemu.wasm.js"
 cp "$OWNER/picoemu.wasm.wasm"  "$DEST/picoemu.wasm.wasm"
 cp "$OWNER/picoemu.wasm.js"   "$MIRROR/picoemu.wasm.js"     # runtime fallback
+cp "$OWNER/picoemu.wasm.wasm" "$MIRROR/picoemu.wasm.wasm"
 cp "$OWNER/picoemu.wasm.wasm" "public/wasm/picoemu.wasm.wasm"
-md5sum "$DEST"/* public/wasm/picoemu.wasm.wasm "$MIRROR/picoemu.wasm.js"
+sha256sum "$OWNER/picoemu.wasm.js" "$OWNER/picoemu.wasm.wasm" "$DEST"/* "$MIRROR/picoemu.wasm.js" "$MIRROR/picoemu.wasm.wasm" public/wasm/picoemu.wasm.wasm
 ```
 
 Keep the glue and the wasm from the SAME build (same mtime/build window).

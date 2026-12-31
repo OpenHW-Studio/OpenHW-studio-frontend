@@ -93,6 +93,7 @@ export function createAgentBackend(ctx) {
     setSelectedTelemetryComponentIds,
     setComponentTelemetryEnabled,
     setTelemetryMode,
+    setTelemetryWatchedParamsMap,
     // File tools (v1): live editor-store binding (SimulatorPage passes a
     // getter ref like handleRunRef; fallback = the zustand singleton).
     fileStoreRef,
@@ -111,6 +112,11 @@ export function createAgentBackend(ctx) {
   };
   const undoStack = [];
   const callLog = [];
+  // Ids handed out by agent.place this session. Unioned into place's
+  // used-set so back-to-back place calls (before componentsRef mirrors the
+  // previous setComponents) can never allocate the same id twice — the
+  // instance id must be unique in the project (type ≠ id).
+  const allocatedPlaceIds = new Set();
   // ── Registry snapshot/restore (v1 fix: undo must revert injection) ──
   // A pre-mutation snapshot captures the dynamically-injected registry
   // surface: for every non-builtin COMPONENT_REGISTRY type, the live entry
@@ -306,10 +312,14 @@ export function createAgentBackend(ctx) {
       const { COMPONENT_REGISTRY } = await import('../pages/simulationpage/utils/componentRegistry.js');
       const item = COMPONENT_REGISTRY[args.type];
       if (!item) return { ok: false, error: `unknown type: ${args.type}` };
-      const usedIds = new Set((componentsRef.current || []).map((c) => String(c.id || '')));
+      const usedIds = new Set([
+        ...(componentsRef.current || []).map((c) => String(c.id || '')),
+        ...allocatedPlaceIds,
+      ]);
       let n = 1;
       while (usedIds.has(`${args.type}-${n}`)) n += 1;
       const id = `${args.type}-${n}`;
+      allocatedPlaceIds.add(id);
       const comp = {
         id,
         type: args.type,
@@ -379,7 +389,20 @@ export function createAgentBackend(ctx) {
     'agent.readComponent': async (args) => {
       try {
         const ns = await ensureEmulatorRegistry();
-        const entry = Object.values(ns).find((e) => e?.manifest?.type === args.type);
+        let entry = Object.values(ns).find((e) => e?.manifest?.type === args.type);
+        if (!entry) {
+          // Dynamically created/applied components (agent.createComponent +
+          // agent.applyComponent) live in COMPONENT_REGISTRY, not in the
+          // emulator bundle namespace — without this fallback readComponent
+          // reports every custom type as unknown.
+          try {
+            const { COMPONENT_REGISTRY } = await import('../pages/simulationpage/utils/componentRegistry.js');
+            const dyn = COMPONENT_REGISTRY[args.type];
+            if (dyn?.manifest) {
+              entry = { manifest: dyn.manifest, LogicClass: dyn.LogicClass || dyn.logicCode, validation: dyn.validation };
+            }
+          } catch { /* fall through to unknown type */ }
+        }
         if (!entry) return { ok: false, error: `unknown type: ${args.type}` };
         return {
           ok: true,
@@ -396,12 +419,20 @@ export function createAgentBackend(ctx) {
     'agent.reloadComponents': async (args) => {
       try {
         const { validateComponentManifest } = await import(
-          '@openhw/emulator/src/components/component-schema.js'
+          '@openhw/emulator/schema'
         );
         const ns = await ensureEmulatorRegistry();
         const out = [];
         for (const type of args.types || []) {
-          const entry = Object.values(ns).find((e) => e?.manifest?.type === type);
+          let entry = Object.values(ns).find((e) => e?.manifest?.type === type);
+          if (!entry) {
+            // Same dynamic-registry fallback as agent.readComponent.
+            try {
+              const { COMPONENT_REGISTRY } = await import('../pages/simulationpage/utils/componentRegistry.js');
+              const dyn = COMPONENT_REGISTRY[type];
+              if (dyn?.manifest) entry = { manifest: dyn.manifest, LogicClass: dyn.LogicClass || dyn.logicCode };
+            } catch { /* fall through */ }
+          }
           if (!entry) { out.push({ type, manifestOk: false, errors: ['not in registry'] }); continue; }
           const r = validateComponentManifest(entry.manifest || {});
           out.push({
@@ -464,6 +495,22 @@ export function createAgentBackend(ctx) {
       try {
         if (selectIds.length && typeof setSelectedTelemetryComponentIds === 'function') {
           setSelectedTelemetryComponentIds(selectIds);
+        }
+        // Seed watched params for the selection (default ['all'] only where
+        // unset — mirrors the e2e harness in SimulatorPage): the worker
+        // reads these keys at SAB-shrink time to decide which components
+        // keep full rich frames. Without this, selected components freeze
+        // at their hydration-frame telemetry for the whole run.
+        if (selectIds.length && typeof setTelemetryWatchedParamsMap === 'function') {
+          try {
+            setTelemetryWatchedParamsMap((prev) => {
+              const m = { ...(prev || {}) };
+              for (const id of selectIds) {
+                if (m[id] === undefined) m[id] = ['all'];
+              }
+              return m;
+            });
+          } catch { /* telemetry seeding never blocks the run */ }
         }
         if (typeof setComponentTelemetryEnabled === 'function') setComponentTelemetryEnabled(true);
         if (mode && typeof setTelemetryMode === 'function') setTelemetryMode(mode);
@@ -587,9 +634,53 @@ export function createAgentBackend(ctx) {
 
     'agent.assert': async (args) => {
       // Assert against the WORKER trace (authoritative, cycle-stamped).
-      const t = await requestWorkerTrace(workerRef, { sinceSeq: 0, limit: 500 });
-      const trace = t?.events !== undefined ? t : rec.getTrace(0, 500);
-      const verdicts = evaluateAssertions(args.assertions || [], trace);
+      const t = await requestWorkerTrace(workerRef, { sinceSeq: 0, limit: 2000 });
+      const trace = t?.events !== undefined ? t : rec.getTrace(0, 2000);
+      // Pin-state fallback for expectations with no PinChange event()
+      // (constant-HIGH pins, analog-valued pins, sense/input pins the trace
+      // tap never emits): snapshot render pins (booleans), enriched with
+      // numeric analogVoltages from board telemetry when present.
+      const pinFallback = {};
+      try {
+        const rp = renderPinsByBoardRef?.current || {};
+        for (const [bid, pins] of Object.entries(rp)) {
+          if (pins && typeof pins === 'object') pinFallback[String(bid)] = { ...(pinFallback[String(bid)] || {}), ...pins };
+        }
+      } catch { /* fallback is best-effort */ }
+      try {
+        const tele = (typeof window !== 'undefined' && window.OpenHWTelemetry?.getLatestTelemetry?.()) || [];
+        const wiresNow = wiresRef?.current || [];
+        for (const e of Array.isArray(tele) ? tele : []) {
+          const av = e?.details?.state?.analogVoltages;
+          if (!av || typeof av !== 'object') continue;
+          const bid = String(e.id || 'default');
+          pinFallback[bid] = pinFallback[bid] || {};
+          for (const [pin, v] of Object.entries(av)) {
+            if (typeof v === 'number') pinFallback[bid][String(pin)] = v;
+          }
+          // Wire-aware sense-pin resolution: ARM runners never publish
+          // input/sense pins into pinStates (no trace events, empty render
+          // pins), but the wired component's pin voltage is observable in
+          // its telemetry analogVoltages. Map boardPin -> componentPin
+          // through the wire list so PinChange expectations on sense pins
+          // evaluate against the driving component's actual voltage.
+          const entryId = String(e.id || '');
+          for (const w of wiresNow) {
+            const from = String(w?.from || ''); const to = String(w?.to || '');
+            const fromComp = from.split(':')[0]; const fromPin = from.split(':').slice(1).join(':');
+            const toComp = to.split(':')[0]; const toPin = to.split(':').slice(1).join(':');
+            if (fromComp === entryId && typeof av[fromPin] === 'number') {
+              pinFallback[toComp] = pinFallback[toComp] || {};
+              pinFallback[toComp][toPin] = av[fromPin];
+            }
+            if (toComp === entryId && typeof av[toPin] === 'number') {
+              pinFallback[fromComp] = pinFallback[fromComp] || {};
+              pinFallback[fromComp][fromPin] = av[toPin];
+            }
+          }
+        }
+      } catch { /* fallback is best-effort */ }
+      const verdicts = evaluateAssertions(args.assertions || [], trace, pinFallback);
       return { ok: true, verdicts, dropped: trace.dropped, source: t?.events !== undefined ? 'worker' : 'main-fallback' };
     },
 
@@ -776,7 +867,13 @@ export function createAgentBackend(ctx) {
       const prefix = `${COMPONENTS_ROOT}/${folder}/`;
       const all = fileStore().projectFiles || [];
       const pick = (...leaves) => {
-        const f = all.find((x) => leaves.includes(String(x.path || x.id || '').slice(prefix.length)));
+        // Must require the folder prefix: slicing by length alone also
+        // matches same-length sibling folders (e.g. applying folder
+        // "mcp-wasm-xform" picked mcp-pushbutton's files, both 14 chars).
+        const f = all.find((x) => {
+          const p = String(x.path || x.id || '');
+          return p.startsWith(prefix) && leaves.includes(p.slice(prefix.length));
+        });
         return f ? String(f.content || '') : null;
       };
       const manifestStr = pick('manifest.json');
@@ -795,7 +892,7 @@ export function createAgentBackend(ctx) {
       try { manifest = JSON.parse(manifestStr); }
       catch (err) { return { ok: false, type: folder, errors: [`manifest.json parse: ${err?.message || err}`] }; }
       try {
-        const { validateComponentManifest } = await import('@openhw/emulator/src/components/component-schema.js');
+        const { validateComponentManifest } = await import('@openhw/emulator/schema');
         const v = validateComponentManifest(manifest);
         for (const e of (v?.errors || [])) errors.push(String(e));
         if (!v?.valid) return { ok: false, type: manifest.type || folder, errors };
