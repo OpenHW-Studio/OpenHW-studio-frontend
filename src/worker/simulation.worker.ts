@@ -42,12 +42,12 @@ import {
 } from './sab/layout.ts';
 import { barrierAckIdx, barrierCollectAcks, barrierPostStep, createBarrier } from './lockstep-barrier.ts';
 import {
-  bindUartTransportRings,
-  createUartTransport,
-  uartKindFromSource,
-  uartSourceFromKind,
-  uartTransportDrain,
-  uartTransportPushRx,
+    bindUartTransportRings,
+    createUartTransport,
+    uartKindFromSource,
+    uartSourceFromKind,
+    uartTransportDrain,
+    uartTransportPushRx,
 } from './uart-transport.ts';
 import type { SabSerialRing } from './sab/layout.ts';
 import { DebugService } from './debug/service.ts';
@@ -491,7 +491,7 @@ const DISPLAY_COMPONENT_TYPES = new Set([
 
 /** Maps component type → displayType string used in the Render Worker registry. */
 const DISPLAY_TYPE_MAP: Record<string, string> = {
-    'openhw-ili9341':      'ili9341',
+    'openhw-ili9341': 'ili9341',
     'openhw-ssd1306-oled': 'ssd1306',
 };
 
@@ -854,21 +854,21 @@ function routeDisplayFrames(components: any[]): any[] {
             type: 'DISPLAY_FRAME',
             compId: String(comp.id || '').trim(),
             displayType,
-            width:  comp.state?.width  ?? (displayType === 'ili9341' ? 240 : 128),
+            width: comp.state?.width ?? (displayType === 'ili9341' ? 240 : 128),
             height: comp.state?.height ?? (displayType === 'ili9341' ? 320 : 64),
             buffer: bufferForWorker,
             state: {
-                powerOn:          comp.state?.powerOn,
-                reset:            comp.state?.reset,
+                powerOn: comp.state?.powerOn,
+                reset: comp.state?.reset,
                 // SSD1306 state fields
-                vram:             comp.state?.vram,
-                displayOn:        comp.state?.displayOn,
-                invert:           comp.state?.invert,
-                allOn:            comp.state?.allOn,
+                vram: comp.state?.vram,
+                displayOn: comp.state?.displayOn,
+                invert: comp.state?.invert,
+                allOn: comp.state?.allOn,
                 displayStartLine: comp.state?.displayStartLine,
-                segmentRemap:     comp.state?.segmentRemap,
-                comScanDir:       comp.state?.comScanDir,
-                displayOffset:    comp.state?.displayOffset,
+                segmentRemap: comp.state?.segmentRemap,
+                comScanDir: comp.state?.comScanDir,
+                displayOffset: comp.state?.displayOffset,
             },
             timestamp: Date.now(),
         };
@@ -1024,9 +1024,9 @@ function postRunnerState(stateObj: any, boardId: string) {
             try {
                 const watched = activeTelemetryWatchedParamsMap || {};
                 const ids = Object.keys(watched);
-                if (Array.isArray(resolvedComponents) && ids.length > 0) {
+                if (Array.isArray(resolvedComponents)) {
                     const set = new Set(ids.map(String));
-                    const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
+                    const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines) || Array.isArray(c?.state?.digitSegments) || typeof c?.state?.angle === 'number'));
                     if (rich.length > 0) wakeup.components = rich;
                 }
             } catch { /* shrink stays shrink on any failure */ }
@@ -1084,9 +1084,9 @@ function postRunnerState(stateObj: any, boardId: string) {
         try {
             const watched = activeTelemetryWatchedParamsMap || {};
             const ids = Object.keys(watched);
-            if (Array.isArray(resolvedComponents) && ids.length > 0) {
+            if (Array.isArray(resolvedComponents)) {
                 const set = new Set(ids.map(String));
-                const rich = resolvedComponents.filter((c: any) => c && set.has(String(c.id)));
+                const rich = resolvedComponents.filter((c: any) => c && (set.has(String(c.id)) || Array.isArray(c?.state?.lines) || Array.isArray(c?.state?.digitSegments) || typeof c?.state?.angle === 'number'));
                 if (rich.length > 0) msg.components = rich;
             }
         } catch { /* shrink stays shrink on any failure */ }
@@ -1109,9 +1109,9 @@ function handleRecorderState(stateObj: any, boardId: string) {
     if (!isRecordingTrace) return;
     const activeRunner = mode === 'single' ? runner : boardRunners.get(boardId);
     if (!activeRunner) return;
-    
+
     const nowMs = activeRunner.getSimulatedTimeMs?.() ?? 0;
-    
+
     // Stop recording if we hit the cutoff
     if (nowMs - traceCaptureStartMs > traceCutoffMs) {
         isRecordingTrace = false;
@@ -1134,7 +1134,7 @@ function handleRecorderState(stateObj: any, boardId: string) {
             }
         }
     }
-    
+
     // 2. Process Serial (+ agent trace tap — watch-scoped, zero-cost unwatched).
     if (stateObj.type === 'serial') {
         traceBuffer.push({ SerialOutput: { data: stateObj.data, time_ms: Math.floor(nowMs) } });
@@ -1148,7 +1148,7 @@ function handleRecorderState(stateObj: any, boardId: string) {
             );
         } catch { /* trace tap never breaks ingest */ }
     }
-    
+
     // 3. Process Component State (deltas + agent trace tap).
     if (stateObj.components && Array.isArray(stateObj.components)) {
         for (const comp of stateObj.components) {
@@ -1210,15 +1210,15 @@ async function finalizeRecorderTrace() {
         coverage_issues: [],
         ignored_events: []
     };
-    
+
     try {
         // Delegate to grading worker natively inside the worker
         const gradingWorkerMod = await import('./grading-engine.worker.ts');
         // Actually, we can just send it back to the main thread and let GradingPage package it!
         // Wait, the main thread F1MenuOverlay doesn't have the GradingWorker initialized.
         // We can just post a special message back to the UI, and the UI will spawn the GradingWorker to bundle it.
-        postMessage({ 
-            type: 'TEACHER_KEY_CAPTURE_COMPLETE', 
+        postMessage({
+            type: 'TEACHER_KEY_CAPTURE_COMPLETE',
             telemetry: telemetryPayload,
             projectJson: traceActiveProjectJson,
             board: traceBoardId,
@@ -1336,12 +1336,12 @@ function emitComponentStateEventsToTrace(snapshot: any, timeMs: number) {
             const metrics = comp.metrics || {};
             const custom = metrics.custom || comp.customTelemetry || comp._metrics?.customTelemetry || {};
             const emitSource = Object.keys(custom).length > 0 ? custom : stateLike;
-            
+
             for (const key in emitSource) {
                 const val = emitSource[key];
                 const stateKey = `${cid}:${key}`;
                 const serialized = typeof val === 'object' && val !== null ? JSON.stringify(val) : val;
-                
+
                 traceBuffer.push({ ComponentState: { id: cid, key: key, value: val, time_ms: timeMs } });
                 traceLastComponentStates[stateKey] = serialized;
             }
@@ -1376,7 +1376,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
         const activeRunner = mode === 'single' ? runner : boardRunners.get(traceBoardId || "");
         traceCaptureStartMs = activeRunner?.getSimulatedTimeMs?.() ?? 0;
         traceCutoffMs = data.durationMs || 7900;
-        
+
         console.log(`[SimWorker] Telemetry recording started for ${traceCutoffMs}ms`);
 
         if (captureFlushInterval) clearInterval(captureFlushInterval);
@@ -1411,7 +1411,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
         // Board-specific runners (pico-emu, esp32-emu, stm32f4-emu,
         // stm32f1-emu) prefetch from scratch here. AVR is the only bundled
         // runner; prefetch it unconditionally.
-        import('./runners/avr-runner.ts').catch(() => {});
+        import('./runners/avr-runner.ts').catch(() => { });
         return;
     }
 
@@ -1568,7 +1568,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
                 );
                 console.log(`[Worker] Runner created OK. running=${(runner as any)?.running}`);
                 if (singleBoardComp) void ensureBleHubForBoard(singleBoardComp, runner, components);
-                
+
                 // If this is teacher key capture, initialize capture state and baseline snapshot before starting execution
                 if (data.isTeacherKeyCapture) {
                     console.log('[SimWorker] Single board isTeacherKeyCapture. Initializing capture state and baseline at T=0.');
@@ -1579,10 +1579,10 @@ const coreMessageHandler = async (e: MessageEvent) => {
                     traceActiveProjectJson = data.teacherKeyProjectJson || null;
                     traceCaptureStartMs = runner.getSimulatedTimeMs?.() ?? 0;
                     traceCutoffMs = data.teacherKeyDurationMs || 7900;
-                    
+
                     traceLastComponentStates = {};
                     traceLastPinStates = {};
-                    
+
                     const baselineSnapshot = runner.getRichTelemetrySnapshot({ mode: 'deep' });
                     emitComponentStateEventsToTrace(baselineSnapshot, 0);
 
@@ -1972,7 +1972,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
         if (boardWorkers.size > 0) {
             try {
                 const deadline = Date.now() + 25000;
-                for (;;) {
+                for (; ;) {
                     let allReady = true;
                     for (const [id] of boardWorkers) {
                         if (!boardWorkerReady.get(id)) { allReady = false; break; }
@@ -2130,15 +2130,15 @@ const coreMessageHandler = async (e: MessageEvent) => {
             traceBoardId = data.teacherKeyBoardId || null;
             traceComponentId = data.teacherKeyComponentId || null;
             traceActiveProjectJson = data.teacherKeyProjectJson || null;
-            
+
             traceLastComponentStates = {};
             traceLastPinStates = {};
-            
+
             const activeRunner = boardRunners.get(traceBoardId || "");
             if (activeRunner) {
                 traceCaptureStartMs = activeRunner.getSimulatedTimeMs?.() ?? 0;
                 traceCutoffMs = data.teacherKeyDurationMs || 7900;
-                
+
                 const baselineSnapshot = activeRunner.getRichTelemetrySnapshot({ mode: 'deep' });
                 emitComponentStateEventsToTrace(baselineSnapshot, 0);
             }
@@ -2788,7 +2788,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
         const src = data.data ?? data.hci;
         const bytes = src instanceof Uint8Array ? src
             : src instanceof ArrayBuffer ? new Uint8Array(src)
-            : Array.isArray(src) ? Uint8Array.from(src) : null;
+                : Array.isArray(src) ? Uint8Array.from(src) : null;
         if (!bytes) { postMessage({ type: 'BLE_HCI_RX', rc: 1, reason: 'no H4 bytes' }); return; }
         const send = (r: any) => {
             if (typeof r?.bleHciRx !== 'function') return 1;
@@ -2856,7 +2856,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
     } else if (data.type === 'GPIO_SYNC') {
         const pin = String(data.pin);
         const value = Boolean(data.value);
-        
+
         if (mode === 'single' && runner) {
             if (typeof (runner as any).syncGpio === 'function') {
                 (runner as any).syncGpio(pin, value);
@@ -2880,7 +2880,7 @@ const coreMessageHandler = async (e: MessageEvent) => {
         const pin = String(data.pin);
         const frequency = Number(data.frequency);
         const duration = Number(data.duration);
-        
+
         if (mode === 'single' && runner) {
             if (typeof (runner as any).syncTone === 'function') {
                 (runner as any).syncTone(pin, frequency, duration);

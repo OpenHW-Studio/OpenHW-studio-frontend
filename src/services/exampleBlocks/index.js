@@ -8,7 +8,6 @@ import buzzerBlock from './buzzer.js';
 import rgbLedBlinkBlock from './rgb-led-blink.js';
 import trafficLightBlock from './traffic-light.js';
 import buttonLedBlock from './button-led.js';
-import buttonDebounceBlock from './button-debounce.js';
 import rgbLed3ButtonsBlock from './rgb-led-3-buttons.js';
 import rgbLedSerialBlock from './rgb-led-serial.js';
 import ledPwmBlock from './led-pwm.js';
@@ -33,7 +32,6 @@ import autoFanSpeedBlock from './auto-fan-speed.js';
 import smartStreetLightBlock from './smart-street-light.js';
 import waterLevelIndicatorBlock from './water-level-indicator.js';
 import smartDustbinBlock from './smart-dustbin.js';
-import bluetoothHc05Block from './bluetooth-hc05.js';
 import irRemoteControlBlock from './ir-remote-control.js';
 import rfRemoteControlBlock from './rf-remote-control.js';
 import communicationProtocolsBlock from './communication-protocols.js';
@@ -47,7 +45,6 @@ export const EXAMPLE_BLOCK_MAP = {
   ["rgb-led-blink"]: rgbLedBlinkBlock,
   ["traffic-light"]: trafficLightBlock,
   ["button-led"]: buttonLedBlock,
-  ["button-debounce"]: buttonDebounceBlock,
   ["rgb-led-3-buttons"]: rgbLed3ButtonsBlock,
   ["rgb-led-serial"]: rgbLedSerialBlock,
   ["led-pwm"]: ledPwmBlock,
@@ -72,7 +69,6 @@ export const EXAMPLE_BLOCK_MAP = {
   ["smart-street-light"]: smartStreetLightBlock,
   ["water-level-indicator"]: waterLevelIndicatorBlock,
   ["smart-dustbin"]: smartDustbinBlock,
-  ["bluetooth-hc05"]: bluetoothHc05Block,
   ["ir-remote-control"]: irRemoteControlBlock,
   ["rf-remote-control"]: rfRemoteControlBlock,
   ["communication-protocols"]: communicationProtocolsBlock,
@@ -98,7 +94,6 @@ export {
   rgbLedBlinkBlock,
   trafficLightBlock,
   buttonLedBlock,
-  buttonDebounceBlock,
   rgbLed3ButtonsBlock,
   rgbLedSerialBlock,
   ledPwmBlock,
@@ -123,7 +118,6 @@ export {
   smartStreetLightBlock,
   waterLevelIndicatorBlock,
   smartDustbinBlock,
-  bluetoothHc05Block,
   irRemoteControlBlock,
   rfRemoteControlBlock,
   communicationProtocolsBlock,
